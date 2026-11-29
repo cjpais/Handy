@@ -165,7 +165,7 @@ Windows doesn't let Handy paste into apps that are running as administrator, so 
 
 **Paste Method:**
 
-On Linux, new installs paste with **Shift+Insert** (**Clipboard (Shift+Insert)** in **Advanced → Paste Method**). It puts the transcript on both the clipboard and the primary selection, so the same key pastes in GUI apps (which read the clipboard) and in terminals such as kitty, Ghostty, Alacritty and GNOME Terminal (which read the primary selection), then restores both. **Direct** typing is still available, but it depends on your keyboard layout: it can drop capitals and accented characters or type the wrong characters on non-US layouts.
+On Linux, new installs paste with **Shift+Insert** (**Clipboard (Shift+Insert)** in **Advanced → Paste Method**). It puts the transcript on both the clipboard and the primary selection, so the same key pastes in GUI apps (which read the clipboard) and in terminals such as kitty, Ghostty, Alacritty and GNOME Terminal (which read the primary selection). When the clipboard held something you copied, it is put back afterwards. When it held nothing, or only Handy's previous transcript, the new transcript stays on the clipboard and on the primary selection after pasting — it is the text you just pasted, and your next copy or selection replaces it. This also means a selection you were holding before dictating is not put back: after dictating, a middle-click pastes the transcript. **Direct** typing is still available, but it depends on your keyboard layout: it can drop capitals and accented characters or type the wrong characters on non-US layouts.
 
 **Text Input Tools:**
 
