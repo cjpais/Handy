@@ -106,6 +106,16 @@ pub enum PostProcessApiFormat {
     Anthropic,
 }
 
+/// One extra HTTP header attached to every post-processing request for a
+/// provider. Useful for gateways that require routing or metadata headers
+/// alongside the API key.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
+pub struct PostProcessHeader {
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Type)]
 pub struct PostProcessProvider {
     pub id: String,
@@ -119,6 +129,17 @@ pub struct PostProcessProvider {
     pub supports_structured_output: bool,
     #[serde(default)]
     pub api_format: PostProcessApiFormat,
+    /// Extra HTTP headers attached to every request for this provider.
+    /// Only editable for the custom provider.
+    #[serde(default)]
+    pub headers: Vec<PostProcessHeader>,
+    /// Optional shell command (run via `/bin/sh -c` on Unix, `cmd /C` on
+    /// Windows) whose trimmed stdout is used as the API key. This supports
+    /// credential helpers that issue short-lived tokens. The static key from
+    /// `post_process_api_keys` remains the fallback when the command is
+    /// unset, fails, times out, or returns no output.
+    #[serde(default)]
+    pub api_key_command: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -738,6 +759,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         },
         PostProcessProvider {
             id: "zai".to_string(),
@@ -747,6 +770,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         },
         PostProcessProvider {
             id: "openrouter".to_string(),
@@ -756,6 +781,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         },
         PostProcessProvider {
             id: "anthropic".to_string(),
@@ -765,6 +792,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: false,
             api_format: PostProcessApiFormat::Anthropic,
+            headers: Vec::new(),
+            api_key_command: None,
         },
         PostProcessProvider {
             id: "groq".to_string(),
@@ -774,6 +803,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: false,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         },
         PostProcessProvider {
             id: "cerebras".to_string(),
@@ -783,6 +814,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         },
     ];
 
@@ -800,6 +833,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: None,
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         });
     }
 
@@ -812,6 +847,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         models_endpoint: Some("/models".to_string()),
         supports_structured_output: true,
         api_format: PostProcessApiFormat::OpenAi,
+        headers: Vec::new(),
+        api_key_command: None,
     });
 
     // Custom provider always comes last
@@ -823,6 +860,8 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         models_endpoint: Some("/models".to_string()),
         supports_structured_output: false,
         api_format: PostProcessApiFormat::OpenAi,
+        headers: Vec::new(),
+        api_key_command: None,
     });
 
     providers

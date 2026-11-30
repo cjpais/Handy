@@ -1169,6 +1169,64 @@ pub fn change_post_process_base_url_setting(
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_post_process_api_key_command_setting(
+    app: AppHandle,
+    provider_id: String,
+    api_key_command: Option<String>,
+) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    let label = settings
+        .post_process_provider(&provider_id)
+        .map(|provider| provider.label.clone())
+        .ok_or_else(|| format!("Provider '{}' not found", provider_id))?;
+    let provider = settings
+        .post_process_provider_mut(&provider_id)
+        .expect("Provider looked up above must exist");
+    if provider.id != "custom" {
+        return Err(format!(
+            "Provider '{}' does not allow editing the API key command",
+            label
+        ));
+    }
+    let trimmed = api_key_command
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty());
+    provider.api_key_command = trimmed;
+    settings::write_settings(&app, settings);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_post_process_provider_headers_setting(
+    app: AppHandle,
+    provider_id: String,
+    headers: Vec<settings::PostProcessHeader>,
+) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    let label = settings
+        .post_process_provider(&provider_id)
+        .map(|provider| provider.label.clone())
+        .ok_or_else(|| format!("Provider '{}' not found", provider_id))?;
+    let provider = settings
+        .post_process_provider_mut(&provider_id)
+        .expect("Provider looked up above must exist");
+    if provider.id != "custom" {
+        return Err(format!(
+            "Provider '{}' does not allow editing custom headers",
+            label
+        ));
+    }
+    // Reject invalid headers at save time instead of failing every
+    // post-processing request later.
+    crate::llm_client::validate_custom_headers(&headers)?;
+    provider.headers = headers;
+    settings::write_settings(&app, settings);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_post_process_api_format_setting(
     app: AppHandle,
     provider_id: String,
@@ -1347,20 +1405,33 @@ pub async fn fetch_post_process_models(
         }
     }
 
-    // Get API key
-    let api_key = settings
+    // Prefer a credential-helper token when the provider configures one; the
+    // static key from settings remains the fallback (see credential_command).
+    let static_api_key = settings
         .post_process_api_keys
         .get(&provider_id)
         .cloned()
         .unwrap_or_default();
+    let has_key_command = provider
+        .api_key_command
+        .as_deref()
+        .map(|command| !command.trim().is_empty())
+        .unwrap_or(false);
 
-    // Skip fetching if no API key for providers that typically need one
-    if api_key.trim().is_empty() && provider.id != "custom" {
+    // Skip fetching when there is no credential source for providers that
+    // typically need one (the custom provider may point at a keyless endpoint).
+    if static_api_key.trim().is_empty() && !has_key_command && provider.id != "custom" {
         return Err(format!(
             "API key is required for {}. Please add an API key to list available models.",
             provider.label
         ));
     }
+
+    let api_key = crate::credential_command::resolve_api_key(
+        provider.api_key_command.as_deref().unwrap_or(""),
+        &static_api_key,
+    )
+    .await;
 
     crate::llm_client::fetch_models(provider, api_key).await
 }

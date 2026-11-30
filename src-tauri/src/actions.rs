@@ -282,11 +282,18 @@ async fn post_process_transcription(
         provider.id, model
     );
 
-    let api_key = settings
+    // Prefer a credential-helper token when the provider configures one; the
+    // static key from settings remains the fallback (see credential_command).
+    let static_api_key = settings
         .post_process_api_keys
         .get(&provider.id)
         .cloned()
         .unwrap_or_default();
+    let api_key = crate::credential_command::resolve_api_key(
+        provider.api_key_command.as_deref().unwrap_or(""),
+        &static_api_key,
+    )
+    .await;
 
     // Ask these providers to skip reasoning/thinking — post-processing rarely
     // benefits from it and it adds seconds of latency. llm_client picks the

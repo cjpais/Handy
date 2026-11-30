@@ -4,6 +4,7 @@ import type {
   AppSettings as Settings,
   AudioDevice,
   PostProcessApiFormat,
+  PostProcessHeader,
 } from "@/bindings";
 
 interface UseSettingsReturn {
@@ -48,6 +49,14 @@ interface UseSettingsReturn {
     providerId: string,
     apiKey: string,
   ) => Promise<void>;
+  updatePostProcessApiKeyCommand: (
+    providerId: string,
+    apiKeyCommand: string,
+  ) => Promise<void>;
+  updatePostProcessProviderHeaders: (
+    providerId: string,
+    headers: PostProcessHeader[],
+  ) => Promise<void>;
   updatePostProcessModel: (providerId: string, model: string) => Promise<void>;
   fetchPostProcessModels: (providerId: string) => Promise<string[]>;
 }
@@ -83,6 +92,8 @@ export const useSettings = (): UseSettingsReturn => {
     updatePostProcessBaseUrl: store.updatePostProcessBaseUrl,
     updatePostProcessApiFormat: store.updatePostProcessApiFormat,
     updatePostProcessApiKey: store.updatePostProcessApiKey,
+    updatePostProcessApiKeyCommand: store.updatePostProcessApiKeyCommand,
+    updatePostProcessProviderHeaders: store.updatePostProcessProviderHeaders,
     updatePostProcessModel: store.updatePostProcessModel,
     fetchPostProcessModels: store.fetchPostProcessModels,
   };

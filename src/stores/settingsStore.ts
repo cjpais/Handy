@@ -5,6 +5,7 @@ import type {
   AppSettings as Settings,
   AudioDevice,
   PostProcessApiFormat,
+  PostProcessHeader,
   ChineseScript,
   TranscribeAcceleratorSetting,
   ShortcutActivation,
@@ -61,6 +62,14 @@ interface SettingsStore {
   updatePostProcessApiKey: (
     providerId: string,
     apiKey: string,
+  ) => Promise<void>;
+  updatePostProcessApiKeyCommand: (
+    providerId: string,
+    apiKeyCommand: string,
+  ) => Promise<void>;
+  updatePostProcessProviderHeaders: (
+    providerId: string,
+    headers: PostProcessHeader[],
   ) => Promise<void>;
   updatePostProcessModel: (providerId: string, model: string) => Promise<void>;
   fetchPostProcessModels: (providerId: string) => Promise<string[]>;
@@ -613,6 +622,61 @@ export const useSettingsStore = create<SettingsStore>()(
         },
       }));
       return get().updatePostProcessSetting("api_key", providerId, apiKey);
+    },
+
+    updatePostProcessApiKeyCommand: async (providerId, apiKeyCommand) => {
+      // Clear cached models when the credential command changes - the token
+      // it mints may not be valid for previously listed models
+      set((state) => ({
+        postProcessModelOptions: {
+          ...state.postProcessModelOptions,
+          [providerId]: [],
+        },
+      }));
+      const { setUpdating, refreshSettings } = get();
+      const updateKey = `post_process_api_key_command:${providerId}`;
+
+      setUpdating(updateKey, true);
+
+      try {
+        // An empty field clears the command and returns to the static key.
+        const result = await commands.changePostProcessApiKeyCommandSetting(
+          providerId,
+          apiKeyCommand.trim() === "" ? null : apiKeyCommand.trim(),
+        );
+        if (result.status === "error") {
+          console.error("Failed to update API key command:", result.error);
+          return;
+        }
+        await refreshSettings();
+      } catch (error) {
+        console.error("Failed to update post-process API key command:", error);
+      } finally {
+        setUpdating(updateKey, false);
+      }
+    },
+
+    updatePostProcessProviderHeaders: async (providerId, headers) => {
+      const { setUpdating, refreshSettings } = get();
+      const updateKey = `post_process_headers:${providerId}`;
+
+      setUpdating(updateKey, true);
+
+      try {
+        const result = await commands.changePostProcessProviderHeadersSetting(
+          providerId,
+          headers,
+        );
+        if (result.status === "error") {
+          console.error("Failed to update custom headers:", result.error);
+          return;
+        }
+        await refreshSettings();
+      } catch (error) {
+        console.error("Failed to update post-process custom headers:", error);
+      } finally {
+        setUpdating(updateKey, false);
+      }
     },
 
     updatePostProcessModel: async (providerId, model) => {

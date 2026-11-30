@@ -3,6 +3,7 @@ import { useSettings } from "../../../hooks/useSettings";
 import {
   commands,
   type PostProcessApiFormat,
+  type PostProcessHeader,
   type PostProcessProvider,
 } from "@/bindings";
 import type { ModelOption } from "./types";
@@ -24,6 +25,14 @@ type PostProcessProviderState = {
   apiKey: string;
   handleApiKeyChange: (value: string) => void;
   isApiKeyUpdating: boolean;
+  apiKeyCommand: string;
+  handleApiKeyCommandChange: (value: string) => void;
+  isApiKeyCommandUpdating: boolean;
+  headers: PostProcessHeader[];
+  handleHeadersChange: (headers: PostProcessHeader[]) => void;
+  isHeadersUpdating: boolean;
+  headersError: string | null;
+  clearHeadersError: () => void;
   model: string;
   handleModelChange: (value: string) => void;
   modelOptions: ModelOption[];
@@ -45,6 +54,8 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
     updatePostProcessBaseUrl,
     updatePostProcessApiFormat,
     updatePostProcessApiKey,
+    updatePostProcessApiKeyCommand,
+    updatePostProcessProviderHeaders,
     updatePostProcessModel,
     fetchPostProcessModels,
     postProcessModelOptions,
@@ -72,6 +83,8 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
   const baseUrl = selectedProvider?.base_url ?? "";
   const apiFormat = selectedProvider?.api_format ?? "openai";
   const apiKey = settings?.post_process_api_keys?.[selectedProviderId] ?? "";
+  const apiKeyCommand = selectedProvider?.api_key_command ?? "";
+  const headers = selectedProvider?.headers ?? [];
   const model = settings?.post_process_models?.[selectedProviderId] ?? "";
 
   const providerOptions = useMemo<DropdownOption[]>(() => {
@@ -156,6 +169,25 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
     },
     [apiKey, selectedProviderId, updatePostProcessApiKey],
   );
+  const handleApiKeyCommandChange = useCallback(
+    (value: string) => {
+      // An empty field clears the command and falls back to the static key.
+      const trimmed = value.trim();
+      if (trimmed !== apiKeyCommand.trim()) {
+        void updatePostProcessApiKeyCommand(selectedProviderId, trimmed);
+      }
+    },
+    [apiKeyCommand, selectedProviderId, updatePostProcessApiKeyCommand],
+  );
+  const [headersError, setHeadersError] = useState<string | null>(null);
+  const clearHeadersError = useCallback(() => setHeadersError(null), []);
+  const handleHeadersChange = useCallback(
+    (next: PostProcessHeader[]) => {
+      setHeadersError(null);
+      void updatePostProcessProviderHeaders(selectedProviderId, next);
+    },
+    [selectedProviderId, updatePostProcessProviderHeaders],
+  );
 
   const handleModelChange = useCallback(
     (value: string) => {
@@ -219,6 +251,12 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
   const isApiKeyUpdating = isUpdating(
     `post_process_api_key:${selectedProviderId}`,
   );
+  const isApiKeyCommandUpdating = isUpdating(
+    `post_process_api_key_command:${selectedProviderId}`,
+  );
+  const isHeadersUpdating = isUpdating(
+    `post_process_headers:${selectedProviderId}`,
+  );
   const isModelUpdating = isUpdating(
     `post_process_model:${selectedProviderId}`,
   );
@@ -246,6 +284,14 @@ export const usePostProcessProviderState = (): PostProcessProviderState => {
     apiKey,
     handleApiKeyChange,
     isApiKeyUpdating,
+    apiKeyCommand,
+    handleApiKeyCommandChange,
+    isApiKeyCommandUpdating,
+    headers,
+    handleHeadersChange,
+    isHeadersUpdating,
+    headersError,
+    clearHeadersError,
     model,
     handleModelChange,
     modelOptions,

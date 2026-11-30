@@ -17,6 +17,7 @@ import { Input } from "../../ui/Input";
 import { ProviderSelect } from "../PostProcessingSettingsApi/ProviderSelect";
 import { BaseUrlField } from "../PostProcessingSettingsApi/BaseUrlField";
 import { ApiKeyField } from "../PostProcessingSettingsApi/ApiKeyField";
+import { HeadersField } from "../PostProcessingSettingsApi/HeadersField";
 import { ModelSelect } from "../PostProcessingSettingsApi/ModelSelect";
 import { usePostProcessProviderState } from "../PostProcessingSettingsApi/usePostProcessProviderState";
 import { ShortcutInput } from "../ShortcutInput";
@@ -109,6 +110,46 @@ const PostProcessingSettingsApiComponent: React.FC = () => {
                   className="min-w-[380px]"
                 />
               </div>
+            </SettingContainer>
+          )}
+
+          {state.selectedProvider?.id === "custom" && (
+            <SettingContainer
+              title={t("settings.postProcessing.api.apiKeyCommand.title")}
+              description={t(
+                "settings.postProcessing.api.apiKeyCommand.description",
+              )}
+              descriptionMode="tooltip"
+              layout="horizontal"
+              grouped={true}
+            >
+              <div className="flex items-center gap-2">
+                <BaseUrlField
+                  value={state.apiKeyCommand}
+                  onBlur={state.handleApiKeyCommandChange}
+                  placeholder={t(
+                    "settings.postProcessing.api.apiKeyCommand.placeholder",
+                  )}
+                  disabled={state.isApiKeyCommandUpdating}
+                  className="min-w-[380px]"
+                />
+              </div>
+            </SettingContainer>
+          )}
+
+          {state.selectedProvider?.id === "custom" && (
+            <SettingContainer
+              title={t("settings.postProcessing.api.headers.title")}
+              description={t("settings.postProcessing.api.headers.description")}
+              descriptionMode="tooltip"
+              layout="stacked"
+              grouped={true}
+            >
+              <HeadersField
+                headers={state.headers}
+                onCommit={state.handleHeadersChange}
+                disabled={state.isHeadersUpdating}
+              />
             </SettingContainer>
           )}
 

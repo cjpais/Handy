@@ -9,6 +9,7 @@ mod chinese_script;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod credential_command;
 pub mod engine_supervisor;
 mod helpers;
 mod input;
@@ -722,6 +723,8 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_experimental_enabled_setting,
             shortcut::change_post_process_base_url_setting,
             shortcut::change_post_process_api_format_setting,
+            shortcut::change_post_process_api_key_command_setting,
+            shortcut::change_post_process_provider_headers_setting,
             shortcut::change_post_process_api_key_setting,
             shortcut::change_post_process_model_setting,
             shortcut::set_post_process_provider,

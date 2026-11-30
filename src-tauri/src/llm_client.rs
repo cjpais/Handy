@@ -1,4 +1,4 @@
-use crate::settings::{PostProcessApiFormat, PostProcessProvider};
+use crate::settings::{PostProcessApiFormat, PostProcessHeader, PostProcessProvider};
 use log::{debug, error, info};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -180,6 +180,92 @@ impl AnthropicMessagesResponse {
 }
 
 /// Build headers for API requests based on provider type
+/// Maximum number of extra headers a provider may configure. Plenty for any
+/// gateway while keeping the settings store and every request bounded.
+const MAX_PROVIDER_HEADERS: usize = 20;
+
+/// Header names Handy sets itself. Custom provider headers may not override
+/// them, so auth and content metadata always stay consistent with the API
+/// format the client speaks.
+const RESERVED_HEADER_NAMES: [&str; 11] = [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "content-type",
+    "user-agent",
+    "referer",
+    "x-title",
+    "host",
+    "connection",
+    "content-length",
+    "transfer-encoding",
+];
+
+/// Validate a provider's extra headers and return them ready to send.
+/// Completely empty entries (no name and no value) are skipped so the
+/// settings UI can keep an in-progress row without failing every request.
+fn validated_provider_headers(
+    headers: &[PostProcessHeader],
+) -> Result<Vec<(String, String)>, String> {
+    let configured: Vec<&PostProcessHeader> = headers
+        .iter()
+        .filter(|header| !header.name.trim().is_empty() || !header.value.is_empty())
+        .collect();
+    if configured.len() > MAX_PROVIDER_HEADERS {
+        return Err(format!(
+            "Custom headers support at most {} entries per provider.",
+            MAX_PROVIDER_HEADERS
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut result = Vec::with_capacity(configured.len());
+    for header in configured {
+        let name = header.name.trim();
+        if name.is_empty() {
+            return Err("Enter a name for each custom header.".to_string());
+        }
+        if !is_valid_header_name(name) {
+            return Err(format!("'{}' is not a valid HTTP header name.", name));
+        }
+        let normalized = name.to_ascii_lowercase();
+        if RESERVED_HEADER_NAMES.contains(&normalized.as_str()) {
+            return Err(format!(
+                "The '{}' header is managed by Handy and cannot be overridden.",
+                name
+            ));
+        }
+        if !seen.insert(normalized.clone()) {
+            return Err(format!(
+                "The '{}' header is configured more than once.",
+                name
+            ));
+        }
+        if header.value.chars().any(|c| c.is_control() && c != '\t') {
+            return Err(format!(
+                "The value for '{}' contains control characters.",
+                name
+            ));
+        }
+        result.push((name.to_string(), header.value.clone()));
+    }
+    Ok(result)
+}
+
+/// HTTP token characters per RFC 7230 (`tchar`).
+fn is_valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Validate custom provider headers without applying them. Used by the
+/// settings command so bad input is rejected at save time instead of
+/// surfacing as a failed transcription later.
+pub fn validate_custom_headers(headers: &[PostProcessHeader]) -> Result<(), String> {
+    validated_provider_headers(headers).map(|_| ())
+}
+
 fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
 
@@ -212,7 +298,16 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
             );
         }
     }
-
+    // Provider-configured extra headers (gateway routing/metadata). Validated
+    // so they can never override the managed auth and content headers above.
+    for (name, value) in validated_provider_headers(&provider.headers)? {
+        headers.insert(
+            reqwest::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|e| format!("Invalid header name '{}': {}", name, e))?,
+            HeaderValue::from_str(&value)
+                .map_err(|e| format!("Invalid value for header '{}': {}", name, e))?,
+        );
+    }
     Ok(headers)
 }
 
@@ -750,6 +845,8 @@ mod tests {
             models_endpoint: None,
             supports_structured_output: false,
             api_format: PostProcessApiFormat::OpenAi,
+            headers: Vec::new(),
+            api_key_command: None,
         }
     }
 
@@ -965,6 +1062,101 @@ mod tests {
             build_headers(&provider("custom", "http://localhost:11434/v1"), "key").unwrap();
         assert_eq!(headers[AUTHORIZATION], "Bearer key");
         assert!(headers.get("x-api-key").is_none());
+    }
+
+    fn header(name: &str, value: &str) -> PostProcessHeader {
+        PostProcessHeader {
+            name: name.to_string(),
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn custom_provider_headers_are_applied() {
+        let mut subject = provider("custom", "https://gateway.example.com/v1");
+        subject.headers = vec![header("source", "handy"), header("X-Team", "platform")];
+        let headers = build_headers(&subject, "key").unwrap();
+        assert_eq!(headers["source"], "handy");
+        assert_eq!(headers["x-team"], "platform");
+        // Managed headers stay intact.
+        assert_eq!(headers[AUTHORIZATION], "Bearer key");
+        assert_eq!(headers[CONTENT_TYPE], "application/json");
+    }
+
+    #[test]
+    fn custom_headers_cannot_override_managed_headers() {
+        for name in [
+            "Authorization",
+            "X-Api-Key",
+            "anthropic-version",
+            "Content-Type",
+            "User-Agent",
+            "Referer",
+            "X-Title",
+            "Host",
+        ] {
+            let mut subject = provider("custom", "https://gateway.example.com/v1");
+            subject.headers = vec![header(name, "override")];
+            let error = build_headers(&subject, "key").unwrap_err();
+            assert!(
+                error.contains("managed by Handy"),
+                "'{}' should be reserved, got: {}",
+                name,
+                error
+            );
+        }
+    }
+
+    #[test]
+    fn custom_headers_reject_duplicates_and_bad_names() {
+        let mut duplicate = provider("custom", "https://gateway.example.com/v1");
+        duplicate.headers = vec![header("source", "a"), header("Source", "b")];
+        assert!(build_headers(&duplicate, "key")
+            .unwrap_err()
+            .contains("more than once"));
+
+        let mut invalid = provider("custom", "https://gateway.example.com/v1");
+        invalid.headers = vec![header("bad name", "value")];
+        assert!(build_headers(&invalid, "key")
+            .unwrap_err()
+            .contains("not a valid HTTP header name"));
+
+        let mut empty_name = provider("custom", "https://gateway.example.com/v1");
+        empty_name.headers = vec![header("  ", "value")];
+        assert!(build_headers(&empty_name, "key")
+            .unwrap_err()
+            .contains("Enter a name"));
+    }
+
+    #[test]
+    fn custom_headers_skip_empty_rows_and_reject_control_values() {
+        let mut subject = provider("custom", "https://gateway.example.com/v1");
+        subject.headers = vec![
+            PostProcessHeader {
+                name: "  ".to_string(),
+                value: String::new(),
+            },
+            header("source", "handy"),
+        ];
+        let headers = build_headers(&subject, "key").unwrap();
+        assert_eq!(headers["source"], "handy");
+
+        let mut bad_value = provider("custom", "https://gateway.example.com/v1");
+        bad_value.headers = vec![header("source", "bad\u{0007}value")];
+        assert!(build_headers(&bad_value, "key")
+            .unwrap_err()
+            .contains("control characters"));
+    }
+
+    #[test]
+    fn custom_headers_are_capped() {
+        let mut subject = provider("custom", "https://gateway.example.com/v1");
+        subject.headers = (0..MAX_PROVIDER_HEADERS + 1)
+            .map(|i| header(&format!("x-extra-{}", i), "v"))
+            .collect();
+        assert!(build_headers(&subject, "key")
+            .unwrap_err()
+            .contains("at most"));
     }
 
     #[test]

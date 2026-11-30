@@ -659,6 +659,19 @@
           "description": "API key for the selected provider.",
           "placeholder": "sk-..."
         },
+        "apiKeyCommand": {
+          "title": "API Key Command",
+          "description": "Optional shell command whose output is used as the API key. Runs before each request, so it can mint short-lived tokens. Falls back to the static API key when it fails or prints nothing.",
+          "placeholder": "pass show my-gateway/api-key"
+        },
+        "headers": {
+          "title": "Custom Headers",
+          "description": "Extra HTTP headers sent with every request to this provider. Useful for gateways that require routing or metadata headers.",
+          "add": "Add header",
+          "remove": "Remove header",
+          "namePlaceholder": "Header name",
+          "valuePlaceholder": "Value"
+        },
         "model": {
           "title": "Model",
           "descriptionCustom": "Provide the model identifier expected by your custom endpoint.",
