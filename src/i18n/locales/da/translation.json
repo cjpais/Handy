@@ -7,7 +7,10 @@
     "model": "Model",
     "quit": "Afslut",
     "cancel": "Annuller",
-    "secureInputWarning": "⚠ Genveje blokeret af Secure Input"
+    "secureInputWarning": "⚠ Genveje blokeret af Secure Input",
+    "language": "Sprog",
+    "autoLanguage": "Automatisk",
+    "otherLanguages": "Andre sprog"
   },
   "sidebar": {
     "general": "Generelt",
@@ -478,6 +481,10 @@
         "label": "Hold mikrofon åben mellem transskriptioner",
         "description": "Holder mikrofonstrømmen åben i 30 sekunder, efter at optagelsen stopper, hvilket reducerer ventetid ved transskriptioner lige efter hinanden. Kan forringe Bluetooth-lydkvaliteten, mens den er aktiv."
       },
+      "airpodsMode": {
+        "label": "AirPods-tilstand",
+        "description": "Skifter automatisk AirPods til Mac'en til transskription, når en iPhone afspiller lyd. Uden dette kan optagelser blive helt tavse."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Hardwareacceleration",
@@ -705,6 +712,7 @@
       "transcribeFailed": "Transskriptionen mislykkedes. Prøv igen.",
       "waiting": "Venter på transskription",
       "transcribingPercent": "Transskriberer, {{percent}} %",
+      "readingFile": "Læser fil...",
       "showMore": "Vis mere",
       "showLess": "Vis mindre",
       "dropTitle": "Slip for at transskribere",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "Ingen mikrofon fundet",
     "noInputDevice": "Ingen lydinputenhed blev registreret. Tilslut en mikrofon eller et headset, og prøv igen.",
+    "microphoneSilentTitle": "Mikrofonen er tavs",
+    "microphoneSilent": "Mikrofonen sendte kun stilhed. Tjek, at den ikke er slået fra, eller vælg en anden mikrofon under Indstillinger.",
     "recordingFailedTitle": "Kunne ikke starte optagelse",
     "modelLoadFailed": "Handy kunne ikke indlæse denne model. Prøv igen, eller vælg en anden.",
     "modelLoadFailedTitle": "Kunne ikke indlæse model",
+    "noModelSelected": "Download eller vælg en model under Indstillinger > Modeller.",
+    "noModelSelectedTitle": "Ingen model valgt",
     "modelDownloadFailed": "Download mislykkedes",
     "pasteFailedTitle": "Kunne ikke indsætte tekst",
     "pasteFailed": "Teksten kunne ikke indsættes i det aktive program.",
+    "pasteBlockedElevatedTitle": "Kan ikke indsætte i admin-apps",
+    "pasteBlockedElevated": "Det aktive program kører som administrator, så Handy kan ikke indsætte i det. Du kan kopiere transskriptionen fra Historik.",
     "postProcessFailedTitle": "Indsat uden efterbehandling",
     "postProcessFailed": "Efterbehandlingen blev ikke færdig, så transskriptionen blev indsat, som den er.",
     "filePostProcessFailedTitle": "Transskriberet uden efterbehandling",

@@ -7,7 +7,10 @@
     "model": "Modell",
     "quit": "Avsluta",
     "cancel": "Avbryt",
-    "secureInputWarning": "⚠ Kortkommandon blockeras av Secure Input"
+    "secureInputWarning": "⚠ Kortkommandon blockeras av Secure Input",
+    "language": "Språk",
+    "autoLanguage": "Automatiskt",
+    "otherLanguages": "Andra språk"
   },
   "sidebar": {
     "general": "Allmänt",
@@ -478,6 +481,10 @@
         "label": "Håll mikrofonen öppen mellan transkriptioner",
         "description": "Håller mikrofonströmmen öppen i 30 sekunder efter att inspelningen avslutats, vilket minskar latensen för transkriptioner efter varandra. Kan försämra Bluetooth-ljudkvaliteten medan den är aktiv."
       },
+      "airpodsMode": {
+        "label": "AirPods-läge",
+        "description": "Växlar automatiskt AirPods till Mac:en för transkribering när en iPhone spelar upp ljud. Utan detta kan inspelningar bli helt tysta."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Hårdvaruacceleration",
@@ -705,6 +712,7 @@
       "transcribeFailed": "Transkriberingen misslyckades. Försök igen.",
       "waiting": "Väntar på transkribering",
       "transcribingPercent": "Transkriberar, {{percent}} %",
+      "readingFile": "Läser fil...",
       "showMore": "Visa mer",
       "showLess": "Visa mindre",
       "dropTitle": "Släpp för att transkribera",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "Ingen mikrofon hittades",
     "noInputDevice": "Ingen ljudenhet hittades. Anslut en mikrofon eller ett headset och försök igen.",
+    "microphoneSilentTitle": "Mikrofonen är tyst",
+    "microphoneSilent": "Mikrofonen skickade bara tystnad. Kontrollera att den inte är avstängd, eller välj en annan mikrofon under Inställningar.",
     "recordingFailedTitle": "Inspelningen kunde inte starta",
     "modelLoadFailed": "Handy kunde inte läsa in den här modellen. Försök igen eller välj en annan.",
     "modelLoadFailedTitle": "Misslyckades med att ladda modell",
+    "noModelSelected": "Ladda ned eller välj en modell under Inställningar > Modeller.",
+    "noModelSelectedTitle": "Ingen modell vald",
     "modelDownloadFailed": "Nedladdningen misslyckades",
     "pasteFailedTitle": "Det gick inte att klistra in texten",
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
+    "pasteBlockedElevatedTitle": "Kan inte klistra in i admin-appar",
+    "pasteBlockedElevated": "Det aktiva programmet körs som administratör, så Handy kan inte klistra in i det. Du kan kopiera transkriptionen från Historik.",
     "postProcessFailedTitle": "Inklistrat utan efterbearbetning",
     "postProcessFailed": "Efterbearbetningen slutfördes inte, så transkriptionen klistrades in som den är.",
     "filePostProcessFailedTitle": "Transkriberat utan efterbearbetning",

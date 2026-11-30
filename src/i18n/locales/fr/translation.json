@@ -7,7 +7,10 @@
     "model": "Modèle",
     "quit": "Quitter",
     "cancel": "Annuler",
-    "secureInputWarning": "⚠ Raccourcis bloqués par Secure Input"
+    "secureInputWarning": "⚠ Raccourcis bloqués par Secure Input",
+    "language": "Langue",
+    "autoLanguage": "Automatique",
+    "otherLanguages": "Autres langues"
   },
   "sidebar": {
     "general": "Général",
@@ -478,6 +481,10 @@
         "label": "Garder le micro ouvert entre les transcriptions",
         "description": "Maintient le flux du microphone ouvert pendant 30 secondes après l'arrêt de l'enregistrement, réduisant la latence pour les transcriptions consécutives. Peut dégrader la qualité audio Bluetooth."
       },
+      "airpodsMode": {
+        "label": "Mode AirPods",
+        "description": "Bascule automatiquement les AirPods vers le Mac pour la transcription lorsqu'un iPhone lit de l'audio. Sans cela, les enregistrements peuvent être silencieux."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Accélération matérielle",
@@ -705,6 +712,7 @@
       "transcribeFailed": "La transcription a échoué. Veuillez réessayer.",
       "waiting": "En attente de transcription",
       "transcribingPercent": "Transcription, {{percent}} %",
+      "readingFile": "Lecture du fichier...",
       "showMore": "Afficher plus",
       "showLess": "Afficher moins",
       "dropTitle": "Déposez pour transcrire",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "Aucun microphone trouvé",
     "noInputDevice": "Aucun périphérique d'entrée audio n'a été détecté. Veuillez connecter un microphone ou un casque et réessayer.",
+    "microphoneSilentTitle": "Le microphone est muet",
+    "microphoneSilent": "Votre microphone n'envoie que du silence. Vérifiez qu'il n'est pas coupé, ou choisissez un autre microphone dans Paramètres.",
     "recordingFailedTitle": "Échec de l'enregistrement",
     "modelLoadFailed": "Handy n'a pas pu charger ce modèle. Réessayez ou choisissez-en un autre.",
     "modelLoadFailedTitle": "Échec du chargement du modèle",
+    "noModelSelected": "Téléchargez ou choisissez un modèle dans Paramètres > Modèles.",
+    "noModelSelectedTitle": "Aucun modèle sélectionné",
     "modelDownloadFailed": "Échec du téléchargement",
     "pasteFailedTitle": "Échec du collage du texte",
     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",
+    "pasteBlockedElevatedTitle": "Collage bloqué par une app admin",
+    "pasteBlockedElevated": "L'application active s'exécute en tant qu'administrateur, Handy ne peut donc pas y coller de texte. Vous pouvez copier la transcription depuis Historique.",
     "postProcessFailedTitle": "Collé sans post-traitement",
     "postProcessFailed": "Le post-traitement n'a pas abouti, la transcription a donc été collée telle quelle.",
     "filePostProcessFailedTitle": "Transcrit sans post-traitement",

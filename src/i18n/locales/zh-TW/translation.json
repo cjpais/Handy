@@ -7,7 +7,10 @@
     "model": "模型",
     "quit": "結束",
     "cancel": "取消",
-    "secureInputWarning": "⚠ 快捷鍵被 Secure Input 阻擋"
+    "secureInputWarning": "⚠ 快捷鍵被 Secure Input 阻擋",
+    "language": "語言",
+    "autoLanguage": "自動",
+    "otherLanguages": "其他語言"
   },
   "sidebar": {
     "general": "一般",
@@ -478,6 +481,10 @@
         "label": "在轉錄之間保持麥克風開啟",
         "description": "錄音停止後保持麥克風串流開啟30秒，減少連續轉錄時的延遲。啟用時可能會降低藍牙音訊品質。"
       },
+      "airpodsMode": {
+        "label": "AirPods 模式",
+        "description": "當 iPhone 正在播放音訊時，自動將 AirPods 切換到 Mac 進行轉錄。否則錄音可能會是靜音的。"
+      },
       "acceleration": {
         "transcribe": {
           "title": "硬體加速",
@@ -705,6 +712,7 @@
       "transcribeFailed": "轉錄失敗，請重試。",
       "waiting": "等待轉錄",
       "transcribingPercent": "正在轉錄，{{percent}}%",
+      "readingFile": "正在讀取檔案...",
       "showMore": "顯示更多",
       "showLess": "收合",
       "dropTitle": "拖放到此處進行轉錄",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "找不到麥克風",
     "noInputDevice": "未偵測到音訊輸入裝置。請連接麥克風或耳機後重試。",
+    "microphoneSilentTitle": "麥克風沒有聲音",
+    "microphoneSilent": "麥克風只傳來靜音。請檢查是否已靜音，或在 設定 中選擇其他麥克風。",
     "recordingFailedTitle": "錄音啟動失敗",
     "modelLoadFailed": "Handy 無法載入此模型。請再試一次或選擇其他模型。",
     "modelLoadFailedTitle": "載入模型失敗",
+    "noModelSelected": "請在 設定 > 模型 中下載或選擇模型。",
+    "noModelSelectedTitle": "未選擇模型",
     "modelDownloadFailed": "下載失敗",
     "pasteFailedTitle": "貼上文字失敗",
     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",
+    "pasteBlockedElevatedTitle": "無法貼上到系統管理員應用程式",
+    "pasteBlockedElevated": "目前作用中的應用程式以系統管理員身分執行，因此 Handy 無法貼上到其中。可以從歷史紀錄中複製轉錄內容。",
     "postProcessFailedTitle": "已貼上，未經後處理",
     "postProcessFailed": "後處理未完成，因此按原樣貼上轉錄內容。",
     "filePostProcessFailedTitle": "已轉錄，未經後處理",

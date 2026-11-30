@@ -7,7 +7,10 @@
     "model": "Model",
     "quit": "Zamknij",
     "cancel": "Anuluj",
-    "secureInputWarning": "⚠ Skróty zablokowane przez Secure Input"
+    "secureInputWarning": "⚠ Skróty zablokowane przez Secure Input",
+    "language": "Język",
+    "autoLanguage": "Automatycznie",
+    "otherLanguages": "Inne języki"
   },
   "sidebar": {
     "general": "Ogólne",
@@ -478,6 +481,10 @@
         "label": "Pozostaw mikrofon otwarty między transkrypcjami",
         "description": "Utrzymuje strumień mikrofonu otwarty przez 30 sekund po zatrzymaniu nagrywania, zmniejszając opóźnienie przy kolejnych transkrypcjach. Może pogorszyć jakość dźwięku Bluetooth."
       },
+      "airpodsMode": {
+        "label": "Tryb AirPods",
+        "description": "Automatycznie przełącza AirPods na Maca do transkrypcji, gdy iPhone odtwarza dźwięk. Bez tego nagrania mogą pozostać ciche."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Akceleracja sprzętowa",
@@ -705,6 +712,7 @@
       "transcribeFailed": "Transkrypcja nie powiodła się. Spróbuj ponownie.",
       "waiting": "Oczekuje na transkrypcję",
       "transcribingPercent": "Transkrypcja, {{percent}}%",
+      "readingFile": "Odczytuję plik...",
       "showMore": "Pokaż więcej",
       "showLess": "Pokaż mniej",
       "dropTitle": "Upuść, aby transkrybować",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "Nie znaleziono mikrofonu",
     "noInputDevice": "Nie wykryto żadnego urządzenia wejściowego audio. Podłącz mikrofon lub słuchawki i spróbuj ponownie.",
+    "microphoneSilentTitle": "Mikrofon milczy",
+    "microphoneSilent": "Mikrofon przesyła tylko ciszę. Sprawdź, czy nie jest wyciszony, lub wybierz inny mikrofon w Ustawieniach.",
     "recordingFailedTitle": "Nie udało się rozpocząć nagrywania",
     "modelLoadFailed": "Handy nie mógł załadować tego modelu. Spróbuj ponownie lub wybierz inny.",
     "modelLoadFailedTitle": "Nie udało się załadować modelu",
+    "noModelSelected": "Pobierz lub wybierz model w Ustawienia > Modele.",
+    "noModelSelectedTitle": "Nie wybrano modelu",
     "modelDownloadFailed": "Pobieranie nie powiodło się",
     "pasteFailedTitle": "Nie udało się wkleić tekstu",
     "pasteFailed": "Nie można było wkleić tekstu do aktywnej aplikacji.",
+    "pasteBlockedElevatedTitle": "Nie można wkleić do aplikacji admina",
+    "pasteBlockedElevated": "Aktywna aplikacja działa jako administrator, więc Handy nie może do niej wklejać. Transkrypcję możesz skopiować z Historii.",
     "postProcessFailedTitle": "Wklejono bez postprocesu",
     "postProcessFailed": "Postproces nie został ukończony, więc transkrypcja została wklejona bez zmian.",
     "filePostProcessFailedTitle": "Przetranskrybowano bez postprocesu",

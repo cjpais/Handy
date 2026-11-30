@@ -7,7 +7,10 @@
     "model": "Modelo",
     "quit": "Sair",
     "cancel": "Cancelar",
-    "secureInputWarning": "⚠ Atalhos bloqueados pelo Secure Input"
+    "secureInputWarning": "⚠ Atalhos bloqueados pelo Secure Input",
+    "language": "Idioma",
+    "autoLanguage": "Automático",
+    "otherLanguages": "Outros idiomas"
   },
   "sidebar": {
     "general": "Geral",
@@ -478,6 +481,10 @@
         "label": "Manter microfone aberto entre transcrições",
         "description": "Mantém o fluxo do microfone aberto por 30 segundos após parar a gravação, reduzindo a latência em transcrições consecutivas. Pode degradar a qualidade do áudio Bluetooth enquanto ativo."
       },
+      "airpodsMode": {
+        "label": "Modo AirPods",
+        "description": "Alterna automaticamente os AirPods para o Mac para a transcrição quando um iPhone está a reproduzir áudio. Sem isto, as gravações podem ficar em silêncio."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Aceleração por hardware",
@@ -705,6 +712,7 @@
       "transcribeFailed": "A transcrição falhou. Tente novamente.",
       "waiting": "Aguardando transcrição",
       "transcribingPercent": "Transcrevendo, {{percent}}%",
+      "readingFile": "Lendo arquivo...",
       "showMore": "Mostrar mais",
       "showLess": "Mostrar menos",
       "dropTitle": "Solte para transcrever",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "Nenhum microfone encontrado",
     "noInputDevice": "Nenhum dispositivo de entrada de áudio foi detectado. Conecte um microfone ou fone de ouvido e tente novamente.",
+    "microphoneSilentTitle": "O microfone está mudo",
+    "microphoneSilent": "Seu microfone enviou apenas silêncio. Verifique se ele não está silenciado ou escolha outro microfone em Configurações.",
     "recordingFailedTitle": "Falha ao iniciar a gravação",
     "modelLoadFailed": "O Handy não conseguiu carregar este modelo. Tente novamente ou escolha outro.",
     "modelLoadFailedTitle": "Falha ao carregar o modelo",
+    "noModelSelected": "Baixe ou escolha um modelo em Configurações > Modelos.",
+    "noModelSelectedTitle": "Nenhum modelo selecionado",
     "modelDownloadFailed": "Falha no download",
     "pasteFailedTitle": "Falha ao colar o texto",
     "pasteFailed": "Não foi possível colar o texto no aplicativo ativo.",
+    "pasteBlockedElevatedTitle": "Colagem bloqueada por app admin",
+    "pasteBlockedElevated": "O aplicativo ativo está sendo executado como administrador, então o Handy não consegue colar nele. Você pode copiar a transcrição do Histórico.",
     "postProcessFailedTitle": "Colado sem pós-processamento",
     "postProcessFailed": "O pós-processamento não terminou, então a transcrição foi colada como está.",
     "filePostProcessFailedTitle": "Transcrito sem pós-processamento",

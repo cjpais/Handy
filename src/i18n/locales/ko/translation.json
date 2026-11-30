@@ -7,7 +7,10 @@
     "model": "모델",
     "quit": "종료",
     "cancel": "취소",
-    "secureInputWarning": "⚠ Secure Input으로 단축키가 차단됨"
+    "secureInputWarning": "⚠ Secure Input으로 단축키가 차단됨",
+    "language": "언어",
+    "autoLanguage": "자동",
+    "otherLanguages": "기타 언어"
   },
   "sidebar": {
     "general": "일반",
@@ -478,6 +481,10 @@
         "label": "전사 사이에 마이크 열어 두기",
         "description": "녹음 중지 후 30초 동안 마이크 스트림을 열어 두어 연속 전사 시 지연을 줄입니다. 활성화 중 블루투스 오디오 품질이 저하될 수 있습니다."
       },
+      "airpodsMode": {
+        "label": "AirPods 모드",
+        "description": "iPhone에서 오디오를 재생 중일 때 받아쓰기를 위해 AirPods를 자동으로 Mac으로 전환합니다. 이 설정이 없으면 녹음이 무음으로 남을 수 있습니다."
+      },
       "acceleration": {
         "transcribe": {
           "title": "하드웨어 가속",
@@ -705,6 +712,7 @@
       "transcribeFailed": "받아쓰기에 실패했습니다. 다시 시도해 주세요.",
       "waiting": "받아쓰기 대기 중",
       "transcribingPercent": "받아쓰는 중, {{percent}}%",
+      "readingFile": "파일 읽는 중...",
       "showMore": "더 보기",
       "showLess": "간략히 보기",
       "dropTitle": "놓아서 받아쓰기",
@@ -932,12 +940,18 @@
     },
     "noInputDeviceTitle": "마이크를 찾을 수 없음",
     "noInputDevice": "오디오 입력 장치가 감지되지 않았습니다. 마이크 또는 헤드셋을 연결한 후 다시 시도해 주세요.",
+    "microphoneSilentTitle": "마이크가 무음입니다",
+    "microphoneSilent": "마이크에서 무음만 들어왔습니다. 음소거되어 있지 않은지 확인하거나 설정에서 다른 마이크를 선택하세요.",
     "recordingFailedTitle": "녹음을 시작하지 못했습니다",
     "modelLoadFailed": "이 모델을 불러오지 못했습니다. 다시 시도하거나 다른 모델을 선택하세요.",
     "modelLoadFailedTitle": "모델을 불러오지 못했습니다",
+    "noModelSelected": "설정 > 모델에서 모델을 다운로드하거나 선택하세요.",
+    "noModelSelectedTitle": "선택된 모델이 없습니다",
     "modelDownloadFailed": "다운로드 실패",
     "pasteFailedTitle": "텍스트 붙여넣기 실패",
     "pasteFailed": "활성 애플리케이션에 텍스트를 붙여넣을 수 없습니다.",
+    "pasteBlockedElevatedTitle": "관리자 앱에는 붙여넣을 수 없음",
+    "pasteBlockedElevated": "활성 애플리케이션이 관리자 권한으로 실행 중이어서 Handy가 붙여넣을 수 없습니다. 히스토리에서 받아쓰기 결과를 복사할 수 있습니다.",
     "postProcessFailedTitle": "후처리 없이 붙여넣음",
     "postProcessFailed": "후처리가 완료되지 않아 받아쓰기 결과를 그대로 붙여넣었습니다.",
     "filePostProcessFailedTitle": "후처리 없이 받아씀",
