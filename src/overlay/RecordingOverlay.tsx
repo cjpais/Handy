@@ -119,7 +119,7 @@ const RecordingOverlay: React.FC = () => {
         // recording-ready while the awaits below are in flight; resetting after
         // them would overwrite that event and leave the overlay stuck arming.
         if (overlayState === "recording" || overlayState === "streaming") {
-          void refreshPreset();
+          setPresetsEnabled(false);
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
@@ -132,7 +132,14 @@ const RecordingOverlay: React.FC = () => {
         try {
           const settings = await commands.getAppSettings();
           if (settings.status === "ok") {
-            setPresetsEnabled(settings.data.post_process_enabled === true);
+            const enabled = settings.data.post_process_enabled === true;
+            if (
+              enabled &&
+              (overlayState === "recording" || overlayState === "streaming")
+            ) {
+              await refreshPreset();
+              setPresetsEnabled(true);
+            }
             setPosition(
               settings.data.overlay_position === "top" ? "top" : "bottom",
             );

@@ -30,7 +30,8 @@ test("recording pill opens the preset picker only while listening", async ({
           }
           if (command === "get_app_settings")
             return Promise.resolve({
-              post_process_enabled: true,
+              post_process_enabled:
+                !sessionStorage.getItem("disableProcessing"),
               app_language: "en",
             });
           if (
@@ -86,5 +87,13 @@ test("recording pill opens the preset picker only while listening", async ({
       new CustomEvent("test-overlay", { detail: "processing" }),
     ),
   );
+  await expect(picker).toHaveCount(0);
+  await page.evaluate(() => {
+    sessionStorage.setItem("disableProcessing", "1");
+    window.dispatchEvent(
+      new CustomEvent("test-overlay", { detail: "recording" }),
+    );
+  });
+  await expect(page.locator(".scard.compact .sdot")).toBeVisible();
   await expect(picker).toHaveCount(0);
 });
