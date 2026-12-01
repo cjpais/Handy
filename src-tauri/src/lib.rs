@@ -688,6 +688,8 @@ pub fn run(cli_args: CliArgs) {
 
     let specta_builder = Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            tray::recording_prompt_name,
+            tray::show_recording_preset_menu,
             shortcut::change_binding,
             shortcut::reset_binding,
             shortcut::change_shortcut_activation_setting,
@@ -849,6 +851,18 @@ pub fn run(cli_args: CliArgs) {
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
+        .on_menu_event(|app, event| {
+            if let Some((session, binding)) = event
+                .id
+                .as_ref()
+                .strip_prefix("recording_preset:")
+                .and_then(|id| id.split_once(':'))
+            {
+                if let Ok(session) = session.parse() {
+                    actions::switch_recording_preset(app, session, binding);
+                }
+            }
+        })
         .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_dialog::init())
         .plugin(

@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Použít pro tento záznam",
+    "plainDictation": "Prosté diktování",
     "settings": "Nastavení...",
     "checkUpdates": "Zkontrolovat aktualizace...",
     "copyLastTranscript": "Zkopírovat poslední přepis",

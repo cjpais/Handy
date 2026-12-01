@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Használat ehhez a felvételhez",
+    "plainDictation": "Egyszerű diktálás",
     "settings": "Beállítások...",
     "checkUpdates": "Frissítések keresése...",
     "copyLastTranscript": "Utolsó átirat másolása",

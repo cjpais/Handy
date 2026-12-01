@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "この録音に使用",
+    "plainDictation": "通常の音声入力",
     "settings": "設定…",
     "checkUpdates": "アップデートを確認…",
     "copyLastTranscript": "最新の文字起こしをコピー",

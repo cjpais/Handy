@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Utilitza per a aquest enregistrament",
+    "plainDictation": "Dictat simple",
     "settings": "Configuració...",
     "checkUpdates": "Comprova si hi ha actualitzacions...",
     "copyLastTranscript": "Copia l'última transcripció",

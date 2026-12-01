@@ -52,6 +52,84 @@ impl TrayIconState {
     }
 }
 
+type RecordingChoices = (u64, String, Vec<(String, String)>);
+
+fn recording_choices(settings: &settings::AppSettings) -> Option<RecordingChoices> {
+    crate::actions::recording_preset().map(|(session, mut choice)| {
+        if choice == "transcribe_with_post_process" {
+            if let Some(id) = &settings.post_process_selected_prompt_id {
+                choice = format!("prompt:{id}");
+            }
+        }
+        let presets = settings
+            .post_process_prompts
+            .iter()
+            .map(|p| (format!("prompt:{}", p.id), p.name.clone()))
+            .collect();
+        (session, choice, presets)
+    })
+}
+
+fn preset_menu(
+    app: &AppHandle,
+    choices: &RecordingChoices,
+    title: &str,
+    plain: &str,
+) -> tauri::Result<Submenu<tauri::Wry>> {
+    let (session, active, presets) = choices;
+    let menu = Submenu::with_id(app, "recording_preset", title, true)?;
+    for (binding, label) in std::iter::once(("transcribe", plain)).chain(
+        presets
+            .iter()
+            .map(|(id, name)| (id.as_str(), name.as_str())),
+    ) {
+        menu.append(&CheckMenuItem::with_id(
+            app,
+            format!("recording_preset:{session}:{binding}"),
+            label,
+            true,
+            binding == active,
+            None::<&str>,
+        )?)?;
+    }
+    Ok(menu)
+}
+
+/// Name of the prompt that will run when this recording stops.
+#[tauri::command]
+#[specta::specta]
+pub fn recording_prompt_name(app: AppHandle) -> Option<String> {
+    let (_, active, presets) = recording_choices(&settings::get_settings(&app))?;
+    presets
+        .into_iter()
+        .find(|(id, _)| id == &active)
+        .map(|(_, name)| name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn show_recording_preset_menu(app: AppHandle) -> Result<(), String> {
+    let settings = settings::get_settings(&app);
+    if !settings.post_process_enabled {
+        return Ok(());
+    }
+    let Some(choices) = recording_choices(&settings) else {
+        return Ok(());
+    };
+    let window = app
+        .get_webview_window("recording_overlay")
+        .ok_or("Recording overlay unavailable")?;
+    let strings = get_tray_translations(Some(settings.app_language));
+    let menu = preset_menu(
+        &app,
+        &choices,
+        &strings.recording_preset,
+        &strings.plain_dictation,
+    )
+    .map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 /// Everything the tray *menu* (and tooltip) depends on. When two snapshots
 /// compare equal the menu is not rebuilt.
 #[derive(Clone, Debug, PartialEq, Eq)]

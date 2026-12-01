@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Dùng cho bản ghi này",
+    "plainDictation": "Nhập liệu bằng giọng nói thông thường",
     "settings": "Cài đặt...",
     "checkUpdates": "Kiểm tra cập nhật...",
     "copyLastTranscript": "Sao chép bản chép lời mới nhất",

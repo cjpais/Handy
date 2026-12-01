@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "이번 녹음에 사용",
+    "plainDictation": "일반 받아쓰기",
     "settings": "설정...",
     "checkUpdates": "업데이트 확인...",
     "copyLastTranscript": "마지막 녹음 내용 복사",

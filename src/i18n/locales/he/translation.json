@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "שימוש בהקלטה זו",
+    "plainDictation": "הכתבה רגילה",
     "settings": "הגדרות...",
     "checkUpdates": "בדוק עדכונים...",
     "copyLastTranscript": "העתק את התמלול האחרון",

@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Gebruiken voor deze opname",
+    "plainDictation": "Gewoon dicteren",
     "settings": "Instellingen...",
     "checkUpdates": "Controleren op updates...",
     "copyLastTranscript": "Laatste transcriptie kopiëren",

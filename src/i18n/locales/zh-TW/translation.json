@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "用於這次錄音",
+    "plainDictation": "一般聽寫",
     "settings": "設定...",
     "checkUpdates": "檢查更新...",
     "copyLastTranscript": "複製最新轉錄",

@@ -297,6 +297,49 @@
   align-items: center;
   justify-self: start;
 }
+.scard:not(.open):has(.preset-trigger) {
+  width: min(256px, 100%);
+}
+.sbase:has(.preset-trigger) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+}
+.sbase:has(.preset-trigger) .swave {
+  gap: 2px;
+  padding: 0;
+}
+.sbase-l:has(.preset-trigger) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+}
+.preset-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 14px;
+  background: var(--s-hair);
+  border: 1px solid var(--s-border);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.preset-trigger svg {
+  flex: none;
+}
+.preset-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.preset-trigger:hover,
+.preset-trigger:focus-visible {
+  background: var(--s-border);
+}
 .sbase-r {
   display: flex;
   align-items: center;

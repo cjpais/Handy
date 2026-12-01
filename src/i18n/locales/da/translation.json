@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Brug til denne optagelse",
+    "plainDictation": "Almindelig diktering",
     "settings": "Indstillinger...",
     "checkUpdates": "Tjek for opdateringer...",
     "copyLastTranscript": "Kopiér seneste transskription",

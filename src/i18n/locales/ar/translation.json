@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "استخدم لهذا التسجيل",
+    "plainDictation": "إملاء عادي",
     "settings": "الإعدادات...",
     "checkUpdates": "التحقق من وجود تحديثات...",
     "copyLastTranscript": "نسخ آخر نص تم تفريغه",

@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "ใช้กับการบันทึกนี้",
+    "plainDictation": "ถอดเสียงตามคำพูด",
     "settings": "การตั้งค่า...",
     "checkUpdates": "ตรวจสอบการอัปเดต...",
     "copyLastTranscript": "คัดลอกข้อความที่ถอดได้ล่าสุด",

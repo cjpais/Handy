@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Bu kayıtta kullan",
+    "plainDictation": "Normal dikte",
     "settings": "Ayarlar...",
     "checkUpdates": "Güncellemeleri Kontrol Et...",
     "copyLastTranscript": "Son Transkripti Kopyala",

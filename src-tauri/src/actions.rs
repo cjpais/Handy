@@ -25,7 +25,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
 
 /// How a dictation ended.
@@ -108,6 +108,37 @@ const POST_PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Bumped per recording session, so a late paste from an earlier session
 /// doesn't reset the tray or hide the overlay of a newer one.
 static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
+static RECORDING_PRESET: std::sync::Mutex<Option<(u64, String)>> = std::sync::Mutex::new(None);
+
+pub(crate) fn recording_preset() -> Option<(u64, String)> {
+    RECORDING_PRESET.lock().ok()?.clone()
+}
+
+pub(crate) fn clear_recording_preset() {
+    if let Ok(mut current) = RECORDING_PRESET.lock() {
+        *current = None;
+    }
+}
+
+pub(crate) fn switch_recording_preset(app: &AppHandle, session: u64, binding: &str) {
+    let settings = get_settings(app);
+    if !settings.post_process_enabled
+        || (binding != "transcribe"
+            && !binding
+                .strip_prefix("prompt:")
+                .is_some_and(|id| settings.post_process_prompts.iter().any(|p| p.id == id)))
+    {
+        return;
+    }
+    if let Ok(mut current) = RECORDING_PRESET.lock() {
+        if let Some((owner, choice)) = current.as_mut() {
+            if *owner == session {
+                *choice = binding.to_owned();
+                let _ = app.emit_to("recording_overlay", "recording-preset-changed", ());
+            }
+        }
+    }
+}
 
 /// Drop guard that finishes the transcription pipeline, including immediate
 /// model unloading on early exits.
@@ -460,7 +491,19 @@ pub(crate) async fn process_transcription_output(
     transcription: &str,
     post_process: bool,
 ) -> ProcessedTranscription {
-    let settings = get_settings(app);
+    process_with_prompt(app, transcription, post_process, None).await
+}
+
+async fn process_with_prompt(
+    app: &AppHandle,
+    transcription: &str,
+    post_process: bool,
+    prompt_id: Option<&str>,
+) -> ProcessedTranscription {
+    let mut settings = get_settings(app);
+    if let Some(id) = prompt_id {
+        settings.post_process_selected_prompt_id = Some(id.to_owned());
+    }
     let mut final_text = transcription.to_string();
     let mut post_processed_text: Option<String> = None;
     let mut post_process_prompt: Option<String> = None;
@@ -556,14 +599,26 @@ impl ShortcutAction for TranscribeAction {
         }
 
         let binding_id = binding_id.to_string();
-        RECORDING_SESSION.fetch_add(1, Ordering::SeqCst);
+        let session = RECORDING_SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+        let settings = get_settings(app);
+        if let Ok(mut preset) = RECORDING_PRESET.lock() {
+            let choice = if self.post_process {
+                settings
+                    .post_process_selected_prompt_id
+                    .as_ref()
+                    .map(|id| format!("prompt:{id}"))
+                    .unwrap_or_else(|| binding_id.clone())
+            } else {
+                binding_id.clone()
+            };
+            *preset = Some((session, choice));
+        }
         let tray_started = Instant::now();
         set_tray_state(app, TrayIconState::Recording);
         let tray_elapsed = tray_started.elapsed();
 
         // Get the microphone mode to determine audio feedback timing
         let plan_started = Instant::now();
-        let settings = get_settings(app);
         let is_always_on = settings.always_on_microphone;
 
         let selected_model_info = app
@@ -680,6 +735,7 @@ impl ShortcutAction for TranscribeAction {
         } else {
             // Starting failed (for example due to blocked microphone permissions).
             // Revert UI state so we don't stay stuck in the recording overlay.
+            clear_recording_preset();
             tm.cancel_stream();
             set_tray_state(app, TrayIconState::Idle);
             if let Some(err) = recording_error {
@@ -736,7 +792,18 @@ impl ShortcutAction for TranscribeAction {
         play_feedback_sound(app, SoundType::Stop);
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let post_process = self.post_process;
+        let choice = RECORDING_PRESET
+            .lock()
+            .ok()
+            .and_then(|mut current| current.take())
+            .map(|(_, binding)| binding);
+        let post_process = choice
+            .as_deref()
+            .map_or(self.post_process, |binding| binding != "transcribe");
+        let prompt_id = choice
+            .as_deref()
+            .and_then(|binding| binding.strip_prefix("prompt:"))
+            .map(str::to_owned);
         let cancel_generation = rm.cancel_generation();
 
         tauri::async_runtime::spawn(async move {
@@ -839,7 +906,12 @@ impl ShortcutAction for TranscribeAction {
                                 }
                             }
                             let Some(processed) = complete_unless_cancelled(
-                                process_transcription_output(&ah, &transcription, post_process),
+                                process_with_prompt(
+                                    &ah,
+                                    &transcription,
+                                    post_process,
+                                    prompt_id.as_deref(),
+                                ),
                                 || rm.was_cancelled_since(cancel_generation),
                             )
                             .await

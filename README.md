@@ -122,6 +122,10 @@ handy --start-hidden --no-tray
 > /Applications/Handy.app/Contents/MacOS/Handy --toggle-transcription
 > ```
 
+### Choose a prompt while recording
+
+With post-processing enabled, click the preset name in the recording overlay and choose a saved prompt or **Plain Dictation**. Finish recording with your usual shortcut. Your choice applies to that recording only.
+
 ### Transcription hook
 
 Advanced users on macOS and Linux can rewrite text right before Handy pastes it. Put an executable at `hooks/transcription` in Handy's app data folder (`~/Library/Application Support/com.pais.handy/` on macOS, `~/.local/share/com.pais.handy/` on Linux). Handy writes the text to its stdin, after any LLM post-processing, and pastes its stdout. One trailing newline is removed, and empty output pastes nothing. If the hook fails or runs longer than 30 seconds, the original text is pasted.

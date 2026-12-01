@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "इस रिकॉर्डिंग के लिए उपयोग करें",
+    "plainDictation": "सामान्य डिक्टेशन",
     "settings": "सेटिंग...",
     "checkUpdates": "अपडेट जांचें...",
     "copyLastTranscript": "पिछला ट्रांसक्रिप्ट कॉपी करें",

@@ -5,6 +5,20 @@
 
 
 export const commands = {
+/**
+ * Name of the prompt that will run when this recording stops.
+ */
+async recordingPromptName() : Promise<string | null> {
+    return await TAURI_INVOKE("recording_prompt_name");
+},
+async showRecordingPresetMenu() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_recording_preset_menu") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeBinding(id: string, binding: string) : Promise<Result<BindingResponse, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_binding", { id, binding }) };

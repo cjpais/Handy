@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Gunakan untuk rekaman ini",
+    "plainDictation": "Dikte biasa",
     "settings": "Pengaturan...",
     "checkUpdates": "Periksa Pembaruan...",
     "copyLastTranscript": "Salin Transkripsi Terakhir",

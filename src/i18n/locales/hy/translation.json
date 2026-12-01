@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Օգտագործել այս ձայնագրության համար",
+    "plainDictation": "Սովորական թելադրանք",
     "settings": "Կարգավորումներ…",
     "checkUpdates": "Ստուգել թարմացումները…",
     "copyLastTranscript": "Պատճենել վերջին տառադարձումը",

@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Використати для цього запису",
+    "plainDictation": "Звичайне диктування",
     "settings": "Налаштування...",
     "checkUpdates": "Перевірити оновлення...",
     "copyLastTranscript": "Скопіювати останню транскрипцію",

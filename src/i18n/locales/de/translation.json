@@ -1,5 +1,7 @@
 {
   "tray": {
+    "recordingPreset": "Für diese Aufnahme verwenden",
+    "plainDictation": "Einfaches Diktat",
     "settings": "Einstellungen...",
     "checkUpdates": "Nach Updates suchen...",
     "copyLastTranscript": "Letzte Transkription kopieren",
