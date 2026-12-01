@@ -1,4 +1,11 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=native/overlay_panel.m");
+        cc::Build::new()
+            .flag("-fobjc-arc")
+            .file("native/overlay_panel.m")
+            .compile("recording_panel");
+    }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     build_apple_intelligence_bridge();
 

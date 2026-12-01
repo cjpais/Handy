@@ -364,44 +364,40 @@ const RecordingOverlay: React.FC = () => {
   // dot (left) | waveform (center) | timer + cancel (right) — same structure for
   // pill & panel, so the Live morph is a pure width change.
   const presetLabel = promptName || t("tray.plainDictation");
-  if (picker && isVisible && presetsEnabled && !shownNotice) {
+  const renderPicker = () => {
+    if (!picker || !isVisible || !presetsEnabled || shownNotice) return null;
     const [session, active, choices] = picker;
     return (
-      <div dir={direction} className={`ov-stage ${position}`}>
-        <div className="preset-list" onMouseDown={(e) => e.preventDefault()}>
-          <div className="preset-list-heading">
-            <span>{t("tray.recordingPreset")}</span>
+      <div className="preset-list" onMouseDown={(e) => e.preventDefault()}>
+        <div className="preset-list-heading">
+          <span>{t("tray.recordingPreset")}</span>
+          <button aria-label={t("tray.cancel")} onClick={() => setPicker(null)}>
+            ×
+          </button>
+        </div>
+        <div
+          role="menu"
+          aria-label={t("tray.recordingPreset")}
+          className="preset-options"
+        >
+          {choices.map(([id, label]) => (
             <button
-              aria-label={t("tray.cancel")}
-              onClick={() => setPicker(null)}
+              key={id}
+              role="menuitemradio"
+              aria-checked={active === id}
+              onClick={async () => {
+                await commands.finishRecordingPresetMenu(session, id);
+                setPicker(null);
+              }}
             >
-              ×
+              <span aria-hidden="true">{active === id ? "✓" : ""}</span>
+              {label}
             </button>
-          </div>
-          <div
-            role="menu"
-            aria-label={t("tray.recordingPreset")}
-            className="preset-options"
-          >
-            {choices.map(([id, label]) => (
-              <button
-                key={id}
-                role="menuitemradio"
-                aria-checked={active === id}
-                onClick={async () => {
-                  await commands.finishRecordingPresetMenu(session, id);
-                  setPicker(null);
-                }}
-              >
-                <span aria-hidden="true">{active === id ? "✓" : ""}</span>
-                {label}
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
       </div>
     );
-  }
+  };
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
@@ -413,7 +409,8 @@ const RecordingOverlay: React.FC = () => {
             title={presetLabel}
             aria-label={`${t("tray.recordingPreset")} — ${presetLabel}`}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void openPicker()}
+            aria-expanded={!!picker}
+            onClick={() => (picker ? setPicker(null) : void openPicker())}
           >
             <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
             <span className="preset-name">{presetLabel}</span>
@@ -490,7 +487,11 @@ const RecordingOverlay: React.FC = () => {
     const collapsed = working && !hasText;
 
     return (
-      <div dir={direction} className={`ov-stage ${position}`}>
+      <div
+        dir={direction}
+        className={`ov-stage ${position} ${picker ? "picking" : ""}`}
+      >
+        {renderPicker()}
         {noticeProbe}
         <div
           key={session}
@@ -552,8 +553,9 @@ const RecordingOverlay: React.FC = () => {
   return (
     <div
       dir={direction}
-      className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
+      className={`ov-stage ${position} ${picker ? "picking" : ""} ov-fade ${isVisible ? "show" : ""}`}
     >
+      {renderPicker()}
       {noticeProbe}
       <div
         className={`scard compact ${working && isVisible ? "cworking" : ""} ${noticeClass}`}

@@ -561,3 +561,20 @@
 .preset-options button[aria-checked="true"] {
   background: var(--s-accent-soft);
 }
+
+.ov-stage.picking {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.ov-stage.top.picking {
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+.picking .preset-list {
+  min-height: 0;
+}
+.picking .scard {
+  flex-shrink: 0;
+}

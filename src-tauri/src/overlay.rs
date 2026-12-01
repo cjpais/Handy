@@ -35,6 +35,12 @@ tauri_panel! {
     })
 }
 
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn handy_show_recording_panel(owner: *mut std::ffi::c_void);
+    fn handy_hide_recording_panel(owner: *mut std::ffi::c_void);
+}
+
 // Native overlay window sizes (logical points). One window is reused for every
 // state and resized in `show_overlay_state`; each size need only be at least as
 // large as the card it hosts (the `--ov-*` vars in RecordingOverlay.css). The
@@ -490,8 +496,8 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
 #[cfg(target_os = "macos")]
 pub fn create_recording_overlay(app_handle: &AppHandle) {
     if let Some((x, y)) = calculate_overlay_position(app_handle, OVERLAY_WIDTH, OVERLAY_HEIGHT) {
-        // PanelBuilder creates a Tauri window then converts it to NSPanel.
-        // The window remains registered, so get_webview_window() still works.
+        // Keep the Tauri owner hidden for IPC and geometry; the native panel
+        // hosts its webview to preserve editor focus during mouse clicks.
         match PanelBuilder::<_, RecordingOverlayPanel>::new(app_handle, "recording_overlay")
             .url(WebviewUrl::App("src/overlay/index.html".into()))
             .title("Recording")
@@ -507,7 +513,8 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
             .corner_radius(0.0)
             .style_mask(StyleMask::empty().borderless().nonactivating_panel())
             .with_window(|w| {
-                w.decorations(false)
+                w.visible(false)
+                    .decorations(false)
                     .transparent(true)
                     .focusable(false)
                     .accept_first_mouse(true)
@@ -563,7 +570,7 @@ pub(crate) fn size_preset_list(app: &AppHandle, rows: Option<usize>) -> Result<(
         .ok_or("Recording overlay unavailable")?;
     let live = OVERLAY_SESSION_LIVE.load(Ordering::SeqCst);
     let (width, base_height) = overlay_dimensions(if live { "streaming" } else { "recording" });
-    let height = rows.map_or(base_height, |n| (48 + 32 * n.min(6)) as f64);
+    let height = rows.map_or(base_height, |n| base_height + (48 + 32 * n.min(6)) as f64);
     let (x, y) =
         calculate_overlay_position(app, width, height).ok_or("Recording display unavailable")?;
     window
@@ -635,11 +642,8 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
 
             let show_started = std::time::Instant::now();
             #[cfg(target_os = "macos")]
-            {
-                use tauri_nspanel::ManagerExt;
-                if let Ok(panel) = app_handle.get_webview_panel("recording_overlay") {
-                    panel.order_front_regardless();
-                }
+            if let Ok(owner) = overlay_window.ns_window() {
+                unsafe { handy_show_recording_panel(owner) };
             }
             #[cfg(not(target_os = "macos"))]
             let _ = overlay_window.show();
@@ -835,6 +839,18 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
                 log::debug!("Skipping stale overlay hide: a newer session is showing the overlay");
                 return;
             }
+            #[cfg(target_os = "macos")]
+            {
+                let window = window_clone.clone();
+                let _ = window_clone.run_on_main_thread(move || {
+                    if OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst) == scheduled_at {
+                        if let Ok(owner) = window.ns_window() {
+                            unsafe { handy_hide_recording_panel(owner) };
+                        }
+                    }
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
             let _ = window_clone.hide();
         });
     }

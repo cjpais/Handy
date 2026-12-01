@@ -91,6 +91,9 @@ test("recording pill opens the preset picker only while listening", async ({
   await expect(picker).toHaveText("Plain Dictation");
   await picker.click();
   await expect.poll(() => opened).toBe(1);
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".scard .swave")).toBeVisible();
   await page.getByRole("menuitemradio", { name: "AI Agent Prompt" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(picker).toHaveText("AI Agent Prompt");
