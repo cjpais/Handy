@@ -3,7 +3,6 @@ import { Trans, useTranslation } from "react-i18next";
 import { RefreshCcw } from "lucide-react";
 import { commands, type PostProcessApiFormat } from "@/bindings";
 
-import { invoke } from "@tauri-apps/api/core";
 import { Alert } from "../../ui/Alert";
 import {
   Dropdown,
@@ -472,7 +471,8 @@ function PromptTester() {
     setBusy(true);
     setReply("");
     try {
-      setReply(await invoke<string>("test_post_process_prompt", { sample }));
+      const result = await commands.testPostProcessPrompt(sample);
+      setReply(result.status === "ok" ? result.data : result.error);
     } catch (error) {
       setReply(String(error));
     } finally {
