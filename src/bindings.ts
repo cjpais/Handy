@@ -11,9 +11,17 @@ export const commands = {
 async recordingPromptName() : Promise<string | null> {
     return await TAURI_INVOKE("recording_prompt_name");
 },
-async showRecordingPresetMenu() : Promise<Result<null, string>> {
+async showRecordingPresetMenu() : Promise<Result<[number, string, ([string, string])[]] | null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_recording_preset_menu") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async finishRecordingPresetMenu(session: number, binding: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_recording_preset_menu", { session, binding }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

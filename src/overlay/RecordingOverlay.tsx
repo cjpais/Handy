@@ -45,6 +45,24 @@ const NOTICE_PILL_CHROME = 49;
 
 const RecordingOverlay: React.FC = () => {
   const { t } = useTranslation();
+  const [picker, setPicker] = useState<
+    [number, string, [string, string][]] | null
+  >(null);
+  const pickerEpoch = useRef(0);
+  const openPicker = async () => {
+    const epoch = ++pickerEpoch.current;
+    const result = await commands.showRecordingPresetMenu();
+    if (result.status === "ok" && result.data) {
+      if (epoch === pickerEpoch.current) setPicker(result.data);
+      else void commands.finishRecordingPresetMenu(result.data[0], null);
+    }
+  };
+  useEffect(() => {
+    if (!picker) return;
+    return () => {
+      void commands.finishRecordingPresetMenu(picker[0], null);
+    };
+  }, [picker]);
   const [promptName, setPromptName] = useState<string | null>(null);
   const [presetsEnabled, setPresetsEnabled] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
@@ -113,6 +131,8 @@ const RecordingOverlay: React.FC = () => {
 
       const unlistenShow = await listen("show-overlay", async (event) => {
         const overlayState = event.payload as OverlayState;
+        ++pickerEpoch.current;
+        setPicker(null);
         clearTimeout(fadeTimerRef.current);
         if (!isNoticeState(overlayState)) setNotice(null);
         // Reset synchronously before settings I/O. A fast microphone can emit
@@ -159,6 +179,8 @@ const RecordingOverlay: React.FC = () => {
       });
 
       const unlistenHide = await listen("hide-overlay", () => {
+        ++pickerEpoch.current;
+        setPicker(null);
         setIsVisible(false);
         setCaptureReady(false);
         // A notice keeps rendering while it fades. Dropping the transcript here
@@ -193,6 +215,10 @@ const RecordingOverlay: React.FC = () => {
 
       const unlistenPhase = await events.streamPhaseEvent.listen((event) => {
         const payload: StreamPhaseEvent = event.payload;
+        if (payload.phase === "working") {
+          ++pickerEpoch.current;
+          setPicker(null);
+        }
         setPhase(payload.phase);
         if (payload.kind) setWorkKind(payload.kind);
       });
@@ -338,6 +364,44 @@ const RecordingOverlay: React.FC = () => {
   // dot (left) | waveform (center) | timer + cancel (right) — same structure for
   // pill & panel, so the Live morph is a pure width change.
   const presetLabel = promptName || t("tray.plainDictation");
+  if (picker && isVisible && presetsEnabled && !shownNotice) {
+    const [session, active, choices] = picker;
+    return (
+      <div dir={direction} className={`ov-stage ${position}`}>
+        <div className="preset-list" onMouseDown={(e) => e.preventDefault()}>
+          <div className="preset-list-heading">
+            <span>{t("tray.recordingPreset")}</span>
+            <button
+              aria-label={t("tray.cancel")}
+              onClick={() => setPicker(null)}
+            >
+              ×
+            </button>
+          </div>
+          <div
+            role="menu"
+            aria-label={t("tray.recordingPreset")}
+            className="preset-options"
+          >
+            {choices.map(([id, label]) => (
+              <button
+                key={id}
+                role="menuitemradio"
+                aria-checked={active === id}
+                onClick={async () => {
+                  await commands.finishRecordingPresetMenu(session, id);
+                  setPicker(null);
+                }}
+              >
+                <span aria-hidden="true">{active === id ? "✓" : ""}</span>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
@@ -349,7 +413,7 @@ const RecordingOverlay: React.FC = () => {
             title={presetLabel}
             aria-label={`${t("tray.recordingPreset")} — ${presetLabel}`}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void commands.showRecordingPresetMenu()}
+            onClick={() => void openPicker()}
           >
             <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
             <span className="preset-name">{presetLabel}</span>

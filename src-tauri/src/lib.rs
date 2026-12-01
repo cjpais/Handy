@@ -690,6 +690,7 @@ pub fn run(cli_args: CliArgs) {
         .commands(collect_commands![
             tray::recording_prompt_name,
             tray::show_recording_preset_menu,
+            tray::finish_recording_preset_menu,
             shortcut::change_binding,
             shortcut::reset_binding,
             shortcut::change_shortcut_activation_setting,

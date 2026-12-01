@@ -108,26 +108,72 @@ pub fn recording_prompt_name(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn show_recording_preset_menu(app: AppHandle) -> Result<(), String> {
+pub fn show_recording_preset_menu(
+    app: AppHandle,
+) -> Result<Option<(u64, String, Vec<(String, String)>)>, String> {
     let settings = settings::get_settings(&app);
     if !settings.post_process_enabled {
+        return Ok(None);
+    }
+    let Some(mut choices) = recording_choices(&settings) else {
+        return Ok(None);
+    };
+    let strings = get_tray_translations(Some(settings.app_language));
+    #[cfg(target_os = "macos")]
+    {
+        choices.2.insert(
+            0,
+            ("transcribe".into(), strings.plain_dictation.to_string()),
+        );
+        crate::overlay::size_preset_list(&app, Some(choices.2.len()))?;
+        crate::overlay::PICKER_SESSION.store(choices.0, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(choices))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let window = app
+            .get_webview_window("recording_overlay")
+            .ok_or("Recording overlay unavailable")?;
+        let menu = preset_menu(
+            &app,
+            &choices,
+            &strings.recording_preset,
+            &strings.plain_dictation,
+        )
+        .map_err(|e| e.to_string())?;
+        window.popup_menu(&menu).map_err(|e| e.to_string())?;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn finish_recording_preset_menu(
+    app: AppHandle,
+    session: u64,
+    binding: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if crate::overlay::PICKER_SESSION
+        .compare_exchange(
+            session,
+            0,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
         return Ok(());
     }
-    let Some(choices) = recording_choices(&settings) else {
+    if crate::actions::recording_preset().is_some_and(|(owner, _)| owner != session) {
         return Ok(());
-    };
-    let window = app
-        .get_webview_window("recording_overlay")
-        .ok_or("Recording overlay unavailable")?;
-    let strings = get_tray_translations(Some(settings.app_language));
-    let menu = preset_menu(
-        &app,
-        &choices,
-        &strings.recording_preset,
-        &strings.plain_dictation,
-    )
-    .map_err(|e| e.to_string())?;
-    window.popup_menu(&menu).map_err(|e| e.to_string())
+    }
+    if let Some(id) = binding {
+        crate::actions::switch_recording_preset(&app, session, &id);
+    }
+    #[cfg(target_os = "macos")]
+    crate::overlay::size_preset_list(&app, None)?;
+    Ok(())
 }
 
 /// Everything the tray *menu* (and tooltip) depends on. When two snapshots

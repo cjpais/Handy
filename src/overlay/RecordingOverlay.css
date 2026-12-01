@@ -500,3 +500,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.preset-list {
+  box-sizing: border-box;
+  width: min(256px, 100%);
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border: 1px solid var(--s-border);
+  border-radius: 14px;
+  background: var(--s-surface);
+  color: var(--color-text);
+  font-size: 13px;
+}
+.preset-options {
+  overflow-y: auto;
+  min-height: 0;
+}
+.preset-list-heading,
+.preset-options button {
+  display: flex;
+  align-items: center;
+}
+.preset-list-heading {
+  justify-content: space-between;
+  padding-inline: 8px;
+  height: 34px;
+  flex: none;
+  font-size: 12px;
+  color: var(--s-muted);
+}
+.preset-list button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.preset-list-heading button {
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+}
+.preset-options button {
+  width: 100%;
+  text-align: start;
+  min-height: 32px;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.preset-options button span {
+  min-width: 1em;
+  color: var(--s-accent);
+}
+.preset-list button:hover {
+  background: var(--s-hair);
+}
+.preset-options button[aria-checked="true"] {
+  background: var(--s-accent-soft);
+}

@@ -4,7 +4,17 @@ test("recording pill opens the preset picker only while listening", async ({
   page,
 }) => {
   let opened = 0;
-  await page.exposeFunction("openPicker", () => opened++);
+  await page.exposeFunction("openPicker", () => {
+    opened++;
+    return [
+      42,
+      "transcribe",
+      [
+        ["transcribe", "Plain Dictation"],
+        ["prompt:agent", "AI Agent Prompt"],
+      ],
+    ];
+  });
   await page.setViewportSize({ width: 266, height: 110 });
   await page.addInitScript(() => {
     const callbacks = new Map<number, (event: { payload: string }) => void>();
@@ -17,7 +27,15 @@ test("recording pill opens the preset picker only while listening", async ({
           callbacks.set(id, fn);
           return id;
         },
-        invoke(command: string, args: { event: string; handler: number }) {
+        invoke(
+          command: string,
+          args: {
+            event: string;
+            handler: number;
+            session?: number;
+            binding?: string;
+          },
+        ) {
           if (command === "recording_prompt_name") return Promise.resolve(name);
           if (
             command === "plugin:event|listen" &&
@@ -44,6 +62,13 @@ test("recording pill opens the preset picker only while listening", async ({
               }),
             );
           }
+          if (
+            command === "finish_recording_preset_menu" &&
+            args.session === 42 &&
+            args.binding === "prompt:agent"
+          ) {
+            window.dispatchEvent(new Event("test-preset"));
+          }
           if (command === "show_recording_preset_menu")
             return (
               window as unknown as { openPicker(): Promise<void> }
@@ -66,7 +91,8 @@ test("recording pill opens the preset picker only while listening", async ({
   await expect(picker).toHaveText("Plain Dictation");
   await picker.click();
   await expect.poll(() => opened).toBe(1);
-  await page.evaluate(() => window.dispatchEvent(new Event("test-preset")));
+  await page.getByRole("menuitemradio", { name: "AI Agent Prompt" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(picker).toHaveText("AI Agent Prompt");
   await expect
     .poll(() =>

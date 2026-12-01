@@ -29,6 +29,7 @@ tauri_panel! {
     panel!(RecordingOverlayPanel {
         config: {
             can_become_key_window: false,
+            can_become_main_window: false,
             is_floating_panel: true
         }
     })
@@ -505,7 +506,12 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
             .no_activate(true)
             .corner_radius(0.0)
             .style_mask(StyleMask::empty().borderless().nonactivating_panel())
-            .with_window(|w| w.decorations(false).transparent(true).focusable(false))
+            .with_window(|w| {
+                w.decorations(false)
+                    .transparent(true)
+                    .focusable(false)
+                    .accept_first_mouse(true)
+            })
             .collection_behavior(
                 CollectionBehavior::new()
                     .can_join_all_spaces()
@@ -547,7 +553,30 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
     let _ = app_handle.run_on_main_thread(move || show_overlay_state_on_main(&handle, &state));
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) static PICKER_SESSION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn size_preset_list(app: &AppHandle, rows: Option<usize>) -> Result<(), String> {
+    let window = app
+        .get_webview_window("recording_overlay")
+        .ok_or("Recording overlay unavailable")?;
+    let live = OVERLAY_SESSION_LIVE.load(Ordering::SeqCst);
+    let (width, base_height) = overlay_dimensions(if live { "streaming" } else { "recording" });
+    let height = rows.map_or(base_height, |n| (48 + 32 * n.min(6)) as f64);
+    let (x, y) =
+        calculate_overlay_position(app, width, height).ok_or("Recording display unavailable")?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(tauri::LogicalPosition::new(x, y))
+        .map_err(|e| e.to_string())
+}
+
 fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
+    #[cfg(target_os = "macos")]
+    PICKER_SESSION.store(0, Ordering::SeqCst);
     // Size the overlay for this state (compact vs. streaming), then position it.
     let (width, height) = overlay_dimensions(state);
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
@@ -605,6 +634,14 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
             let pos_calc_elapsed = pos_started.elapsed() - set_pos_elapsed;
 
             let show_started = std::time::Instant::now();
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_nspanel::ManagerExt;
+                if let Ok(panel) = app_handle.get_webview_panel("recording_overlay") {
+                    panel.order_front_regardless();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
             let _ = overlay_window.show();
             let show_elapsed = show_started.elapsed();
 
