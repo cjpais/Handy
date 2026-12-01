@@ -6,34 +6,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
-#[cfg(not(target_os = "macos"))]
 use log::debug;
 
-#[cfg(not(target_os = "macos"))]
 use tauri::WebviewWindowBuilder;
-
-#[cfg(target_os = "macos")]
-use tauri::WebviewUrl;
-
-#[cfg(target_os = "macos")]
-use tauri_nspanel::{tauri_panel, CollectionBehavior, PanelBuilder, PanelLevel, StyleMask};
 
 #[cfg(target_os = "linux")]
 use crate::utils;
 
 #[cfg(target_os = "linux")]
 use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-
-#[cfg(target_os = "macos")]
-tauri_panel! {
-    panel!(RecordingOverlayPanel {
-        config: {
-            can_become_key_window: false,
-            can_become_main_window: false,
-            is_floating_panel: true
-        }
-    })
-}
 
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -414,8 +395,8 @@ fn place_windows_overlay(
     Ok(())
 }
 
-/// Creates the recording overlay window and keeps it hidden by default
-#[cfg(not(target_os = "macos"))]
+/// Creates the hidden webview owner. On macOS its class must stay intact
+/// because WebKit observes the window while moving into the nonactivating panel.
 pub fn create_recording_overlay(app_handle: &AppHandle) {
     // On Linux (Wayland), monitor detection often fails, but we don't need exact coordinates
     // for Layer Shell as we use anchors. On other platforms, we require a monitor.
@@ -488,50 +469,6 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
         }
         Err(e) => {
             debug!("Failed to create recording overlay window: {}", e);
-        }
-    }
-}
-
-/// Creates the recording overlay panel and keeps it hidden by default (macOS)
-#[cfg(target_os = "macos")]
-pub fn create_recording_overlay(app_handle: &AppHandle) {
-    if let Some((x, y)) = calculate_overlay_position(app_handle, OVERLAY_WIDTH, OVERLAY_HEIGHT) {
-        // Keep the Tauri owner hidden for IPC and geometry; the native panel
-        // hosts its webview to preserve editor focus during mouse clicks.
-        match PanelBuilder::<_, RecordingOverlayPanel>::new(app_handle, "recording_overlay")
-            .url(WebviewUrl::App("src/overlay/index.html".into()))
-            .title("Recording")
-            .position(tauri::Position::Logical(tauri::LogicalPosition { x, y }))
-            .level(PanelLevel::Status)
-            .size(tauri::Size::Logical(tauri::LogicalSize {
-                width: OVERLAY_WIDTH,
-                height: OVERLAY_HEIGHT,
-            }))
-            .has_shadow(false)
-            .transparent(true)
-            .no_activate(true)
-            .corner_radius(0.0)
-            .style_mask(StyleMask::empty().borderless().nonactivating_panel())
-            .with_window(|w| {
-                w.visible(false)
-                    .decorations(false)
-                    .transparent(true)
-                    .focusable(false)
-                    .accept_first_mouse(true)
-            })
-            .collection_behavior(
-                CollectionBehavior::new()
-                    .can_join_all_spaces()
-                    .full_screen_auxiliary(),
-            )
-            .build()
-        {
-            Ok(panel) => {
-                panel.hide();
-            }
-            Err(e) => {
-                log::error!("Failed to create recording overlay panel: {}", e);
-            }
         }
     }
 }
