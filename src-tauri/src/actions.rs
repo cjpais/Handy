@@ -455,6 +455,26 @@ pub(crate) struct ProcessedTranscription {
     pub post_process_failed: bool,
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn test_post_process_prompt(app: AppHandle, sample: String) -> Result<String, String> {
+    if sample.trim().is_empty() {
+        return Err("Enter a sample transcript.".into());
+    }
+    let settings = get_settings(&app);
+    let outcome = tokio::time::timeout(
+        POST_PROCESS_TIMEOUT,
+        post_process_transcription(&settings, &sample),
+    )
+    .await
+    .map_err(|_| "The provider timed out.".to_string())?;
+    match outcome {
+        PostProcessOutcome::Done(text) => non_blank_post_processed_text(text)
+            .ok_or_else(|| "The provider returned an empty reply.".into()),
+        _ => Err("Check the selected prompt, model, and provider connection.".into()),
+    }
+}
+
 pub(crate) async fn process_transcription_output(
     app: &AppHandle,
     transcription: &str,

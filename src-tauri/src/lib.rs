@@ -725,6 +725,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_post_process_api_key_setting,
             shortcut::change_post_process_model_setting,
             shortcut::set_post_process_provider,
+            actions::test_post_process_prompt,
             shortcut::fetch_post_process_models,
             shortcut::add_post_process_prompt,
             shortcut::update_post_process_prompt,

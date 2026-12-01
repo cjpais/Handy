@@ -3,6 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { RefreshCcw } from "lucide-react";
 import { commands, type PostProcessApiFormat } from "@/bindings";
 
+import { invoke } from "@tauri-apps/api/core";
 import { Alert } from "../../ui/Alert";
 import {
   Dropdown,
@@ -462,6 +463,49 @@ export const PostProcessingSettingsPrompts = React.memo(
 );
 PostProcessingSettingsPrompts.displayName = "PostProcessingSettingsPrompts";
 
+function PromptTester() {
+  const { t } = useTranslation();
+  const [sample, setSample] = useState("");
+  const [reply, setReply] = useState("");
+  const [busy, setBusy] = useState(false);
+  const test = async () => {
+    setBusy(true);
+    setReply("");
+    try {
+      setReply(await invoke<string>("test_post_process_prompt", { sample }));
+    } catch (error) {
+      setReply(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingsGroup title={t("settings.postProcessing.tester.title")}>
+      <div className="space-y-2 p-3">
+        <label htmlFor="test-transcript">
+          {t("settings.postProcessing.tester.label")}
+        </label>
+        <Textarea
+          id="test-transcript"
+          value={sample}
+          disabled={busy}
+          onChange={(e) => setSample(e.target.value)}
+        />
+        <Button disabled={busy || !sample.trim()} onClick={test}>
+          {t(
+            busy
+              ? "settings.postProcessing.tester.pending"
+              : "settings.postProcessing.tester.run",
+          )}
+        </Button>
+        <p role="status" className="whitespace-pre-wrap">
+          {reply}
+        </p>
+      </div>
+    </SettingsGroup>
+  );
+}
+
 export const PostProcessingSettings: React.FC = () => {
   const { t } = useTranslation();
 
@@ -482,6 +526,7 @@ export const PostProcessingSettings: React.FC = () => {
       <SettingsGroup title={t("settings.postProcessing.prompts.title")}>
         <PostProcessingSettingsPrompts />
       </SettingsGroup>
+      <PromptTester />
     </div>
   );
 };

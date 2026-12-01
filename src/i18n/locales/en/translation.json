@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Test saved prompt",
+        "label": "Sample text to send to the selected provider",
+        "run": "Test prompt",
+        "pending": "Testing…"
+      },
       "hotkey": {
         "title": "Hotkey"
       },
