@@ -1,6 +1,7 @@
 use crate::actions::ACTION_MAP;
 use crate::managers::audio::AudioRecordingManager;
-use crate::settings::ShortcutActivation;
+use crate::settings::{AppSettings, ShortcutActivation};
+use handy_keys::Hotkey;
 use log::{debug, error, warn};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -101,6 +102,9 @@ enum Remembered {
 
 /// Bookkeeping for the key press that started the current recording.
 struct Hold {
+    /// The audio manager pairs start and stop by this ID, even if the user
+    /// completes a more specific shortcut after the microphone opens.
+    capture_binding: String,
     pressed_at: Instant,
     /// Recording outlives the key: the next press stops it, releases are
     /// ignored. Always set for toggle; set for hold-or-toggle once a release
@@ -157,8 +161,11 @@ enum Stage {
 }
 
 /// A keyboard/signal edge for a transcribe binding.
+#[derive(Clone)]
 struct InputEvent {
     binding_id: String,
+    /// Enabled dictation shortcuts that can complete this physical chord.
+    extensions: Vec<String>,
     hotkey_string: String,
     is_pressed: bool,
     mode: ShortcutActivation,
@@ -189,6 +196,13 @@ impl InputEvent {
     }
 }
 
+/// While a possible prefix is held, capture may start immediately, but a
+/// second press that would stop a locked take must wait for disambiguation.
+struct PrefixPress {
+    input: InputEvent,
+    stop_on_release: bool,
+}
+
 /// A side effect decided by [`CoordinatorState`]; the coordinator thread is
 /// the only executor. Keeping decisions pure lets tests drive the exact
 /// production transitions without a Tauri `AppHandle` or real timers.
@@ -200,6 +214,7 @@ enum Effect {
     },
     Stop {
         binding_id: String,
+        capture_binding: String,
         hotkey_string: String,
     },
 }
@@ -259,6 +274,8 @@ struct CoordinatorState {
     last_press: Option<Instant>,
     pending_release: Option<PendingRelease>,
     pending_press: Option<PendingPress>,
+    /// A physical prefix is eligible for promotion only until its key-up.
+    prefix: Option<PrefixPress>,
 }
 
 impl CoordinatorState {
@@ -269,6 +286,7 @@ impl CoordinatorState {
             last_press: None,
             pending_release: None,
             pending_press: None,
+            prefix: None,
         }
     }
 
@@ -289,16 +307,99 @@ impl CoordinatorState {
         matches!(self.stage, Stage::Recording(_)) && self.hold.as_ref().is_some_and(|h| h.locked)
     }
 
+    fn active_binding(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Recording(id) => Some(id),
+            Stage::Processing => self.pending_press.as_ref().map(|p| p.binding_id.as_str()),
+            Stage::Idle => None,
+        }
+    }
+
     fn on_input(&mut self, input: InputEvent, now: Instant) -> Option<Effect> {
+        if input.external {
+            return self.apply_input(input, now);
+        }
+        if let Some(prefix) = &self.prefix {
+            if input.binding_id == prefix.input.binding_id {
+                if input.is_pressed {
+                    return None;
+                }
+                if let Some(PrefixPress {
+                    input: stop,
+                    stop_on_release: true,
+                }) = self.prefix.take()
+                {
+                    let pressed_at = stop.received_at;
+                    return self.apply_input(stop, pressed_at);
+                }
+            } else if input.is_pressed && prefix.input.extensions.contains(&input.binding_id) {
+                // Keep all audio from the first key-down. Only the binding
+                // that handles the rest of this take changes.
+                if !prefix.stop_on_release
+                    && self.active_binding() == Some(&prefix.input.binding_id)
+                {
+                    match &mut self.stage {
+                        Stage::Recording(id) => {
+                            id.clone_from(&input.binding_id);
+                            if let Some(hold) = &mut self.hold {
+                                hold.pressed_at = now;
+                            }
+                        }
+                        Stage::Processing => {
+                            if let Some(press) = &mut self.pending_press {
+                                press.binding_id.clone_from(&input.binding_id);
+                                press.hotkey_string.clone_from(&input.hotkey_string);
+                                press.pressed_at = now;
+                            }
+                        }
+                        _ => {}
+                    }
+                    // Measure taps and debounce from the winning chord. The
+                    // audio capture still includes the original prefix.
+                    self.last_press = Some(now);
+                    self.prefix = (!input.extensions.is_empty()).then_some(PrefixPress {
+                        input,
+                        stop_on_release: false,
+                    });
+                    return None;
+                }
+                self.prefix = None;
+            }
+        }
+
+        if input.is_pressed && !input.extensions.is_empty() {
+            let owner = self.active_binding();
+            if owner.is_some_and(|id| input.extensions.iter().any(|other| other == id)) {
+                // This press may be the first edge of the active binding's
+                // stop gesture. Do not let it consume the press debounce.
+                return None;
+            }
+            if owner == Some(&input.binding_id) && self.is_locked() {
+                self.prefix = Some(PrefixPress {
+                    input,
+                    stop_on_release: true,
+                });
+                return None;
+            }
+            let prefix = input.clone();
+            let effect = self.apply_input(input, now);
+            if self.active_binding() == Some(&prefix.binding_id) {
+                self.prefix = Some(PrefixPress {
+                    input: prefix,
+                    stop_on_release: false,
+                });
+            }
+            return effect;
+        }
+        self.apply_input(input, now)
+    }
+
+    fn apply_input(&mut self, input: InputEvent, now: Instant) -> Option<Effect> {
         let pending_release_binding = self
             .pending_release
             .as_ref()
             .map(|pending| pending.binding_id.as_str());
-        let held_binding = match &self.stage {
-            Stage::Recording(id) => Some(id.as_str()),
-            Stage::Processing => self.pending_press.as_ref().map(|p| p.binding_id.as_str()),
-            Stage::Idle => None,
-        };
+        let held_binding = self.active_binding();
         let hold_to_talk = input.mode != ShortcutActivation::Toggle && !self.is_locked();
 
         match classify_ptt_event(
@@ -501,6 +602,7 @@ impl CoordinatorState {
     }
 
     fn on_cancel(&mut self, recording_was_active: bool) {
+        self.prefix = None;
         self.pending_release = None;
         // An explicit cancel abandons any remembered start too — the user
         // asked for silence, not a deferred recording.
@@ -534,6 +636,7 @@ impl CoordinatorState {
     /// whether recording actually began (microphone access can be denied).
     fn on_start_result(&mut self, binding_id: &str, started: bool) {
         if !started && matches!(&self.stage, Stage::Recording(id) if id == binding_id) {
+            self.prefix = None;
             self.stage = Stage::Idle;
             self.hold = None;
         }
@@ -550,7 +653,11 @@ impl CoordinatorState {
         locked: bool,
     ) -> Effect {
         self.stage = Stage::Recording(binding_id.clone());
-        self.hold = Some(Hold { pressed_at, locked });
+        self.hold = Some(Hold {
+            capture_binding: binding_id.clone(),
+            pressed_at,
+            locked,
+        });
         Effect::Start {
             binding_id,
             hotkey_string,
@@ -559,9 +666,14 @@ impl CoordinatorState {
 
     fn begin_processing(&mut self, binding_id: String, hotkey_string: String) -> Effect {
         self.stage = Stage::Processing;
-        self.hold = None;
+        self.prefix = None;
+        let capture_binding = self
+            .hold
+            .take()
+            .map_or_else(|| binding_id.clone(), |h| h.capture_binding);
         Effect::Stop {
             binding_id,
+            capture_binding,
             hotkey_string,
         }
     }
@@ -578,6 +690,46 @@ pub struct TranscriptionCoordinator {
 
 pub fn is_transcribe_binding(id: &str) -> bool {
     id == "transcribe" || id == "transcribe_with_post_process"
+}
+
+/// Whether both shortcuts can fire during one gesture, with `long`
+/// adding a key, a modifier group, or a stricter side requirement.
+fn extends_shortcut(short: Hotkey, long: Hotkey) -> bool {
+    if short.key.is_some() && short.key != long.key {
+        return false;
+    }
+    let shared = short.modifiers & long.modifiers;
+    // Intersect first so an either-side pattern can match a concrete side.
+    // Testing the full mask then distinguishes an extra group from merely
+    // spelling the same shortcut differently.
+    short.modifiers.matches(shared)
+        && (short.key != long.key
+            || !short.modifiers.matches(long.modifiers)
+            || (short.modifiers != long.modifiers && short.modifiers.contains(long.modifiers)))
+}
+
+fn shortcut_extensions(settings: &AppSettings, binding_id: &str) -> Vec<String> {
+    if !settings.post_process_enabled {
+        return Vec::new();
+    }
+    let Some(short) = settings
+        .bindings
+        .get(binding_id)
+        .and_then(|b| b.current_binding.parse::<Hotkey>().ok())
+    else {
+        return Vec::new();
+    };
+    settings
+        .bindings
+        .values()
+        .filter(|b| b.id != binding_id && is_transcribe_binding(&b.id))
+        .filter(|b| {
+            b.current_binding
+                .parse()
+                .is_ok_and(|long| extends_shortcut(short, long))
+        })
+        .map(|b| b.id.clone())
+        .collect()
 }
 
 impl TranscriptionCoordinator {
@@ -654,61 +806,47 @@ impl TranscriptionCoordinator {
         Self { tx }
     }
 
-    /// Send a keyboard input event for a transcribe binding. `hold_threshold`
-    /// only matters for [`ShortcutActivation::HoldOrToggle`].
+    /// Send a keyboard edge with the dictation bindings configured at key-down.
     pub fn send_input(
         &self,
         binding_id: &str,
         hotkey_string: &str,
         is_pressed: bool,
-        mode: ShortcutActivation,
-        hold_threshold: Duration,
+        settings: &AppSettings,
     ) {
-        self.send(
-            binding_id,
-            hotkey_string,
+        self.send(InputEvent {
+            binding_id: binding_id.into(),
+            hotkey_string: hotkey_string.into(),
+            extensions: if is_pressed {
+                shortcut_extensions(settings, binding_id)
+            } else {
+                Vec::new()
+            },
             is_pressed,
-            mode,
-            hold_threshold,
-            false,
-        );
+            mode: settings.shortcut_activation,
+            hold_threshold: Duration::from_millis(settings.hold_threshold_ms),
+            external: false,
+            received_at: Instant::now(),
+        });
     }
 
     /// Send an external trigger (SIGUSR2, CLI flag). Always a toggle press,
     /// always exempt from debounce — see [`InputEvent::external`].
     pub fn send_external_input(&self, binding_id: &str, source: &str) {
-        self.send(
-            binding_id,
-            source,
-            true,
-            ShortcutActivation::Toggle,
-            Duration::ZERO,
-            true,
-        );
+        self.send(InputEvent {
+            binding_id: binding_id.into(),
+            hotkey_string: source.into(),
+            extensions: Vec::new(),
+            is_pressed: true,
+            mode: ShortcutActivation::Toggle,
+            hold_threshold: Duration::ZERO,
+            external: true,
+            received_at: Instant::now(),
+        });
     }
 
-    fn send(
-        &self,
-        binding_id: &str,
-        hotkey_string: &str,
-        is_pressed: bool,
-        mode: ShortcutActivation,
-        hold_threshold: Duration,
-        external: bool,
-    ) {
-        if self
-            .tx
-            .send(Command::Input(InputEvent {
-                binding_id: binding_id.to_string(),
-                hotkey_string: hotkey_string.to_string(),
-                is_pressed,
-                mode,
-                hold_threshold,
-                external,
-                received_at: Instant::now(),
-            }))
-            .is_err()
-        {
+    fn send(&self, input: InputEvent) {
+        if self.tx.send(Command::Input(input)).is_err() {
             warn!("Transcription coordinator channel closed");
         }
     }
@@ -746,9 +884,10 @@ fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect) {
         }
         Effect::Stop {
             binding_id,
+            capture_binding,
             hotkey_string,
         } => {
-            stop(app, &binding_id, &hotkey_string);
+            stop(app, &binding_id, &capture_binding, &hotkey_string);
             emit_recording_phase(app, RecordingPhase::Stopped);
         }
     }
@@ -771,12 +910,12 @@ fn start(app: &AppHandle, binding_id: &str, hotkey_string: &str) -> bool {
     recording
 }
 
-fn stop(app: &AppHandle, binding_id: &str, hotkey_string: &str) {
+fn stop(app: &AppHandle, binding_id: &str, capture_binding: &str, hotkey_string: &str) {
     let Some(action) = ACTION_MAP.get(binding_id) else {
         warn!("No action in ACTION_MAP for '{binding_id}'");
         return;
     };
-    action.stop(app, binding_id, hotkey_string);
+    action.stop(app, capture_binding, hotkey_string);
 }
 
 #[cfg(test)]
@@ -960,6 +1099,7 @@ mod tests {
 
     fn ptt_input(is_pressed: bool) -> InputEvent {
         InputEvent {
+            extensions: Vec::new(),
             binding_id: BINDING.to_string(),
             hotkey_string: BINDING.to_string(),
             is_pressed,
@@ -1099,6 +1239,7 @@ mod tests {
         let toggle = |state: &mut CoordinatorState, at: Instant| {
             state.on_input(
                 InputEvent {
+                    extensions: Vec::new(),
                     binding_id: BINDING.to_string(),
                     hotkey_string: BINDING.to_string(),
                     is_pressed: true,
@@ -1162,6 +1303,7 @@ mod tests {
 
     fn toggle_input_for(binding_id: &str, external: bool) -> InputEvent {
         InputEvent {
+            extensions: Vec::new(),
             binding_id: binding_id.to_string(),
             hotkey_string: binding_id.to_string(),
             is_pressed: true,
@@ -1288,6 +1430,7 @@ mod tests {
 
     fn input(mode: ShortcutActivation, is_pressed: bool) -> InputEvent {
         InputEvent {
+            extensions: Vec::new(),
             binding_id: BINDING.to_string(),
             hotkey_string: BINDING.to_string(),
             is_pressed,
@@ -1300,6 +1443,250 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn chord_comparison_uses_parsed_keys_and_modifier_sides() {
+        for (short, long, expected) in [
+            ("alt_right", "rshift+altgr", true),
+            ("option", "shift+alt_right", true),
+            ("control", "ctrl_right", true),
+            ("ctrl_right", "control", false),
+            ("shift+space", "control+shift+space", true),
+            ("f8", "shift+f8", true),
+            ("cmd+shift", "shift+command+k", true),
+            ("ctrl_left", "ctrl_right+shift", false),
+            ("ctrl+k", "ctrl+j", false),
+            ("alt+shift", "shift+option", false),
+        ] {
+            assert_eq!(
+                extends_shortcut(short.parse().unwrap(), long.parse().unwrap()),
+                expected,
+                "{short} -> {long}"
+            );
+        }
+    }
+
+    fn chord_edges(
+        short: &str,
+        full: &str,
+        mode: ShortcutActivation,
+        start: Instant,
+    ) -> impl Fn(&mut CoordinatorState, &str, bool, u64) -> Option<Effect> {
+        let mut settings = crate::settings::get_default_settings();
+        settings.post_process_enabled = true;
+        settings.bindings.get_mut(short).unwrap().current_binding = "alt_right".into();
+        settings.bindings.get_mut(full).unwrap().current_binding = "shift_right+alt_right".into();
+        move |state, binding, pressed, delay| {
+            let at = start + ms(delay);
+            let event = InputEvent {
+                binding_id: binding.into(),
+                hotkey_string: settings.bindings[binding].current_binding.clone(),
+                extensions: if pressed {
+                    shortcut_extensions(&settings, binding)
+                } else {
+                    Vec::new()
+                },
+                received_at: at,
+                ..input(mode, pressed)
+            };
+            state.on_input(event, at)
+        }
+    }
+
+    #[test]
+    fn completing_a_held_prefix_selects_the_full_binding_without_restarting_capture() {
+        use ShortcutActivation::*;
+        for (short, full) in [(BINDING, OTHER_BINDING), (OTHER_BINDING, BINDING)] {
+            for mode in [PushToTalk, HoldOrToggle, Toggle] {
+                for short_up_first in [false, true] {
+                    let mut state = CoordinatorState::new();
+                    let start = Instant::now();
+                    let edge = chord_edges(short, full, mode, start);
+                    assert!(
+                        matches!(edge(&mut state, short, true, 0), Some(Effect::Start {binding_id, ..}) if binding_id == short)
+                    );
+                    assert_eq!(edge(&mut state, full, true, 8), None);
+                    let (first, last) = if short_up_first {
+                        (short, full)
+                    } else {
+                        (full, short)
+                    };
+                    assert_eq!(edge(&mut state, first, false, 500), None);
+                    assert_eq!(edge(&mut state, last, false, 508), None);
+                    let stop = if mode == Toggle {
+                        assert_eq!(edge(&mut state, short, true, 850), None);
+                        edge(&mut state, full, true, 858)
+                    } else {
+                        state.on_grace_expired()
+                    };
+                    assert!(
+                        matches!(stop, Some(Effect::Stop { binding_id, capture_binding, .. }) if binding_id == full && capture_binding == short)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_locked_prefix_stops_only_if_the_second_gesture_remains_a_prefix() {
+        let mut state = CoordinatorState::new();
+        let start = Instant::now();
+        let edge = chord_edges(BINDING, OTHER_BINDING, ShortcutActivation::Toggle, start);
+        assert!(matches!(
+            edge(&mut state, BINDING, true, 0),
+            Some(Effect::Start { .. })
+        ));
+        assert_eq!(edge(&mut state, BINDING, false, 100), None);
+        assert_eq!(edge(&mut state, BINDING, true, 200), None);
+        assert_eq!(edge(&mut state, OTHER_BINDING, true, 480), None);
+        assert_eq!(edge(&mut state, OTHER_BINDING, false, 600), None);
+        assert_eq!(edge(&mut state, BINDING, false, 610), None);
+        assert_eq!(state.stage, Stage::Recording(BINDING.into()));
+        assert_eq!(edge(&mut state, BINDING, true, 700), None);
+        assert!(
+            matches!(edge(&mut state, BINDING, false, 720), Some(Effect::Stop { binding_id, capture_binding, .. }) if binding_id == BINDING && capture_binding == BINDING)
+        );
+    }
+
+    #[test]
+    fn a_quick_full_chord_locks_and_can_be_stopped_with_the_same_chord() {
+        let mut state = CoordinatorState::new();
+        let edge = chord_edges(
+            BINDING,
+            OTHER_BINDING,
+            ShortcutActivation::HoldOrToggle,
+            Instant::now(),
+        );
+        assert!(matches!(
+            edge(&mut state, BINDING, true, 0),
+            Some(Effect::Start { .. })
+        ));
+        assert_eq!(edge(&mut state, OTHER_BINDING, true, 5), None);
+        assert_eq!(edge(&mut state, BINDING, false, 50), None);
+        assert_eq!(edge(&mut state, OTHER_BINDING, false, 60), None);
+        assert_eq!(state.on_grace_expired(), None);
+        assert!(state.is_recording_locked());
+        assert_eq!(edge(&mut state, BINDING, true, 320), None);
+        assert!(
+            matches!(edge(&mut state, OTHER_BINDING, true, 325), Some(Effect::Stop { binding_id, capture_binding, .. }) if binding_id == OTHER_BINDING && capture_binding == BINDING)
+        );
+    }
+
+    #[test]
+    fn a_repeat_immediately_after_completing_a_chord_does_not_toggle_it_off() {
+        let mut state = CoordinatorState::new();
+        let edge = chord_edges(
+            BINDING,
+            OTHER_BINDING,
+            ShortcutActivation::Toggle,
+            Instant::now(),
+        );
+        assert!(matches!(
+            edge(&mut state, BINDING, true, 0),
+            Some(Effect::Start { .. })
+        ));
+        assert_eq!(edge(&mut state, OTHER_BINDING, true, 400), None);
+        assert_eq!(edge(&mut state, OTHER_BINDING, false, 406), None);
+        assert_eq!(edge(&mut state, BINDING, false, 407), None);
+        assert_eq!(edge(&mut state, BINDING, true, 415), None);
+        assert_eq!(edge(&mut state, OTHER_BINDING, true, 420), None);
+        assert!(state.is_recording_locked());
+    }
+
+    #[test]
+    fn hold_or_toggle_measures_the_full_chord_from_its_own_key_down() {
+        for drain_before_chord in [None, Some(false), Some(true)] {
+            let mut state = CoordinatorState::new();
+            let start = Instant::now();
+            if drain_before_chord.is_some() {
+                drive_into_processing(&mut state, start);
+            }
+            let edge = chord_edges(
+                BINDING,
+                OTHER_BINDING,
+                ShortcutActivation::HoldOrToggle,
+                start,
+            );
+            let first = edge(&mut state, BINDING, true, 200);
+            assert_eq!(first.is_some(), drain_before_chord.is_none());
+            if drain_before_chord == Some(true) {
+                assert!(matches!(
+                    state.on_processing_finished(),
+                    Some(Effect::Start { .. })
+                ));
+            }
+            assert_eq!(edge(&mut state, OTHER_BINDING, true, 600), None);
+            if drain_before_chord == Some(false) {
+                assert!(matches!(
+                    state.on_processing_finished(),
+                    Some(Effect::Start { .. })
+                ));
+            }
+            assert_eq!(edge(&mut state, OTHER_BINDING, false, 650), None);
+            assert_eq!(edge(&mut state, BINDING, false, 660), None);
+            assert_eq!(state.on_grace_expired(), None);
+            assert!(state.is_recording_locked());
+        }
+    }
+
+    #[test]
+    fn disabled_and_unrelated_bindings_do_not_delay_a_standalone_shortcut() {
+        let mut settings = crate::settings::get_default_settings();
+        settings.bindings.get_mut(BINDING).unwrap().current_binding = "shift".into();
+        settings
+            .bindings
+            .get_mut(OTHER_BINDING)
+            .unwrap()
+            .current_binding = "shift+f2".into();
+        settings.bindings.get_mut("cancel").unwrap().current_binding = "shift+escape".into();
+        settings.post_process_enabled = false;
+        assert!(shortcut_extensions(&settings, BINDING).is_empty());
+        settings.post_process_enabled = true;
+        assert_eq!(shortcut_extensions(&settings, BINDING), [OTHER_BINDING]);
+        settings
+            .bindings
+            .get_mut(OTHER_BINDING)
+            .unwrap()
+            .current_binding = "f2".into();
+        assert!(shortcut_extensions(&settings, BINDING).is_empty());
+    }
+
+    #[test]
+    fn a_gesture_started_while_busy_survives_the_drain_at_either_edge() {
+        for drain_before_completion in [false, true] {
+            let mut state = CoordinatorState::new();
+            let start = Instant::now();
+            drive_into_processing(&mut state, start);
+            let edge = chord_edges(
+                BINDING,
+                OTHER_BINDING,
+                ShortcutActivation::PushToTalk,
+                start,
+            );
+            assert_eq!(edge(&mut state, BINDING, true, 200), None);
+            if drain_before_completion {
+                assert!(
+                    matches!(state.on_processing_finished(), Some(Effect::Start { binding_id, .. }) if binding_id == BINDING)
+                );
+            }
+            assert_eq!(edge(&mut state, OTHER_BINDING, true, 400), None);
+            if !drain_before_completion {
+                assert!(
+                    matches!(state.on_processing_finished(), Some(Effect::Start { binding_id, .. }) if binding_id == OTHER_BINDING)
+                );
+            }
+            assert_eq!(edge(&mut state, OTHER_BINDING, false, 600), None);
+            assert_eq!(edge(&mut state, BINDING, false, 610), None);
+            let expected_capture = if drain_before_completion {
+                BINDING
+            } else {
+                OTHER_BINDING
+            };
+            assert!(
+                matches!(state.on_grace_expired(), Some(Effect::Stop { binding_id, capture_binding, .. }) if binding_id == OTHER_BINDING && capture_binding == expected_capture)
+            );
+        }
     }
 
     /// Hold-or-toggle: a key held past the threshold is push-to-talk — the
