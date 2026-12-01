@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "저장한 프롬프트 테스트",
+        "label": "선택한 제공업체에 보낼 예시 텍스트",
+        "run": "프롬프트 테스트",
+        "pending": "테스트 중…"
+      },
       "hotkey": {
         "title": "단축키"
       },

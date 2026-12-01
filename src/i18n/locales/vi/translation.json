@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Thử lời nhắc đã lưu",
+        "label": "Văn bản mẫu để gửi đến nhà cung cấp đã chọn",
+        "run": "Thử lời nhắc",
+        "pending": "Đang thử…"
+      },
       "hotkey": {
         "title": "Phím tắt"
       },

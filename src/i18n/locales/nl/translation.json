@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Opgeslagen prompt testen",
+        "label": "Voorbeeldtekst om naar de gekozen aanbieder te sturen",
+        "run": "Prompt testen",
+        "pending": "Bezig met testen…"
+      },
       "hotkey": {
         "title": "Sneltoets"
       },

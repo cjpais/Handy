@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "测试已保存的提示词",
+        "label": "要发送给所选服务提供商的示例文本",
+        "run": "测试提示词",
+        "pending": "正在测试…"
+      },
       "hotkey": {
         "title": "快捷键"
       },

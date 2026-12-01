@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Otestovat uložený pokyn",
+        "label": "Ukázkový text k odeslání vybranému poskytovateli",
+        "run": "Otestovat pokyn",
+        "pending": "Probíhá test…"
+      },
       "hotkey": {
         "title": "Klávesová zkratka"
       },

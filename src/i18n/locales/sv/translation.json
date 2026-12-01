@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Testa sparad instruktion",
+        "label": "Exempeltext att skicka till den valda leverantören",
+        "run": "Testa instruktionen",
+        "pending": "Testar…"
+      },
       "hotkey": {
         "title": "Snabbkommando"
       },

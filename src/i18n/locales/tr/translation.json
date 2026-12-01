@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Kayıtlı istemi test et",
+        "label": "Seçilen sağlayıcıya gönderilecek örnek metin",
+        "run": "İstemi test et",
+        "pending": "Test ediliyor…"
+      },
       "hotkey": {
         "title": "Kısayol Tuşu"
       },

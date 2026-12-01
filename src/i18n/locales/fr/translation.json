@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Tester l’instruction enregistrée",
+        "label": "Exemple de texte à envoyer au fournisseur sélectionné",
+        "run": "Tester l’instruction",
+        "pending": "Test en cours…"
+      },
       "hotkey": {
         "title": "Raccourci clavier"
       },

@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Test zapisanego polecenia",
+        "label": "Przykładowy tekst do wysłania do wybranego dostawcy",
+        "run": "Testuj polecenie",
+        "pending": "Testowanie…"
+      },
       "hotkey": {
         "title": "Skrót klawiszowy"
       },

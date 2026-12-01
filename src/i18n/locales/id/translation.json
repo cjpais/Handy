@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Uji instruksi tersimpan",
+        "label": "Teks contoh untuk dikirim ke penyedia yang dipilih",
+        "run": "Uji instruksi",
+        "pending": "Sedang menguji…"
+      },
       "hotkey": {
         "title": "Pintasan"
       },

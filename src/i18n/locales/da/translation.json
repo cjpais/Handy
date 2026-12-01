@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Test gemt instruktion",
+        "label": "Eksempeltekst, der sendes til den valgte udbyder",
+        "run": "Test instruktion",
+        "pending": "Tester…"
+      },
       "hotkey": {
         "title": "Genvejstast"
       },

@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Gespeicherten Prompt testen",
+        "label": "Beispieltext zum Senden an den ausgewählten Anbieter",
+        "run": "Prompt testen",
+        "pending": "Test läuft…"
+      },
       "hotkey": {
         "title": "Tastenkürzel"
       },

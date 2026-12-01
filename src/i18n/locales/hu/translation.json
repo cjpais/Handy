@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Mentett utasítás tesztelése",
+        "label": "A kiválasztott szolgáltatónak küldendő mintaszöveg",
+        "run": "Utasítás tesztelése",
+        "pending": "Tesztelés…"
+      },
       "hotkey": {
         "title": "Billentyűparancs"
       },

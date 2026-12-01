@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Testar as instruções salvas",
+        "label": "Texto de exemplo a enviar ao provedor selecionado",
+        "run": "Testar instruções",
+        "pending": "Testando…"
+      },
       "hotkey": {
         "title": "Tecla de atalho"
       },

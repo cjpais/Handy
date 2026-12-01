@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "測試已儲存的提示詞",
+        "label": "要傳送給所選服務供應商的範例文字",
+        "run": "測試提示詞",
+        "pending": "測試中…"
+      },
       "hotkey": {
         "title": "快捷鍵"
       },

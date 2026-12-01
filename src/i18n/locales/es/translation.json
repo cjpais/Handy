@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Probar las instrucciones guardadas",
+        "label": "Texto de ejemplo que se enviará al proveedor seleccionado",
+        "run": "Probar instrucciones",
+        "pending": "Probando…"
+      },
       "hotkey": {
         "title": "Tecla de acceso rápido"
       },

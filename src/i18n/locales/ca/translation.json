@@ -628,6 +628,12 @@
       }
     },
     "postProcessing": {
+      "tester": {
+        "title": "Prova les instruccions desades",
+        "label": "Text de mostra per enviar al proveïdor seleccionat",
+        "run": "Prova les instruccions",
+        "pending": "S’està provant…"
+      },
       "hotkey": {
         "title": "Drecera de teclat"
       },
