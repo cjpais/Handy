@@ -104,6 +104,7 @@ fn set_mute(mute: bool) {
     {
         if !macos_output_mute::set(mute) {
             use std::process::Command;
+            debug!("Output device has no mute switch CoreAudio can set; using osascript");
             let script = format!(
                 "set volume output muted {}",
                 if mute { "true" } else { "false" }
