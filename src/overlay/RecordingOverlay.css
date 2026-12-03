@@ -32,6 +32,28 @@
   --ov-base-h: 40px; /* control-row height (.sbase) */
   --ov-cap-max-h: 64px; /* max height of the scrolling live-text region */
 }
+
+/* No color-mix() (Safari < 16.2, i.e. the system WebKit on macOS 10.15–12):
+   without this the card background resolves to transparent and only the
+   waveform and the cancel glyph are drawn. See the fallback in theme.css. */
+@supports not (color: color-mix(in srgb, red 50%, blue)) {
+  :root {
+    /* Opaque instead of 98%: indistinguishable, and still follows the theme. */
+    --s-surface: var(--color-background);
+    --s-accent-soft: rgba(250, 162, 202, 0.2); /* light logo-primary at 20% */
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --s-accent-soft: rgba(242, 140, 187, 0.2); /* dark logo-primary at 20% */
+    }
+  }
+  :root[data-theme="light"] {
+    --s-accent-soft: rgba(250, 162, 202, 0.2);
+  }
+  :root[data-theme="dark"] {
+    --s-accent-soft: rgba(242, 140, 187, 0.2);
+  }
+}
 /* ============================================================
    Unified overlay stage — one fixed, transparent container shared by the compact
    pill and the Live panel (both render the same `.scard` base). The card is
