@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Gizli Başlat",
-        "description": "Pencereyi açmadan sistem tepsisinde başlatır."
+        "description": "Pencereyi açmadan başlat.",
+        "needsTray": "Sistem tepsisi simgesi gerekir. Simge olmadan pencere kapatılınca Handy kapanır."
       },
       "autostart": {
         "label": "Başlangıçta Çalıştır",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Tepsi Simgesini Göster",
-        "description": "Handy simgesini sistem tepsisinde göster."
+        "description": "Handy simgesini sistem tepsisinde göster. Kapalıyken pencere kapatılınca Handy kapanır.",
+        "descriptionMacos": "Handy simgesini menü çubuğunda göster. Kapalıyken Handy Dock'ta kalır."
       },
       "overlay": {
         "style": {

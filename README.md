@@ -116,6 +116,8 @@ Flags can be combined for autostart scenarios:
 handy --start-hidden --no-tray
 ```
 
+This runs Handy with no window and no tray icon; control it with your shortcut or `--toggle-transcription`, and launch Handy again to open its window. Without a tray icon, closing the window quits Handy on Windows and Linux (on macOS it stays in the Dock).
+
 > **macOS tip:** When Handy is installed as an app bundle, invoke the binary directly:
 >
 > ```bash

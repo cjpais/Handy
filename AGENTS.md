@@ -203,20 +203,35 @@ Handy supports command-line parameters on all platforms for integration with scr
 
 **Implementation:** `cli.rs` (definitions), `main.rs` (parsing), `lib.rs` (applying), `signal_handle.rs` (shared logic)
 
-| Flag                     | Description                                                |
-| ------------------------ | ---------------------------------------------------------- |
-| `--toggle-transcription` | Toggle recording on/off; starts it if Handy isn't running  |
-| `--toggle-post-process`  | Toggle recording with post-processing on/off               |
-| `--cancel`               | Cancel the current operation on a running instance         |
-| `--start-hidden`         | Launch without showing the main window (tray icon visible) |
-| `--no-tray`              | Launch without system tray (closing window quits the app)  |
-| `--debug`                | Enable debug mode with verbose (Trace) logging             |
+| Flag                     | Description                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| `--toggle-transcription` | Toggle recording on/off; starts it if Handy isn't running                               |
+| `--toggle-post-process`  | Toggle recording with post-processing on/off                                            |
+| `--cancel`               | Cancel the current operation on a running instance                                      |
+| `--start-hidden`         | Launch without showing the main window (honored even with `--no-tray`)                  |
+| `--no-tray`              | Launch without system tray (closing the window quits; on macOS Handy stays in the Dock) |
+| `--debug`                | Enable debug mode with verbose (Trace) logging                                          |
 
 **Key design decisions:**
 
 - CLI flags are runtime-only overrides — they do NOT modify persisted settings
+- `--no-tray` and `--start-hidden` act like the tray and Start Hidden settings for one run; see [Window and tray behavior](#window-and-tray-behavior)
 - Remote control flags work via `tauri_plugin_single_instance`: second instance sends args, then exits
 - `send_transcription_input()` in `signal_handle.rs` is shared between signal handlers and CLI
+
+## Window and tray behavior
+
+Closing the main window never quits while Handy has somewhere to live; where that is depends only on whether the tray is on (`tray::tray_enabled`: the setting, and no `--no-tray`). Start Hidden means "launch as if the window had been closed" (`tray::starts_hidden`).
+
+| Tray | macOS                                         | Windows / Linux                                                           |
+| ---- | --------------------------------------------- | ------------------------------------------------------------------------- |
+| On   | Menu bar only, no Dock icon                   | Tray                                                                      |
+| Off  | Dock icon (reopens the window); never neither | Nowhere: closing the window quits; Start Hidden is greyed out and ignored |
+
+- No setting is overridden at runtime: the Start Hidden setting applies wherever Handy has somewhere to live. Only permission onboarding forces the window open.
+- `--start-hidden` is always honored, so `--start-hidden --no-tray` on Windows/Linux is an intentional headless launch; launching Handy again opens the window.
+- With Start Hidden greyed out, the settings page shows it off but keeps the saved value for when the tray returns.
+- History: #903 forced the window open with the tray off and dropped quit-on-close (#667); this caused #2355, #1005 and #1932.
 
 ## Debug Mode
 

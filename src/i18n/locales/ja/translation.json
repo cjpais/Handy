@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "非表示で起動",
-        "description": "ウィンドウを開かずにシステムトレイに起動。"
+        "description": "ウィンドウを開かずに起動します。",
+        "needsTray": "トレイアイコンが必要です。アイコンがない場合、ウィンドウを閉じると Handy は終了します。"
       },
       "autostart": {
         "label": "起動時に実行",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "トレイアイコンを表示",
-        "description": "システムトレイに Handy のアイコンを表示します。"
+        "description": "システムトレイに Handy のアイコンを表示します。オフの場合、ウィンドウを閉じると Handy は終了します。",
+        "descriptionMacos": "メニューバーに Handy のアイコンを表示します。オフの場合、Handy は Dock に残ります。"
       },
       "overlay": {
         "style": {

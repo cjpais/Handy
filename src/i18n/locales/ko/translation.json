@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "숨김으로 시작",
-        "description": "창을 열지 않고 시스템 트레이에서 실행합니다."
+        "description": "창을 열지 않고 시작합니다.",
+        "needsTray": "트레이 아이콘이 필요합니다. 아이콘이 없으면 창을 닫을 때 Handy가 종료됩니다."
       },
       "autostart": {
         "label": "시작 시 실행",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "트레이 아이콘 표시",
-        "description": "시스템 트레이에 Handy 아이콘을 표시합니다."
+        "description": "시스템 트레이에 Handy 아이콘을 표시합니다. 끄면 창을 닫을 때 Handy가 종료됩니다.",
+        "descriptionMacos": "메뉴 막대에 Handy 아이콘을 표시합니다. 끄면 Handy가 Dock에 남아 있습니다."
       },
       "overlay": {
         "style": {
