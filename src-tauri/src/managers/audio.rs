@@ -1314,6 +1314,11 @@ impl AudioRecordingManager {
 
     /// Takes effect on the next open, so a warm stream is reopened.
     pub fn update_raw_microphone_capture(&self, enabled: bool) -> Result<(), anyhow::Error> {
+        // Only WASAPI has raw streams: elsewhere there is nothing to reopen.
+        if !cfg!(windows) {
+            self.raw_microphone_capture.store(enabled, Ordering::Release);
+            return Ok(());
+        }
         self.update_open_option(
             &self.raw_microphone_capture,
             enabled,
