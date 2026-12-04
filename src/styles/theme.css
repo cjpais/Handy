@@ -3,6 +3,9 @@
  * logo-primary / background-ui for brand and primary actions; plum for keys
  * and picks (onboarding); moss / warning / error (+ -wash) for status.
  * demo-*, wordmark and mascot are illustration, not UI.
+ *
+ * Tokens using color-mix() need a precomputed copy in the @supports block at
+ * the end; `bun run check:color-fallbacks` verifies it.
  */
 
 :root {
@@ -243,13 +246,9 @@
   --color-error-wash: var(--dark-color-error-wash);
 }
 
-/*
- * Fallback for WebViews without color-mix() (Safari < 16.2). Tauri uses the
- * system WebKit, so this covers macOS 10.15–12 without a Safari update applied
- * to the system framework. color-mix() there is invalid and every token above
- * built with it resolves to transparent. Same colors, precomputed: mixing with
- * `transparent` is the color at that alpha. Keep in sync with the tokens above.
- */
+/* No color-mix() in old WebKit (macOS 10.15–12): these tokens resolve to
+   transparent there, so they get precomputed values. Mixing with
+   `transparent` is the color at that alpha. */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :root {
     --dark-color-demo-window: #343332;

@@ -2,6 +2,7 @@
 
 :root {
   --s-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* color-mix() tokens need a copy in the @supports block below. */
   /* Near-opaque app surface (theme.css --color-background at 98%). Auto-flips
      light/dark with --color-background, so no dark-mode override is needed. */
   --s-surface: color-mix(in srgb, var(--color-background) 98%, transparent);
@@ -33,12 +34,10 @@
   --ov-cap-max-h: 64px; /* max height of the scrolling live-text region */
 }
 
-/* No color-mix() (Safari < 16.2, i.e. the system WebKit on macOS 10.15–12):
-   without this the card background resolves to transparent and only the
-   waveform and the cancel glyph are drawn. See the fallback in theme.css. */
+/* No color-mix() in old WebKit; see the fallback in theme.css. */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :root {
-    /* Opaque instead of 98%: indistinguishable, and still follows the theme. */
+    /* Opaque instead of 98%: looks the same. */
     --s-surface: var(--color-background);
     --s-accent-soft: rgba(250, 162, 202, 0.2); /* light logo-primary at 20% */
   }
