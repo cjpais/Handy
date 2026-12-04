@@ -3,6 +3,9 @@
  * logo-primary / background-ui for brand and primary actions; plum for keys
  * and picks (onboarding); moss / warning / error (+ -wash) for status.
  * demo-*, wordmark and mascot are illustration, not UI.
+ *
+ * Tokens using color-mix() need a precomputed copy in the @supports block at
+ * the end; `bun run check:color-fallbacks` verifies it.
  */
 
 :root {
@@ -241,4 +244,66 @@
   --color-moss-wash: var(--dark-color-moss-wash);
   --color-warning-wash: var(--dark-color-warning-wash);
   --color-error-wash: var(--dark-color-error-wash);
+}
+
+/* No color-mix() in old WebKit (macOS 10.15–12): these tokens resolve to
+   transparent there, so they get precomputed values. Mixing with
+   `transparent` is the color at that alpha. */
+@supports not (color: color-mix(in srgb, red 50%, blue)) {
+  :root {
+    --dark-color-demo-window: #343332;
+    --light-demo-wallpaper:
+      radial-gradient(110% 80% at 90% 105%, #fbcfe3 0%, transparent 60%),
+      radial-gradient(90% 80% at 5% -5%, #ded7f4 0%, transparent 62%), #f0ebf6;
+    --dark-demo-wallpaper:
+      radial-gradient(110% 80% at 90% 105%, #533543 0%, transparent 60%),
+      radial-gradient(90% 80% at 5% -5%, #403658 0%, transparent 62%), #1f1a1e;
+    --light-demo-pill-shadow:
+      0 0 0 1px rgba(218, 88, 147, 0.16), 0 10px 26px -10px rgba(0, 0, 0, 0.35);
+    --dark-demo-pill-shadow:
+      0 0 0 1px rgba(242, 140, 187, 0.2), 0 10px 26px -10px rgba(0, 0, 0, 0.6);
+    --light-color-moss-wash: #e3ece8;
+    --dark-color-moss-wash: #39413a;
+    --light-color-warning-wash: #f7ebde;
+    --dark-color-warning-wash: #494028;
+    --light-color-error-wash: #f7e1e1;
+    --dark-color-error-wash: #493533;
+
+    --color-line-strong: rgba(128, 128, 128, 0.8);
+    --color-line: rgba(128, 128, 128, 0.2);
+    --color-wash: rgba(128, 128, 128, 0.1);
+
+    /* These follow --color-text / --color-plum, so they need a light/dark
+       pair and the same theme switching as the tokens above. */
+    --light-color-ink-2: rgba(15, 15, 15, 0.6);
+    --dark-color-ink-2: rgba(251, 251, 251, 0.6);
+    --light-color-plum-pick: rgba(56, 39, 49, 0.6);
+    --dark-color-plum-pick: rgba(251, 251, 251, 0.6);
+    --light-color-plum-faint: rgba(56, 39, 49, 0.22);
+    --dark-color-plum-faint: rgba(251, 251, 251, 0.22);
+
+    --color-ink-2: var(--light-color-ink-2);
+    --color-plum-pick: var(--light-color-plum-pick);
+    --color-plum-faint: var(--light-color-plum-faint);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-ink-2: var(--dark-color-ink-2);
+      --color-plum-pick: var(--dark-color-plum-pick);
+      --color-plum-faint: var(--dark-color-plum-faint);
+    }
+  }
+
+  :root[data-theme="light"] {
+    --color-ink-2: var(--light-color-ink-2);
+    --color-plum-pick: var(--light-color-plum-pick);
+    --color-plum-faint: var(--light-color-plum-faint);
+  }
+
+  :root[data-theme="dark"] {
+    --color-ink-2: var(--dark-color-ink-2);
+    --color-plum-pick: var(--dark-color-plum-pick);
+    --color-plum-faint: var(--dark-color-plum-faint);
+  }
 }
