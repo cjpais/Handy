@@ -841,6 +841,10 @@
         "title": "Buffer Perekaman Tambahan",
         "description": "Waktu tambahan (dalam milidetik) untuk terus merekam setelah Anda melepas tombol agar audio di bagian akhir tetap tertangkap. 0 = tanpa buffer tambahan."
       },
+      "rawMicrophoneCapture": {
+        "title": "Tangkapan Mikrofon Mentah",
+        "description": "Melewati efek yang diterapkan Windows dan driver audio pada mikrofon, seperti Voice Clarity dan peredam bising. Dapat memperbaiki mikrofon yang hanya merekam keheningan. Matikan jika dikte memburuk."
+      },
       "languageDetectionWindow": {
         "title": "Audio Deteksi Bahasa",
         "description": "Detik ucapan yang didengar pendeteksi bahasa. Lebih lama lebih akurat tetapi lebih lambat."

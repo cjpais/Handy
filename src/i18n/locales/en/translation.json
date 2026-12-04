@@ -841,6 +841,10 @@
         "title": "Extra Recording Buffer",
         "description": "Extra time (in milliseconds) to keep recording after you release the key, to capture trailing audio. 0 = no extra buffer."
       },
+      "rawMicrophoneCapture": {
+        "title": "Raw Microphone Capture",
+        "description": "Skips the effects Windows and your audio driver apply to the microphone, such as Voice Clarity and noise suppression. Can fix microphones that record only silence. Turn off if dictation gets worse."
+      },
       "languageDetectionWindow": {
         "title": "Language Detection Audio",
         "description": "Seconds of speech the language detector hears. Longer is more accurate but slower."

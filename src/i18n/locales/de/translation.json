@@ -841,6 +841,10 @@
         "title": "Zusätzlicher Aufnahmepuffer",
         "description": "Zusätzliche Zeit (in Millisekunden), um nach dem Loslassen der Taste weiter aufzunehmen, um nachlaufendes Audio zu erfassen. 0 = kein zusätzlicher Puffer."
       },
+      "rawMicrophoneCapture": {
+        "title": "Rohe Mikrofonaufnahme",
+        "description": "Umgeht die Effekte, die Windows und der Audiotreiber auf das Mikrofon anwenden, etwa Voice Clarity und Rauschunterdrückung. Kann Mikrofone beheben, die nur Stille aufnehmen. Ausschalten, wenn das Diktieren schlechter wird."
+      },
       "languageDetectionWindow": {
         "title": "Audio für Spracherkennung",
         "description": "Sekunden Sprache, die die Spracherkennung hört. Länger ist genauer, aber langsamer."

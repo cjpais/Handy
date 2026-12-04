@@ -841,6 +841,10 @@
         "title": "Extra opnamebuffer",
         "description": "Extra tijd (in milliseconden) om te blijven opnemen nadat je de toets loslaat, om naloopaudio op te vangen. 0 = geen extra buffer."
       },
+      "rawMicrophoneCapture": {
+        "title": "Ruwe microfoonopname",
+        "description": "Slaat de effecten over die Windows en het audiostuurprogramma op de microfoon toepassen, zoals Voice Clarity en ruisonderdrukking. Kan microfoons verhelpen die alleen stilte opnemen. Zet uit als het dicteren slechter wordt."
+      },
       "languageDetectionWindow": {
         "title": "Audio voor taaldetectie",
         "description": "Seconden spraak die de taaldetector hoort. Langer is nauwkeuriger maar trager."

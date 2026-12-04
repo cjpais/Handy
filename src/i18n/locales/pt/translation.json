@@ -841,6 +841,10 @@
         "title": "Buffer de gravação extra",
         "description": "Tempo extra (em milissegundos) para continuar gravando após soltar a tecla, para capturar áudio restante. 0 = sem buffer extra."
       },
+      "rawMicrophoneCapture": {
+        "title": "Captura bruta do microfone",
+        "description": "Ignora os efeitos que o Windows e o driver de áudio aplicam ao microfone, como Voice Clarity e supressão de ruído. Pode corrigir microfones que gravam apenas silêncio. Desative se o ditado piorar."
+      },
       "languageDetectionWindow": {
         "title": "Áudio de detecção de idioma",
         "description": "Segundos de fala que o detector de idioma ouve. Mais longo é mais preciso, porém mais lento."

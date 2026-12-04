@@ -514,6 +514,11 @@ pub struct AppSettings {
     /// another Apple device is playing through it.
     #[serde(default)]
     pub airpods_mode: bool,
+    /// Windows only: ask for raw microphone streams, which skip the optional
+    /// effects (Voice Clarity, noise suppression) that make some drivers
+    /// deliver digital silence.
+    #[serde(default = "default_raw_microphone_capture")]
+    pub raw_microphone_capture: bool,
     #[serde(default)]
     pub keyboard_implementation: KeyboardImplementation,
     #[serde(default = "default_show_tray_icon")]
@@ -658,6 +663,10 @@ fn default_chinese_script() -> ChineseScript {
             .map(String::as_str),
     )
     .unwrap_or_default()
+}
+
+fn default_raw_microphone_capture() -> bool {
+    true
 }
 
 fn default_debug_mode() -> bool {
@@ -1057,6 +1066,7 @@ pub fn get_default_settings() -> AppSettings {
         experimental_enabled: false,
         lazy_stream_close: false,
         airpods_mode: false,
+        raw_microphone_capture: default_raw_microphone_capture(),
         keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
         paste_delay_ms: default_paste_delay_ms(),

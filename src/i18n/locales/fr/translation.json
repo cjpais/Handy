@@ -841,6 +841,10 @@
         "title": "Tampon d'enregistrement supplémentaire",
         "description": "Temps supplémentaire (en millisecondes) pour continuer l'enregistrement après avoir relâché la touche, pour capturer l'audio restant. 0 = pas de tampon supplémentaire."
       },
+      "rawMicrophoneCapture": {
+        "title": "Capture brute du micro",
+        "description": "Contourne les effets que Windows et le pilote audio appliquent au micro, comme Voice Clarity et la suppression du bruit. Peut corriger les micros qui n'enregistrent que du silence. Désactivez-le si la dictée se dégrade."
+      },
       "languageDetectionWindow": {
         "title": "Audio de détection de la langue",
         "description": "Secondes de parole entendues par le détecteur de langue. Plus long est plus précis mais plus lent."

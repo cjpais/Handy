@@ -841,6 +841,10 @@
         "title": "Búfer de grabación adicional",
         "description": "Tiempo adicional (en milisegundos) para seguir grabando después de soltar la tecla, para capturar el audio restante. 0 = sin búfer adicional."
       },
+      "rawMicrophoneCapture": {
+        "title": "Captura directa del micrófono",
+        "description": "Omite los efectos que Windows y el controlador de audio aplican al micrófono, como Voice Clarity y la supresión de ruido. Puede solucionar micrófonos que solo graban silencio. Desactívalo si empeora el dictado."
+      },
       "languageDetectionWindow": {
         "title": "Audio de detección de idioma",
         "description": "Segundos de voz que escucha el detector de idioma. Más largo es más preciso pero más lento."

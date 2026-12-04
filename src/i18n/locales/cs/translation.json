@@ -841,6 +841,10 @@
         "title": "Extra vyrovnávací paměť nahrávání",
         "description": "Extra čas (v milisekundách) pro pokračování nahrávání po uvolnění klávesy, pro zachycení zbývajícího zvuku. 0 = žádná extra vyrovnávací paměť."
       },
+      "rawMicrophoneCapture": {
+        "title": "Přímý záznam z mikrofonu",
+        "description": "Vynechá efekty, které Windows a zvukový ovladač aplikují na mikrofon, například Voice Clarity a potlačení šumu. Může opravit mikrofony, které nahrávají jen ticho. Vypněte, pokud se diktování zhorší."
+      },
       "languageDetectionWindow": {
         "title": "Zvuk pro rozpoznání jazyka",
         "description": "Kolik sekund řeči detektor jazyka slyší. Delší je přesnější, ale pomalejší."

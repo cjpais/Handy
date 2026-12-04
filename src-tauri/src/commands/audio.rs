@@ -407,3 +407,22 @@ pub async fn change_airpods_mode_setting(app: AppHandle, enabled: bool) -> Resul
     write_settings(&app, settings);
     Ok(())
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn change_raw_microphone_capture_setting(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    // Reopen off the main run loop; persist only once the reopen succeeds.
+    let manager = app.state::<Arc<AudioRecordingManager>>().inner().clone();
+    tokio::task::spawn_blocking(move || manager.update_raw_microphone_capture(enabled))
+        .await
+        .map_err(|e| format!("audio task join failed: {e}"))?
+        .map_err(|e| format!("Failed to update raw microphone capture: {e}"))?;
+
+    let mut settings = get_settings(&app);
+    settings.raw_microphone_capture = enabled;
+    write_settings(&app, settings);
+    Ok(())
+}

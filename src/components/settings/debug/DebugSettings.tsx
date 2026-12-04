@@ -7,6 +7,7 @@ import { PasteDelay } from "./PasteDelay";
 import { HoldThreshold } from "./HoldThreshold";
 import { ReliablePasteToggle } from "./ReliablePaste";
 import { RecordingBuffer } from "./RecordingBuffer";
+import { RawMicrophoneCapture } from "./RawMicrophoneCapture";
 import { LanguageDetectionWindow } from "./LanguageDetectionWindow";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { AlwaysOnMicrophone } from "../AlwaysOnMicrophone";
@@ -72,6 +73,7 @@ export const DebugSettings: React.FC<DebugSettingsProps> = ({
         <RecordingBuffer descriptionMode="tooltip" grouped={true} />
         <LanguageDetectionWindow descriptionMode="tooltip" grouped={true} />
         <AlwaysOnMicrophone descriptionMode="tooltip" grouped={true} />
+        <RawMicrophoneCapture descriptionMode="tooltip" grouped={true} />
         <ClamshellMicrophoneSelector descriptionMode="tooltip" grouped={true} />
         <KeyboardDiagnostic />
         <LiveLogViewer descriptionMode="tooltip" grouped={true} />

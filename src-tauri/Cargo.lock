@@ -2535,8 +2535,7 @@ dependencies = [
 [[package]]
 name = "handy-cpal"
 version = "0.18.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07b0f0a55e498d0260eae6bc9a61a976b60d0c014c038771d6fbcc95907b79d4"
+source = "git+https://github.com/handy-computer/cpal?branch=wasapi-raw-capture#f4e440816752e434b7d385c3c040dba2812dafe5"
 dependencies = [
  "alsa",
  "block2",
@@ -2588,8 +2587,7 @@ dependencies = [
 [[package]]
 name = "handy-recorder"
 version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29602f3465cb080cc437b08903ea7ef395c55a41120264a897acdd25ff9b255a"
+source = "git+https://github.com/handy-computer/handy-recorder?branch=wasapi-raw-capture#8ac9682653d59ddf08525bcf5e3693a845f49c6a"
 dependencies = [
  "dasp_sample",
  "futures",

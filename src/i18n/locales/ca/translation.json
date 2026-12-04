@@ -841,6 +841,10 @@
         "title": "Marge addicional d'enregistrament",
         "description": "Temps addicional (en mil·lisegons) durant el qual es continua enregistrant després de deixar anar la tecla per capturar l'àudio final. 0 = sense marge addicional."
       },
+      "rawMicrophoneCapture": {
+        "title": "Captura directa del micròfon",
+        "description": "Omet els efectes que Windows i el controlador d'àudio apliquen al micròfon, com ara Voice Clarity i la supressió de soroll. Pot arreglar micròfons que només enregistren silenci. Desactiva-ho si el dictat empitjora."
+      },
       "languageDetectionWindow": {
         "title": "Àudio de detecció d'idioma",
         "description": "Segons de veu que escolta el detector d'idioma. Més llarg és més precís però més lent."

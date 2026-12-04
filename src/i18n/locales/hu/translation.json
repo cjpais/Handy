@@ -841,6 +841,10 @@
         "title": "Extra felvételi puffer",
         "description": "Extra idő (ezredmásodpercben), ameddig a billentyű elengedése után is rögzít, hogy a lecsengő hang is felkerüljön. 0 = nincs extra puffer."
       },
+      "rawMicrophoneCapture": {
+        "title": "Nyers mikrofonfelvétel",
+        "description": "Kihagyja azokat az effektusokat, amelyeket a Windows és a hangillesztő alkalmaz a mikrofonra, például a Voice Clarityt és a zajszűrést. Megjavíthatja a csak csendet rögzítő mikrofonokat. Kapcsolja ki, ha a diktálás romlik."
+      },
       "languageDetectionWindow": {
         "title": "Nyelvfelismerési időablak",
         "description": "Hány másodpercnyi beszédet hall a nyelvfelismerő. A hosszabb pontosabb, de lassabb."
