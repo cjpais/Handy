@@ -1316,7 +1316,8 @@ impl AudioRecordingManager {
     pub fn update_raw_microphone_capture(&self, enabled: bool) -> Result<(), anyhow::Error> {
         // Only WASAPI has raw streams: elsewhere there is nothing to reopen.
         if !cfg!(windows) {
-            self.raw_microphone_capture.store(enabled, Ordering::Release);
+            self.raw_microphone_capture
+                .store(enabled, Ordering::Release);
             return Ok(());
         }
         self.update_open_option(
