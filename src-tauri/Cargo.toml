@@ -65,7 +65,7 @@ symphonia = { version = "0.5.5", features = ["aac", "alac", "isomp4", "mp3", "ai
 symphonia-adapter-libopus = "0.2.9"
 # Resamples a decoded file to 16 kHz; the version handy-recorder already uses.
 rubato = "5"
-handy-recorder = "0.1.1"
+handy-recorder = "0.1.2"
 reqwest = { version = "0.12", features = ["json", "stream", "gzip", "brotli", "deflate"] }
 futures-util = "0.3"
 rustfft = "6.4.0"
@@ -208,8 +208,6 @@ transcribe-cpp = { version = "0.5.0", default-features = false, features = [
 [patch.crates-io]
 tao = { git = "https://github.com/cjpais/tao", rev = "c3bee28c1d446d95f08c95c3b6f8d4bde052b876" }
 tao-macros = { git = "https://github.com/cjpais/tao", rev = "c3bee28c1d446d95f08c95c3b6f8d4bde052b876" }
-# WASAPI buffer fallback test build (#2531); replace with the published version.
-handy-recorder = { git = "https://github.com/handy-computer/handy-recorder", branch = "fix/wasapi-buffer-fallback" }
 
 [dev-dependencies]
 tempfile = "3"

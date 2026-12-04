@@ -2587,8 +2587,9 @@ dependencies = [
 
 [[package]]
 name = "handy-recorder"
-version = "0.1.1"
-source = "git+https://github.com/handy-computer/handy-recorder?branch=fix%2Fwasapi-buffer-fallback#8430c76d0aedc682752b353e036d6b39a98b76af"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c63d4f4f9a5553899d3476e27bed670f165f888b51c07efadd55a69223f230b"
 dependencies = [
  "dasp_sample",
  "futures",
