@@ -841,6 +841,10 @@
         "title": "Buffer di registrazione extra",
         "description": "Tempo extra (in millisecondi) per continuare a registrare dopo aver rilasciato il tasto, per catturare l'audio finale. 0 = nessun buffer extra."
       },
+      "rawMicrophoneCapture": {
+        "title": "Acquisizione diretta del microfono",
+        "description": "Solo Windows. Salta gli effetti che Windows e il driver audio applicano al microfono, come Voice Clarity e la soppressione del rumore. Risolve i microfoni che registrano solo silenzio. Disattivalo se la dettatura peggiora."
+      },
       "languageDetectionWindow": {
         "title": "Audio per il rilevamento della lingua",
         "description": "Secondi di parlato ascoltati dal rilevatore di lingua. Più lungo è più preciso ma più lento."

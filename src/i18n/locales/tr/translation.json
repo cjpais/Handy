@@ -841,6 +841,10 @@
         "title": "Ekstra Kayıt Tamponu",
         "description": "Tuşu bıraktıktan sonra arka plandaki sesi yakalamak için kaydı sürdürme süresi (milisaniye). 0 = ekstra tampon yok."
       },
+      "rawMicrophoneCapture": {
+        "title": "Ham Mikrofon Kaydı",
+        "description": "Yalnızca Windows. Windows'un ve ses sürücüsünün mikrofona uyguladığı Voice Clarity ve gürültü bastırma gibi efektleri atlar. Yalnızca sessizlik kaydeden mikrofonları düzeltir. Dikte kötüleşirse kapatın."
+      },
       "languageDetectionWindow": {
         "title": "Dil Algılama Sesi",
         "description": "Dil algılayıcının duyduğu konuşma saniyesi. Daha uzun daha doğru ama daha yavaştır."

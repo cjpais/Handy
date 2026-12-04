@@ -177,6 +177,16 @@ const settingUpdaters: {
     commands.changeExperimentalEnabledSetting(value as boolean),
   lazy_stream_close: (value) =>
     commands.changeLazyStreamCloseSetting(value as boolean),
+  raw_microphone_capture: async (value) => {
+    const result = await commands.changeRawMicrophoneCaptureSetting(
+      value as boolean,
+    );
+    if (result.status === "error") {
+      // Same as airpods_mode: a rejected change rolls the toggle back.
+      notify({ title: result.error });
+      throw new Error(result.error);
+    }
+  },
   airpods_mode: async (value) => {
     const result = await commands.changeAirpodsModeSetting(value as boolean);
     if (result.status === "error") {

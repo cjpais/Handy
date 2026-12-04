@@ -841,6 +841,10 @@
         "title": "Bộ đệm ghi âm thêm",
         "description": "Thời gian thêm (tính bằng mili giây) để tiếp tục ghi âm sau khi nhả phím, để thu âm thanh cuối. 0 = không có bộ đệm thêm."
       },
+      "rawMicrophoneCapture": {
+        "title": "Thu âm micrô thô",
+        "description": "Chỉ Windows. Bỏ qua các hiệu ứng mà Windows và trình điều khiển âm thanh áp dụng cho micrô, như Voice Clarity và khử tiếng ồn. Khắc phục micrô chỉ ghi được im lặng. Tắt nếu đọc chính tả kém đi."
+      },
       "languageDetectionWindow": {
         "title": "Âm thanh nhận diện ngôn ngữ",
         "description": "Số giây giọng nói mà trình nhận diện ngôn ngữ nghe. Dài hơn thì chính xác hơn nhưng chậm hơn."

@@ -841,6 +841,10 @@
         "title": "額外錄音緩衝",
         "description": "放開按鍵後繼續錄音的額外時間（毫秒），以捕捉尾音。0 = 無額外緩衝。"
       },
+      "rawMicrophoneCapture": {
+        "title": "原始麥克風擷取",
+        "description": "僅限 Windows。略過 Windows 與音訊驅動程式套用在麥克風上的效果，例如 Voice Clarity 與噪音抑制。修正只錄到靜音的麥克風。若聽寫變差，請關閉。"
+      },
       "languageDetectionWindow": {
         "title": "語言偵測音訊",
         "description": "語言偵測器聆聽的語音秒數。越長越準確，但越慢。"

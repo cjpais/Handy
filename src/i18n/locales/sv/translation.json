@@ -841,6 +841,10 @@
         "title": "Extra inspelningsbuffert",
         "description": "Extra tid (i millisekunder) för att fortsätta spela in efter att du släppt tangenten, för att fånga upp avslutande ljud. 0 = ingen extra buffert."
       },
+      "rawMicrophoneCapture": {
+        "title": "Rå mikrofoninspelning",
+        "description": "Endast Windows. Hoppar över effekterna som Windows och ljuddrivrutinen lägger på mikrofonen, till exempel Voice Clarity och brusreducering. Åtgärdar mikrofoner som bara spelar in tystnad. Stäng av om dikteringen blir sämre."
+      },
       "languageDetectionWindow": {
         "title": "Ljud för språkidentifiering",
         "description": "Sekunder tal som språkidentifieringen hör. Längre är noggrannare men långsammare."

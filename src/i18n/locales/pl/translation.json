@@ -841,6 +841,10 @@
         "title": "Dodatkowy bufor nagrywania",
         "description": "Dodatkowy czas (w milisekundach) na kontynuowanie nagrywania po zwolnieniu klawisza, aby przechwycić końcowy dźwięk. 0 = brak dodatkowego bufora."
       },
+      "rawMicrophoneCapture": {
+        "title": "Surowe nagrywanie z mikrofonu",
+        "description": "Tylko Windows. Pomija efekty, które Windows i sterownik audio nakładają na mikrofon, takie jak Voice Clarity i redukcja szumów. Naprawia mikrofony nagrywające tylko ciszę. Wyłącz, jeśli dyktowanie się pogorszy."
+      },
       "languageDetectionWindow": {
         "title": "Dźwięk do wykrywania języka",
         "description": "Ile sekund mowy słyszy detektor języka. Dłużej znaczy dokładniej, ale wolniej."

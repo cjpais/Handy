@@ -841,6 +841,10 @@
         "title": "추가 녹음 버퍼",
         "description": "키를 놓은 후 추가로 녹음을 계속하는 시간(밀리초). 후행 오디오를 캡처하기 위함. 0 = 추가 버퍼 없음."
       },
+      "rawMicrophoneCapture": {
+        "title": "마이크 원본 캡처",
+        "description": "Windows 전용. Voice Clarity, 소음 억제 등 Windows와 오디오 드라이버가 마이크에 적용하는 효과를 건너뜁니다. 무음만 녹음되는 마이크 문제를 해결합니다. 받아쓰기가 나빠지면 끄세요."
+      },
       "languageDetectionWindow": {
         "title": "언어 감지 오디오",
         "description": "언어 감지기가 듣는 음성의 초 단위 길이입니다. 길수록 정확하지만 느립니다."

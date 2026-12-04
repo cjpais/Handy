@@ -841,6 +841,10 @@
         "title": "Ekstra optagelsesbuffer",
         "description": "Ekstra tid (i millisekunder) til at fortsætte optagelsen, efter du slipper tasten, for at fange efterfølgende lyd. 0 = ingen ekstra buffer."
       },
+      "rawMicrophoneCapture": {
+        "title": "Rå mikrofonoptagelse",
+        "description": "Kun Windows. Springer de effekter over, som Windows og lyddriveren lægger på mikrofonen, f.eks. Voice Clarity og støjdæmpning. Løser mikrofoner, der kun optager stilhed. Slå fra, hvis dikteringen bliver dårligere."
+      },
       "languageDetectionWindow": {
         "title": "Lyd til sprogregistrering",
         "description": "Sekunder tale, som sprogregistreringen hører. Længere er mere præcist, men langsommere."
