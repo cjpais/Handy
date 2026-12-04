@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Přímý záznam z mikrofonu",
-        "description": "Pouze Windows. Vynechá efekty, které Windows a zvukový ovladač aplikují na mikrofon, například Voice Clarity a potlačení šumu. Opravuje mikrofony, které nahrávají jen ticho. Vypněte, pokud se diktování zhorší."
+        "description": "Vynechá efekty, které Windows a zvukový ovladač aplikují na mikrofon, například Voice Clarity a potlačení šumu. Může opravit mikrofony, které nahrávají jen ticho. Vypněte, pokud se diktování zhorší."
       },
       "languageDetectionWindow": {
         "title": "Zvuk pro rozpoznání jazyka",

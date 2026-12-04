@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Nyers mikrofonfelvétel",
-        "description": "Csak Windows. Kihagyja azokat az effektusokat, amelyeket a Windows és a hangillesztő alkalmaz a mikrofonra, például a Voice Clarityt és a zajszűrést. Megjavítja a csak csendet rögzítő mikrofonokat. Kapcsolja ki, ha a diktálás romlik."
+        "description": "Kihagyja azokat az effektusokat, amelyeket a Windows és a hangillesztő alkalmaz a mikrofonra, például a Voice Clarityt és a zajszűrést. Megjavíthatja a csak csendet rögzítő mikrofonokat. Kapcsolja ki, ha a diktálás romlik."
       },
       "languageDetectionWindow": {
         "title": "Nyelvfelismerési időablak",

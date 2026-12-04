@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Rohe Mikrofonaufnahme",
-        "description": "Nur Windows. Umgeht die Effekte, die Windows und der Audiotreiber auf das Mikrofon anwenden, etwa Voice Clarity und Rauschunterdrückung. Behebt Mikrofone, die nur Stille aufnehmen. Ausschalten, wenn das Diktieren schlechter wird."
+        "description": "Umgeht die Effekte, die Windows und der Audiotreiber auf das Mikrofon anwenden, etwa Voice Clarity und Rauschunterdrückung. Kann Mikrofone beheben, die nur Stille aufnehmen. Ausschalten, wenn das Diktieren schlechter wird."
       },
       "languageDetectionWindow": {
         "title": "Audio für Spracherkennung",

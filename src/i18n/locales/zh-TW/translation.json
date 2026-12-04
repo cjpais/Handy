@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "原始麥克風擷取",
-        "description": "僅限 Windows。略過 Windows 與音訊驅動程式套用在麥克風上的效果，例如 Voice Clarity 與噪音抑制。修正只錄到靜音的麥克風。若聽寫變差，請關閉。"
+        "description": "略過 Windows 與音訊驅動程式套用在麥克風上的效果，例如 Voice Clarity 與噪音抑制。可能修正只錄到靜音的麥克風。若聽寫變差，請關閉。"
       },
       "languageDetectionWindow": {
         "title": "語言偵測音訊",

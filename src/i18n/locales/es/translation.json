@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Captura directa del micrófono",
-        "description": "Solo Windows. Omite los efectos que Windows y el controlador de audio aplican al micrófono, como Voice Clarity y la supresión de ruido. Soluciona micrófonos que solo graban silencio. Desactívalo si empeora el dictado."
+        "description": "Omite los efectos que Windows y el controlador de audio aplican al micrófono, como Voice Clarity y la supresión de ruido. Puede solucionar micrófonos que solo graban silencio. Desactívalo si empeora el dictado."
       },
       "languageDetectionWindow": {
         "title": "Audio de detección de idioma",

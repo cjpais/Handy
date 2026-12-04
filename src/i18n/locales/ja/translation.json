@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "マイクの生キャプチャ",
-        "description": "Windows のみ。Voice Clarity やノイズ抑制など、Windows とオーディオドライバーがマイクに適用するエフェクトを通しません。無音しか録音されないマイクを修正します。音声入力が悪化する場合はオフにしてください。"
+        "description": "Voice Clarity やノイズ抑制など、Windows とオーディオドライバーがマイクに適用するエフェクトを通しません。無音しか録音されないマイクが直る場合があります。音声入力が悪化する場合はオフにしてください。"
       },
       "languageDetectionWindow": {
         "title": "言語検出の音声",

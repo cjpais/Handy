@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Captura directa del micròfon",
-        "description": "Només Windows. Omet els efectes que Windows i el controlador d'àudio apliquen al micròfon, com ara Voice Clarity i la supressió de soroll. Arregla micròfons que només enregistren silenci. Desactiva-ho si el dictat empitjora."
+        "description": "Omet els efectes que Windows i el controlador d'àudio apliquen al micròfon, com ara Voice Clarity i la supressió de soroll. Pot arreglar micròfons que només enregistren silenci. Desactiva-ho si el dictat empitjora."
       },
       "languageDetectionWindow": {
         "title": "Àudio de detecció d'idioma",

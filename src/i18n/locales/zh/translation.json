@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "原始麦克风采集",
-        "description": "仅限 Windows。跳过 Windows 和音频驱动对麦克风施加的效果，例如 Voice Clarity 和降噪。修复只录到静音的麦克风。如果听写变差，请关闭。"
+        "description": "跳过 Windows 和音频驱动对麦克风施加的效果，例如 Voice Clarity 和降噪。可能修复只录到静音的麦克风。如果听写变差，请关闭。"
       },
       "languageDetectionWindow": {
         "title": "语言检测音频",

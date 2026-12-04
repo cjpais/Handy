@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Ruwe microfoonopname",
-        "description": "Alleen Windows. Slaat de effecten over die Windows en het audiostuurprogramma op de microfoon toepassen, zoals Voice Clarity en ruisonderdrukking. Verhelpt microfoons die alleen stilte opnemen. Zet uit als het dicteren slechter wordt."
+        "description": "Slaat de effecten over die Windows en het audiostuurprogramma op de microfoon toepassen, zoals Voice Clarity en ruisonderdrukking. Kan microfoons verhelpen die alleen stilte opnemen. Zet uit als het dicteren slechter wordt."
       },
       "languageDetectionWindow": {
         "title": "Audio voor taaldetectie",

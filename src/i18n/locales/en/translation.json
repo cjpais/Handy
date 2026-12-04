@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Raw Microphone Capture",
-        "description": "Windows only. Skips the effects Windows and your audio driver apply to the microphone, such as Voice Clarity and noise suppression. Fixes microphones that record only silence. Turn off if dictation gets worse."
+        "description": "Skips the effects Windows and your audio driver apply to the microphone, such as Voice Clarity and noise suppression. Can fix microphones that record only silence. Turn off if dictation gets worse."
       },
       "languageDetectionWindow": {
         "title": "Language Detection Audio",

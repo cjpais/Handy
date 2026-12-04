@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Tangkapan Mikrofon Mentah",
-        "description": "Hanya Windows. Melewati efek yang diterapkan Windows dan driver audio pada mikrofon, seperti Voice Clarity dan peredam bising. Memperbaiki mikrofon yang hanya merekam keheningan. Matikan jika dikte memburuk."
+        "description": "Melewati efek yang diterapkan Windows dan driver audio pada mikrofon, seperti Voice Clarity dan peredam bising. Dapat memperbaiki mikrofon yang hanya merekam keheningan. Matikan jika dikte memburuk."
       },
       "languageDetectionWindow": {
         "title": "Audio Deteksi Bahasa",

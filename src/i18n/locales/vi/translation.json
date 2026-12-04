@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Thu âm micrô thô",
-        "description": "Chỉ Windows. Bỏ qua các hiệu ứng mà Windows và trình điều khiển âm thanh áp dụng cho micrô, như Voice Clarity và khử tiếng ồn. Khắc phục micrô chỉ ghi được im lặng. Tắt nếu đọc chính tả kém đi."
+        "description": "Bỏ qua các hiệu ứng mà Windows và trình điều khiển âm thanh áp dụng cho micrô, như Voice Clarity và khử tiếng ồn. Có thể khắc phục micrô chỉ ghi được im lặng. Tắt nếu đọc chính tả kém đi."
       },
       "languageDetectionWindow": {
         "title": "Âm thanh nhận diện ngôn ngữ",

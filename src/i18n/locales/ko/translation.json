@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "마이크 원본 캡처",
-        "description": "Windows 전용. Voice Clarity, 소음 억제 등 Windows와 오디오 드라이버가 마이크에 적용하는 효과를 건너뜁니다. 무음만 녹음되는 마이크 문제를 해결합니다. 받아쓰기가 나빠지면 끄세요."
+        "description": "Voice Clarity, 소음 억제 등 Windows와 오디오 드라이버가 마이크에 적용하는 효과를 건너뜁니다. 무음만 녹음되는 마이크 문제를 해결할 수 있습니다. 받아쓰기가 나빠지면 끄세요."
       },
       "languageDetectionWindow": {
         "title": "언어 감지 오디오",

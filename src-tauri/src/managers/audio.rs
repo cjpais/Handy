@@ -1314,11 +1314,15 @@ impl AudioRecordingManager {
 
     /// Takes effect on the next open, so a warm stream is reopened.
     pub fn update_raw_microphone_capture(&self, enabled: bool) -> Result<(), anyhow::Error> {
-        self.update_open_option(&self.raw_microphone_capture, enabled, "raw capture")
+        self.update_open_option(
+            &self.raw_microphone_capture,
+            enabled,
+            "raw microphone capture",
+        )
     }
 
-    /// Sets a switch read when the microphone opens, reopening a warm stream
-    /// with it; a failed reopen restores the previous value.
+    /// Sets an option read on open and reopens a warm stream; a failed reopen
+    /// restores the old value.
     fn update_open_option(
         &self,
         option: &AtomicBool,

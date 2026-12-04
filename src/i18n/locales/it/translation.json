@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Acquisizione diretta del microfono",
-        "description": "Solo Windows. Salta gli effetti che Windows e il driver audio applicano al microfono, come Voice Clarity e la soppressione del rumore. Risolve i microfoni che registrano solo silenzio. Disattivalo se la dettatura peggiora."
+        "description": "Salta gli effetti che Windows e il driver audio applicano al microfono, come Voice Clarity e la soppressione del rumore. Può risolvere i microfoni che registrano solo silenzio. Disattivalo se la dettatura peggiora."
       },
       "languageDetectionWindow": {
         "title": "Audio per il rilevamento della lingua",

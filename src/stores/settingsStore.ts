@@ -182,7 +182,7 @@ const settingUpdaters: {
       value as boolean,
     );
     if (result.status === "error") {
-      // Same as airpods_mode: a rejected change rolls the toggle back.
+      // The throw rolls the toggle back; the notice says why.
       notify({ title: result.error });
       throw new Error(result.error);
     }

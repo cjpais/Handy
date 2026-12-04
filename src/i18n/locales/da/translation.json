@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Rå mikrofonoptagelse",
-        "description": "Kun Windows. Springer de effekter over, som Windows og lyddriveren lægger på mikrofonen, f.eks. Voice Clarity og støjdæmpning. Løser mikrofoner, der kun optager stilhed. Slå fra, hvis dikteringen bliver dårligere."
+        "description": "Springer de effekter over, som Windows og lyddriveren lægger på mikrofonen, f.eks. Voice Clarity og støjdæmpning. Kan løse mikrofoner, der kun optager stilhed. Slå fra, hvis dikteringen bliver dårligere."
       },
       "languageDetectionWindow": {
         "title": "Lyd til sprogregistrering",

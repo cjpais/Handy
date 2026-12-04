@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Rå mikrofoninspelning",
-        "description": "Endast Windows. Hoppar över effekterna som Windows och ljuddrivrutinen lägger på mikrofonen, till exempel Voice Clarity och brusreducering. Åtgärdar mikrofoner som bara spelar in tystnad. Stäng av om dikteringen blir sämre."
+        "description": "Hoppar över effekterna som Windows och ljuddrivrutinen lägger på mikrofonen, till exempel Voice Clarity och brusreducering. Kan åtgärda mikrofoner som bara spelar in tystnad. Stäng av om dikteringen blir sämre."
       },
       "languageDetectionWindow": {
         "title": "Ljud för språkidentifiering",

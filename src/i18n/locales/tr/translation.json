@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Ham Mikrofon Kaydı",
-        "description": "Yalnızca Windows. Windows'un ve ses sürücüsünün mikrofona uyguladığı Voice Clarity ve gürültü bastırma gibi efektleri atlar. Yalnızca sessizlik kaydeden mikrofonları düzeltir. Dikte kötüleşirse kapatın."
+        "description": "Windows'un ve ses sürücüsünün mikrofona uyguladığı Voice Clarity ve gürültü bastırma gibi efektleri atlar. Yalnızca sessizlik kaydeden mikrofonları düzeltebilir. Dikte kötüleşirse kapatın."
       },
       "languageDetectionWindow": {
         "title": "Dil Algılama Sesi",

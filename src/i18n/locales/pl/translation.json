@@ -843,7 +843,7 @@
       },
       "rawMicrophoneCapture": {
         "title": "Surowe nagrywanie z mikrofonu",
-        "description": "Tylko Windows. Pomija efekty, które Windows i sterownik audio nakładają na mikrofon, takie jak Voice Clarity i redukcja szumów. Naprawia mikrofony nagrywające tylko ciszę. Wyłącz, jeśli dyktowanie się pogorszy."
+        "description": "Pomija efekty, które Windows i sterownik audio nakładają na mikrofon, takie jak Voice Clarity i redukcja szumów. Może naprawić mikrofony nagrywające tylko ciszę. Wyłącz, jeśli dyktowanie się pogorszy."
       },
       "languageDetectionWindow": {
         "title": "Dźwięk do wykrywania języka",
