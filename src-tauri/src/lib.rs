@@ -9,7 +9,9 @@ mod chinese_script;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod context_menu;
 pub mod engine_supervisor;
+mod file_intake;
 mod helpers;
 mod input;
 mod language_detection;
@@ -45,12 +47,14 @@ pub use utils::env_flag_enabled;
 #[cfg(target_os = "linux")]
 pub use utils::{disable_gamescope_wsi_layer, gamescope_wsi_disabled_by_handy};
 
+use clap::Parser;
 use env_filter::Builder as EnvFilterBuilder;
 use managers::audio::AudioRecordingManager;
 use managers::history::HistoryManager;
 use managers::model::ModelManager;
 use managers::transcription::TranscriptionManager;
 use managers::transcription_jobs::TranscriptionJobManager;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use tauri::image::Image;
@@ -221,6 +225,11 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     app_handle.manage(history_manager.clone());
     app_handle.manage(tray::TrayState::new());
     app_handle.manage(TranscriptionJobManager::new(app_handle));
+    file_intake::start(app_handle);
+
+    // Re-registered on every start, so the entry follows a moved or updated
+    // executable (portable installs, AppImage).
+    context_menu::sync(app_handle);
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -700,6 +709,8 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_theme_setting,
             shortcut::change_start_hidden_setting,
             shortcut::change_autostart_setting,
+            shortcut::change_context_menu_setting,
+            shortcut::change_context_menu_save_txt_setting,
             shortcut::change_translate_to_english_setting,
             shortcut::change_selected_language_setting,
             shortcut::change_spoken_languages_setting,
@@ -839,7 +850,9 @@ pub fn run(cli_args: CliArgs) {
     specta_builder
         .export(
             Typescript::default().bigint(BigIntExportBehavior::Number),
-            "../src/bindings.ts",
+            // Absolute, so a dev build launched from elsewhere (a Quick
+            // Action, Finder, another folder) still finds the file.
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts"),
         )
         .expect("Failed to export typescript bindings");
 
@@ -913,8 +926,17 @@ pub fn run(cli_args: CliArgs) {
     // app is already open, so skip it in headless mode and run a standalone
     // instance instead.
     if !headless_mode {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == "--toggle-transcription") {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // Parsed, not matched, since paths may contain anything. A parse
+            // failure (e.g. a flag from another Handy version) falls through
+            // to the flag checks below.
+            let forwarded = CliArgs::try_parse_from(&args)
+                .ok()
+                .filter(|forwarded| !forwarded.transcribe.is_empty());
+            if let Some(forwarded) = forwarded {
+                let save_txt = file_intake::wants_txt(app, &forwarded);
+                file_intake::submit(app, &forwarded.transcribe, Some(Path::new(&cwd)), save_txt);
+            } else if args.iter().any(|a| a == "--toggle-transcription") {
                 signal_handle::send_transcription_input(app, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
@@ -952,6 +974,7 @@ pub fn run(cli_args: CliArgs) {
         ))
         .manage(cli_args.clone())
         .manage(notices::NoticeStore::default())
+        .manage(file_intake::FileIntake::new())
         .setup(move |app| {
             #[cfg(target_os = "windows")]
             log::info!(
@@ -1141,6 +1164,13 @@ pub fn run(cli_args: CliArgs) {
                 show_main_window(&app_handle);
             }
 
+            // Handy wasn't running, so no single-instance callback handled this.
+            if !cli_args.transcribe.is_empty() {
+                let cwd = std::env::current_dir().ok();
+                let save_txt = file_intake::wants_txt(&app_handle, &cli_args);
+                file_intake::submit(&app_handle, &cli_args.transcribe, cwd.as_deref(), save_txt);
+            }
+
             // Handy wasn't running, so no single-instance callback handles this flag; do it here (#2554).
             // Must stay at the end of setup(): recording starts immediately and needs the managers, tray and overlay.
             if cli_args.toggle_transcription {
@@ -1198,6 +1228,20 @@ pub fn run(cli_args: CliArgs) {
     // `app` is only used by the macOS arm.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     app.run(|app, event| match &event {
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => {
+            // "Open With → Handy", a drop on the Dock icon, or the Quick
+            // Action. May arrive before setup on a cold start; the intake
+            // queues it until its worker starts.
+            let files: Vec<_> = urls
+                .iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .collect();
+            if !files.is_empty() {
+                // Not the right-click menu, so no .txt.
+                file_intake::submit(app, &files, None, false);
+            }
+        }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
             // Fired when the already-running bundle is launched again from

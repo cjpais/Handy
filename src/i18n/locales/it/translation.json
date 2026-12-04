@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Scorciatoie bloccate da Secure Input",
     "language": "Lingua",
     "autoLanguage": "Automatico",
-    "otherLanguages": "Altre lingue"
+    "otherLanguages": "Altre lingue",
+    "extractTextWithHandy": "Estrai testo con Handy"
   },
   "sidebar": {
     "general": "Generale",
@@ -499,6 +500,16 @@
         "description": "Avvia senza aprire la finestra.",
         "needsTray": "Richiede l'icona nell'area di notifica. Senza, chiudere la finestra chiude Handy."
       },
+      "contextMenu": {
+        "label": "Mostra nel menu contestuale",
+        "description": "Aggiunge «Estrai testo con Handy» al menu contestuale dei file audio e video.",
+        "macHint": "Nel Finder si trova in Azioni rapide. Se manca, scegli Azioni rapide → Personalizza… e attivala.",
+        "linuxHint": "Funziona in GNOME File (sotto Script), Dolphin, Nemo e Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Salva la trascrizione accanto al file",
+        "description": "I file inviati dal menu contestuale ricevono anche la trascrizione come .txt nella stessa cartella, per esempio lecture.txt per lecture.mp4. Un file esistente non viene mai sostituito."
+      },
       "autostart": {
         "label": "Avvia all'Accensione",
         "description": "Avvia Handy automaticamente quando accedi al computer."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Trascritto senza post-elaborazione",
     "filePostProcessFailed": "La post-elaborazione non è terminata, quindi la trascrizione è stata salvata così com'è.",
     "fileTranscriptionFailedTitle": "Trascrizione del file non riuscita",
+    "fileUnreadableTitle": "Impossibile leggere l'audio",
+    "fileUnreadable": "Handy non è riuscito a estrarre l'audio da questi file. Potrebbero essere danneggiati o in un formato che Handy non sa leggere.",
+    "transcriptNotSavedTitle": "Impossibile salvare la trascrizione",
+    "transcriptNotSaved": "Handy non è riuscito a salvare un .txt accanto a questi file, per esempio perché la cartella è di sola lettura. Le trascrizioni sono nella Cronologia.",
     "transcriptionFailedTitle": "Trascrizione non riuscita"
   },
   "notices": {

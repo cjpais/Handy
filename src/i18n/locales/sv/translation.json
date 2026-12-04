@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Kortkommandon blockeras av Secure Input",
     "language": "Språk",
     "autoLanguage": "Automatiskt",
-    "otherLanguages": "Andra språk"
+    "otherLanguages": "Andra språk",
+    "extractTextWithHandy": "Extrahera text med Handy"
   },
   "sidebar": {
     "general": "Allmänt",
@@ -499,6 +500,16 @@
         "description": "Starta utan att öppna fönstret.",
         "needsTray": "Kräver ikonen i systemfältet. Utan den avslutas Handy när fönstret stängs."
       },
+      "contextMenu": {
+        "label": "Visa i högerklicksmenyn",
+        "description": "Lägger till ”Extrahera text med Handy” i högerklicksmenyn för ljud- och videofiler.",
+        "macHint": "I Finder finns den under Snabbåtgärder. Saknas den väljer du Snabbåtgärder → Anpassa… och slår på den.",
+        "linuxHint": "Fungerar i GNOME Filer (under Skript), Dolphin, Nemo och Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Spara transkription bredvid filen",
+        "description": "Filer som skickas från högerklicksmenyn får också sin transkription som .txt i samma mapp, till exempel lecture.txt för lecture.mp4. En befintlig fil ersätts aldrig."
+      },
       "autostart": {
         "label": "Starta vid uppstart",
         "description": "Starta Handy automatiskt när du loggar in på din dator."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transkriberat utan efterbearbetning",
     "filePostProcessFailed": "Efterbearbetningen slutfördes inte, så transkriptionen sparades som den är.",
     "fileTranscriptionFailedTitle": "Transkriptionen av filen misslyckades",
+    "fileUnreadableTitle": "Kunde inte läsa ljud",
+    "fileUnreadable": "Handy kunde inte hämta ljud från de här filerna. De kan vara skadade eller i ett format som Handy inte kan läsa.",
+    "transcriptNotSavedTitle": "Kunde inte spara transkription",
+    "transcriptNotSaved": "Handy kunde inte spara en .txt bredvid de här filerna, till exempel för att mappen är skrivskyddad. Transkriptionerna finns i Historik.",
     "transcriptionFailedTitle": "Transkriptionen misslyckades"
   },
   "notices": {

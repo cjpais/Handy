@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ A Biztonságos bevitel letiltotta a billentyűparancsokat",
     "language": "Nyelv",
     "autoLanguage": "Automatikus",
-    "otherLanguages": "További nyelvek"
+    "otherLanguages": "További nyelvek",
+    "extractTextWithHandy": "Szöveg kinyerése a Handyvel"
   },
   "sidebar": {
     "general": "Általános",
@@ -499,6 +500,16 @@
         "description": "Indítás az ablak megnyitása nélkül.",
         "needsTray": "Ehhez a tálcaikon szükséges. Nélküle az ablak bezárásakor a Handy kilép."
       },
+      "contextMenu": {
+        "label": "Megjelenítés a helyi menüben",
+        "description": "Hozzáadja a „Szöveg kinyerése a Handyvel” elemet a hang- és videofájlok helyi menüjéhez.",
+        "macHint": "A Finderben a Gyorsműveletek között található. Ha hiányzik, válaszd a Gyorsműveletek → Testreszabás… elemet, és kapcsold be.",
+        "linuxHint": "Működik a GNOME Fájlokban (a Parancsfájlok alatt), a Dolphinban, a Nemóban és a Thunarban."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Átirat mentése a fájl mellé",
+        "description": "A helyi menüből küldött fájlok átirata .txt fájlként is bekerül ugyanabba a mappába, például lecture.mp4 mellé lecture.txt. Meglévő fájlt sosem cserél le."
+      },
       "autostart": {
         "label": "Automatikus indítás",
         "description": "A Handy automatikus indítása, amikor bejelentkezel a számítógépedre."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Átírva utófeldolgozás nélkül",
     "filePostProcessFailed": "Az utófeldolgozás nem fejeződött be, ezért az eredeti átirat lett mentve.",
     "fileTranscriptionFailedTitle": "A fájl átírása sikertelen",
+    "fileUnreadableTitle": "A hang nem olvasható",
+    "fileUnreadable": "A Handy nem tudott hangot kinyerni ezekből a fájlokból. Lehet, hogy sérültek, vagy olyan formátumúak, amelyet a Handy nem tud olvasni.",
+    "transcriptNotSavedTitle": "Az átirat nem menthető",
+    "transcriptNotSaved": "A Handy nem tudott .txt fájlt menteni ezek mellé a fájlok mellé, például mert a mappa csak olvasható. Az átiratok az Előzményekben vannak.",
     "transcriptionFailedTitle": "Az átírás sikertelen"
   },
   "notices": {

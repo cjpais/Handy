@@ -722,6 +722,42 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+;  "Extract text with Handy" in Explorer's right-click menu, per user. Same keys
+; and extensions as src-tauri/src/context_menu/windows.rs: Handy rewrites them on
+; start with the translated label, and removes them when the setting is off.
+!define HANDY_VERB_KEY "Software\Classes\SystemFileAssociations"
+
+!macro HANDY_CONTEXT_MENU_ADD EXT
+  WriteRegStr HKCU "${HANDY_VERB_KEY}\.${EXT}\shell\HandyTranscribe" "MUIVerb" "Extract text with Handy"
+  WriteRegStr HKCU "${HANDY_VERB_KEY}\.${EXT}\shell\HandyTranscribe" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr HKCU "${HANDY_VERB_KEY}\.${EXT}\shell\HandyTranscribe" "MultiSelectModel" "Player"
+  WriteRegStr HKCU "${HANDY_VERB_KEY}\.${EXT}\shell\HandyTranscribe\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --from-context-menu --transcribe $\"%1$\""
+!macroend
+
+!macro HANDY_CONTEXT_MENU_REMOVE EXT
+  DeleteRegKey HKCU "${HANDY_VERB_KEY}\.${EXT}\shell\HandyTranscribe"
+!macroend
+
+!macro HANDY_CONTEXT_MENU ACTION
+  !insertmacro ${ACTION} mp3
+  !insertmacro ${ACTION} m4a
+  !insertmacro ${ACTION} aac
+  !insertmacro ${ACTION} wav
+  !insertmacro ${ACTION} flac
+  !insertmacro ${ACTION} ogg
+  !insertmacro ${ACTION} oga
+  !insertmacro ${ACTION} opus
+  !insertmacro ${ACTION} aif
+  !insertmacro ${ACTION} aiff
+  !insertmacro ${ACTION} mp4
+  !insertmacro ${ACTION} m4v
+  !insertmacro ${ACTION} mov
+  !insertmacro ${ACTION} webm
+  !insertmacro ${ACTION} mkv
+  ; SHCNE_ASSOCCHANGED, so Explorer picks up the change without a restart
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -750,6 +786,8 @@ Section Install
   ; --- PORTABLE MODE --- Skip file associations and deep links for portable installs
   ${If} $PortableMode <> 1
     ; Create file associations
+    !insertmacro HANDY_CONTEXT_MENU HANDY_CONTEXT_MENU_ADD
+
     {{#each file_associations as |association| ~}}
       {{#each association.ext as |ext| ~}}
          !insertmacro APP_ASSOCIATE "{{ext}}" "{{or association.name ext}}" "{{association-description association.description ext}}" "$INSTDIR\${MAINBINARYNAME}.exe,0" "Open with ${PRODUCTNAME}" "$INSTDIR\${MAINBINARYNAME}.exe $\"%1$\""
@@ -903,6 +941,9 @@ Section Uninstall
       !insertmacro APP_UNASSOCIATE "{{ext}}" "{{or association.name ext}}"
     {{/each}}
   {{/each}}
+
+  ; Delete the right-click menu entry
+  !insertmacro HANDY_CONTEXT_MENU HANDY_CONTEXT_MENU_REMOVE
 
   ; Delete deep links
   {{#each deep_link_protocols as |protocol| ~}}

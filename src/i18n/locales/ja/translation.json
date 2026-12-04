@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Secure Input でショートカットがブロック中",
     "language": "言語",
     "autoLanguage": "自動",
-    "otherLanguages": "その他の言語"
+    "otherLanguages": "その他の言語",
+    "extractTextWithHandy": "Handy でテキストを抽出"
   },
   "sidebar": {
     "general": "一般",
@@ -499,6 +500,16 @@
         "description": "ウィンドウを開かずに起動します。",
         "needsTray": "トレイアイコンが必要です。アイコンがない場合、ウィンドウを閉じると Handy は終了します。"
       },
+      "contextMenu": {
+        "label": "右クリックメニューに表示",
+        "description": "オーディオファイルとビデオファイルの右クリックメニューに「Handy でテキストを抽出」を追加します。",
+        "macHint": "Finder では「クイックアクション」にあります。見つからない場合は「クイックアクション」→「カスタマイズ…」でオンにしてください。",
+        "linuxHint": "GNOME ファイル（「スクリプト」内）、Dolphin、Nemo、Thunar で使えます。"
+      },
+      "contextMenuSaveTxt": {
+        "label": "文字起こしをファイルの横に保存",
+        "description": "右クリックメニューから送ったファイルは、文字起こしが同じフォルダーに .txt としても保存されます（例: lecture.mp4 には lecture.txt）。既存のファイルが置き換えられることはありません。"
+      },
       "autostart": {
         "label": "起動時に実行",
         "description": "コンピューターにログインしたときに Handy を自動的に起動。"
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "後処理なしで文字起こししました",
     "filePostProcessFailed": "後処理が完了しなかったため、文字起こしをそのまま保存しました。",
     "fileTranscriptionFailedTitle": "ファイルの文字起こしに失敗しました",
+    "fileUnreadableTitle": "音声を読み込めません",
+    "fileUnreadable": "これらのファイルから音声を取り出せませんでした。ファイルが破損しているか、Handy が読み込めない形式の可能性があります。",
+    "transcriptNotSavedTitle": "文字起こしを保存できません",
+    "transcriptNotSaved": "フォルダーが読み取り専用などの理由で、これらのファイルの横に .txt を保存できませんでした。文字起こしは履歴にあります。",
     "transcriptionFailedTitle": "文字起こしに失敗しました"
   },
   "notices": {

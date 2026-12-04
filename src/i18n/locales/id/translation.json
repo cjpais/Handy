@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Pintasan diblokir oleh Secure Input",
     "language": "Bahasa",
     "autoLanguage": "Otomatis",
-    "otherLanguages": "Bahasa Lain"
+    "otherLanguages": "Bahasa Lain",
+    "extractTextWithHandy": "Ekstrak teks dengan Handy"
   },
   "sidebar": {
     "general": "Umum",
@@ -499,6 +500,16 @@
         "description": "Jalankan tanpa membuka jendela.",
         "needsTray": "Memerlukan ikon baki sistem. Tanpanya, menutup jendela akan menutup Handy."
       },
+      "contextMenu": {
+        "label": "Tampilkan di Menu Klik Kanan",
+        "description": "Menambahkan “Ekstrak teks dengan Handy” ke menu klik kanan file audio dan video.",
+        "macHint": "Di Finder, ada di Tindakan Cepat. Jika tidak ada, pilih Tindakan Cepat → Sesuaikan… lalu aktifkan.",
+        "linuxHint": "Berfungsi di GNOME Files (di bawah Skrip), Dolphin, Nemo, dan Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Simpan Transkrip di Samping File",
+        "description": "File yang dikirim dari menu klik kanan juga mendapat transkripnya sebagai .txt di folder yang sama, misalnya lecture.txt untuk lecture.mp4. File yang sudah ada tidak pernah ditimpa."
+      },
       "autostart": {
         "label": "Jalankan saat Komputer Dinyalakan",
         "description": "Mulai Handy secara otomatis saat Anda masuk ke komputer."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Ditranskripsi Tanpa Pascaproses",
     "filePostProcessFailed": "Pascaproses tidak selesai, jadi transkrip disimpan apa adanya.",
     "fileTranscriptionFailedTitle": "Transkripsi File Gagal",
+    "fileUnreadableTitle": "Tidak Dapat Membaca Audio",
+    "fileUnreadable": "Handy tidak dapat mengambil audio dari file ini. File mungkin rusak atau dalam format yang tidak dapat dibaca Handy.",
+    "transcriptNotSavedTitle": "Tidak Dapat Menyimpan Transkrip",
+    "transcriptNotSaved": "Handy tidak dapat menyimpan .txt di samping file ini, misalnya karena foldernya hanya-baca. Transkripnya ada di Riwayat.",
     "transcriptionFailedTitle": "Transkripsi Gagal"
   },
   "notices": {

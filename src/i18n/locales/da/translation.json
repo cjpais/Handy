@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Genveje blokeret af Secure Input",
     "language": "Sprog",
     "autoLanguage": "Automatisk",
-    "otherLanguages": "Andre sprog"
+    "otherLanguages": "Andre sprog",
+    "extractTextWithHandy": "Udtræk tekst med Handy"
   },
   "sidebar": {
     "general": "Generelt",
@@ -499,6 +500,16 @@
         "description": "Start uden at åbne vinduet.",
         "needsTray": "Kræver ikonet i systembakken. Uden det afslutter Handy, når vinduet lukkes."
       },
+      "contextMenu": {
+        "label": "Vis i højrekliksmenuen",
+        "description": "Tilføjer “Udtræk tekst med Handy” til højrekliksmenuen for lyd- og videofiler.",
+        "macHint": "I Finder findes den under Hurtige handlinger. Mangler den, så vælg Hurtige handlinger → Tilpas… og slå den til.",
+        "linuxHint": "Virker i GNOME Files (under Scripts), Dolphin, Nemo og Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Gem transskription ved siden af filen",
+        "description": "Filer sendt fra højrekliksmenuen får også deres transskription som en .txt i samme mappe, f.eks. lecture.txt for lecture.mp4. En eksisterende fil bliver aldrig erstattet."
+      },
       "autostart": {
         "label": "Start ved opstart",
         "description": "Start Handy automatisk, når du logger ind på din computer."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transskriberet uden efterbehandling",
     "filePostProcessFailed": "Efterbehandlingen blev ikke færdig, så transskriptionen blev gemt, som den er.",
     "fileTranscriptionFailedTitle": "Transskription af fil mislykkedes",
+    "fileUnreadableTitle": "Kunne ikke læse lyd",
+    "fileUnreadable": "Handy kunne ikke hente lyd fra disse filer. De kan være beskadigede eller i et format, Handy ikke kan læse.",
+    "transcriptNotSavedTitle": "Kunne ikke gemme transskription",
+    "transcriptNotSaved": "Handy kunne ikke gemme en .txt ved siden af disse filer, f.eks. fordi mappen er skrivebeskyttet. Transskriptionerne ligger i Historik.",
     "transcriptionFailedTitle": "Transskription mislykkedes"
   },
   "notices": {

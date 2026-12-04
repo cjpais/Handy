@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Atajos bloqueados por Secure Input",
     "language": "Idioma",
     "autoLanguage": "Automático",
-    "otherLanguages": "Otros idiomas"
+    "otherLanguages": "Otros idiomas",
+    "extractTextWithHandy": "Extraer texto con Handy"
   },
   "sidebar": {
     "general": "General",
@@ -499,6 +500,16 @@
         "description": "Iniciar sin abrir la ventana.",
         "needsTray": "Requiere el icono de la bandeja del sistema. Sin él, cerrar la ventana sale de Handy."
       },
+      "contextMenu": {
+        "label": "Mostrar en el menú contextual",
+        "description": "Añade «Extraer texto con Handy» al menú contextual de los archivos de audio y vídeo.",
+        "macHint": "En el Finder está en Acciones rápidas. Si no aparece, elige Acciones rápidas → Personalizar… y actívala.",
+        "linuxHint": "Funciona en GNOME Files (en Scripts), Dolphin, Nemo y Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Guardar la transcripción junto al archivo",
+        "description": "Los archivos enviados desde el menú contextual también reciben su transcripción como .txt en la misma carpeta, por ejemplo lecture.txt para lecture.mp4. Nunca se reemplaza un archivo existente."
+      },
       "autostart": {
         "label": "Iniciar al arranque",
         "description": "Iniciar Handy automáticamente cuando inicies sesión en tu computadora."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transcrito sin post proceso",
     "filePostProcessFailed": "El post proceso no terminó, así que la transcripción se guardó tal cual.",
     "fileTranscriptionFailedTitle": "Error al transcribir el archivo",
+    "fileUnreadableTitle": "No se pudo leer el audio",
+    "fileUnreadable": "Handy no pudo extraer el audio de estos archivos. Puede que estén dañados o en un formato que Handy no puede leer.",
+    "transcriptNotSavedTitle": "No se pudo guardar la transcripción",
+    "transcriptNotSaved": "Handy no pudo guardar un .txt junto a estos archivos, por ejemplo porque la carpeta es de solo lectura. Las transcripciones están en el Historial.",
     "transcriptionFailedTitle": "Error de transcripción"
   },
   "notices": {

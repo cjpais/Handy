@@ -66,6 +66,8 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
   - `vad/` - Voice Activity Detection (Silero VAD)
 - `commands/` - Tauri command handlers for frontend communication
 - `cli.rs` - CLI argument definitions (clap derive)
+- `file_intake.rs` - Queues files sent with `--transcribe` (CLI, context menu, macOS Open With) into History
+- `context_menu/` - "Extract text with Handy" in the file manager's right-click menu, per OS, driven by a setting
 - `shortcut.rs` - Global keyboard shortcut handling
 - `settings.rs` - Application settings management
 - `notices.rs` - Reports background errors to the user (see [Error notices](#error-notices))
@@ -131,7 +133,7 @@ Settings are stored using Tauri's store plugin with reactive updates:
 
 ### Single Instance Architecture
 
-The app enforces single instance behavior — launching when already running brings the settings window to front rather than creating a new process. Remote control flags (`--toggle-transcription`, etc.) work by launching a second instance that sends args to the running instance via `tauri_plugin_single_instance`, then exits. If Handy isn't running, the toggle flags start it and begin recording; `--cancel` does nothing.
+The app enforces single instance behavior — launching when already running brings the settings window to front rather than creating a new process. Remote control flags (`--toggle-transcription`, etc.) work by launching a second instance that sends args to the running instance via `tauri_plugin_single_instance`, then exits. If Handy isn't running, the toggle flags start it and begin recording, and `--transcribe` starts it and queues the files; `--cancel` does nothing.
 
 ## Error notices
 
@@ -201,13 +203,15 @@ For translation contribution guidelines, see [CONTRIBUTING_TRANSLATIONS.md](CONT
 
 Handy supports command-line parameters on all platforms for integration with scripts, window managers, and autostart configurations.
 
-**Implementation:** `cli.rs` (definitions), `main.rs` (parsing), `lib.rs` (applying), `signal_handle.rs` (shared logic)
+**Implementation:** `cli.rs` (definitions), `main.rs` (parsing), `lib.rs` (applying), `signal_handle.rs` (shared logic), `file_intake.rs` (`--transcribe`)
 
 | Flag                     | Description                                                                             |
 | ------------------------ | --------------------------------------------------------------------------------------- |
 | `--toggle-transcription` | Toggle recording on/off; starts it if Handy isn't running                               |
 | `--toggle-post-process`  | Toggle recording with post-processing on/off                                            |
 | `--cancel`               | Cancel the current operation on a running instance                                      |
+| `--transcribe <PATH>...` | Transcribe files into History; starts Handy if needed                                   |
+| `--txt`                  | With `--transcribe`, also save each transcript as a .txt                                |
 | `--start-hidden`         | Launch without showing the main window (honored even with `--no-tray`)                  |
 | `--no-tray`              | Launch without system tray (closing the window quits; on macOS Handy stays in the Dock) |
 | `--debug`                | Enable debug mode with verbose (Trace) logging                                          |

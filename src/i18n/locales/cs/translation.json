@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Zkratky blokuje Secure Input",
     "language": "Jazyk",
     "autoLanguage": "Automaticky",
-    "otherLanguages": "Další jazyky"
+    "otherLanguages": "Další jazyky",
+    "extractTextWithHandy": "Extrahovat text pomocí Handy"
   },
   "sidebar": {
     "general": "Obecné",
@@ -499,6 +500,16 @@
         "description": "Spustit bez otevření okna.",
         "needsTray": "Vyžaduje ikonu v oznamovací oblasti. Bez ní zavření okna ukončí Handy."
       },
+      "contextMenu": {
+        "label": "Zobrazit v místní nabídce",
+        "description": "Přidá „Extrahovat text pomocí Handy“ do místní nabídky zvukových a video souborů.",
+        "macHint": "Ve Finderu je v Rychlých akcích. Pokud chybí, zvolte Rychlé akce → Přizpůsobit… a zapněte ji.",
+        "linuxHint": "Funguje v GNOME Files (v nabídce Skripty), Dolphinu, Nemu a Thunaru."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Uložit přepis vedle souboru",
+        "description": "Soubory odeslané z místní nabídky dostanou přepis také jako .txt ve stejné složce, například lecture.txt pro lecture.mp4. Existující soubor se nikdy nepřepíše."
+      },
       "autostart": {
         "label": "Spouštět při startu",
         "description": "Automaticky spustit Handy po přihlášení do počítače."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Přepsáno bez následného zpracování",
     "filePostProcessFailed": "Následné zpracování se nedokončilo, takže byl přepis uložen beze změn.",
     "fileTranscriptionFailedTitle": "Přepis souboru selhal",
+    "fileUnreadableTitle": "Zvuk nelze přečíst",
+    "fileUnreadable": "Handy z těchto souborů nedokázal získat zvuk. Mohou být poškozené nebo ve formátu, který Handy neumí přečíst.",
+    "transcriptNotSavedTitle": "Přepis nelze uložit",
+    "transcriptNotSaved": "Handy nemohl uložit .txt vedle těchto souborů, například protože složka je jen pro čtení. Přepisy najdete v Historii.",
     "transcriptionFailedTitle": "Přepis selhal"
   },
   "notices": {

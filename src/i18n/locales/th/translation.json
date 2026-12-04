@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ ปุ่มลัดถูกบล็อกโดย Secure Input",
     "language": "ภาษา",
     "autoLanguage": "อัตโนมัติ",
-    "otherLanguages": "ภาษาอื่น"
+    "otherLanguages": "ภาษาอื่น",
+    "extractTextWithHandy": "ดึงข้อความด้วย Handy"
   },
   "sidebar": {
     "general": "ทั่วไป",
@@ -499,6 +500,16 @@
         "description": "เปิดโดยไม่เปิดหน้าต่าง",
         "needsTray": "ต้องใช้ไอคอนในถาดระบบ หากไม่มี การปิดหน้าต่างจะปิด Handy"
       },
+      "contextMenu": {
+        "label": "แสดงในเมนูคลิกขวา",
+        "description": "เพิ่ม “ดึงข้อความด้วย Handy” ลงในเมนูคลิกขวาของไฟล์เสียงและวิดีโอ",
+        "macHint": "ใน Finder จะอยู่ใน การทำงานด่วน หากไม่พบ ให้เลือก การทำงานด่วน → กำหนดเอง… แล้วเปิดใช้",
+        "linuxHint": "ใช้ได้ใน GNOME Files (ในเมนูสคริปต์), Dolphin, Nemo และ Thunar"
+      },
+      "contextMenuSaveTxt": {
+        "label": "บันทึกข้อความถอดเสียงไว้ข้างไฟล์",
+        "description": "ไฟล์ที่ส่งจากเมนูคลิกขวาจะได้ข้อความถอดเสียงเป็น .txt ในโฟลเดอร์เดียวกันด้วย เช่น lecture.txt สำหรับ lecture.mp4 ไฟล์ที่มีอยู่แล้วจะไม่ถูกแทนที่"
+      },
       "autostart": {
         "label": "เปิดอัตโนมัติเมื่อเริ่มระบบ",
         "description": "เปิด Handy โดยอัตโนมัติเมื่อคุณลงชื่อเข้าใช้คอมพิวเตอร์"
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "ถอดเสียงโดยไม่มีการปรับแต่งข้อความ",
     "filePostProcessFailed": "การปรับแต่งข้อความไม่เสร็จสมบูรณ์ จึงบันทึกข้อความที่ถอดได้ตามเดิม",
     "fileTranscriptionFailedTitle": "ถอดเสียงไฟล์ไม่สำเร็จ",
+    "fileUnreadableTitle": "อ่านเสียงไม่ได้",
+    "fileUnreadable": "Handy ไม่สามารถดึงเสียงจากไฟล์เหล่านี้ได้ ไฟล์อาจเสียหายหรืออยู่ในรูปแบบที่ Handy อ่านไม่ได้",
+    "transcriptNotSavedTitle": "บันทึกข้อความถอดเสียงไม่ได้",
+    "transcriptNotSaved": "Handy บันทึกไฟล์ .txt ไว้ข้างไฟล์เหล่านี้ไม่ได้ เช่น เพราะโฟลเดอร์เป็นแบบอ่านอย่างเดียว ข้อความถอดเสียงอยู่ในประวัติ",
     "transcriptionFailedTitle": "ถอดเสียงไม่สำเร็จ"
   },
   "notices": {

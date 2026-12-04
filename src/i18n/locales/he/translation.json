@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ קיצורי המקשים חסומים על ידי Secure Input",
     "language": "שפה",
     "autoLanguage": "אוטומטי",
-    "otherLanguages": "שפות אחרות"
+    "otherLanguages": "שפות אחרות",
+    "extractTextWithHandy": "חילוץ טקסט עם Handy"
   },
   "sidebar": {
     "general": "כללי",
@@ -499,6 +500,16 @@
         "description": "הפעלה בלי לפתוח את החלון.",
         "needsTray": "נדרש סמל במגש המערכת. בלעדיו, סגירת החלון סוגרת את Handy."
       },
+      "contextMenu": {
+        "label": "הצגה בתפריט הלחצן הימני",
+        "description": "מוסיף את „חילוץ טקסט עם Handy” לתפריט הלחצן הימני של קובצי שמע ווידאו.",
+        "macHint": "ב-Finder הפעולה נמצאת תחת ‘פעולות מהירות’. אם היא חסרה, בחרו ‘פעולות מהירות’ ← ‘התאמה אישית…’ והפעילו אותה.",
+        "linuxHint": "עובד ב-GNOME Files (תחת ‘סקריפטים’), Dolphin,‏ Nemo ו-Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "שמירת התמלול ליד הקובץ",
+        "description": "קבצים שנשלחים מתפריט הלחצן הימני מקבלים גם את התמלול כקובץ ‎.txt באותה תיקייה, למשל lecture.txt עבור lecture.mp4. קובץ קיים לעולם לא מוחלף."
+      },
       "autostart": {
         "label": "הפעל עם עליית המערכת",
         "description": "הפעל את Handy אוטומטית כשאתה מתחבר למחשב."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "תומלל ללא עיבוד משלים",
     "filePostProcessFailed": "העיבוד המשלים לא הסתיים, ולכן התמלול נשמר כפי שהוא.",
     "fileTranscriptionFailedTitle": "תמלול הקובץ נכשל",
+    "fileUnreadableTitle": "לא ניתן לקרוא את השמע",
+    "fileUnreadable": "Handy לא הצליח לחלץ שמע מהקבצים האלה. ייתכן שהם פגומים או בפורמט ש-Handy לא יכול לקרוא.",
+    "transcriptNotSavedTitle": "לא ניתן לשמור את התמלול",
+    "transcriptNotSaved": "‏Handy לא הצליח לשמור קובץ ‎.txt ליד הקבצים האלה, למשל כי התיקייה מוגנת מפני כתיבה. התמלולים נמצאים בהיסטוריה.",
     "transcriptionFailedTitle": "התמלול נכשל"
   },
   "notices": {

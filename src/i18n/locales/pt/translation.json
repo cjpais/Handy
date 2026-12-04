@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Atalhos bloqueados pelo Secure Input",
     "language": "Idioma",
     "autoLanguage": "Automático",
-    "otherLanguages": "Outros idiomas"
+    "otherLanguages": "Outros idiomas",
+    "extractTextWithHandy": "Extrair texto com o Handy"
   },
   "sidebar": {
     "general": "Geral",
@@ -499,6 +500,16 @@
         "description": "Iniciar sem abrir a janela.",
         "needsTray": "Requer o ícone na bandeja do sistema. Sem ele, fechar a janela encerra o Handy."
       },
+      "contextMenu": {
+        "label": "Mostrar no Menu de Contexto",
+        "description": "Adiciona “Extrair texto com o Handy” ao menu de contexto de arquivos de áudio e vídeo.",
+        "macHint": "No Finder, fica em Ações Rápidas. Se não aparecer, escolha Ações Rápidas → Personalizar… e ative.",
+        "linuxHint": "Funciona no GNOME Arquivos (em Scripts), Dolphin, Nemo e Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Salvar Transcrição ao Lado do Arquivo",
+        "description": "Arquivos enviados pelo menu de contexto também recebem a transcrição como .txt na mesma pasta, como lecture.txt para lecture.mp4. Um arquivo existente nunca é substituído."
+      },
       "autostart": {
         "label": "Iniciar na Inicialização",
         "description": "Iniciar automaticamente o Handy quando você fizer login no seu computador."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transcrito sem pós-processamento",
     "filePostProcessFailed": "O pós-processamento não terminou, então a transcrição foi salva como está.",
     "fileTranscriptionFailedTitle": "Falha na transcrição do arquivo",
+    "fileUnreadableTitle": "Não Foi Possível Ler o Áudio",
+    "fileUnreadable": "O Handy não conseguiu extrair o áudio destes arquivos. Eles podem estar danificados ou em um formato que o Handy não consegue ler.",
+    "transcriptNotSavedTitle": "Não Foi Possível Salvar a Transcrição",
+    "transcriptNotSaved": "O Handy não conseguiu salvar um .txt ao lado destes arquivos, por exemplo porque a pasta é somente leitura. As transcrições estão no Histórico.",
     "transcriptionFailedTitle": "Falha na transcrição"
   },
   "notices": {

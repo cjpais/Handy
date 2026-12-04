@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ الاختصارات محجوبة بواسطة Secure Input",
     "language": "اللغة",
     "autoLanguage": "تلقائي",
-    "otherLanguages": "لغات أخرى"
+    "otherLanguages": "لغات أخرى",
+    "extractTextWithHandy": "استخراج النص باستخدام Handy"
   },
   "sidebar": {
     "general": "عام",
@@ -499,6 +500,16 @@
         "description": "التشغيل دون فتح النافذة.",
         "needsTray": "يتطلب أيقونة شريط النظام. بدونها، يؤدي إغلاق النافذة إلى إنهاء Handy."
       },
+      "contextMenu": {
+        "label": "إظهار في قائمة النقر بزر الماوس الأيمن",
+        "description": "يضيف «استخراج النص باستخدام Handy» إلى قائمة النقر بزر الماوس الأيمن لملفات الصوت والفيديو.",
+        "macHint": "في Finder تجده ضمن الإجراءات السريعة. إذا لم يظهر، اختر الإجراءات السريعة ← تخصيص… وفعّله.",
+        "linuxHint": "يعمل في GNOME Files (ضمن السكربتات) وDolphin وNemo وThunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "حفظ النص بجانب الملف",
+        "description": "الملفات المرسلة من قائمة النقر بزر الماوس الأيمن تحصل أيضًا على نصها كملف ‎.txt في المجلد نفسه، مثل lecture.txt للملف lecture.mp4. لا يُستبدل أي ملف موجود."
+      },
       "autostart": {
         "label": "التشغيل عند بدء التشغيل",
         "description": ".بدء تشغيل Handy تلقائياً عند تسجيل الدخول إلى جهاز الكمبيوتر الخاص بك"
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "نُسخ بدون معالجة لاحقة",
     "filePostProcessFailed": "لم تكتمل المعالجة اللاحقة، لذا حُفظ النص المنسوخ كما هو.",
     "fileTranscriptionFailedTitle": "فشل التفريغ النصي للملف",
+    "fileUnreadableTitle": "تعذّرت قراءة الصوت",
+    "fileUnreadable": "لم يتمكن Handy من استخراج الصوت من هذه الملفات. قد تكون تالفة أو بتنسيق لا يستطيع Handy قراءته.",
+    "transcriptNotSavedTitle": "تعذّر حفظ النص",
+    "transcriptNotSaved": "تعذّر على Handy حفظ ملف ‎.txt بجانب هذه الملفات، مثلًا لأن المجلد للقراءة فقط. النصوص موجودة في السجل.",
     "transcriptionFailedTitle": "فشل التفريغ النصي"
   },
   "notices": {

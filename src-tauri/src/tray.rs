@@ -381,8 +381,17 @@ fn compute_desired(app: &AppHandle, icon_state: TrayIconState) -> TrayDesired {
             })
     };
 
+    // A file job has no overlay, so the tray is its only sign of work under
+    // way. Dictation's own state wins while one is running.
+    let shown_state =
+        if icon_state == TrayIconState::Idle && (models_locked || crate::file_intake::busy(app)) {
+            TrayIconState::Transcribing
+        } else {
+            icon_state
+        };
+
     TrayDesired {
-        icon_path: get_icon_path(theme, icon_state, badge),
+        icon_path: get_icon_path(theme, shown_state, badge),
         menu: MenuInputs {
             busy: icon_state.is_busy(),
             models_locked,

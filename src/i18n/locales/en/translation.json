@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Shortcuts blocked by Secure Input",
     "language": "Language",
     "autoLanguage": "Auto",
-    "otherLanguages": "Other Languages"
+    "otherLanguages": "Other Languages",
+    "extractTextWithHandy": "Extract text with Handy"
   },
   "sidebar": {
     "general": "General",
@@ -499,6 +500,16 @@
         "description": "Launch without opening the window.",
         "needsTray": "Needs the tray icon. Without it, closing the window quits Handy."
       },
+      "contextMenu": {
+        "label": "Show in Right-Click Menu",
+        "description": "Adds “Extract text with Handy” to the right-click menu of audio and video files.",
+        "macHint": "In Finder it's under Quick Actions. If it's missing, choose Quick Actions → Customize… and turn it on.",
+        "linuxHint": "Works in GNOME Files (under Scripts), Dolphin, Nemo and Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Save Transcript Next to the File",
+        "description": "Files sent from the right-click menu also get their transcript as a .txt in the same folder, such as lecture.txt for lecture.mp4. An existing file is never replaced."
+      },
       "autostart": {
         "label": "Launch on Startup",
         "description": "Automatically start Handy when you log in to your computer."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transcribed Without Post-Processing",
     "filePostProcessFailed": "Post Process didn't finish, so the transcript was saved as is.",
     "fileTranscriptionFailedTitle": "File Transcription Failed",
+    "fileUnreadableTitle": "Couldn't Read Audio",
+    "fileUnreadable": "Handy couldn't get audio out of these files. They may be damaged or in a format Handy can't read.",
+    "transcriptNotSavedTitle": "Couldn't Save Transcript",
+    "transcriptNotSaved": "Handy couldn't save a .txt next to these files, for example because the folder is read-only. The transcripts are in History.",
     "transcriptionFailedTitle": "Transcription Failed"
   },
   "notices": {
