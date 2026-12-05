@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "隐藏启动",
-        "description": "启动到系统托盘而不打开窗口。"
+        "description": "启动时不打开窗口。",
+        "needsTray": "需要托盘图标。没有托盘图标时，关闭窗口会退出 Handy。"
       },
       "autostart": {
         "label": "开机启动",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "显示托盘图标",
-        "description": "在系统托盘中显示 Handy 图标。"
+        "description": "在系统托盘中显示 Handy 图标。关闭此项后，关闭窗口会退出 Handy。",
+        "descriptionMacos": "在菜单栏中显示 Handy 图标。关闭此项后，Handy 会保留在程序坞中。"
       },
       "overlay": {
         "style": {

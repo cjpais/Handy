@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Uruchom ukryty",
-        "description": "Uruchom w zasobniku systemowym bez otwierania okna."
+        "description": "Uruchom bez otwierania okna.",
+        "needsTray": "Wymaga ikony w zasobniku systemowym. Bez niej zamknięcie okna zamyka Handy."
       },
       "autostart": {
         "label": "Uruchamiaj przy starcie",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Pokaż ikonę w zasobniku",
-        "description": "Wyświetlaj ikonę Handy w zasobniku systemowym."
+        "description": "Pokaż ikonę Handy w zasobniku systemowym. Gdy jest wyłączona, zamknięcie okna zamyka Handy.",
+        "descriptionMacos": "Pokaż ikonę Handy na pasku menu. Gdy jest wyłączona, Handy pozostaje w Docku."
       },
       "overlay": {
         "style": {

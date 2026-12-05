@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Iniciar oculto",
-        "description": "Lanzar en la bandeja del sistema sin abrir la ventana."
+        "description": "Iniciar sin abrir la ventana.",
+        "needsTray": "Requiere el icono de la bandeja del sistema. Sin él, cerrar la ventana sale de Handy."
       },
       "autostart": {
         "label": "Iniciar al arranque",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Mostrar icono de bandeja",
-        "description": "Mostrar el icono de Handy en la bandeja del sistema."
+        "description": "Mostrar el icono de Handy en la bandeja del sistema. Si está desactivado, cerrar la ventana sale de Handy.",
+        "descriptionMacos": "Mostrar el icono de Handy en la barra de menús. Si está desactivado, Handy se queda en el Dock."
       },
       "overlay": {
         "style": {

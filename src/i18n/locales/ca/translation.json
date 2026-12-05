@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Inicia ocult",
-        "description": "Inicia a la safata del sistema sense obrir la finestra."
+        "description": "Inicia sense obrir la finestra.",
+        "needsTray": "Cal la icona de la safata del sistema. Sense ella, tancar la finestra surt de Handy."
       },
       "autostart": {
         "label": "Inicia en entrar a la sessió",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Mostra la icona a la safata",
-        "description": "Mostra la icona del Handy a la safata del sistema."
+        "description": "Mostra la icona de Handy a la safata del sistema. Quan està desactivada, tancar la finestra surt de Handy.",
+        "descriptionMacos": "Mostra la icona de Handy a la barra de menús. Quan està desactivada, Handy es queda al Dock."
       },
       "overlay": {
         "style": {

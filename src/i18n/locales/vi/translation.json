@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Khởi động ẩn",
-        "description": "Khởi động vào khay hệ thống mà không mở cửa sổ."
+        "description": "Khởi động mà không mở cửa sổ.",
+        "needsTray": "Cần biểu tượng khay hệ thống. Nếu không có, đóng cửa sổ sẽ thoát Handy."
       },
       "autostart": {
         "label": "Khởi động cùng hệ thống",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Hiển thị biểu tượng khay",
-        "description": "Hiển thị biểu tượng Handy trong khay hệ thống."
+        "description": "Hiển thị biểu tượng Handy trong khay hệ thống. Khi tắt, đóng cửa sổ sẽ thoát Handy.",
+        "descriptionMacos": "Hiển thị biểu tượng Handy trên thanh menu. Khi tắt, Handy vẫn ở trong Dock."
       },
       "overlay": {
         "style": {

@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "隱藏啟動",
-        "description": "啟動至系統匣而不開啟視窗"
+        "description": "啟動時不開啟視窗。",
+        "needsTray": "需要系統匣圖示。沒有系統匣圖示時，關閉視窗會結束 Handy。"
       },
       "autostart": {
         "label": "開機啟動",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "顯示系統匣圖示",
-        "description": "在系統匣中顯示 Handy 圖示"
+        "description": "在系統匣中顯示 Handy 圖示。關閉此選項後，關閉視窗會結束 Handy。",
+        "descriptionMacos": "在選單列中顯示 Handy 圖示。關閉此選項後，Handy 會保留在 Dock 中。"
       },
       "overlay": {
         "style": {
