@@ -814,6 +814,10 @@
         "label": "Némítás felvétel közben",
         "description": "A rendszerhang némítása a felvétel alatt"
       },
+      "muteImmediately": {
+        "label": "Azonnali némítás",
+        "description": "Némítás már a felvétel indításakor, nem csak az indító hangjelzés után, így nem kerül háttérhang a felvételbe. Az indító hangjelzés ilyenkor elmarad."
+      },
       "appendTrailingSpace": {
         "label": "Záró szóköz hozzáfűzése",
         "description": "Szóköz hozzáadása a beillesztett átirat után"
