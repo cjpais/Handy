@@ -583,6 +583,11 @@ jobs:
                 echo "ERROR: ${deb} must declare 'libssl3t64 | libssl3' in bundle.linux.deb.depends for OpenSSL 3 runtime libraries. Depends: ${depends}" >&2
                 exit 1
               fi
+              recommends="$(dpkg-deb -f "$deb" Recommends)"
+              if ! printf '%s\n' "$recommends" | grep -Eq '(^|,)[[:space:]]*ydotool[[:space:]]*(,|$)'; then
+                echo "ERROR: ${deb} must recommend 'ydotool' in bundle.linux.deb.recommends so paste works on GNOME Wayland. Recommends: ${recommends}" >&2
+                exit 1
+              fi
               listing="$(mktemp)"
               dpkg-deb -c "$deb" > "$listing"
               require_pattern "$listing" 'usr/bin/handy$' "handy binary"
