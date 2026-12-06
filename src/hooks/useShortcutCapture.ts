@@ -115,7 +115,15 @@ export const useShortcutCapture = (
     [bindingId, finish, inert, t, updateBinding],
   );
 
-  /** Resolves to whether a capture is active or starting. */
+  /**
+   * Start recording a new value for this binding. Resolves `true` when a
+   * capture is active or an attempt is in flight; a duplicate call while
+   * another attempt is pending also resolves `true`, and that attempt may
+   * still fail and notify. Resolves `false` when refused: a capture is
+   * already active, or handy-keys refused the backend start (e.g. macOS
+   * Secure Input is on; the error is notified). Callers like the Demo
+   * screen replay their playback on `false`.
+   */
   const start = useCallback(async () => {
     // An attempt already in flight is about to record, or has failed and
     // notified: report started so callers do not treat the duplicate click
