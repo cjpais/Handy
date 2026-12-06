@@ -56,19 +56,25 @@ export const useShortcutCapture = (
 
   // What the capture holds in the backend, released on end or unmount.
   const held = useRef<"handyKeys" | "bindings" | null>(null);
+  // True while a start() roundtrip is in flight, so a second invocation
+  // cannot start a parallel attempt.
+  const starting = useRef(false);
   // Marker acquisitions made by this instance, given back in `release`.
   const markers = useRef(0);
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
-    if (markers.current) {
-      changeCaptureMarkers(-markers.current);
-      markers.current = 0;
-    }
     if (was === "handyKeys")
       await commands.stopHandyKeysRecording().catch(console.error);
     else if (was === "bindings")
       await commands.resumeAllBindings().catch(console.error);
+    // Stand down only after backend teardown: while the recorder is
+    // stopping or bindings are being resumed, the close chord should
+    // still hold off.
+    if (markers.current) {
+      changeCaptureMarkers(-markers.current);
+      markers.current = 0;
+    }
   }, []);
   useEffect(
     () => () => {
@@ -103,12 +109,14 @@ export const useShortcutCapture = (
 
   /** Resolves to whether capture began. */
   const start = useCallback(async () => {
-    if (held.current) return false;
+    if (held.current || starting.current) return false;
+    starting.current = true;
     // Stand the close chord down BEFORE the recorder may start: the chord
     // handler in App.tsx sits on `document` and runs ahead of this hook's
-    // own listeners, and in handy-keys mode the recorder consumes backend
-    // events while the chord still reaches this document. Taking the marker
-    // synchronously here (not in an effect) closes the startup race.
+    // bubble-phase recorder listeners, and in handy-keys mode the recorder
+    // consumes backend events while the chord still reaches this document.
+    // Taking the marker synchronously here (not in an effect) closes the
+    // startup race.
     changeCaptureMarkers(1);
     markers.current += 1;
     if (handyKeys) {
@@ -118,8 +126,13 @@ export const useShortcutCapture = (
         .startHandyKeysRecording(bindingId)
         .catch((error) => ({ status: "error" as const, error: String(error) }));
       if (result.status === "error") {
-        changeCaptureMarkers(-1);
-        markers.current -= 1;
+        // A pending unmount's release() may already have given these
+        // markers back; only return what this attempt still holds.
+        if (markers.current) {
+          changeCaptureMarkers(-markers.current);
+          markers.current = 0;
+        }
+        starting.current = false;
         if (String(result.error).includes("secure-input-active")) {
           notify({
             title: t("secureInput.recorderBlocked"),
@@ -142,6 +155,7 @@ export const useShortcutCapture = (
       await commands.suspendAllBindings().catch(console.error);
       held.current = "bindings";
     }
+    starting.current = false;
     setPartial("");
     setCapturing(true);
     return true;
