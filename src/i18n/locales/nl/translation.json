@@ -7,7 +7,10 @@
     "model": "Model",
     "quit": "Afsluiten",
     "cancel": "Annuleren",
-    "secureInputWarning": "⚠ Sneltoetsen geblokkeerd door Secure Input"
+    "secureInputWarning": "⚠ Sneltoetsen geblokkeerd door Secure Input",
+    "language": "Taal",
+    "autoLanguage": "Automatisch",
+    "otherLanguages": "Andere talen"
   },
   "sidebar": {
     "general": "Algemeen",
@@ -357,7 +360,16 @@
         "description": "Selecteer de taal voor spraakherkenning. 'Automatisch' detecteert de taal vanzelf, terwijl het kiezen van een specifieke taal de nauwkeurigheid voor die taal kan verbeteren.",
         "searchPlaceholder": "Talen zoeken...",
         "noResults": "Geen talen gevonden",
-        "auto": "Automatisch"
+        "auto": "Automatisch",
+        "autoUnavailable": {
+          "title": "Automatisch is uitgeschakeld",
+          "oneLanguage": "Maar één van je talen werkt met dit model",
+          "undetectable": "Niet beschikbaar met {{languages}}",
+          "noMatch": "Geen van je talen werkt met dit model"
+        },
+        "detectorMissingTitle": "Automatisch heeft een aparte download nodig",
+        "detectorMissing": "Dit model kan niet bepalen welke taal je spreekt. Automatisch heeft een kleine taaldetector nodig om dat uit te zoeken",
+        "stopDetectorDownload": "Downloaden van de taaldetector stoppen"
       },
       "preferredLanguages": {
         "title": "Voorkeurstalen",
@@ -415,7 +427,6 @@
         "title": "Oude modellen werken niet meer met Handy",
         "description": "Ze nemen {{size}} in beslag op je computer.",
         "delete": "Modellen verwijderen",
-        "deleted": "Oude modellen verwijderd",
         "deleteFailed": "Sommige oude modellen konden niet worden verwijderd. Bekijk het logboek voor details."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Microfoon openhouden tussen transcripties",
         "description": "Houdt de microfoonstream tot 30 seconden open nadat een opname stopt. Dit vermindert de vertraging bij opeenvolgende opnames, maar kan de Bluetooth-audiokwaliteit tijdelijk verminderen."
       },
+      "airpodsMode": {
+        "label": "AirPods-modus",
+        "description": "Schakelt AirPods automatisch over naar de Mac voor transcriptie wanneer een iPhone audio afspeelt. Zonder dit kunnen opnamen stil blijven."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Hardwareversnelling",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Geminimaliseerd opstarten",
-        "description": "Start op de achtergrond in het systeemvak zonder het hoofdvenster te openen."
+        "description": "Starten zonder het venster te openen.",
+        "needsTray": "Vereist het pictogram in het systeemvak. Zonder pictogram wordt Handy afgesloten wanneer je het venster sluit."
       },
       "autostart": {
         "label": "Starten bij opstarten",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Pictogram in systeemvak tonen",
-        "description": "Toon het Handy-pictogram in het systeemvak."
+        "description": "Het Handy-pictogram in het systeemvak tonen. Als dit uit staat, wordt Handy afgesloten wanneer je het venster sluit.",
+        "descriptionMacos": "Het Handy-pictogram in de menubalk tonen. Als dit uit staat, blijft Handy in het Dock."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Lange audio opsplitsen",
         "description": "Splitst lange opnames bij pauzes op voordat ze worden getranscribeerd, wat de transcriptie doorgaans verbetert. Getranscribeerde bestanden en lange hertranscripties worden altijd opgesplitst."
+      },
+      "languageDetection": {
+        "title": "Automatisch beperken tot mijn talen",
+        "description": "Automatisch kiest alleen uit je voorkeurstalen, met een kleine taaldetector. Zet dit aan als Automatisch steeds een taal kiest die je niet spreekt",
+        "downloadHint": "Aanzetten downloadt een kleine taaldetector",
+        "downloadingHint": "De taaldetector wordt gedownload. Zet dit uit om te annuleren"
       },
       "vadBackend": {
         "title": "VAD-backend",
@@ -689,10 +712,10 @@
       "transcribeFile": "Bestand transcriberen",
       "mediaFiles": "Audio en video",
       "fileUnsupported": "Kon geen audio lezen uit {{name}}.",
-      "readingFile": "{{name}} wordt gelezen...",
       "transcribeFailed": "Transcriptie mislukt. Probeer het opnieuw.",
       "waiting": "Wacht op transcriptie",
       "transcribingPercent": "Transcriberen, {{percent}}%",
+      "readingFile": "Bestand lezen...",
       "showMore": "Meer tonen",
       "showLess": "Minder tonen",
       "dropTitle": "Loslaten om te transcriberen",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Voorbeeld van release-notes",
         "description": "Open de nieuwste meegeleverde release-notes zonder deze als gelezen te markeren",
-        "button": "Voorbeeld",
-        "noNotes": "Geen meegeleverde release-notes gevonden",
-        "error": "Voorbeeld van release-notes laden mislukt"
+        "button": "Voorbeeld"
       },
       "onboardingPreview": {
         "title": "Voorbeeld van onboarding",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Modelmigratie",
         "description": "Open het updatescherm voor modellen in het oude formaat echt: het downloadt vervangers, wisselt van model en verwijdert oude bestanden",
-        "button": "Openen",
-        "noRetired": "Geen modellen in het oude formaat op schijf"
+        "button": "Openen"
       },
       "soundTheme": {
         "label": "Geluidsthema",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Extra opnamebuffer",
         "description": "Extra tijd (in milliseconden) om te blijven opnemen nadat je de toets loslaat, om naloopaudio op te vangen. 0 = geen extra buffer."
+      },
+      "languageDetectionWindow": {
+        "title": "Audio voor taaldetectie",
+        "description": "Seconden spraak die de taaldetector hoort. Langer is nauwkeuriger maar trager."
       },
       "keyboardDiagnostic": {
         "title": "Toetsenborddiagnose",
@@ -898,6 +922,8 @@
     "title": "Nieuw in Handy v{{version}}"
   },
   "common": {
+    "playbackPosition": "Afspeelpositie",
+    "resetSetting": "{{setting}} terugzetten naar de standaardwaarde",
     "loading": "Laden...",
     "delete": "Verwijderen",
     "close": "Sluiten",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Geen microfoon gevonden",
     "noInputDevice": "Er is geen audio-invoerapparaat gedetecteerd. Sluit een microfoon of headset aan en probeer het opnieuw.",
-    "recordingFailed": "Opname starten mislukt: {{error}}",
-    "modelLoadFailed": "Model laden mislukt: {{model}}",
-    "modelLoadFailedUnknown": "onbekend model",
+    "microphoneSilentTitle": "Microfoon is stil",
+    "microphoneSilent": "Je microfoon stuurde alleen stilte. Controleer of hij niet gedempt is, of kies een andere microfoon via Instellingen.",
+    "recordingFailedTitle": "Opname starten mislukt",
+    "modelLoadFailed": "Handy kon dit model niet laden. Probeer het opnieuw of kies een ander model.",
+    "modelLoadFailedTitle": "Model laden mislukt",
+    "noModelSelected": "Download of kies een model via Instellingen > Modellen.",
+    "noModelSelectedTitle": "Geen model geselecteerd",
+    "modelDownloadFailed": "Downloaden mislukt",
     "pasteFailedTitle": "Tekst plakken mislukt",
     "pasteFailed": "Tekst kon niet worden geplakt in de actieve applicatie.",
+    "pasteBlockedElevatedTitle": "Kan niet plakken in admin-apps",
+    "pasteBlockedElevated": "De actieve applicatie draait als administrator, dus Handy kan er niet in plakken. Je kunt de transcriptie kopiëren vanuit Geschiedenis.",
+    "postProcessFailedTitle": "Geplakt zonder naverwerking",
+    "postProcessFailed": "De naverwerking is niet voltooid, dus de transcriptie is ongewijzigd geplakt.",
+    "filePostProcessFailedTitle": "Getranscribeerd zonder naverwerking",
+    "filePostProcessFailed": "De naverwerking is niet voltooid, dus de transcriptie is ongewijzigd opgeslagen.",
+    "fileTranscriptionFailedTitle": "Transcriptie van bestand mislukt",
     "transcriptionFailedTitle": "Transcriptie mislukt"
+  },
+  "notices": {
+    "errorOne": "{{n}} fout",
+    "errorMany": "{{n}} fouten",
+    "warningOne": "{{n}} waarschuwing",
+    "warningMany": "{{n}} waarschuwingen",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Interfacetaal",

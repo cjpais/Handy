@@ -8,6 +8,7 @@ use crate::audio_toolkit::{
 };
 use crate::helpers::clamshell;
 use crate::managers::transcription::StreamRouter;
+use crate::notices::NoticeCode;
 use crate::settings::{get_settings, write_settings, AppSettings, VadBackend};
 use crate::utils;
 use handy_recorder::{Channels, EndReason, ErrorKind, Recorder, RecorderConfig, StartError};
@@ -101,12 +102,111 @@ fn set_mute(mute: bool) {
 
     #[cfg(target_os = "macos")]
     {
-        use std::process::Command;
-        let script = format!(
-            "set volume output muted {}",
-            if mute { "true" } else { "false" }
-        );
-        let _ = Command::new("osascript").args(["-e", &script]).output();
+        if !macos_output_mute::set(mute) {
+            use std::process::Command;
+            debug!("Output device has no mute switch CoreAudio can set; using osascript");
+            let script = format!(
+                "set volume output muted {}",
+                if mute { "true" } else { "false" }
+            );
+            let _ = Command::new("osascript").args(["-e", &script]).output();
+        }
+    }
+}
+
+/// The default output device's mute switch, through CoreAudio. It is the same
+/// switch AppleScript's `output muted` uses, but takes well under a
+/// millisecond instead of about 140 ms per osascript run.
+#[cfg(target_os = "macos")]
+mod macos_output_mute {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct PropertyAddress {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    const fn fourcc(code: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*code)
+    }
+
+    const SYSTEM_OBJECT: u32 = 1;
+    const DEFAULT_OUTPUT_DEVICE: PropertyAddress = PropertyAddress {
+        selector: fourcc(b"dOut"),
+        scope: fourcc(b"glob"),
+        element: 0,
+    };
+    const OUTPUT_MUTE: PropertyAddress = PropertyAddress {
+        selector: fourcc(b"mute"),
+        scope: fourcc(b"outp"),
+        element: 0,
+    };
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyData(
+            object: u32,
+            address: *const PropertyAddress,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            data_size: *mut u32,
+            data: *mut c_void,
+        ) -> i32;
+        fn AudioObjectSetPropertyData(
+            object: u32,
+            address: *const PropertyAddress,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            data_size: u32,
+            data: *const c_void,
+        ) -> i32;
+    }
+
+    fn read_u32(object: u32, address: &PropertyAddress) -> Option<u32> {
+        let mut value = 0_u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: value is a u32 and size says so. CoreAudio writes at most size bytes.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                object,
+                address,
+                0,
+                std::ptr::null(),
+                &mut size,
+                (&mut value as *mut u32).cast(),
+            )
+        };
+        (status == 0).then_some(value)
+    }
+
+    fn default_output_device() -> Option<u32> {
+        read_u32(SYSTEM_OBJECT, &DEFAULT_OUTPUT_DEVICE).filter(|&id| id != 0)
+    }
+
+    pub fn get() -> Option<bool> {
+        read_u32(default_output_device()?, &OUTPUT_MUTE).map(|v| v != 0)
+    }
+
+    /// Returns false when the device has no mute switch CoreAudio can set.
+    pub fn set(mute: bool) -> bool {
+        let Some(device) = default_output_device() else {
+            return false;
+        };
+        let value = u32::from(mute);
+        // SAFETY: value is a u32 and the size passed says so.
+        let status = unsafe {
+            AudioObjectSetPropertyData(
+                device,
+                &OUTPUT_MUTE,
+                0,
+                std::ptr::null(),
+                std::mem::size_of::<u32>() as u32,
+                (&value as *const u32).cast(),
+            )
+        };
+        status == 0
     }
 }
 
@@ -201,6 +301,9 @@ fn get_mute() -> Option<bool> {
 fn get_mute() -> Option<bool> {
     use std::process::Command;
 
+    if let Some(muted) = macos_output_mute::get() {
+        return Some(muted);
+    }
     let out = Command::new("osascript")
         .args(["-e", "output muted of (get volume settings)"])
         .output()
@@ -304,18 +407,17 @@ impl OpenMicrophone {
     }
 }
 
-/// The `recording-error` event's `error_type` for a recording that couldn't
-/// start.
-pub fn recording_error_type(error: &anyhow::Error) -> &'static str {
+/// The notice for a recording that couldn't start.
+pub fn recording_notice_code(error: &anyhow::Error) -> NoticeCode {
     match error
         .downcast_ref::<handy_recorder::Error>()
         .map(handy_recorder::Error::kind)
     {
-        Some(ErrorKind::PermissionDenied) => "microphone_permission_denied",
+        Some(ErrorKind::PermissionDenied) => NoticeCode::MicPermissionDenied,
         // A missing selected microphone falls back to the default, so this
         // means there is no input device at all.
-        Some(ErrorKind::DeviceUnavailable) => "no_input_device",
-        _ => "unknown",
+        Some(ErrorKind::DeviceUnavailable) => NoticeCode::NoMicrophone,
+        _ => NoticeCode::RecordingFailed,
     }
 }
 
@@ -349,27 +451,36 @@ pub fn create_detector(
     })
 }
 
-fn create_capture_vad(
+/// A detector for `backend` with a recording's smoothing (pre-roll, onset,
+/// offline hangover): what keeps speech in a recording, and what cuts the
+/// silence out of other audio the same way.
+pub fn create_smoothed_detector(
     backend: VadBackend,
     app_handle: &tauri::AppHandle,
-) -> Result<CaptureVad, anyhow::Error> {
+) -> Result<SmoothedVad, anyhow::Error> {
     let detector: Box<dyn VoiceActivityDetector> = create_detector(backend, app_handle)?;
 
     // Earshot uses 16 ms frames while Silero uses 32 ms. Convert the existing
     // time-based capture profile to each detector's frame size so selecting a
     // backend does not shorten pre-roll, onset, or post-speech audio.
     let frame_samples = detector.frame_samples();
-    let prefill_frames = frames_for_duration_ms(VAD_PREFILL_MS, frame_samples);
+    Ok(SmoothedVad::new(
+        detector,
+        frames_for_duration_ms(VAD_PREFILL_MS, frame_samples),
+        frames_for_duration_ms(VAD_OFFLINE_HANGOVER_MS, frame_samples),
+        frames_for_duration_ms(VAD_ONSET_MS, frame_samples),
+    ))
+}
+
+fn create_capture_vad(
+    backend: VadBackend,
+    app_handle: &tauri::AppHandle,
+) -> Result<CaptureVad, anyhow::Error> {
+    let smoothed_vad = create_smoothed_detector(backend, app_handle)?;
+    let frame_samples = smoothed_vad.frame_samples();
     let offline_hangover_frames = frames_for_duration_ms(VAD_OFFLINE_HANGOVER_MS, frame_samples);
     let streaming_hangover_frames =
         frames_for_duration_ms(VAD_STREAMING_HANGOVER_MS, frame_samples);
-    let onset_frames = frames_for_duration_ms(VAD_ONSET_MS, frame_samples);
-    let smoothed_vad = SmoothedVad::new(
-        detector,
-        prefill_frames,
-        offline_hangover_frames,
-        onset_frames,
-    );
 
     info!(
         "Initialized {:?} VAD backend ({} samples/frame)",
@@ -389,12 +500,14 @@ fn create_capture_vad(
 fn microphone_config(
     device: Option<String>,
     channel: Option<u16>,
+    take_headset: bool,
     frames_per_chunk: usize,
 ) -> RecorderConfig {
     RecorderConfig {
         device,
         channels: channel.map_or(Channels::MixToMono, Channels::Only),
         frames_per_chunk: Some(frames_per_chunk),
+        take_headset,
         ..RecorderConfig::speech()
     }
 }
@@ -415,12 +528,23 @@ fn open_microphone(config: RecorderConfig) -> Result<OpenMicrophone, handy_recor
 fn open_microphone_on_channel(
     device: Option<String>,
     channel: Option<u16>,
+    take_headset: bool,
     frames_per_chunk: usize,
 ) -> Result<OpenMicrophone, handy_recorder::Error> {
-    match open_microphone(microphone_config(device.clone(), channel, frames_per_chunk)) {
+    match open_microphone(microphone_config(
+        device.clone(),
+        channel,
+        take_headset,
+        frames_per_chunk,
+    )) {
         Err(error) if error.kind() == ErrorKind::InvalidChannel => {
             warn!("{error}; averaging all input channels instead");
-            open_microphone(microphone_config(device, None, frames_per_chunk))
+            open_microphone(microphone_config(
+                device,
+                None,
+                take_headset,
+                frames_per_chunk,
+            ))
         }
         result => result,
     }
@@ -459,6 +583,9 @@ pub struct AudioRecordingManager {
     /// Held here rather than read from settings, which are persisted only
     /// after a channel change reopens successfully.
     selected_channel: Arc<Mutex<Option<u16>>>,
+    /// Hold a Bluetooth headset on this Mac while recording. Held here for
+    /// the same reason as `selected_channel`.
+    airpods_mode: Arc<AtomicBool>,
     /// Spectrum levels for the overlay.
     on_levels: LevelCallback,
     /// VAD-passed frames for live streaming, via a shared `StreamRouter`
@@ -518,6 +645,7 @@ impl AudioRecordingManager {
             recorder: Arc::new(Mutex::new(None)),
             vad: Arc::new(Mutex::new(VadSlot::Unloaded)),
             selected_channel: Arc::new(Mutex::new(settings.selected_channel)),
+            airpods_mode: Arc::new(AtomicBool::new(settings.airpods_mode)),
             on_levels,
             on_audio,
             is_open: Arc::new(Mutex::new(false)),
@@ -844,10 +972,12 @@ impl AudioRecordingManager {
         let vad_elapsed = vad_started.elapsed();
 
         let channel = *self.selected_channel.lock().unwrap();
+        let take_headset = self.airpods_mode.load(Ordering::Acquire);
         let open_started = Instant::now();
         let microphone = match open_microphone_on_channel(
             resolution.device.clone(),
             channel,
+            take_headset,
             frames_per_chunk,
         ) {
             Err(first_err) if resolution.from_cache => {
@@ -857,7 +987,12 @@ impl AudioRecordingManager {
                 warn!("Recorder open failed ({first_err}); re-resolving device and retrying once");
                 self.invalidate_device_cache();
                 resolution = self.resolve_microphone_device(&settings);
-                open_microphone_on_channel(resolution.device.clone(), channel, frames_per_chunk)
+                open_microphone_on_channel(
+                    resolution.device.clone(),
+                    channel,
+                    take_headset,
+                    frames_per_chunk,
+                )
             }
             result => result,
         }?;
@@ -1160,6 +1295,31 @@ impl AudioRecordingManager {
         Ok(())
     }
 
+    /// Takes effect on the next open, so a warm stream is reopened.
+    pub fn update_airpods_mode(&self, enabled: bool) -> Result<(), anyhow::Error> {
+        let state = self.state.lock().unwrap();
+        if !matches!(*state, RecordingState::Idle) {
+            return Err(anyhow::anyhow!(
+                "Cannot change AirPods mode while recording"
+            ));
+        }
+
+        let was_open = *self.is_open.lock().unwrap();
+        if was_open {
+            self.close_generation.fetch_add(1, Ordering::SeqCst);
+            self.stop_microphone_stream();
+        }
+        let previous = self.airpods_mode.swap(enabled, Ordering::AcqRel);
+        if was_open {
+            if let Err(error) = self.start_microphone_stream() {
+                self.airpods_mode.store(previous, Ordering::Release);
+                return Err(error);
+            }
+        }
+        drop(state);
+        Ok(())
+    }
+
     /// Invalidate pending first-sample UI and audio-feedback work immediately.
     /// Called at the beginning of stop, before the slower capture drain starts.
     pub fn invalidate_recording_readiness(&self) {
@@ -1303,6 +1463,21 @@ impl AudioRecordingManager {
 mod tests {
     use super::*;
 
+    // Read only, so running the tests never mutes anything.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn coreaudio_mute_reads_the_same_switch_as_applescript() {
+        let Some(coreaudio) = macos_output_mute::get() else {
+            return; // no output device with a mute switch, e.g. on CI
+        };
+        let out = std::process::Command::new("osascript")
+            .args(["-e", "output muted of (get volume settings)"])
+            .output()
+            .unwrap();
+        let applescript = String::from_utf8_lossy(&out.stdout).trim() == "true";
+        assert_eq!(coreaudio, applescript);
+    }
+
     /// A recorder error, without touching a device: the request is rejected
     /// before one is opened.
     fn recorder_error() -> handy_recorder::Error {
@@ -1328,27 +1503,33 @@ mod tests {
                 .map(handy_recorder::Error::kind),
             Some(ErrorKind::UnsupportedFormat)
         );
-        assert_eq!(recording_error_type(&wrapped), "unknown");
+        assert_eq!(recording_notice_code(&wrapped), NoticeCode::RecordingFailed);
     }
 
     #[test]
     fn errors_from_outside_the_recorder_are_unknown() {
         assert_eq!(
-            recording_error_type(&anyhow::anyhow!("Already recording")),
-            "unknown"
+            recording_notice_code(&anyhow::anyhow!("Already recording")),
+            NoticeCode::RecordingFailed
         );
     }
 
     #[test]
     fn microphone_config_maps_the_selected_channel() {
-        let all = microphone_config(None, None, 480);
+        let all = microphone_config(None, None, false, 480);
         assert_eq!(all.channels, Channels::MixToMono);
         assert_eq!(all.sample_rate, Some(16_000));
         assert_eq!(all.frames_per_chunk, Some(480));
 
-        let second = microphone_config(Some("id".into()), Some(1), 256);
+        let second = microphone_config(Some("id".into()), Some(1), false, 256);
         assert_eq!(second.channels, Channels::Only(1));
         assert_eq!(second.device.as_deref(), Some("id"));
         assert_eq!(second.frames_per_chunk, Some(256));
+    }
+
+    #[test]
+    fn microphone_config_takes_the_headset_only_in_airpods_mode() {
+        assert!(!microphone_config(None, None, false, 480).take_headset);
+        assert!(microphone_config(None, None, true, 480).take_headset);
     }
 }

@@ -7,7 +7,10 @@
     "model": "Modell",
     "quit": "Beenden",
     "cancel": "Abbrechen",
-    "secureInputWarning": "⚠ Tastenkürzel durch Secure Input blockiert"
+    "secureInputWarning": "⚠ Tastenkürzel durch Secure Input blockiert",
+    "language": "Sprache",
+    "autoLanguage": "Automatisch",
+    "otherLanguages": "Weitere Sprachen"
   },
   "sidebar": {
     "general": "Allgemein",
@@ -357,7 +360,16 @@
         "description": "Wähle die Sprache für die Spracherkennung. Auto erkennt die Sprache automatisch, die Auswahl einer bestimmten Sprache kann die Genauigkeit verbessern.",
         "searchPlaceholder": "Sprachen suchen...",
         "noResults": "Keine Sprachen gefunden",
-        "auto": "Automatisch"
+        "auto": "Automatisch",
+        "autoUnavailable": {
+          "title": "Automatisch ist deaktiviert",
+          "oneLanguage": "Nur eine deiner Sprachen funktioniert mit diesem Modell",
+          "undetectable": "Nicht verfügbar mit {{languages}}",
+          "noMatch": "Keine deiner Sprachen funktioniert mit diesem Modell"
+        },
+        "detectorMissingTitle": "Automatisch braucht einen separaten Download",
+        "detectorMissing": "Dieses Modell erkennt nicht, welche Sprache du sprichst. Automatisch braucht eine kleine Spracherkennung, die das herausfindet",
+        "stopDetectorDownload": "Download der Spracherkennung stoppen"
       },
       "preferredLanguages": {
         "title": "Bevorzugte Sprachen",
@@ -415,7 +427,6 @@
         "title": "Alte Modelle funktionieren nicht mehr mit Handy",
         "description": "Sie belegen {{size}} auf deinem Computer.",
         "delete": "Modelle löschen",
-        "deleted": "Alte Modelle gelöscht",
         "deleteFailed": "Einige alte Modelle konnten nicht gelöscht werden. Details findest du im Protokoll."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Mikrofon zwischen Transkriptionen offen halten",
         "description": "Hält den Mikrofon-Stream nach dem Aufnahmestopp 30 Sekunden lang offen, um die Latenz bei aufeinanderfolgenden Transkriptionen zu verringern. Kann die Bluetooth-Audioqualität beeinträchtigen."
       },
+      "airpodsMode": {
+        "label": "AirPods-Modus",
+        "description": "Schaltet AirPods für die Transkription automatisch auf den Mac um, wenn ein iPhone Audio wiedergibt. Andernfalls können Aufnahmen stumm bleiben."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Hardwarebeschleunigung",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Versteckt starten",
-        "description": "In den Systembereich starten, ohne das Fenster zu öffnen."
+        "description": "Starten, ohne das Fenster zu öffnen.",
+        "needsTray": "Erfordert das Symbol im Systembereich. Ohne das Symbol wird Handy beim Schließen des Fensters beendet."
       },
       "autostart": {
         "label": "Beim Start ausführen",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Taskleistensymbol anzeigen",
-        "description": "Das Handy-Symbol in der Taskleiste anzeigen."
+        "description": "Handy-Symbol im Systembereich anzeigen. Wenn es aus ist, wird Handy beim Schließen des Fensters beendet.",
+        "descriptionMacos": "Handy-Symbol in der Menüleiste anzeigen. Wenn es aus ist, bleibt Handy im Dock."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Lange Aufnahmen aufteilen",
         "description": "Teilt lange Aufnahmen vor der Transkription an Sprechpausen auf, was die Transkription in der Regel verbessert. Transkribierte Dateien und lange erneute Transkriptionen werden immer aufgeteilt."
+      },
+      "languageDetection": {
+        "title": "Automatisch auf meine Sprachen beschränken",
+        "description": "Automatisch wählt nur aus deinen bevorzugten Sprachen, mithilfe einer kleinen Spracherkennung. Schalte das ein, wenn Automatisch immer wieder eine Sprache wählt, die du nicht sprichst",
+        "downloadHint": "Beim Einschalten wird eine kleine Spracherkennung heruntergeladen",
+        "downloadingHint": "Die Spracherkennung wird heruntergeladen. Zum Abbrechen ausschalten"
       },
       "vadBackend": {
         "title": "VAD-Backend",
@@ -689,10 +712,10 @@
       "transcribeFile": "Datei transkribieren",
       "mediaFiles": "Audio und Video",
       "fileUnsupported": "Audio aus {{name}} konnte nicht gelesen werden.",
-      "readingFile": "{{name}} wird gelesen...",
       "transcribeFailed": "Transkription fehlgeschlagen. Bitte versuche es erneut.",
       "waiting": "Wartet auf Transkription",
       "transcribingPercent": "Transkribiere, {{percent}} %",
+      "readingFile": "Datei wird gelesen...",
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
       "dropTitle": "Zum Transkribieren ablegen",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Vorschau der Neuerungen",
         "description": "Die neuesten gebündelten Versionshinweise öffnen, ohne sie als gesehen zu markieren",
-        "button": "Vorschau",
-        "noNotes": "Keine gebündelten Versionshinweise gefunden",
-        "error": "Versionshinweise konnten nicht angezeigt werden"
+        "button": "Vorschau"
       },
       "onboardingPreview": {
         "title": "Ersteinrichtung ansehen",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Modellmigration",
         "description": "Den Update-Bildschirm für Modelle im alten Format echt öffnen: Er lädt Ersatzmodelle herunter, wechselt Modelle und löscht alte Dateien",
-        "button": "Öffnen",
-        "noRetired": "Keine Modelle im alten Format auf dem Datenträger"
+        "button": "Öffnen"
       },
       "soundTheme": {
         "label": "Sound-Thema",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Zusätzlicher Aufnahmepuffer",
         "description": "Zusätzliche Zeit (in Millisekunden), um nach dem Loslassen der Taste weiter aufzunehmen, um nachlaufendes Audio zu erfassen. 0 = kein zusätzlicher Puffer."
+      },
+      "languageDetectionWindow": {
+        "title": "Audio für Spracherkennung",
+        "description": "Sekunden Sprache, die die Spracherkennung hört. Länger ist genauer, aber langsamer."
       },
       "keyboardDiagnostic": {
         "title": "Tastatur-Diagnose",
@@ -898,6 +922,8 @@
     "title": "Neu in Handy v{{version}}"
   },
   "common": {
+    "playbackPosition": "Wiedergabeposition",
+    "resetSetting": "{{setting}} auf den Standardwert zurücksetzen",
     "loading": "Wird geladen...",
     "delete": "Löschen",
     "close": "Schließen",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Kein Mikrofon gefunden",
     "noInputDevice": "Es wurde kein Audio-Eingabegerät erkannt. Bitte schließe ein Mikrofon oder Headset an und versuche es erneut.",
-    "recordingFailed": "Aufnahme konnte nicht gestartet werden: {{error}}",
-    "modelLoadFailed": "Modell konnte nicht geladen werden: {{model}}",
-    "modelLoadFailedUnknown": "unbekanntes Modell",
+    "microphoneSilentTitle": "Mikrofon ist stumm",
+    "microphoneSilent": "Dein Mikrofon hat nur Stille geliefert. Prüfe, ob es stummgeschaltet ist, oder wähle unter Einstellungen ein anderes Mikrofon.",
+    "recordingFailedTitle": "Aufnahmestart fehlgeschlagen",
+    "modelLoadFailed": "Handy konnte dieses Modell nicht laden. Versuche es erneut oder wähle ein anderes.",
+    "modelLoadFailedTitle": "Modell konnte nicht geladen werden",
+    "noModelSelected": "Lade ein Modell herunter oder wähle eines unter Einstellungen > Modelle.",
+    "noModelSelectedTitle": "Kein Modell ausgewählt",
+    "modelDownloadFailed": "Download fehlgeschlagen",
     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",
+    "pasteBlockedElevatedTitle": "Kein Einfügen in Admin-Apps",
+    "pasteBlockedElevated": "Die aktive Anwendung läuft als Administrator, daher kann Handy dort nichts einfügen. Du kannst das Transkript aus dem Verlauf kopieren.",
+    "postProcessFailedTitle": "Ohne Nachbearbeitung eingefügt",
+    "postProcessFailed": "Die Nachbearbeitung wurde nicht abgeschlossen, daher wurde das Transkript unverändert eingefügt.",
+    "filePostProcessFailedTitle": "Ohne Nachbearbeitung transkribiert",
+    "filePostProcessFailed": "Die Nachbearbeitung wurde nicht abgeschlossen, daher wurde das Transkript unverändert gespeichert.",
+    "fileTranscriptionFailedTitle": "Dateitranskription fehlgeschlagen",
     "transcriptionFailedTitle": "Transkription fehlgeschlagen"
+  },
+  "notices": {
+    "errorOne": "{{n}} Fehler",
+    "errorMany": "{{n}} Fehler",
+    "warningOne": "{{n}} Warnung",
+    "warningMany": "{{n}} Warnungen",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Anwendungssprache",

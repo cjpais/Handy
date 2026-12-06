@@ -140,8 +140,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="mt-auto mb-2 flex gap-2 items-center p-2 w-full text-left rounded-lg cursor-pointer transition-colors hover:bg-mid-gray/20 hover:opacity-100 opacity-85 focus-visible:bg-logo-primary/80 focus-visible:opacity-100 focus-visible:outline-none"
           title={t("sidebar.close")}
           onClick={() => {
-            commands.hideMainWindowCommand().catch((e) => {
-              console.error("Failed to hide main window:", e);
+            commands.closeMainWindowCommand().catch((e) => {
+              console.error("Failed to close main window:", e);
             });
           }}
         >

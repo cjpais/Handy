@@ -7,7 +7,10 @@
     "model": "Modell",
     "quit": "Avsluta",
     "cancel": "Avbryt",
-    "secureInputWarning": "⚠ Kortkommandon blockeras av Secure Input"
+    "secureInputWarning": "⚠ Kortkommandon blockeras av Secure Input",
+    "language": "Språk",
+    "autoLanguage": "Automatiskt",
+    "otherLanguages": "Andra språk"
   },
   "sidebar": {
     "general": "Allmänt",
@@ -357,7 +360,16 @@
         "description": "Välj språk för taligenkänning. Auto kommer automatiskt att bestämma språket, medan val av ett specifikt språk kan förbättra noggrannheten för det språket.",
         "searchPlaceholder": "Sök språk...",
         "noResults": "Inga språk hittades",
-        "auto": "Automatiskt"
+        "auto": "Automatiskt",
+        "autoUnavailable": {
+          "title": "Automatiskt är avstängt",
+          "oneLanguage": "Bara ett av dina språk fungerar med den här modellen",
+          "undetectable": "Inte tillgängligt med {{languages}}",
+          "noMatch": "Inget av dina språk fungerar med den här modellen"
+        },
+        "detectorMissingTitle": "Automatiskt kräver en separat nedladdning",
+        "detectorMissing": "Den här modellen kan inte avgöra vilket språk du talar. Automatiskt behöver en liten språkidentifiering som tar reda på det",
+        "stopDetectorDownload": "Stoppa nedladdningen av språkidentifieringen"
       },
       "preferredLanguages": {
         "title": "Föredragna språk",
@@ -415,7 +427,6 @@
         "title": "Gamla modeller fungerar inte längre med Handy",
         "description": "De tar upp {{size}} på din dator.",
         "delete": "Ta bort modeller",
-        "deleted": "Gamla modeller borttagna",
         "deleteFailed": "Vissa gamla modeller kunde inte tas bort. Se loggen för mer information."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Håll mikrofonen öppen mellan transkriptioner",
         "description": "Håller mikrofonströmmen öppen i 30 sekunder efter att inspelningen avslutats, vilket minskar latensen för transkriptioner efter varandra. Kan försämra Bluetooth-ljudkvaliteten medan den är aktiv."
       },
+      "airpodsMode": {
+        "label": "AirPods-läge",
+        "description": "Växlar automatiskt AirPods till Mac:en för transkribering när en iPhone spelar upp ljud. Utan detta kan inspelningar bli helt tysta."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Hårdvaruacceleration",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Starta dold",
-        "description": "Starta i systemfältet utan att öppna fönstret."
+        "description": "Starta utan att öppna fönstret.",
+        "needsTray": "Kräver ikonen i systemfältet. Utan den avslutas Handy när fönstret stängs."
       },
       "autostart": {
         "label": "Starta vid uppstart",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Visa ikon i systemfältet",
-        "description": "Visa Handy-ikonen i systemfältet."
+        "description": "Visa Handy-ikonen i systemfältet. När den är av avslutas Handy när fönstret stängs.",
+        "descriptionMacos": "Visa Handy-ikonen i menyraden. När den är av stannar Handy i Dock."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Dela upp långt ljud",
         "description": "Delar upp långa inspelningar vid pauser före transkribering, vilket oftast förbättrar transkriberingen. Transkriberade filer och långa omtranskriberingar delas alltid upp."
+      },
+      "languageDetection": {
+        "title": "Begränsa Automatiskt till mina språk",
+        "description": "Automatiskt väljer bara bland dina föredragna språk med hjälp av en liten språkidentifiering. Slå på det om Automatiskt fortsätter att välja ett språk du inte talar",
+        "downloadHint": "När du slår på det laddas en liten språkidentifiering ned",
+        "downloadingHint": "Språkidentifieringen laddas ned. Stäng av för att avbryta"
       },
       "vadBackend": {
         "title": "Backend för röstdetektering",
@@ -689,10 +712,10 @@
       "transcribeFile": "Transkribera fil",
       "mediaFiles": "Ljud och video",
       "fileUnsupported": "Kunde inte läsa ljud från {{name}}.",
-      "readingFile": "Läser {{name}}...",
       "transcribeFailed": "Transkriberingen misslyckades. Försök igen.",
       "waiting": "Väntar på transkribering",
       "transcribingPercent": "Transkriberar, {{percent}} %",
+      "readingFile": "Läser fil...",
       "showMore": "Visa mer",
       "showLess": "Visa mindre",
       "dropTitle": "Släpp för att transkribera",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Förhandsvisa nyheter",
         "description": "Öppna den senaste medföljande versionsinformationen utan att markera den som visad",
-        "button": "Förhandsvisa",
-        "noNotes": "Ingen medföljande versionsinformation hittades",
-        "error": "Det gick inte att förhandsvisa versionsinformationen"
+        "button": "Förhandsvisa"
       },
       "onboardingPreview": {
         "title": "Förhandsvisa introduktionen",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Modellmigrering",
         "description": "Öppna uppdateringsskärmen för modeller i gammalt format på riktigt: den laddar ner ersättare, byter modell och tar bort gamla filer",
-        "button": "Öppna",
-        "noRetired": "Inga modeller i gammalt format på disken"
+        "button": "Öppna"
       },
       "soundTheme": {
         "label": "Ljudtema",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Extra inspelningsbuffert",
         "description": "Extra tid (i millisekunder) för att fortsätta spela in efter att du släppt tangenten, för att fånga upp avslutande ljud. 0 = ingen extra buffert."
+      },
+      "languageDetectionWindow": {
+        "title": "Ljud för språkidentifiering",
+        "description": "Sekunder tal som språkidentifieringen hör. Längre är noggrannare men långsammare."
       },
       "keyboardDiagnostic": {
         "title": "Tangentbordsdiagnostik",
@@ -898,6 +922,8 @@
     "title": "Nytt i Handy v{{version}}"
   },
   "common": {
+    "playbackPosition": "Uppspelningsposition",
+    "resetSetting": "Återställ {{setting}} till standardvärdet",
     "loading": "Laddar...",
     "delete": "Ta bort",
     "close": "Stäng",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Ingen mikrofon hittades",
     "noInputDevice": "Ingen ljudenhet hittades. Anslut en mikrofon eller ett headset och försök igen.",
-    "recordingFailed": "Misslyckades med att starta inspelning: {{error}}",
-    "modelLoadFailed": "Misslyckades med att ladda modell: {{model}}",
-    "modelLoadFailedUnknown": "okänd modell",
+    "microphoneSilentTitle": "Mikrofonen är tyst",
+    "microphoneSilent": "Mikrofonen skickade bara tystnad. Kontrollera att den inte är avstängd, eller välj en annan mikrofon under Inställningar.",
+    "recordingFailedTitle": "Inspelningen kunde inte starta",
+    "modelLoadFailed": "Handy kunde inte läsa in den här modellen. Försök igen eller välj en annan.",
+    "modelLoadFailedTitle": "Misslyckades med att ladda modell",
+    "noModelSelected": "Ladda ned eller välj en modell under Inställningar > Modeller.",
+    "noModelSelectedTitle": "Ingen modell vald",
+    "modelDownloadFailed": "Nedladdningen misslyckades",
     "pasteFailedTitle": "Det gick inte att klistra in texten",
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
+    "pasteBlockedElevatedTitle": "Kan inte klistra in i admin-appar",
+    "pasteBlockedElevated": "Det aktiva programmet körs som administratör, så Handy kan inte klistra in i det. Du kan kopiera transkriptionen från Historik.",
+    "postProcessFailedTitle": "Inklistrat utan efterbearbetning",
+    "postProcessFailed": "Efterbearbetningen slutfördes inte, så transkriptionen klistrades in som den är.",
+    "filePostProcessFailedTitle": "Transkriberat utan efterbearbetning",
+    "filePostProcessFailed": "Efterbearbetningen slutfördes inte, så transkriptionen sparades som den är.",
+    "fileTranscriptionFailedTitle": "Transkriptionen av filen misslyckades",
     "transcriptionFailedTitle": "Transkriptionen misslyckades"
+  },
+  "notices": {
+    "errorOne": "{{n}} fel",
+    "errorMany": "{{n}} fel",
+    "warningOne": "{{n}} varning",
+    "warningMany": "{{n}} varningar",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Applikationsspråk",

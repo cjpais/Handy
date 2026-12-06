@@ -7,7 +7,10 @@
     "model": "Model",
     "quit": "Zamknij",
     "cancel": "Anuluj",
-    "secureInputWarning": "⚠ Skróty zablokowane przez Secure Input"
+    "secureInputWarning": "⚠ Skróty zablokowane przez Secure Input",
+    "language": "Język",
+    "autoLanguage": "Automatycznie",
+    "otherLanguages": "Inne języki"
   },
   "sidebar": {
     "general": "Ogólne",
@@ -357,7 +360,16 @@
         "description": "Wybierz język rozpoznawania mowy. Opcja Auto automatycznie określi język, a wybór konkretnego języka może poprawić dokładność.",
         "searchPlaceholder": "Szukaj języka...",
         "noResults": "Nie znaleziono języków",
-        "auto": "Automatycznie"
+        "auto": "Automatycznie",
+        "autoUnavailable": {
+          "title": "Automatycznie jest wyłączone",
+          "oneLanguage": "Z tym modelem działa tylko jeden z twoich języków",
+          "undetectable": "Niedostępne dla {{languages}}",
+          "noMatch": "Żaden z twoich języków nie działa z tym modelem"
+        },
+        "detectorMissingTitle": "Tryb automatyczny wymaga osobnego pobrania",
+        "detectorMissing": "Ten model nie rozpozna, w jakim języku mówisz. Tryb automatyczny potrzebuje małego detektora języka, żeby to ustalić",
+        "stopDetectorDownload": "Zatrzymaj pobieranie detektora języka"
       },
       "preferredLanguages": {
         "title": "Preferowane języki",
@@ -415,7 +427,6 @@
         "title": "Stare modele nie działają już z Handy",
         "description": "Zajmują {{size}} na Twoim komputerze.",
         "delete": "Usuń modele",
-        "deleted": "Usunięto stare modele",
         "deleteFailed": "Nie udało się usunąć niektórych starych modeli. Szczegóły znajdziesz w dzienniku."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Pozostaw mikrofon otwarty między transkrypcjami",
         "description": "Utrzymuje strumień mikrofonu otwarty przez 30 sekund po zatrzymaniu nagrywania, zmniejszając opóźnienie przy kolejnych transkrypcjach. Może pogorszyć jakość dźwięku Bluetooth."
       },
+      "airpodsMode": {
+        "label": "Tryb AirPods",
+        "description": "Automatycznie przełącza AirPods na Maca do transkrypcji, gdy iPhone odtwarza dźwięk. Bez tego nagrania mogą pozostać ciche."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Akceleracja sprzętowa",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Uruchom ukryty",
-        "description": "Uruchom w zasobniku systemowym bez otwierania okna."
+        "description": "Uruchom bez otwierania okna.",
+        "needsTray": "Wymaga ikony w zasobniku systemowym. Bez niej zamknięcie okna zamyka Handy."
       },
       "autostart": {
         "label": "Uruchamiaj przy starcie",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Pokaż ikonę w zasobniku",
-        "description": "Wyświetlaj ikonę Handy w zasobniku systemowym."
+        "description": "Pokaż ikonę Handy w zasobniku systemowym. Gdy jest wyłączona, zamknięcie okna zamyka Handy.",
+        "descriptionMacos": "Pokaż ikonę Handy na pasku menu. Gdy jest wyłączona, Handy pozostaje w Docku."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Dzielenie długich nagrań",
         "description": "Dzieli długie nagrania w miejscach pauz przed transkrypcją, co zwykle poprawia jakość transkrypcji. Transkrybowane pliki i długie ponowne transkrypcje są zawsze dzielone."
+      },
+      "languageDetection": {
+        "title": "Ogranicz tryb automatyczny do moich języków",
+        "description": "Tryb automatyczny wybiera tylko spośród preferowanych języków, korzystając z małego detektora języka. Włącz to, jeśli tryb automatyczny wciąż wybiera język, którym nie mówisz",
+        "downloadHint": "Włączenie pobiera mały detektor języka",
+        "downloadingHint": "Pobieranie detektora języka. Wyłącz, aby anulować"
       },
       "vadBackend": {
         "title": "Backend wykrywania głosu",
@@ -689,10 +712,10 @@
       "transcribeFile": "Transkrybuj plik",
       "mediaFiles": "Audio i wideo",
       "fileUnsupported": "Nie udało się odczytać dźwięku z {{name}}.",
-      "readingFile": "Wczytywanie {{name}}...",
       "transcribeFailed": "Transkrypcja nie powiodła się. Spróbuj ponownie.",
       "waiting": "Oczekuje na transkrypcję",
       "transcribingPercent": "Transkrypcja, {{percent}}%",
+      "readingFile": "Odczytuję plik...",
       "showMore": "Pokaż więcej",
       "showLess": "Pokaż mniej",
       "dropTitle": "Upuść, aby transkrybować",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Podgląd nowości",
         "description": "Otwórz najnowsze dołączone informacje o wydaniu bez oznaczania ich jako wyświetlone",
-        "button": "Podgląd",
-        "noNotes": "Nie znaleziono dołączonych informacji o wydaniu",
-        "error": "Nie udało się wyświetlić podglądu informacji o wydaniu"
+        "button": "Podgląd"
       },
       "onboardingPreview": {
         "title": "Podgląd konfiguracji początkowej",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Migracja modeli",
         "description": "Otwórz naprawdę ekran aktualizacji modeli w starym formacie: pobierze zamienniki, przełączy modele i usunie stare pliki",
-        "button": "Otwórz",
-        "noRetired": "Brak modeli w starym formacie na dysku"
+        "button": "Otwórz"
       },
       "soundTheme": {
         "label": "Motyw dźwiękowy",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Dodatkowy bufor nagrywania",
         "description": "Dodatkowy czas (w milisekundach) na kontynuowanie nagrywania po zwolnieniu klawisza, aby przechwycić końcowy dźwięk. 0 = brak dodatkowego bufora."
+      },
+      "languageDetectionWindow": {
+        "title": "Dźwięk do wykrywania języka",
+        "description": "Ile sekund mowy słyszy detektor języka. Dłużej znaczy dokładniej, ale wolniej."
       },
       "keyboardDiagnostic": {
         "title": "Diagnostyka klawiatury",
@@ -898,6 +922,8 @@
     "title": "Nowości w Handy v{{version}}"
   },
   "common": {
+    "playbackPosition": "Pozycja odtwarzania",
+    "resetSetting": "Przywróć wartość domyślną: {{setting}}",
     "loading": "Wczytywanie...",
     "delete": "Usuń",
     "close": "Zamknij",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Nie znaleziono mikrofonu",
     "noInputDevice": "Nie wykryto żadnego urządzenia wejściowego audio. Podłącz mikrofon lub słuchawki i spróbuj ponownie.",
-    "recordingFailed": "Nie udało się rozpocząć nagrywania: {{error}}",
-    "modelLoadFailed": "Nie udało się załadować modelu: {{model}}",
-    "modelLoadFailedUnknown": "nieznany model",
+    "microphoneSilentTitle": "Mikrofon milczy",
+    "microphoneSilent": "Mikrofon przesyła tylko ciszę. Sprawdź, czy nie jest wyciszony, lub wybierz inny mikrofon w Ustawieniach.",
+    "recordingFailedTitle": "Nie udało się rozpocząć nagrywania",
+    "modelLoadFailed": "Handy nie mógł załadować tego modelu. Spróbuj ponownie lub wybierz inny.",
+    "modelLoadFailedTitle": "Nie udało się załadować modelu",
+    "noModelSelected": "Pobierz lub wybierz model w Ustawienia > Modele.",
+    "noModelSelectedTitle": "Nie wybrano modelu",
+    "modelDownloadFailed": "Pobieranie nie powiodło się",
     "pasteFailedTitle": "Nie udało się wkleić tekstu",
     "pasteFailed": "Nie można było wkleić tekstu do aktywnej aplikacji.",
+    "pasteBlockedElevatedTitle": "Nie można wkleić do aplikacji admina",
+    "pasteBlockedElevated": "Aktywna aplikacja działa jako administrator, więc Handy nie może do niej wklejać. Transkrypcję możesz skopiować z Historii.",
+    "postProcessFailedTitle": "Wklejono bez postprocesu",
+    "postProcessFailed": "Postproces nie został ukończony, więc transkrypcja została wklejona bez zmian.",
+    "filePostProcessFailedTitle": "Przetranskrybowano bez postprocesu",
+    "filePostProcessFailed": "Postproces nie został ukończony, więc transkrypcja została zapisana bez zmian.",
+    "fileTranscriptionFailedTitle": "Transkrypcja pliku nie powiodła się",
     "transcriptionFailedTitle": "Transkrypcja nie powiodła się"
+  },
+  "notices": {
+    "errorOne": "{{n}} błąd",
+    "errorMany": "{{n}} błędy",
+    "warningOne": "{{n}} ostrzeżenie",
+    "warningMany": "{{n}} ostrzeżenia",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Język aplikacji",

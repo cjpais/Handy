@@ -7,7 +7,10 @@
     "model": "Model",
     "quit": "Çıkış",
     "cancel": "İptal",
-    "secureInputWarning": "⚠ Kısayollar Secure Input tarafından engelleniyor"
+    "secureInputWarning": "⚠ Kısayollar Secure Input tarafından engelleniyor",
+    "language": "Dil",
+    "autoLanguage": "Otomatik",
+    "otherLanguages": "Diğer Diller"
   },
   "sidebar": {
     "general": "Genel",
@@ -357,7 +360,16 @@
         "description": "Konuşma tanıma dilini seçin. 'Otomatik' seçeneği dili kendisi belirler, ancak belirli bir dil seçmek o dildeki doğruluğu artırabilir.",
         "searchPlaceholder": "Dil ara...",
         "noResults": "Dil bulunamadı",
-        "auto": "Otomatik"
+        "auto": "Otomatik",
+        "autoUnavailable": {
+          "title": "Otomatik devre dışı",
+          "oneLanguage": "Dillerinizden yalnızca biri bu modelle çalışıyor",
+          "undetectable": "{{languages}} ile kullanılamaz",
+          "noMatch": "Dillerinizden hiçbiri bu modelle çalışmıyor"
+        },
+        "detectorMissingTitle": "Otomatik için ayrı bir indirme gerekiyor",
+        "detectorMissing": "Bu model hangi dili konuştuğunuzu anlayamıyor. Otomatik'in bunu anlamak için küçük bir dil algılayıcıya ihtiyacı var",
+        "stopDetectorDownload": "Dil algılayıcının indirilmesini durdur"
       },
       "preferredLanguages": {
         "title": "Tercih Edilen Diller",
@@ -415,7 +427,6 @@
         "title": "Eski modeller artık Handy ile çalışmıyor",
         "description": "Bilgisayarınızda {{size}} yer kaplıyorlar.",
         "delete": "Modelleri sil",
-        "deleted": "Eski modeller silindi",
         "deleteFailed": "Bazı eski modeller silinemedi. Ayrıntılar için günlüğe bakın."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Transkripsiyonlar Arasında Mikrofonu Açık Tut",
         "description": "Kayıt durdurulduktan sonra mikrofon akışını 30 saniye açık tutar, ardışık transkripsiyonlarda gecikmeyi azaltır. Etkinken Bluetooth ses kalitesini düşürebilir."
       },
+      "airpodsMode": {
+        "label": "AirPods Modu",
+        "description": "Bir iPhone ses çalarken yazıya dökme için AirPods'u otomatik olarak Mac'e geçirir. Bu olmadan kayıtlar sessiz çıkabilir."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Donanım Hızlandırma",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Gizli Başlat",
-        "description": "Pencereyi açmadan sistem tepsisinde başlatır."
+        "description": "Pencereyi açmadan başlat.",
+        "needsTray": "Sistem tepsisi simgesi gerekir. Simge olmadan pencere kapatılınca Handy kapanır."
       },
       "autostart": {
         "label": "Başlangıçta Çalıştır",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Tepsi Simgesini Göster",
-        "description": "Handy simgesini sistem tepsisinde göster."
+        "description": "Handy simgesini sistem tepsisinde göster. Kapalıyken pencere kapatılınca Handy kapanır.",
+        "descriptionMacos": "Handy simgesini menü çubuğunda göster. Kapalıyken Handy Dock'ta kalır."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Uzun Sesi Bölme",
         "description": "Uzun kayıtları yazıya dökmeden önce duraklamalardan böler; bu genellikle yazıya dökme performansını artırır. Yazıya dökülen dosyalar ve uzun yeniden transkripsiyonlar her zaman bölünür."
+      },
+      "languageDetection": {
+        "title": "Otomatik'i dillerimle sınırla",
+        "description": "Otomatik, küçük bir dil algılayıcı kullanarak yalnızca tercih ettiğiniz diller arasından seçer. Otomatik konuşmadığınız bir dili seçip duruyorsa bunu açın",
+        "downloadHint": "Bunu açmak küçük bir dil algılayıcı indirir",
+        "downloadingHint": "Dil algılayıcı indiriliyor. İptal etmek için kapatın"
       },
       "vadBackend": {
         "title": "Ses Etkinliği Arka Ucu",
@@ -689,10 +712,10 @@
       "transcribeFile": "Dosyayı Yazıya Dök",
       "mediaFiles": "Ses ve video",
       "fileUnsupported": "{{name}} dosyasından ses okunamadı.",
-      "readingFile": "{{name}} okunuyor...",
       "transcribeFailed": "Yazıya dökme başarısız oldu. Lütfen tekrar deneyin.",
       "waiting": "Yazıya dökülmeyi bekliyor",
       "transcribingPercent": "Yazıya dökülüyor, %{{percent}}",
+      "readingFile": "Dosya okunuyor...",
       "showMore": "Daha fazla göster",
       "showLess": "Daha az göster",
       "dropTitle": "Yazıya dökmek için bırakın",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Yenilikleri Önizle",
         "description": "En son paketlenmiş sürüm notunu görüldü olarak işaretlemeden aç",
-        "button": "Önizle",
-        "noNotes": "Paketlenmiş sürüm notu bulunamadı",
-        "error": "Sürüm notları önizlenemedi"
+        "button": "Önizle"
       },
       "onboardingPreview": {
         "title": "İlk kurulum önizlemesi",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Model Geçişi",
         "description": "Eski biçimli model güncelleme ekranını gerçekten açın: yedekleri indirir, modelleri değiştirir ve eski dosyaları siler",
-        "button": "Aç",
-        "noRetired": "Diskte eski biçimli model yok"
+        "button": "Aç"
       },
       "soundTheme": {
         "label": "Ses Teması",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Ekstra Kayıt Tamponu",
         "description": "Tuşu bıraktıktan sonra arka plandaki sesi yakalamak için kaydı sürdürme süresi (milisaniye). 0 = ekstra tampon yok."
+      },
+      "languageDetectionWindow": {
+        "title": "Dil Algılama Sesi",
+        "description": "Dil algılayıcının duyduğu konuşma saniyesi. Daha uzun daha doğru ama daha yavaştır."
       },
       "keyboardDiagnostic": {
         "title": "Klavye Tanılaması",
@@ -898,6 +922,8 @@
     "title": "Handy v{{version}} yenilikleri"
   },
   "common": {
+    "playbackPosition": "Oynatma konumu",
+    "resetSetting": "{{setting}} ayarını varsayılan değere sıfırla",
     "loading": "Yükleniyor...",
     "delete": "Sil",
     "close": "Kapat",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Mikrofon bulunamadı",
     "noInputDevice": "Ses giriş aygıtı algılanamadı. Lütfen bir mikrofon veya kulaklık bağlayın ve tekrar deneyin.",
-    "recordingFailed": "Kayıt başlatılamadı: {{error}}",
-    "modelLoadFailed": "Model yüklenemedi: {{model}}",
-    "modelLoadFailedUnknown": "bilinmeyen model",
+    "microphoneSilentTitle": "Mikrofon sessiz",
+    "microphoneSilent": "Mikrofonunuz yalnızca sessizlik gönderdi. Sesinin kapalı olmadığını kontrol edin veya Ayarlar'dan başka bir mikrofon seçin.",
+    "recordingFailedTitle": "Kayıt başlatılamadı",
+    "modelLoadFailed": "Handy bu modeli yükleyemedi. Yeniden deneyin veya başka bir model seçin.",
+    "modelLoadFailedTitle": "Model yüklenemedi",
+    "noModelSelected": "Ayarlar > Modeller bölümünden bir model indirin veya seçin.",
+    "noModelSelectedTitle": "Model seçilmedi",
+    "modelDownloadFailed": "İndirme başarısız oldu",
     "pasteFailedTitle": "Metin yapıştırılamadı",
     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",
+    "pasteBlockedElevatedTitle": "Yapıştırma engellendi",
+    "pasteBlockedElevated": "Etkin uygulama yönetici olarak çalışıyor, bu yüzden Handy içine yapıştıramıyor. Metni Geçmiş'ten kopyalayabilirsiniz.",
+    "postProcessFailedTitle": "Son işlem olmadan yapıştırıldı",
+    "postProcessFailed": "Son işlem tamamlanmadı, bu yüzden metin olduğu gibi yapıştırıldı.",
+    "filePostProcessFailedTitle": "Son işlem olmadan yazıya döküldü",
+    "filePostProcessFailed": "Son işlem tamamlanmadı, bu yüzden metin olduğu gibi kaydedildi.",
+    "fileTranscriptionFailedTitle": "Dosya transkripsiyonu başarısız oldu",
     "transcriptionFailedTitle": "Transkripsiyon başarısız oldu"
+  },
+  "notices": {
+    "errorOne": "{{n}} hata",
+    "errorMany": "{{n}} hata",
+    "warningOne": "{{n}} uyarı",
+    "warningMany": "{{n}} uyarı",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Uygulama Dili",

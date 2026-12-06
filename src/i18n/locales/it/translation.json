@@ -7,7 +7,10 @@
     "model": "Modello",
     "quit": "Esci",
     "cancel": "Annulla",
-    "secureInputWarning": "⚠ Scorciatoie bloccate da Secure Input"
+    "secureInputWarning": "⚠ Scorciatoie bloccate da Secure Input",
+    "language": "Lingua",
+    "autoLanguage": "Automatico",
+    "otherLanguages": "Altre lingue"
   },
   "sidebar": {
     "general": "Generale",
@@ -357,7 +360,16 @@
         "description": "Scegli la lingua per il riconoscimento vocale. Auto la determinerà automaticamente, mentre scegliere una lingua specifica può migliorare l'accuratezza per quella lingua.",
         "searchPlaceholder": "Cerca lingue...",
         "noResults": "Nessuna lingua trovata",
-        "auto": "Automatico"
+        "auto": "Automatico",
+        "autoUnavailable": {
+          "title": "Automatico è disattivato",
+          "oneLanguage": "Solo una delle tue lingue funziona con questo modello",
+          "undetectable": "Non disponibile con {{languages}}",
+          "noMatch": "Nessuna delle tue lingue funziona con questo modello"
+        },
+        "detectorMissingTitle": "Automatico richiede un download separato",
+        "detectorMissing": "Questo modello non riesce a capire quale lingua stai parlando. Automatico ha bisogno di un piccolo rilevatore di lingua per capirlo",
+        "stopDetectorDownload": "Interrompi il download del rilevatore di lingua"
       },
       "preferredLanguages": {
         "title": "Lingue preferite",
@@ -415,7 +427,6 @@
         "title": "I modelli precedenti non funzionano più con Handy",
         "description": "Occupano {{size}} sul tuo computer.",
         "delete": "Elimina modelli",
-        "deleted": "Modelli precedenti eliminati",
         "deleteFailed": "Non è stato possibile eliminare alcuni modelli precedenti. Controlla il log per i dettagli."
       },
       "rescan": {
@@ -471,6 +482,10 @@
         "label": "Mantieni il microfono aperto tra le trascrizioni",
         "description": "Mantiene lo stream del microfono aperto per 30 secondi dopo l'arresto della registrazione, riducendo la latenza per trascrizioni consecutive. Potrebbe degradare la qualità audio Bluetooth."
       },
+      "airpodsMode": {
+        "label": "Modalità AirPods",
+        "description": "Passa automaticamente gli AirPods al Mac per la trascrizione quando un iPhone sta riproducendo audio. Senza questa opzione le registrazioni possono risultare mute."
+      },
       "acceleration": {
         "transcribe": {
           "title": "Accelerazione hardware",
@@ -482,7 +497,8 @@
       },
       "startHidden": {
         "label": "Avvia in Background",
-        "description": "Avvia l'applicazione in background senza aprire la finestra."
+        "description": "Avvia senza aprire la finestra.",
+        "needsTray": "Richiede l'icona nell'area di notifica. Senza, chiudere la finestra chiude Handy."
       },
       "autostart": {
         "label": "Avvia all'Accensione",
@@ -490,7 +506,8 @@
       },
       "showTrayIcon": {
         "label": "Mostra icona nella barra di sistema",
-        "description": "Mostra l'icona di Handy nella barra di sistema."
+        "description": "Mostra l'icona di Handy nell'area di notifica. Se disattivata, chiudere la finestra chiude Handy.",
+        "descriptionMacos": "Mostra l'icona di Handy nella barra dei menu. Se disattivata, Handy resta nel Dock."
       },
       "overlay": {
         "style": {
@@ -583,6 +600,12 @@
       "longFormChunking": {
         "title": "Suddivisione dell'audio lungo",
         "description": "Suddivide le registrazioni lunghe in corrispondenza delle pause prima della trascrizione, il che di solito migliora le prestazioni della trascrizione. I file trascritti e le ri-trascrizioni lunghe vengono sempre suddivisi."
+      },
+      "languageDetection": {
+        "title": "Limita Automatico alle mie lingue",
+        "description": "Automatico sceglie solo tra le tue lingue preferite, usando un piccolo rilevatore di lingua. Attivalo se Automatico continua a scegliere una lingua che non parli",
+        "downloadHint": "Attivandolo si scarica un piccolo rilevatore di lingua",
+        "downloadingHint": "Download del rilevatore di lingua in corso. Disattiva per annullare"
       },
       "vadBackend": {
         "title": "Backend di rilevamento vocale",
@@ -689,10 +712,10 @@
       "transcribeFile": "Trascrivi file",
       "mediaFiles": "Audio e video",
       "fileUnsupported": "Impossibile leggere l'audio da {{name}}.",
-      "readingFile": "Lettura di {{name}}...",
       "transcribeFailed": "Trascrizione non riuscita. Riprova.",
       "waiting": "In attesa di trascrizione",
       "transcribingPercent": "Trascrizione, {{percent}}%",
+      "readingFile": "Lettura del file in corso...",
       "showMore": "Mostra di più",
       "showLess": "Mostra di meno",
       "dropTitle": "Rilascia per trascrivere",
@@ -727,9 +750,7 @@
       "whatsNewPreview": {
         "title": "Anteprima delle novità",
         "description": "Apri le note di rilascio incluse più recenti senza segnarle come viste",
-        "button": "Anteprima",
-        "noNotes": "Nessuna nota di rilascio inclusa trovata",
-        "error": "Impossibile mostrare l'anteprima delle note di rilascio"
+        "button": "Anteprima"
       },
       "onboardingPreview": {
         "title": "Anteprima della configurazione iniziale",
@@ -753,8 +774,7 @@
       "modelMigration": {
         "title": "Migrazione dei modelli",
         "description": "Apri davvero la schermata di aggiornamento dei modelli in formato precedente: scarica le sostituzioni, cambia modello ed elimina i vecchi file",
-        "button": "Apri",
-        "noRetired": "Nessun modello in formato precedente su disco"
+        "button": "Apri"
       },
       "soundTheme": {
         "label": "Tema Sonoro",
@@ -823,6 +843,10 @@
       "recordingBuffer": {
         "title": "Buffer di registrazione extra",
         "description": "Tempo extra (in millisecondi) per continuare a registrare dopo aver rilasciato il tasto, per catturare l'audio finale. 0 = nessun buffer extra."
+      },
+      "languageDetectionWindow": {
+        "title": "Audio per il rilevamento della lingua",
+        "description": "Secondi di parlato ascoltati dal rilevatore di lingua. Più lungo è più preciso ma più lento."
       },
       "keyboardDiagnostic": {
         "title": "Diagnostica tastiera",
@@ -898,6 +922,8 @@
     "title": "Novità in Handy v{{version}}"
   },
   "common": {
+    "playbackPosition": "Posizione di riproduzione",
+    "resetSetting": "Ripristina il valore predefinito di {{setting}}",
     "loading": "Caricamento...",
     "delete": "Elimina",
     "close": "Chiudi",
@@ -917,12 +943,31 @@
     },
     "noInputDeviceTitle": "Nessun microfono trovato",
     "noInputDevice": "Non è stato rilevato alcun dispositivo di ingresso audio. Collega un microfono o delle cuffie e riprova.",
-    "recordingFailed": "Impossibile avviare la registrazione: {{error}}",
-    "modelLoadFailed": "Impossibile caricare il modello: {{model}}",
-    "modelLoadFailedUnknown": "modello sconosciuto",
+    "microphoneSilentTitle": "Il microfono è muto",
+    "microphoneSilent": "Il microfono ha inviato solo silenzio. Verifica che non sia disattivato o scegli un altro microfono in Impostazioni.",
+    "recordingFailedTitle": "Impossibile avviare la registrazione",
+    "modelLoadFailed": "Handy non è riuscito a caricare questo modello. Riprova o scegline un altro.",
+    "modelLoadFailedTitle": "Impossibile caricare il modello",
+    "noModelSelected": "Scarica o scegli un modello in Impostazioni > Modelli.",
+    "noModelSelectedTitle": "Nessun modello selezionato",
+    "modelDownloadFailed": "Download non riuscito",
     "pasteFailedTitle": "Impossibile incollare il testo",
     "pasteFailed": "Non è stato possibile incollare il testo nell'applicazione attiva.",
+    "pasteBlockedElevatedTitle": "Impossibile incollare in app admin",
+    "pasteBlockedElevated": "L'applicazione attiva è in esecuzione come amministratore, quindi Handy non può incollarvi il testo. Puoi copiare la trascrizione da Cronologia.",
+    "postProcessFailedTitle": "Incollato senza post-elaborazione",
+    "postProcessFailed": "La post-elaborazione non è terminata, quindi la trascrizione è stata incollata così com'è.",
+    "filePostProcessFailedTitle": "Trascritto senza post-elaborazione",
+    "filePostProcessFailed": "La post-elaborazione non è terminata, quindi la trascrizione è stata salvata così com'è.",
+    "fileTranscriptionFailedTitle": "Trascrizione del file non riuscita",
     "transcriptionFailedTitle": "Trascrizione non riuscita"
+  },
+  "notices": {
+    "errorOne": "{{n}} errore",
+    "errorMany": "{{n}} errori",
+    "warningOne": "{{n}} avviso",
+    "warningMany": "{{n}} avvisi",
+    "errorsAndWarnings": "{{errors}}, {{warnings}}"
   },
   "appLanguage": {
     "title": "Lingua Applicazione",
