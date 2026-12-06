@@ -20,6 +20,17 @@ interface HandyKeysEvent {
   hotkey_string: string;
 }
 
+// Refcount of active shortcut captures in this document. While it is above
+// zero the body carries data-keyboard-capture, which is the stand-down
+// signal the App.tsx close-chord handler checks. The refcount lives at
+// module level so overlapping captures cannot clear each other's marker.
+let openCaptureMarkers = 0;
+const changeCaptureMarkers = (delta: number) => {
+  openCaptureMarkers = Math.max(0, openCaptureMarkers + delta);
+  if (openCaptureMarkers > 0) document.body.dataset.keyboardCapture = "true";
+  else delete document.body.dataset.keyboardCapture;
+};
+
 /**
  * Records a new binding via handy-keys events, or this window's key events
  * with all bindings suspended. `inert` records without saving;
@@ -45,9 +56,15 @@ export const useShortcutCapture = (
 
   // What the capture holds in the backend, released on end or unmount.
   const held = useRef<"handyKeys" | "bindings" | null>(null);
+  // Marker acquisitions made by this instance, given back in `release`.
+  const markers = useRef(0);
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
+    if (markers.current) {
+      changeCaptureMarkers(-markers.current);
+      markers.current = 0;
+    }
     if (was === "handyKeys")
       await commands.stopHandyKeysRecording().catch(console.error);
     else if (was === "bindings")
@@ -87,6 +104,13 @@ export const useShortcutCapture = (
   /** Resolves to whether capture began. */
   const start = useCallback(async () => {
     if (held.current) return false;
+    // Stand the close chord down BEFORE the recorder may start: the chord
+    // handler in App.tsx sits on `document` and runs ahead of this hook's
+    // own listeners, and in handy-keys mode the recorder consumes backend
+    // events while the chord still reaches this document. Taking the marker
+    // synchronously here (not in an effect) closes the startup race.
+    changeCaptureMarkers(1);
+    markers.current += 1;
     if (handyKeys) {
       // Refused while macOS Secure Input is on (no key events would arrive);
       // the backend also shows the warning banner the notice points at.
@@ -94,6 +118,8 @@ export const useShortcutCapture = (
         .startHandyKeysRecording(bindingId)
         .catch((error) => ({ status: "error" as const, error: String(error) }));
       if (result.status === "error") {
+        changeCaptureMarkers(-1);
+        markers.current -= 1;
         if (String(result.error).includes("secure-input-active")) {
           notify({
             title: t("secureInput.recorderBlocked"),
@@ -136,21 +162,6 @@ export const useShortcutCapture = (
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [capturing, escapeCancels, finish]);
-
-  // While capturing, mark the document so window-level close chords stand
-  // down (App.tsx checks [data-keyboard-capture]): the user may be pressing
-  // the close combo to record it as their own shortcut, not to close the
-  // window. The recorder listeners below sit on `window`, which runs after
-  // the close handler on `document` in the bubble phase, so marking here is
-  // the only reliable stand-down signal for every capture surface using
-  // this hook (settings inputs, onboarding Demo and Try It).
-  useEffect(() => {
-    if (!capturing) return;
-    document.body.dataset.keyboardCapture = "true";
-    return () => {
-      delete document.body.dataset.keyboardCapture;
-    };
-  }, [capturing]);
 
   // handy-keys: the backend reports keys while recording.
   useEffect(() => {
