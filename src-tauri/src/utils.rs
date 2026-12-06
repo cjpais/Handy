@@ -354,6 +354,258 @@ pub fn apply_handy_gdk_backend() {
     }
 }
 
+/// One-shot CLI action flags that must not be replayed when Handy relaunches
+/// itself (e.g. after an in-app update), so a session cold-started with
+/// `--toggle-transcription` does not immediately begin recording on restart.
+#[cfg(target_os = "linux")]
+const ONE_SHOT_CLI_FLAGS: &[&str] = &[
+    "--toggle-transcription",
+    "--toggle-post-process",
+    "--cancel",
+];
+
+/// Filter startup arguments for relaunch: drop `argv[0]` and one-shot action
+/// flags while keeping persistent runtime flags (`--start-hidden`, `--no-tray`,
+/// `--debug`, etc.).
+#[cfg(target_os = "linux")]
+fn relaunch_args(args_os: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
+    args_os
+        .get(1..)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|arg| {
+            !arg.to_str()
+                .is_some_and(|s| ONE_SHOT_CLI_FLAGS.contains(&s))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Environment variables injected by the AppImage runtime itself that must not
+/// leak into a freshly relaunched AppImage.
+#[cfg(target_os = "linux")]
+const APPIMAGE_RUNTIME_VARS: &[&str] = &["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+
+/// Strip the running AppImage's mount-specific environment variables so a
+/// relaunched AppImage starts cleanly without referencing the old FUSE mount.
+#[cfg(target_os = "linux")]
+fn clean_appimage_env(
+    vars: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    appdir: Option<&std::path::Path>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let appdir = appdir.filter(|dir| !dir.as_os_str().is_empty());
+    let strip_gamescope_wsi = gamescope_wsi_disabled_by_handy();
+    let mut cleaned = Vec::with_capacity(vars.len());
+
+    for (key, value) in vars {
+        if key.to_str().is_some_and(|k| {
+            APPIMAGE_RUNTIME_VARS.contains(&k)
+                || (strip_gamescope_wsi && k == "DISABLE_GAMESCOPE_WSI")
+        }) {
+            continue;
+        }
+
+        if let Some(dir) = appdir {
+            let parts: Vec<std::path::PathBuf> = std::env::split_paths(&value).collect();
+            if parts.iter().any(|p| p.starts_with(dir)) {
+                // Also drop empty segments (e.g. trailing `:` from
+                // `LD_LIBRARY_PATH="$APPDIR/usr/lib:$LD_LIBRARY_PATH"` when
+                // originally unset, which would otherwise resolve as `.`).
+                let kept: Vec<_> = parts
+                    .into_iter()
+                    .filter(|p| !p.starts_with(dir) && !p.as_os_str().is_empty())
+                    .collect();
+                if kept.is_empty() {
+                    continue;
+                }
+                if let Ok(joined) = std::env::join_paths(kept) {
+                    cleaned.push((key, joined));
+                    continue;
+                }
+            }
+        }
+
+        cleaned.push((key, value));
+    }
+
+    cleaned
+}
+
+/// Pick a working directory outside the old AppImage FUSE mount so the
+/// relaunched process does not keep the old mount busy.
+#[cfg(target_os = "linux")]
+fn resolve_appimage_cwd(
+    owd: Option<&std::ffi::OsStr>,
+    appdir: Option<&std::path::Path>,
+    current_dir: Option<&std::path::Path>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    let appdir = appdir.filter(|d| !d.as_os_str().is_empty());
+
+    if let Some(owd) = owd.filter(|v| !v.is_empty()) {
+        let path = std::path::Path::new(owd);
+        if path.is_dir() && !appdir.is_some_and(|dir| path.starts_with(dir)) {
+            return Some(path.to_path_buf());
+        }
+    }
+
+    if let Some(dir) = appdir {
+        if current_dir.is_some_and(|cwd| cwd.starts_with(dir)) {
+            if let Some(home) = home.filter(|v| !v.is_empty()) {
+                let path = std::path::Path::new(home);
+                if path.is_dir() {
+                    return Some(path.to_path_buf());
+                }
+            }
+            return Some(std::path::PathBuf::from("/"));
+        }
+    }
+
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn rlimit_nofile_ceiling() -> libc::c_int {
+    let mut rlim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let soft = unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlim) == 0 {
+            rlim.rlim_cur
+        } else {
+            4096
+        }
+    };
+    // AppImage type2-runtime dups the mount directory fd to 1023, so always
+    // cover at least [3, 1024) while capping huge soft limits (e.g. systemd's
+    // 1073741816) for the fallback loop.
+    soft.clamp(1024, 65_536) as libc::c_int
+}
+
+/// Mark all file descriptors `>= min_fd` as `FD_CLOEXEC` so they are closed
+/// atomically on `execve`.
+///
+/// AppImage's `type2-runtime` leaves its FUSE `keepalive_pipe[0]` and mount
+/// directory fd (`1023`) open without `FD_CLOEXEC`. Setting `FD_CLOEXEC`
+/// rather than closing eagerly preserves Rust's internal `CLOEXEC` exec-error
+/// pipe while ensuring the spawned AppImage does not keep the old FUSE wrapper
+/// process alive (#2560).
+///
+/// # Safety
+/// Must be async-signal-safe (called in `CommandExt::pre_exec` after `fork`).
+#[cfg(target_os = "linux")]
+unsafe fn set_cloexec_from(min_fd: u32, max_fd: libc::c_int) {
+    // From Linux UAPI <linux/close_range.h>; available since Linux 5.11.
+    const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
+
+    if libc::syscall(
+        libc::SYS_close_range,
+        min_fd as libc::c_uint,
+        libc::c_uint::MAX,
+        CLOSE_RANGE_CLOEXEC as libc::c_uint,
+    ) == 0
+    {
+        return;
+    }
+
+    for fd in (min_fd as libc::c_int)..max_fd {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags >= 0 && (flags & libc::FD_CLOEXEC) == 0 {
+            libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn is_executable_file(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn build_appimage_relaunch_command(
+    appimage_path: &std::path::Path,
+    appdir: Option<&std::path::Path>,
+    args: &[std::ffi::OsString],
+) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+
+    let owd = std::env::var_os("OWD");
+    let home = std::env::var_os("HOME");
+    let current_dir = std::env::current_dir().ok();
+    let cleaned_env = clean_appimage_env(std::env::vars_os().collect(), appdir);
+    let target_cwd = resolve_appimage_cwd(
+        owd.as_deref(),
+        appdir,
+        current_dir.as_deref(),
+        home.as_deref(),
+    );
+    let max_fd = rlimit_nofile_ceiling();
+
+    let mut cmd = std::process::Command::new(appimage_path);
+    cmd.args(args).env_clear().envs(cleaned_env);
+    if let Some(cwd) = target_cwd {
+        cmd.current_dir(cwd);
+    }
+
+    // SAFETY: `setsid`, `syscall(SYS_close_range, ...)`, and `fcntl` are all
+    // async-signal-safe and perform no allocations.
+    unsafe {
+        cmd.pre_exec(move || {
+            let _ = libc::setsid();
+            set_cloexec_from(3, max_fd);
+            Ok(())
+        });
+    }
+
+    cmd
+}
+
+/// Relaunch Handy cleanly.
+///
+/// On Linux AppImages, Tauri's default `restart()` spawns the new AppImage with
+/// inherited file descriptors and environment, which leaks `type2-runtime`'s
+/// non-`CLOEXEC` `keepalive_pipe` and mount fd (`1023`) into the new instance
+/// and keeps the old FUSE wrapper process alive indefinitely (#2560). Strip
+/// the old AppImage environment and mark inherited fds `FD_CLOEXEC` before
+/// spawning the new AppImage, then exit.
+pub fn relaunch_app(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let env = app.env();
+        if let Some(appimage_path) = &env.appimage {
+            let path = std::path::Path::new(appimage_path);
+            if !is_executable_file(path) {
+                return Err(format!(
+                    "AppImage is missing or not executable at {}",
+                    path.display()
+                ));
+            }
+            let appdir = env.appdir.as_deref().map(std::path::Path::new);
+            let args = relaunch_args(&env.args_os);
+            let mut cmd = build_appimage_relaunch_command(path, appdir, &args);
+            // Release the single-instance D-Bus name before spawning so the new
+            // AppImage never races against this exiting instance.
+            tauri_plugin_single_instance::destroy(app);
+            cmd.spawn()
+                .map_err(|e| format!("Failed to relaunch AppImage: {e}"))?;
+            app.cleanup_before_exit();
+            std::process::exit(0);
+        }
+    }
+
+    app.request_restart();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,5 +681,260 @@ mod tests {
             assert!(!env_flag_enabled("HANDY_TEST_FLAG_FALSY"), "{value:?}");
         }
         std::env::remove_var("HANDY_TEST_FLAG_FALSY");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clean_appimage_env_strips_runtime_vars_and_old_mount_paths() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        let vars: Vec<(OsString, OsString)> = vec![
+            ("APPIMAGE", "/home/user/Handy.AppImage"),
+            ("APPDIR", "/tmp/.mount_Handy1"),
+            ("ARGV0", "/home/user/Handy.AppImage"),
+            ("OWD", "/home/user"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_Handy1/usr/lib:/tmp/.mount_Handy1/usr/lib/x86_64:/usr/local/lib:",
+            ),
+            ("XDG_DATA_DIRS", "/tmp/.mount_Handy1/usr/share:"),
+            ("PATH", "/tmp/.mount_Handy1/usr/bin:/usr/bin:/bin"),
+            (
+                "GDK_PIXBUF_MODULE_FILE",
+                "/tmp/.mount_Handy1/usr/lib/gdk-pixbuf/loaders.cache",
+            ),
+            ("GTK_EXE_PREFIX", "/tmp/.mount_Handy1/usr"),
+            // Sibling mount prefix must not be falsely matched.
+            ("OTHER_PATH", "/tmp/.mount_Handy10/usr/lib:/usr/lib"),
+            // Non-path colon values must remain untouched.
+            ("DISPLAY", ":0"),
+            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
+            ("HANDY_GDK_BACKEND", "wayland"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect();
+
+        let cleaned: HashMap<OsString, OsString> =
+            clean_appimage_env(vars, Some(Path::new("/tmp/.mount_Handy1")))
+                .into_iter()
+                .collect();
+
+        for removed in [
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+            "XDG_DATA_DIRS",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GTK_EXE_PREFIX",
+        ] {
+            assert!(
+                !cleaned.contains_key(&OsString::from(removed)),
+                "{removed} should be removed"
+            );
+        }
+
+        assert_eq!(
+            cleaned.get(&OsString::from("LD_LIBRARY_PATH")),
+            Some(&OsString::from("/usr/local/lib"))
+        );
+        assert_eq!(
+            cleaned.get(&OsString::from("PATH")),
+            Some(&OsString::from("/usr/bin:/bin"))
+        );
+        assert_eq!(
+            cleaned.get(&OsString::from("OTHER_PATH")),
+            Some(&OsString::from("/tmp/.mount_Handy10/usr/lib:/usr/lib"))
+        );
+        assert_eq!(
+            cleaned.get(&OsString::from("DISPLAY")),
+            Some(&OsString::from(":0"))
+        );
+        assert_eq!(
+            cleaned.get(&OsString::from("DBUS_SESSION_BUS_ADDRESS")),
+            Some(&OsString::from("unix:path=/run/user/1000/bus"))
+        );
+        assert_eq!(
+            cleaned.get(&OsString::from("HANDY_GDK_BACKEND")),
+            Some(&OsString::from("wayland"))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clean_appimage_env_without_appdir_still_removes_runtime_vars() {
+        use std::ffi::OsString;
+
+        let vars = vec![
+            (
+                OsString::from("APPIMAGE"),
+                OsString::from("/opt/Handy.AppImage"),
+            ),
+            (OsString::from("ARGV0"), OsString::from("Handy.AppImage")),
+            (OsString::from("OWD"), OsString::from("/tmp")),
+            (OsString::from("HOME"), OsString::from("/home/user")),
+        ];
+
+        let cleaned = clean_appimage_env(vars, None);
+        assert_eq!(
+            cleaned,
+            vec![(OsString::from("HOME"), OsString::from("/home/user"))]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolve_appimage_cwd_prefers_owd_and_escapes_appdir() {
+        use std::ffi::OsStr;
+        use std::path::{Path, PathBuf};
+
+        let tmp = std::env::temp_dir();
+        assert_eq!(
+            resolve_appimage_cwd(Some(tmp.as_os_str()), None, None, None),
+            Some(tmp.clone())
+        );
+
+        let appdir = Path::new("/tmp/.mount_HandyTest");
+        let inside = Path::new("/tmp/.mount_HandyTest/usr/bin");
+        assert_eq!(
+            resolve_appimage_cwd(
+                Some(OsStr::new("/nonexistent-owd-path-12345")),
+                Some(appdir),
+                Some(inside),
+                Some(tmp.as_os_str()),
+            ),
+            Some(tmp.clone())
+        );
+        assert_eq!(
+            resolve_appimage_cwd(
+                None,
+                Some(appdir),
+                Some(inside),
+                Some(OsStr::new("/nonexistent-home-path-12345")),
+            ),
+            Some(PathBuf::from("/"))
+        );
+        assert_eq!(
+            resolve_appimage_cwd(None, Some(appdir), Some(Path::new("/usr")), None),
+            None
+        );
+        // OWD pointing inside APPDIR must not be chosen.
+        assert_eq!(
+            resolve_appimage_cwd(
+                Some(tmp.as_os_str()),
+                Some(tmp.as_path()),
+                Some(tmp.as_path()),
+                Some(OsStr::new("/nonexistent-home-path-12345")),
+            ),
+            Some(PathBuf::from("/"))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_relaunch_closes_inherited_non_cloexec_fds() {
+        use std::path::Path;
+
+        // Simulate AppImage type2-runtime's keepalive_pipe: created with plain
+        // pipe() (no O_CLOEXEC), so a naive Command::spawn() leaks it into the
+        // child and keeps the old FUSE wrapper alive.
+        let mut fds = [0 as libc::c_int; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (read_fd, write_fd) = (fds[0], fds[1]);
+
+        let mut cmd = build_appimage_relaunch_command(
+            Path::new("/bin/sh"),
+            None,
+            &[
+                std::ffi::OsString::from("-c"),
+                std::ffi::OsString::from("sleep 0.3"),
+            ],
+        );
+        let mut child = cmd.spawn().expect("spawn sleep child");
+
+        // Close our copy of the write end. If the child inherited write_fd,
+        // read() will block for 0.3s; with FD_CLOEXEC set before exec, read()
+        // returns 0 (EOF) immediately while the child is still alive.
+        unsafe { libc::close(write_fd) };
+
+        let started = std::time::Instant::now();
+        let mut buf = [0u8; 1];
+        let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), 1) };
+        let elapsed = started.elapsed();
+        unsafe { libc::close(read_fd) };
+
+        assert_eq!(n, 0, "expected immediate EOF on keepalive pipe");
+        assert!(
+            elapsed < std::time::Duration::from_millis(200),
+            "pipe stayed open for {elapsed:?}; child leaked non-CLOEXEC fd"
+        );
+
+        let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_relaunch_missing_binary_reports_not_found() {
+        // Proves CLOSE_RANGE_CLOEXEC preserves Rust's internal exec-error pipe.
+        let mut cmd = build_appimage_relaunch_command(
+            std::path::Path::new("/nonexistent/handy/appimage-12345"),
+            None,
+            &[],
+        );
+        let err = cmd.spawn().expect_err("spawn of missing binary must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn relaunch_args_drops_one_shot_action_flags_and_keeps_runtime_flags() {
+        use std::ffi::OsString;
+
+        let argv: Vec<OsString> = [
+            "Handy.AppImage",
+            "--start-hidden",
+            "--toggle-transcription",
+            "--no-tray",
+            "--toggle-post-process",
+            "--cancel",
+            "--debug",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+
+        assert_eq!(
+            relaunch_args(&argv),
+            vec![
+                OsString::from("--start-hidden"),
+                OsString::from("--no-tray"),
+                OsString::from("--debug"),
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn is_executable_file_checks_file_type_and_execute_bit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("handy-exec-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("Handy.AppImage");
+        std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+
+        assert!(!is_executable_file(&dir));
+        assert!(!is_executable_file(&dir.join("missing")));
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_executable_file(&file));
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable_file(&file));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
