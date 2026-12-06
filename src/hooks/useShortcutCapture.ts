@@ -64,17 +64,19 @@ export const useShortcutCapture = (
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
+    // Snapshot and clear this instance's ownership up front: an overlapping
+    // release or a same-instance restart during teardown then cannot steal
+    // or double-spend these markers.
+    const owned = markers.current;
+    markers.current = 0;
     if (was === "handyKeys")
       await commands.stopHandyKeysRecording().catch(console.error);
     else if (was === "bindings")
       await commands.resumeAllBindings().catch(console.error);
-    // Stand down only after backend teardown: while the recorder is
-    // stopping or bindings are being resumed, the close chord should
-    // still hold off.
-    if (markers.current) {
-      changeCaptureMarkers(-markers.current);
-      markers.current = 0;
-    }
+    // Give them back only after backend teardown settles, so the close
+    // chord stays disabled while the recorder is stopping or bindings are
+    // being resumed.
+    if (owned) changeCaptureMarkers(-owned);
   }, []);
   useEffect(
     () => () => {
@@ -107,9 +109,13 @@ export const useShortcutCapture = (
     [bindingId, finish, inert, t, updateBinding],
   );
 
-  /** Resolves to whether capture began. */
+  /** Resolves to whether a capture is active or starting. */
   const start = useCallback(async () => {
-    if (held.current || starting.current) return false;
+    // A pending attempt means a capture is about to record: report success
+    // so callers do not treat the duplicate click as a refusal (the Demo
+    // screen restarts playback on false).
+    if (starting.current) return true;
+    if (held.current) return false;
     starting.current = true;
     // Stand the close chord down BEFORE the recorder may start: the chord
     // handler in App.tsx sits on `document` and runs ahead of this hook's
