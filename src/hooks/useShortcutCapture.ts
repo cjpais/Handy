@@ -137,6 +137,21 @@ export const useShortcutCapture = (
     return () => window.removeEventListener("keydown", onKey, true);
   }, [capturing, escapeCancels, finish]);
 
+  // While capturing, mark the document so window-level close chords stand
+  // down (App.tsx checks [data-keyboard-capture]): the user may be pressing
+  // the close combo to record it as their own shortcut, not to close the
+  // window. The recorder listeners below sit on `window`, which runs after
+  // the close handler on `document` in the bubble phase, so marking here is
+  // the only reliable stand-down signal for every capture surface using
+  // this hook (settings inputs, onboarding Demo and Try It).
+  useEffect(() => {
+    if (!capturing) return;
+    document.body.dataset.keyboardCapture = "true";
+    return () => {
+      delete document.body.dataset.keyboardCapture;
+    };
+  }, [capturing]);
+
   // handy-keys: the backend reports keys while recording.
   useEffect(() => {
     if (!capturing || !handyKeys) return;
