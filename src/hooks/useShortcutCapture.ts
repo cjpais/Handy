@@ -61,6 +61,10 @@ export const useShortcutCapture = (
   const starting = useRef(false);
   // Marker acquisitions made by this instance, given back in `release`.
   const markers = useRef(0);
+  // Bumped on every accepted start attempt. Recording-effect closures
+  // snapshot it, and a late commit from an older capture must not end (and
+  // release into) a newer one.
+  const captureGen = useRef(0);
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
@@ -93,7 +97,7 @@ export const useShortcutCapture = (
   }, [release]);
 
   const commit = useCallback(
-    async (binding: string) => {
+    async (binding: string, gen: number) => {
       try {
         if (!inert) await updateBinding(bindingId, binding);
       } catch (error) {
@@ -104,19 +108,23 @@ export const useShortcutCapture = (
           }),
         });
       }
-      await finish();
+      // The save may settle after this capture was cancelled and a newer
+      // one started; only the current generation may end the capture.
+      if (captureGen.current === gen) await finish();
     },
     [bindingId, finish, inert, t, updateBinding],
   );
 
   /** Resolves to whether a capture is active or starting. */
   const start = useCallback(async () => {
-    // A pending attempt means a capture is about to record: report success
-    // so callers do not treat the duplicate click as a refusal (the Demo
-    // screen restarts playback on false).
+    // An attempt already in flight is about to record, or has failed and
+    // notified: report started so callers do not treat the duplicate click
+    // as a refusal of their own attempt (the Demo screen replays playback
+    // on false).
     if (starting.current) return true;
     if (held.current) return false;
     starting.current = true;
+    captureGen.current += 1;
     // Stand the close chord down BEFORE the recorder may start: the chord
     // handler in App.tsx sits on `document` and runs ahead of this hook's
     // bubble-phase recorder listeners, and in handy-keys mode the recorder
@@ -186,6 +194,7 @@ export const useShortcutCapture = (
   // handy-keys: the backend reports keys while recording.
   useEffect(() => {
     if (!capturing || !handyKeys) return;
+    const gen = captureGen.current;
     let keyed = "";
     let modifierOnly = "";
     let stopped = false;
@@ -201,12 +210,12 @@ export const useShortcutCapture = (
         const binding = keyed || hotkey_string;
         if (binding) {
           stopped = true;
-          commit(binding);
+          commit(binding, gen);
         }
       } else if (!is_key_down && !key && !modifiers.length && !keyed) {
         if (modifierOnly) {
           stopped = true;
-          commit(modifierOnly);
+          commit(modifierOnly, gen);
         }
       }
     });
@@ -219,6 +228,7 @@ export const useShortcutCapture = (
   // Tauri shortcuts: this window's own key events.
   useEffect(() => {
     if (!capturing || handyKeys) return;
+    const gen = captureGen.current;
     const pressed = new Set<string>();
     const recorded: string[] = [];
     const onDown = (e: KeyboardEvent) => {
@@ -236,7 +246,7 @@ export const useShortcutCapture = (
       const sorted = [...recorded].sort(
         (a, b) => +!MODIFIERS.includes(a) - +!MODIFIERS.includes(b),
       );
-      commit(sorted.join("+"));
+      commit(sorted.join("+"), gen);
     };
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
