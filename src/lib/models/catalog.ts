@@ -4,6 +4,7 @@
  */
 import {
   accuracyGrade,
+  bestScore,
   catalog,
   languageIdentity,
   modelMatchesLanguage,
@@ -122,10 +123,16 @@ const rankFor = (
       const wait = waitFor(model, tier);
       if (wait == null) return null;
       const error = geoMean(errors as number[]);
+      const worst = Math.max(...(errors as number[]));
       return {
         model,
-        worst: Math.max(...(errors as number[])),
-        cost: error + M.waitWeight * Math.max(0, wait - M.freeWaitSeconds),
+        worst,
+        cost: bestScore(M, {
+          error,
+          worstError: worst,
+          waitSeconds: wait,
+          streaming: model.capabilities.streaming,
+        }),
       };
     })
     .filter((s) => s !== null);
