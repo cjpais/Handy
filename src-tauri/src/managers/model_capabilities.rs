@@ -34,6 +34,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "voxtral_realtime",
     "cohere",
     "cohere_asr",
+    "cohere_v2",
     "canary",
     "canary_qwen",
     "moonshine",
