@@ -7342,9 +7342,9 @@ dependencies = [
 
 [[package]]
 name = "transcribe-cpp"
-version = "0.5.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82b6ffc3aa664b29053c48ff14a52585c257d92f560a204563dd3d85fae6e666"
+checksum = "ed958c9cb5e615db6d234747d45c02d20dafd7f61a67a89fde9c4cba4523ebba"
 dependencies = [
  "log",
  "serde",
@@ -7355,9 +7355,9 @@ dependencies = [
 
 [[package]]
 name = "transcribe-cpp-sys"
-version = "0.5.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6d94c272d5610ec0cc79ada0ad4c18ec7d265196eedd8f811781bb101e8dc7b"
+checksum = "7f20aca77f01e07a7080ee850286b03518e65514b7478348287d2c7a7c69473e"
 dependencies = [
  "cmake",
  "serde_json",
@@ -7365,9 +7365,9 @@ dependencies = [
 
 [[package]]
 name = "transcribe-cpp-types"
-version = "0.5.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "557f183a92e9f6467bef5722bfdf16cd03a759e3f7b0392c085daa393d5c7318"
+checksum = "7e7f97482b15eaef61f3233de7ddbf6b0fcef437e87df2f714408c4b79112d91"
 dependencies = [
  "serde",
 ]
