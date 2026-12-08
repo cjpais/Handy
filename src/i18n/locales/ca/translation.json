@@ -83,10 +83,9 @@
       "turnOnMac": "Activeu el Handy a Configuració del Sistema i torneu aquí.",
       "turnOnWindows": "Activeu l'accés al micròfon a Configuració de Windows i torneu aquí.",
       "hintBoth": "Permeteu-los tots dos per continuar",
-      "hintMicrophone": "Permeteu el micròfon per continuar",
+      "hintMicrophoneWindows": "Handy no et pot sentir fins que l'accés al micròfon estigui activat",
       "welcomeBack": "Us donem la benvinguda de nou. Continuem on ho havíeu deixat.",
-      "relaunch": "La drecera no respon després d'això? <relaunch>Reinicieu el Handy</relaunch> i tornareu a aparèixer just aquí.",
-      "continueAnyway": "Ja està activat a la Configuració de Windows? <skip>Continua igualment</skip>"
+      "relaunch": "La drecera no respon després d'això? <relaunch>Reinicieu el Handy</relaunch> i tornareu a aparèixer just aquí."
     },
     "shell": {
       "back": "Enrere",

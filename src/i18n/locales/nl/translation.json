@@ -83,10 +83,9 @@
       "turnOnMac": "Zet Handy aan in Systeeminstellingen en kom dan hier terug.",
       "turnOnWindows": "Zet toegang tot de microfoon aan in Windows-instellingen en kom dan hier terug.",
       "hintBoth": "Sta beide toe om door te gaan",
-      "hintMicrophone": "Sta de microfoon toe om door te gaan",
+      "hintMicrophoneWindows": "Handy kan je pas horen als microfoontoegang aan staat",
       "welcomeBack": "Welkom terug. We gaan verder waar je was gebleven.",
-      "relaunch": "Reageert de sneltoets hierna niet? <relaunch>Start Handy opnieuw</relaunch> en je komt direct weer hier uit.",
-      "continueAnyway": "Staat het al aan in Windows-instellingen? <skip>Toch doorgaan</skip>"
+      "relaunch": "Reageert de sneltoets hierna niet? <relaunch>Start Handy opnieuw</relaunch> en je komt direct weer hier uit."
     },
     "shell": {
       "back": "Terug",

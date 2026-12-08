@@ -83,10 +83,9 @@
       "turnOnMac": "Attiva Handy in Impostazioni di Sistema, poi torna qui.",
       "turnOnWindows": "Attiva l'accesso al microfono in Impostazioni di Windows, poi torna qui.",
       "hintBoth": "Consenti entrambi per continuare",
-      "hintMicrophone": "Consenti il microfono per continuare",
+      "hintMicrophoneWindows": "Handy non può sentirti finché l'accesso al microfono non è attivo",
       "welcomeBack": "Bentornato. Riprendiamo da dove eri rimasto.",
-      "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui.",
-      "continueAnyway": "Già attivo nelle Impostazioni di Windows? <skip>Continua comunque</skip>"
+      "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui."
     },
     "shell": {
       "back": "Indietro",

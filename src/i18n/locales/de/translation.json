@@ -83,10 +83,9 @@
       "turnOnMac": "Aktiviere Handy in den Systemeinstellungen und komm dann hierher zurück.",
       "turnOnWindows": "Aktiviere den Mikrofonzugriff in den Windows-Einstellungen und komm dann hierher zurück.",
       "hintBoth": "Erlaube beides, um fortzufahren",
-      "hintMicrophone": "Erlaube das Mikrofon, um fortzufahren",
+      "hintMicrophoneWindows": "Handy kann dich erst hören, wenn der Mikrofonzugriff aktiviert ist",
       "welcomeBack": "Willkommen zurück. Es geht dort weiter, wo du aufgehört hast.",
-      "relaunch": "Tastenkürzel reagiert danach nicht? <relaunch>Handy neu starten</relaunch> und du landest direkt wieder hier.",
-      "continueAnyway": "Bereits in den Windows-Einstellungen aktiviert? <skip>Trotzdem fortfahren</skip>"
+      "relaunch": "Tastenkürzel reagiert danach nicht? <relaunch>Handy neu starten</relaunch> und du landest direkt wieder hier."
     },
     "shell": {
       "back": "Zurück",

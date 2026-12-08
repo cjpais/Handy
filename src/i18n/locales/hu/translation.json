@@ -83,10 +83,9 @@
       "turnOnMac": "Kapcsold be a Handyt a Rendszerbeállításokban, majd gyere vissza ide.",
       "turnOnWindows": "Kapcsold be a mikrofonhozzáférést a Windows beállításaiban, majd gyere vissza ide.",
       "hintBoth": "A folytatáshoz engedélyezd mindkettőt",
-      "hintMicrophone": "A folytatáshoz engedélyezd a mikrofont",
+      "hintMicrophoneWindows": "A Handy nem hall téged, amíg a mikrofonhozzáférés nincs bekapcsolva",
       "welcomeBack": "Üdv újra! Ott folytatjuk, ahol abbahagytad.",
-      "relaunch": "Ezután sem reagál a billentyűparancs? <relaunch>Indítsd újra a Handyt</relaunch>, és pontosan ide térsz vissza.",
-      "continueAnyway": "Már be van kapcsolva a Windows beállításaiban? <skip>Folytatás mégis</skip>"
+      "relaunch": "Ezután sem reagál a billentyűparancs? <relaunch>Indítsd újra a Handyt</relaunch>, és pontosan ide térsz vissza."
     },
     "shell": {
       "back": "Vissza",

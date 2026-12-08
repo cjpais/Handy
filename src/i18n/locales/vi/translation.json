@@ -83,10 +83,9 @@
       "turnOnMac": "Bật Handy trong Cài đặt Hệ thống, rồi quay lại đây.",
       "turnOnWindows": "Bật quyền truy cập micrô trong Cài đặt Windows, rồi quay lại đây.",
       "hintBoth": "Hãy cho phép cả hai để tiếp tục",
-      "hintMicrophone": "Hãy cho phép micrô để tiếp tục",
+      "hintMicrophoneWindows": "Handy không thể nghe bạn cho đến khi bật quyền truy cập micrô",
       "welcomeBack": "Chào mừng bạn quay lại. Tiếp tục từ chỗ bạn đã dừng.",
-      "relaunch": "Phím tắt không phản hồi sau bước này? <relaunch>Khởi chạy lại Handy</relaunch> và bạn sẽ quay lại đúng chỗ này.",
-      "continueAnyway": "Đã bật trong Cài đặt Windows? <skip>Vẫn tiếp tục</skip>"
+      "relaunch": "Phím tắt không phản hồi sau bước này? <relaunch>Khởi chạy lại Handy</relaunch> và bạn sẽ quay lại đúng chỗ này."
     },
     "shell": {
       "back": "Quay lại",

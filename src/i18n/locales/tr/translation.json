@@ -83,10 +83,9 @@
       "turnOnMac": "Sistem Ayarları'nda Handy'yi açın, sonra buraya dönün.",
       "turnOnWindows": "Windows Ayarları'nda mikrofon erişimini açın, sonra buraya dönün.",
       "hintBoth": "Devam etmek için ikisine de izin verin",
-      "hintMicrophone": "Devam etmek için mikrofona izin verin",
+      "hintMicrophoneWindows": "Mikrofon erişimi açılana kadar Handy sizi duyamaz",
       "welcomeBack": "Tekrar hoş geldiniz. Kaldığınız yerden devam ediyoruz.",
-      "relaunch": "Bundan sonra kısayol yanıt vermiyor mu? <relaunch>Handy'yi yeniden başlatın</relaunch>, doğrudan buraya döneceksiniz.",
-      "continueAnyway": "Windows Ayarları'nda zaten açık mı? <skip>Yine de devam et</skip>"
+      "relaunch": "Bundan sonra kısayol yanıt vermiyor mu? <relaunch>Handy'yi yeniden başlatın</relaunch>, doğrudan buraya döneceksiniz."
     },
     "shell": {
       "back": "Geri",

@@ -83,10 +83,9 @@
       "turnOnMac": "시스템 설정에서 Handy를 켠 다음 여기로 돌아오세요.",
       "turnOnWindows": "Windows 설정에서 마이크 접근을 켠 다음 여기로 돌아오세요.",
       "hintBoth": "계속하려면 둘 다 허용하세요",
-      "hintMicrophone": "계속하려면 마이크를 허용하세요",
+      "hintMicrophoneWindows": "마이크 접근을 켜기 전까지 Handy가 음성을 들을 수 없습니다",
       "welcomeBack": "다시 오셨네요. 하던 곳에서 이어갑니다.",
-      "relaunch": "이후에도 단축키가 반응하지 않나요? <relaunch>Handy를 다시 실행</relaunch>하면 바로 이 화면으로 돌아옵니다.",
-      "continueAnyway": "Windows 설정에서 이미 켜져 있나요? <skip>그래도 계속</skip>"
+      "relaunch": "이후에도 단축키가 반응하지 않나요? <relaunch>Handy를 다시 실행</relaunch>하면 바로 이 화면으로 돌아옵니다."
     },
     "shell": {
       "back": "뒤로",

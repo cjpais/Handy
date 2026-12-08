@@ -25,7 +25,6 @@ import {
   clearOnboardingProgress,
   type OnboardingStep as OnboardingPreviewStep,
 } from "./components/onboarding/onboardingStore";
-import { windowsMicrophoneSkipped } from "./components/onboarding/usePermissions";
 import { DebugSettings, ModelsSettings } from "./components/settings";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDropOverlay } from "./components/FileDropOverlay";
@@ -204,27 +203,6 @@ function App() {
             }
           } catch (e) {
             console.warn("Failed to check macOS permissions:", e);
-            // If we can't check, proceed to main app and let them fix it there
-          }
-        }
-
-        if (currentPlatform === "windows") {
-          try {
-            const microphoneStatus =
-              await commands.getWindowsMicrophonePermissionStatus();
-            // Continued past this check before: it guesses from the
-            // registry, so trust them over it.
-            if (
-              microphoneStatus.supported &&
-              microphoneStatus.overall_access === "denied" &&
-              !windowsMicrophoneSkipped()
-            ) {
-              await revealMainWindowForPermissions();
-              setOnboardingStep("permissions");
-              return;
-            }
-          } catch (e) {
-            console.warn("Failed to check Windows microphone permissions:", e);
             // If we can't check, proceed to main app and let them fix it there
           }
         }

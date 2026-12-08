@@ -83,10 +83,9 @@
       "turnOnMac": "Ative o Handy em Ajustes do Sistema e depois volte aqui.",
       "turnOnWindows": "Ative o acesso ao microfone em Configurações do Windows e depois volte aqui.",
       "hintBoth": "Permita as duas para continuar",
-      "hintMicrophone": "Permita o microfone para continuar",
+      "hintMicrophoneWindows": "O Handy não consegue ouvir você até o acesso ao microfone ser ativado",
       "welcomeBack": "Bem-vindo de volta. Retomando de onde você parou.",
-      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá.",
-      "continueAnyway": "Já está ativado nas Configurações do Windows? <skip>Continuar mesmo assim</skip>"
+      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá."
     },
     "shell": {
       "back": "Voltar",

@@ -8,10 +8,7 @@ import { TextLink } from "../../ui/TextLink";
 import { DoneMark } from "../../shared/DoneMark";
 import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
-import {
-  markWindowsMicrophoneSkipped,
-  type Permissions as PermissionsState,
-} from "../usePermissions";
+import type { Permissions as PermissionsState } from "../usePermissions";
 
 interface PermissionRowProps {
   icon: React.ReactNode;
@@ -124,16 +121,9 @@ export const Permissions: React.FC<PermissionsProps> = ({
     onContinue();
   };
 
-  // Windows' answer is read from the registry and can be wrong (privacy
-  // tools, policies): once they've been to Settings, let them past.
-  const canSkipMicrophone =
-    permissions.platform === "windows" &&
-    permissions.microphoneAsked &&
-    !permissions.allGranted;
-  const continueAnyway = () => {
-    if (!preview) markWindowsMicrophoneSkipped();
-    continueScreen();
-  };
+  // Only macOS waits for an answer. Windows never asks a desktop app, and a
+  // blocked microphone is reported again when a recording is refused.
+  const canContinue = !isMac || permissions.allGranted;
 
   return (
     <OnboardingShell
@@ -145,14 +135,15 @@ export const Permissions: React.FC<PermissionsProps> = ({
           : t(
               isMac
                 ? "onboarding.permissions.hintBoth"
-                : "onboarding.permissions.hintMicrophone",
+                : "onboarding.permissions.hintMicrophoneWindows",
             )
       }
+      hintTone={isMac ? "quiet" : "warning"}
       primary={
         <Button
           variant="primary"
           size="lg"
-          disabled={!permissions.allGranted}
+          disabled={!canContinue}
           onClick={continueScreen}
         >
           {t("onboarding.shell.continue")}
@@ -214,29 +205,18 @@ export const Permissions: React.FC<PermissionsProps> = ({
             />
           )}
         </div>
-        {isMac ? (
-          <p
-            className={`mt-[18px] mb-0 text-small text-ink-3 ${
-              permissions.accessibility === "granted" ? "visible" : "invisible"
-            }`}
-          >
-            <Trans
-              i18nKey="onboarding.permissions.relaunch"
-              components={{ relaunch: <TextLink onClick={relaunchHandy} /> }}
-            />
-          </p>
-        ) : (
-          <p
-            className={`mt-[18px] mb-0 text-small text-ink-3 ${
-              canSkipMicrophone ? "visible" : "invisible"
-            }`}
-          >
-            <Trans
-              i18nKey="onboarding.permissions.continueAnyway"
-              components={{ skip: <TextLink onClick={continueAnyway} /> }}
-            />
-          </p>
-        )}
+        <p
+          className={`mt-[18px] mb-0 text-small text-ink-3 ${
+            isMac && permissions.accessibility === "granted"
+              ? "visible"
+              : "invisible"
+          }`}
+        >
+          <Trans
+            i18nKey="onboarding.permissions.relaunch"
+            components={{ relaunch: <TextLink onClick={relaunchHandy} /> }}
+          />
+        </p>
       </ScreenMain>
     </OnboardingShell>
   );

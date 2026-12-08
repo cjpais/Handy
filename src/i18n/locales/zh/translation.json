@@ -83,10 +83,9 @@
       "turnOnMac": "请在“系统设置”中打开 Handy，然后回到这里。",
       "turnOnWindows": "请在“Windows 设置”中打开麦克风访问权限，然后回到这里。",
       "hintBoth": "请允许两项权限后继续",
-      "hintMicrophone": "请允许使用麦克风后继续",
+      "hintMicrophoneWindows": "开启麦克风访问权限前，Handy 无法听到你的声音",
       "welcomeBack": "欢迎回来，我们接着刚才的步骤继续。",
-      "relaunch": "之后快捷键没有反应？<relaunch>重新启动 Handy</relaunch>，您会直接回到这里。",
-      "continueAnyway": "已在 Windows 设置中开启？<skip>仍然继续</skip>"
+      "relaunch": "之后快捷键没有反应？<relaunch>重新启动 Handy</relaunch>，您会直接回到这里。"
     },
     "shell": {
       "back": "返回",

@@ -83,10 +83,9 @@
       "turnOnMac": "Włącz Handy w Ustawieniach systemowych, a potem wróć tutaj.",
       "turnOnWindows": "Włącz dostęp do mikrofonu w Ustawieniach systemu Windows, a potem wróć tutaj.",
       "hintBoth": "Zezwól na oba, aby kontynuować",
-      "hintMicrophone": "Zezwól na mikrofon, aby kontynuować",
+      "hintMicrophoneWindows": "Handy nie usłyszy Cię, dopóki nie włączysz dostępu do mikrofonu",
       "welcomeBack": "Witaj z powrotem. Kontynuujemy od miejsca, w którym skończyliśmy.",
-      "relaunch": "Skrót nadal nie reaguje? <relaunch>Uruchom Handy ponownie</relaunch>, a wrócisz dokładnie tutaj.",
-      "continueAnyway": "Już włączone w Ustawieniach systemu Windows? <skip>Kontynuuj mimo to</skip>"
+      "relaunch": "Skrót nadal nie reaguje? <relaunch>Uruchom Handy ponownie</relaunch>, a wrócisz dokładnie tutaj."
     },
     "shell": {
       "back": "Wstecz",

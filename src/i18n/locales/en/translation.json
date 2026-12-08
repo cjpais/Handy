@@ -81,12 +81,11 @@
       "allowed": "Allowed",
       "waiting": "Waiting",
       "turnOnMac": "Turn on Handy in System Settings, then come back here.",
-      "turnOnWindows": "Turn on microphone access in Windows Settings, then come back here.",
+      "turnOnWindows": "In Windows Settings, turn on Microphone access and “Let desktop apps access your microphone”, then come back here.",
       "hintBoth": "Allow both to continue",
-      "hintMicrophone": "Allow the microphone to continue",
+      "hintMicrophoneWindows": "Handy can't hear you until microphone access is on",
       "welcomeBack": "Welcome back. Picking up where you left off.",
-      "relaunch": "Shortcut not responding after this? <relaunch>Relaunch Handy</relaunch> and you'll land right back here.",
-      "continueAnyway": "Already on in Windows Settings? <skip>Continue anyway</skip>"
+      "relaunch": "Shortcut not responding after this? <relaunch>Relaunch Handy</relaunch> and you'll land right back here."
     },
     "shell": {
       "back": "Back",

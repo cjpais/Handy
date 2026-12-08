@@ -83,10 +83,9 @@
       "turnOnMac": "הפעל את Handy בהגדרות המערכת ואז חזור לכאן.",
       "turnOnWindows": "הפעל גישה למיקרופון ב-הגדרות Windows ואז חזור לכאן.",
       "hintBoth": "אשר את שתיהן כדי להמשיך",
-      "hintMicrophone": "אשר את המיקרופון כדי להמשיך",
+      "hintMicrophoneWindows": "Handy לא יכול לשמוע אותך עד שהגישה למיקרופון תופעל",
       "welcomeBack": "ברוך שובך. ממשיכים מהמקום שבו עצרת.",
-      "relaunch": "קיצור המקשים לא מגיב אחרי זה? <relaunch>הפעל מחדש את Handy</relaunch> ותחזור בדיוק לכאן.",
-      "continueAnyway": "כבר מופעל בהגדרות Windows? <skip>להמשיך בכל זאת</skip>"
+      "relaunch": "קיצור המקשים לא מגיב אחרי זה? <relaunch>הפעל מחדש את Handy</relaunch> ותחזור בדיוק לכאן."
     },
     "shell": {
       "back": "חזרה",
