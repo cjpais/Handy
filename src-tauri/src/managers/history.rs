@@ -467,6 +467,11 @@ impl HistoryManager {
                 params![id],
             )?;
 
+            // Tell an open History view, or it keeps showing the pruned entry
+            if let Err(e) = (HistoryUpdatePayload::Deleted { id: *id }).emit(&self.app_handle) {
+                error!("Failed to emit history-updated event: {}", e);
+            }
+
             // Delete WAV file
             let file_path = self.recordings_dir.join(file_name);
             if file_path.exists() {
