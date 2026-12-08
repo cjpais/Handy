@@ -75,7 +75,7 @@
       "titleMac": "Hai quyền, rồi là xong",
       "titleWindows": "Một quyền, rồi là xong",
       "subtitleMac": "macOS sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe hoặc gõ.",
-      "subtitleWindows": "Windows sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe.",
+      "subtitleWindows": "Windows đang tắt quyền truy cập micrô cho Handy.",
       "allow": "Cho phép",
       "openSettings": "Mở cài đặt",
       "allowed": "Đã cho phép",

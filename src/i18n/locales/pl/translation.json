@@ -75,7 +75,7 @@
       "titleMac": "Dwa uprawnienia i gotowe",
       "titleWindows": "Jedno uprawnienie i gotowe",
       "subtitleMac": "macOS pyta, zanim jakakolwiek aplikacja będzie mogła słuchać lub pisać.",
-      "subtitleWindows": "Windows pyta, zanim jakakolwiek aplikacja będzie mogła słuchać.",
+      "subtitleWindows": "Windows ma wyłączony dostęp Handy do mikrofonu.",
       "allow": "Zezwól",
       "openSettings": "Otwórz ustawienia",
       "allowed": "Zezwolono",

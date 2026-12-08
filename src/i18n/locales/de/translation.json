@@ -75,7 +75,7 @@
       "titleMac": "Zwei Berechtigungen, dann bist du startklar",
       "titleWindows": "Eine Berechtigung, dann bist du startklar",
       "subtitleMac": "macOS fragt nach, bevor eine App zuhören oder tippen darf.",
-      "subtitleWindows": "Windows fragt nach, bevor eine App zuhören darf.",
+      "subtitleWindows": "Windows hat den Mikrofonzugriff für Handy ausgeschaltet.",
       "allow": "Erlauben",
       "openSettings": "Einstellungen öffnen",
       "allowed": "Erlaubt",

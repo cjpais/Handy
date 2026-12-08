@@ -75,7 +75,7 @@
       "titleMac": "To tilladelser, så er du klar",
       "titleWindows": "Én tilladelse, så er du klar",
       "subtitleMac": "macOS spørger, før en app må lytte eller skrive.",
-      "subtitleWindows": "Windows spørger, før en app må lytte.",
+      "subtitleWindows": "Windows har slået mikrofonadgang fra for Handy.",
       "allow": "Tillad",
       "openSettings": "Åbn indstillinger",
       "allowed": "Tilladt",

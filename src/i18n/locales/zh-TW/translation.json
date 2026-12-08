@@ -75,7 +75,7 @@
       "titleMac": "兩項權限，然後就大功告成",
       "titleWindows": "一項權限，然後就大功告成",
       "subtitleMac": "macOS 會先詢問，才允許應用程式聆聽或輸入。",
-      "subtitleWindows": "Windows 會先詢問，才允許應用程式聆聽。",
+      "subtitleWindows": "Windows 已關閉 Handy 的麥克風存取權。",
       "allow": "允許",
       "openSettings": "開啟設定",
       "allowed": "已允許",

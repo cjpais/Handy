@@ -75,7 +75,7 @@
       "titleMac": "Dos permisos i ja està",
       "titleWindows": "Un permís i ja està",
       "subtitleMac": "El macOS pregunta abans que qualsevol aplicació pugui escoltar o escriure.",
-      "subtitleWindows": "El Windows pregunta abans que qualsevol aplicació pugui escoltar.",
+      "subtitleWindows": "Windows té desactivat l'accés al micròfon per a Handy.",
       "allow": "Permet",
       "openSettings": "Obre la configuració",
       "allowed": "Permès",

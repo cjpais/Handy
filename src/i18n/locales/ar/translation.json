@@ -75,7 +75,7 @@
       "titleMac": "إذنان فقط، وتصبح جاهزًا",
       "titleWindows": "إذن واحد فقط، وتصبح جاهزًا",
       "subtitleMac": "يسألك macOS قبل أن يتمكن أي تطبيق من الاستماع أو الكتابة.",
-      "subtitleWindows": "يسألك Windows قبل أن يتمكن أي تطبيق من الاستماع.",
+      "subtitleWindows": "إعدادات Windows تمنع Handy من الوصول إلى الميكروفون.",
       "allow": "سماح",
       "openSettings": "فتح الإعدادات",
       "allowed": "تم السماح",

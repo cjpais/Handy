@@ -75,7 +75,7 @@
       "titleMac": "Dua izin, lalu selesai",
       "titleWindows": "Satu izin, lalu selesai",
       "subtitleMac": "macOS meminta persetujuan sebelum aplikasi apa pun dapat mendengar atau mengetik.",
-      "subtitleWindows": "Windows meminta persetujuan sebelum aplikasi apa pun dapat mendengar.",
+      "subtitleWindows": "Windows menonaktifkan akses mikrofon untuk Handy.",
       "allow": "Izinkan",
       "openSettings": "Buka pengaturan",
       "allowed": "Diizinkan",

@@ -75,7 +75,7 @@
       "titleMac": "Two permissions, then you're set",
       "titleWindows": "One permission, then you're set",
       "subtitleMac": "macOS asks before any app can listen or type.",
-      "subtitleWindows": "Windows asks before any app can listen.",
+      "subtitleWindows": "Windows has microphone access turned off for Handy.",
       "allow": "Allow",
       "openSettings": "Open settings",
       "allowed": "Allowed",

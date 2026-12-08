@@ -75,7 +75,7 @@
       "titleMac": "Två behörigheter, sedan är du klar",
       "titleWindows": "En behörighet, sedan är du klar",
       "subtitleMac": "macOS frågar innan en app får lyssna eller skriva.",
-      "subtitleWindows": "Windows frågar innan en app får lyssna.",
+      "subtitleWindows": "Windows har stängt av mikrofonåtkomst för Handy.",
       "allow": "Tillåt",
       "openSettings": "Öppna inställningar",
       "allowed": "Tillåten",

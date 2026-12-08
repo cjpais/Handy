@@ -75,7 +75,7 @@
       "titleMac": "Dvě oprávnění a máte hotovo",
       "titleWindows": "Jedno oprávnění a máte hotovo",
       "subtitleMac": "macOS se zeptá, než jakákoli aplikace smí poslouchat nebo psát.",
-      "subtitleWindows": "Windows se zeptá, než jakákoli aplikace smí poslouchat.",
+      "subtitleWindows": "Windows má pro Handy vypnutý přístup k mikrofonu.",
       "allow": "Povolit",
       "openSettings": "Otevřít nastavení",
       "allowed": "Povoleno",

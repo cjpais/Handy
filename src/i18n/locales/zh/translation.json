@@ -75,7 +75,7 @@
       "titleMac": "两项权限，马上就好",
       "titleWindows": "一项权限，马上就好",
       "subtitleMac": "在任何应用收听或输入之前，macOS 都会先征求您的同意。",
-      "subtitleWindows": "在任何应用收听之前，Windows 都会先征求您的同意。",
+      "subtitleWindows": "Windows 已关闭 Handy 的麦克风访问权限。",
       "allow": "允许",
       "openSettings": "打开设置",
       "allowed": "已允许",

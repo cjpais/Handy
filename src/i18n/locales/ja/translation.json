@@ -75,7 +75,7 @@
       "titleMac": "許可は2つだけで準備完了です",
       "titleWindows": "許可は1つだけで準備完了です",
       "subtitleMac": "macOS では、アプリが音声を聞いたり入力したりする前に許可が求められます。",
-      "subtitleWindows": "Windows では、アプリが音声を聞く前に許可が求められます。",
+      "subtitleWindows": "Windows で Handy のマイクへのアクセスがオフになっています。",
       "allow": "許可",
       "openSettings": "設定を開く",
       "allowed": "許可済み",

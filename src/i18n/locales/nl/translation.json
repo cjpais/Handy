@@ -75,7 +75,7 @@
       "titleMac": "Twee machtigingen, en klaar",
       "titleWindows": "Eén machtiging, en klaar",
       "subtitleMac": "macOS vraagt eerst toestemming voordat een app kan luisteren of typen.",
-      "subtitleWindows": "Windows vraagt eerst toestemming voordat een app kan luisteren.",
+      "subtitleWindows": "Windows heeft microfoontoegang voor Handy uitgeschakeld.",
       "allow": "Toestaan",
       "openSettings": "Instellingen openen",
       "allowed": "Toegestaan",

@@ -75,7 +75,7 @@
       "titleMac": "Due permessi e sei pronto",
       "titleWindows": "Un permesso e sei pronto",
       "subtitleMac": "macOS chiede il consenso prima che un'app possa ascoltare o scrivere.",
-      "subtitleWindows": "Windows chiede il consenso prima che un'app possa ascoltare.",
+      "subtitleWindows": "Windows ha disattivato l'accesso al microfono per Handy.",
       "allow": "Consenti",
       "openSettings": "Apri le impostazioni",
       "allowed": "Consentito",

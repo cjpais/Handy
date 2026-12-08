@@ -75,7 +75,7 @@
       "titleMac": "Duas permissões e pronto",
       "titleWindows": "Uma permissão e pronto",
       "subtitleMac": "O macOS pergunta antes de qualquer app poder ouvir ou digitar.",
-      "subtitleWindows": "O Windows pergunta antes de qualquer app poder ouvir.",
+      "subtitleWindows": "O Windows está com o acesso ao microfone desativado para o Handy.",
       "allow": "Permitir",
       "openSettings": "Abrir ajustes",
       "allowed": "Permitido",

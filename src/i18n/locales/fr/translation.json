@@ -75,7 +75,7 @@
       "titleMac": "Deux autorisations, et c'est prêt",
       "titleWindows": "Une autorisation, et c'est prêt",
       "subtitleMac": "macOS demande votre accord avant qu'une app puisse écouter ou saisir du texte.",
-      "subtitleWindows": "Windows demande votre accord avant qu'une app puisse écouter.",
+      "subtitleWindows": "Windows a désactivé l'accès au micro pour Handy.",
       "allow": "Autoriser",
       "openSettings": "Ouvrir les réglages",
       "allowed": "Autorisé",

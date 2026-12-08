@@ -75,7 +75,7 @@
       "titleMac": "권한 두 가지만 허용하면 끝나요",
       "titleWindows": "권한 한 가지만 허용하면 끝나요",
       "subtitleMac": "macOS는 앱이 소리를 듣거나 입력하기 전에 먼저 허락을 구합니다.",
-      "subtitleWindows": "Windows는 앱이 소리를 듣기 전에 먼저 허락을 구합니다.",
+      "subtitleWindows": "Windows에서 Handy의 마이크 접근이 꺼져 있습니다.",
       "allow": "허용",
       "openSettings": "설정 열기",
       "allowed": "허용됨",

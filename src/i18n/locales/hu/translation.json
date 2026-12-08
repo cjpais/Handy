@@ -75,7 +75,7 @@
       "titleMac": "Két engedély, és kész is vagy",
       "titleWindows": "Egy engedély, és kész is vagy",
       "subtitleMac": "A macOS rákérdez, mielőtt egy alkalmazás hallgathatna vagy gépelhetne.",
-      "subtitleWindows": "A Windows rákérdez, mielőtt egy alkalmazás hallgathatna.",
+      "subtitleWindows": "A Windows kikapcsolta a mikrofonhozzáférést a Handy számára.",
       "allow": "Engedélyezés",
       "openSettings": "Beállítások megnyitása",
       "allowed": "Engedélyezve",
