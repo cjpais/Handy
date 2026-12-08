@@ -85,7 +85,8 @@
       "hintBoth": "Permita as duas para continuar",
       "hintMicrophone": "Permita o microfone para continuar",
       "welcomeBack": "Bem-vindo de volta. Retomando de onde você parou.",
-      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá."
+      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá.",
+      "continueAnyway": "Já está ativado nas Configurações do Windows? <skip>Continuar mesmo assim</skip>"
     },
     "shell": {
       "back": "Voltar",

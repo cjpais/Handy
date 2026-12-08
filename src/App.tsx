@@ -25,6 +25,7 @@ import {
   clearOnboardingProgress,
   type OnboardingStep as OnboardingPreviewStep,
 } from "./components/onboarding/onboardingStore";
+import { windowsMicrophoneSkipped } from "./components/onboarding/usePermissions";
 import { DebugSettings, ModelsSettings } from "./components/settings";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDropOverlay } from "./components/FileDropOverlay";
@@ -211,9 +212,12 @@ function App() {
           try {
             const microphoneStatus =
               await commands.getWindowsMicrophonePermissionStatus();
+            // Continued past this check before: it guesses from the
+            // registry, so trust them over it.
             if (
               microphoneStatus.supported &&
-              microphoneStatus.overall_access === "denied"
+              microphoneStatus.overall_access === "denied" &&
+              !windowsMicrophoneSkipped()
             ) {
               await revealMainWindowForPermissions();
               setOnboardingStep("permissions");

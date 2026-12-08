@@ -8,7 +8,10 @@ import { TextLink } from "../../ui/TextLink";
 import { DoneMark } from "../../shared/DoneMark";
 import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
-import type { Permissions as PermissionsState } from "../usePermissions";
+import {
+  markWindowsMicrophoneSkipped,
+  type Permissions as PermissionsState,
+} from "../usePermissions";
 
 interface PermissionRowProps {
   icon: React.ReactNode;
@@ -116,6 +119,22 @@ export const Permissions: React.FC<PermissionsProps> = ({
     await relaunch();
   };
 
+  const continueScreen = () => {
+    if (welcomeBack) set({ welcomeBack: false });
+    onContinue();
+  };
+
+  // Windows' answer is read from the registry and can be wrong (privacy
+  // tools, policies): once they've been to Settings, let them past.
+  const canSkipMicrophone =
+    permissions.platform === "windows" &&
+    permissions.microphoneAsked &&
+    !permissions.allGranted;
+  const continueAnyway = () => {
+    if (!preview) markWindowsMicrophoneSkipped();
+    continueScreen();
+  };
+
   return (
     <OnboardingShell
       progress={progress}
@@ -134,10 +153,7 @@ export const Permissions: React.FC<PermissionsProps> = ({
           variant="primary"
           size="lg"
           disabled={!permissions.allGranted}
-          onClick={() => {
-            if (welcomeBack) set({ welcomeBack: false });
-            onContinue();
-          }}
+          onClick={continueScreen}
         >
           {t("onboarding.shell.continue")}
         </Button>
@@ -198,18 +214,29 @@ export const Permissions: React.FC<PermissionsProps> = ({
             />
           )}
         </div>
-        <p
-          className={`mt-[18px] mb-0 text-small text-ink-3 ${
-            isMac && permissions.accessibility === "granted"
-              ? "visible"
-              : "invisible"
-          }`}
-        >
-          <Trans
-            i18nKey="onboarding.permissions.relaunch"
-            components={{ relaunch: <TextLink onClick={relaunchHandy} /> }}
-          />
-        </p>
+        {isMac ? (
+          <p
+            className={`mt-[18px] mb-0 text-small text-ink-3 ${
+              permissions.accessibility === "granted" ? "visible" : "invisible"
+            }`}
+          >
+            <Trans
+              i18nKey="onboarding.permissions.relaunch"
+              components={{ relaunch: <TextLink onClick={relaunchHandy} /> }}
+            />
+          </p>
+        ) : (
+          <p
+            className={`mt-[18px] mb-0 text-small text-ink-3 ${
+              canSkipMicrophone ? "visible" : "invisible"
+            }`}
+          >
+            <Trans
+              i18nKey="onboarding.permissions.continueAnyway"
+              components={{ skip: <TextLink onClick={continueAnyway} /> }}
+            />
+          </p>
+        )}
       </ScreenMain>
     </OnboardingShell>
   );

@@ -31,6 +31,36 @@ export interface Permissions {
 }
 
 const MAX_POLLING_ERRORS = 3;
+
+const WINDOWS_MIC_SKIPPED_KEY = "handy.windowsMicrophoneSkipped";
+
+/**
+ * They continued past a Windows microphone check that still said no. The
+ * check guesses from the registry, so don't stop them at every launch.
+ */
+export const markWindowsMicrophoneSkipped = () => {
+  try {
+    localStorage.setItem(WINDOWS_MIC_SKIPPED_KEY, "1");
+  } catch {
+    // Not remembered: they'll see the screen again next launch.
+  }
+};
+
+export const windowsMicrophoneSkipped = (): boolean => {
+  try {
+    return localStorage.getItem(WINDOWS_MIC_SKIPPED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const clearWindowsMicrophoneSkipped = () => {
+  try {
+    localStorage.removeItem(WINDOWS_MIC_SKIPPED_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+};
 // No answer seen this long after asking: offer the button again.
 const WAITING_TIMEOUT_MS = 15_000;
 
@@ -71,7 +101,10 @@ export const usePermissions = (preview: boolean): Permissions => {
 
   const hasWindowsMicrophoneAccess = useCallback(async () => {
     const status = await commands.getWindowsMicrophonePermissionStatus();
-    return !status.supported || status.overall_access !== "denied";
+    const granted = !status.supported || status.overall_access !== "denied";
+    // The check agrees now: a later "denied" should stop them again.
+    if (granted) clearWindowsMicrophoneSkipped();
+    return granted;
   }, []);
 
   const initializeAfterAccessibility = () =>
