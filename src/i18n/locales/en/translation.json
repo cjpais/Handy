@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} Settings"
+      "title": "{{model}} Settings",
+      "cleanTranscript": {
+        "label": "Clean Transcript",
+        "description": "Removes filler words, repeated words and false starts during transcription."
+      }
     },
     "general": {
       "title": "General",

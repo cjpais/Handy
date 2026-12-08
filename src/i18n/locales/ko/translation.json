@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} 설정"
+      "title": "{{model}} 설정",
+      "cleanTranscript": {
+        "label": "깔끔한 전사",
+        "description": "전사할 때 군더더기 표현, 반복된 단어, 말을 고쳐 시작한 부분을 제거합니다."
+      }
     },
     "general": {
       "title": "일반",

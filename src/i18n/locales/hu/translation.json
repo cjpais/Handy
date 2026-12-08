@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} beállításai"
+      "title": "{{model}} beállításai",
+      "cleanTranscript": {
+        "label": "Letisztított átirat",
+        "description": "Átírás közben eltávolítja a töltelékszavakat, a szóismétléseket és az elakadó mondatkezdéseket."
+      }
     },
     "general": {
       "title": "Általános",

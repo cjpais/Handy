@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Настройки {{model}}"
+      "title": "Настройки {{model}}",
+      "cleanTranscript": {
+        "label": "Чистая расшифровка",
+        "description": "Удаляет при расшифровке слова-паразиты, повторы и оборванные начала фраз."
+      }
     },
     "general": {
       "title": "Общие",

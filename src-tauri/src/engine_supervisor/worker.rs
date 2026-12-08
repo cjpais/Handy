@@ -348,6 +348,7 @@ fn load(
         supports_initial_prompt: model.supports(Feature::InitialPrompt),
         supports_long_form: model.supports(Feature::LongForm),
         supports_vocabulary: model.supports(Feature::Vocabulary),
+        supports_transcript_style: model.supports(Feature::TranscriptStyle),
     };
     Ok((session, info))
 }

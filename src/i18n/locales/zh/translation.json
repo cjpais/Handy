@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} 设置"
+      "title": "{{model}} 设置",
+      "cleanTranscript": {
+        "label": "简洁转录",
+        "description": "转录时移除语气词、重复词和口误重说的部分。"
+      }
     },
     "general": {
       "title": "通用",
