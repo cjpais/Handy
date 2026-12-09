@@ -75,7 +75,7 @@
       "titleMac": "Due permessi e sei pronto",
       "titleWindows": "Un permesso e sei pronto",
       "subtitleMac": "macOS chiede il consenso prima che un'app possa ascoltare o scrivere.",
-      "subtitleWindows": "Windows chiede il consenso prima che un'app possa ascoltare.",
+      "subtitleWindows": "Windows ha disattivato l'accesso al microfono per Handy.",
       "allow": "Consenti",
       "openSettings": "Apri le impostazioni",
       "allowed": "Consentito",
@@ -83,7 +83,7 @@
       "turnOnMac": "Attiva Handy in Impostazioni di Sistema, poi torna qui.",
       "turnOnWindows": "Attiva l'accesso al microfono in Impostazioni di Windows, poi torna qui.",
       "hintBoth": "Consenti entrambi per continuare",
-      "hintMicrophone": "Consenti il microfono per continuare",
+      "hintMicrophoneWindows": "Handy non può sentirti finché l'accesso al microfono non è attivo",
       "welcomeBack": "Bentornato. Riprendiamo da dove eri rimasto.",
       "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui."
     },

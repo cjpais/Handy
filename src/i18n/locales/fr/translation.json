@@ -75,7 +75,7 @@
       "titleMac": "Deux autorisations, et c'est prêt",
       "titleWindows": "Une autorisation, et c'est prêt",
       "subtitleMac": "macOS demande votre accord avant qu'une app puisse écouter ou saisir du texte.",
-      "subtitleWindows": "Windows demande votre accord avant qu'une app puisse écouter.",
+      "subtitleWindows": "Windows a désactivé l'accès au micro pour Handy.",
       "allow": "Autoriser",
       "openSettings": "Ouvrir les réglages",
       "allowed": "Autorisé",
@@ -83,7 +83,7 @@
       "turnOnMac": "Activez Handy dans Réglages Système, puis revenez ici.",
       "turnOnWindows": "Activez l'accès au microphone dans les Paramètres Windows, puis revenez ici.",
       "hintBoth": "Autorisez les deux pour continuer",
-      "hintMicrophone": "Autorisez le microphone pour continuer",
+      "hintMicrophoneWindows": "Handy ne peut pas vous entendre tant que l'accès au micro n'est pas activé",
       "welcomeBack": "Content de vous revoir. On reprend là où vous en étiez.",
       "relaunch": "Le raccourci ne répond pas après ça ? <relaunch>Relancez Handy</relaunch> et vous reviendrez directement ici."
     },

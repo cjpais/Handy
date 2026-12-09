@@ -116,6 +116,15 @@ export const Permissions: React.FC<PermissionsProps> = ({
     await relaunch();
   };
 
+  const continueScreen = () => {
+    if (welcomeBack) set({ welcomeBack: false });
+    onContinue();
+  };
+
+  // Only macOS waits for an answer. Windows never asks a desktop app, and a
+  // blocked microphone is reported again when a recording is refused.
+  const canContinue = !isMac || permissions.allGranted;
+
   return (
     <OnboardingShell
       progress={progress}
@@ -126,18 +135,16 @@ export const Permissions: React.FC<PermissionsProps> = ({
           : t(
               isMac
                 ? "onboarding.permissions.hintBoth"
-                : "onboarding.permissions.hintMicrophone",
+                : "onboarding.permissions.hintMicrophoneWindows",
             )
       }
+      hintTone={isMac ? "quiet" : "warning"}
       primary={
         <Button
           variant="primary"
           size="lg"
-          disabled={!permissions.allGranted}
-          onClick={() => {
-            if (welcomeBack) set({ welcomeBack: false });
-            onContinue();
-          }}
+          disabled={!canContinue}
+          onClick={continueScreen}
         >
           {t("onboarding.shell.continue")}
         </Button>
