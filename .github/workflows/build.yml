@@ -457,6 +457,10 @@ jobs:
           AZURE_TENANT_ID: ${{ inputs.sign-binaries && secrets.AZURE_TENANT_ID || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # GPG key the bundler signs the .rpm with. RPM 6 (Fedora 45+) refuses
+          # to install unsigned packages (issue #2622).
+          TAURI_SIGNING_RPM_KEY: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_RPM_KEY || '' }}
+          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_RPM_KEY_PASSPHRASE || '' }}
           # The Vulkan loader and Wayland client library must come from the host
           # graphics stack. Bundling Ubuntu's copies ahead of the system libraries can
           # prevent a newer distro's Vulkan ICD or Mesa stack from loading.
@@ -521,6 +525,8 @@ jobs:
       - name: Audit Linux package runtime contents
         if: contains(inputs.platform, 'ubuntu')
         shell: bash
+        env:
+          RPM_SIGNING_KEY: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_RPM_KEY || '' }}
         run: |
           set -euo pipefail
 
@@ -623,6 +629,26 @@ jobs:
               fi
               rm -f "$listing"
             done
+
+            # A signed build must ship RPMs that verify against the signing
+            # key, or RPM 6 refuses to install them (issue #2622).
+            if [ -n "${RPM_SIGNING_KEY}" ]; then
+              keyring="$(mktemp -d)"
+              rpmdb_dir="$(mktemp -d)"
+              printf '%s\n' "$RPM_SIGNING_KEY" | gpg --homedir "$keyring" --batch --quiet --import
+              gpg --homedir "$keyring" --batch --armor --export > "${BUNDLE_DIR}/rpm/handy-rpm.asc"
+              rpmkeys --dbpath "$rpmdb_dir" --import "${BUNDLE_DIR}/rpm/handy-rpm.asc"
+              for rpm_pkg in "${BUNDLE_DIR}"/rpm/*.rpm; do
+                result="$(rpmkeys --dbpath "$rpmdb_dir" --checksig "$rpm_pkg" 2>&1 || true)"
+                echo "$result"
+                if ! grep -q 'signatures OK' <<< "$result"; then
+                  echo "ERROR: ${rpm_pkg} is not signed with the RPM signing key" >&2
+                  rpmkeys --dbpath "$rpmdb_dir" --checksig -v "$rpm_pkg" >&2 || true
+                  exit 1
+                fi
+              done
+              rm -rf "$keyring" "$rpmdb_dir"
+            fi
           fi
 
           if compgen -G "${BUNDLE_DIR}/appimage/*.AppImage" > /dev/null; then
@@ -699,6 +725,7 @@ jobs:
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
+            src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/handy-rpm.asc
           retention-days: 30
 
       # Run on Windows releases too; upload-artifacts only controls retention.
