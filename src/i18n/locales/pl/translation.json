@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Ustawienia {{model}}"
+      "title": "Ustawienia {{model}}",
+      "cleanTranscript": {
+        "label": "Czysta transkrypcja",
+        "description": "Usuwa podczas transkrypcji wyrazy wypełniające, powtórzone słowa i urwane początki zdań."
+      }
     },
     "general": {
       "title": "Ogólne",

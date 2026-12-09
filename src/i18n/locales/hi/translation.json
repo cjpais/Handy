@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} सेटिंग"
+      "title": "{{model}} सेटिंग",
+      "cleanTranscript": {
+        "label": "साफ़ ट्रांसक्रिप्ट",
+        "description": "ट्रांसक्रिप्शन के दौरान फिलर शब्द, दोहराए गए शब्द और अधूरी शुरुआत हटाता है।"
+      }
     },
     "general": {
       "title": "सामान्य",

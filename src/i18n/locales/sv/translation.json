@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}}-inställningar"
+      "title": "{{model}}-inställningar",
+      "cleanTranscript": {
+        "label": "Rensad transkribering",
+        "description": "Tar bort utfyllnadsord, upprepade ord och felstarter under transkriberingen."
+      }
     },
     "general": {
       "title": "Allmänt",

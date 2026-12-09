@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Configuración de {{model}}"
+      "title": "Configuración de {{model}}",
+      "cleanTranscript": {
+        "label": "Transcripción limpia",
+        "description": "Elimina las muletillas, las palabras repetidas y los falsos comienzos durante la transcripción."
+      }
     },
     "general": {
       "title": "General",

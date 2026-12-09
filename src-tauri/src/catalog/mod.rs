@@ -485,6 +485,7 @@ pub fn rank_of(model_id: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::managers::model::DiskStatus;
     use crate::managers::model_capabilities::KNOWN_ARCHES;
 
     #[test]
@@ -632,6 +633,22 @@ mod tests {
             "catalog architecture(s) missing from KNOWN_ARCHES: {:?}",
             missing
         );
+    }
+
+    #[test]
+    fn cohere_transcribe_2_models_offer_a_clean_transcript() {
+        let offers = |repo: &str| {
+            CATALOG
+                .iter()
+                .find(|d| d.id.starts_with(&format!("{repo}/")))
+                .unwrap_or_else(|| panic!("{repo} is offered"))
+                .to_model_info(&DiskStatus::default())
+                .supports_transcript_style
+        };
+        assert!(offers("handy-computer/cohere-transcribe-2.0-gguf"));
+        assert!(offers("handy-computer/cohere-transcribe-2.0-nano-gguf"));
+        assert!(!offers("handy-computer/cohere-transcribe-03-2026-gguf"));
+        assert!(!offers("handy-computer/parakeet-unified-en-0.6b-gguf"));
     }
 
     #[test]

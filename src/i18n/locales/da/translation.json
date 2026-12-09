@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}}-indstillinger"
+      "title": "{{model}}-indstillinger",
+      "cleanTranscript": {
+        "label": "Renset transskription",
+        "description": "Fjerner fyldord, gentagne ord og falske starter under transskriptionen."
+      }
     },
     "general": {
       "title": "Generelt",
