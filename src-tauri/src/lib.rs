@@ -136,6 +136,45 @@ fn show_main_window(app: &AppHandle) {
     );
 }
 
+/// Close the main window following the tray rule: on Windows/Linux with no
+/// tray there is nowhere for a hidden app to live, so closing quits the app;
+/// otherwise the window hides and Handy stays alive (on macOS with the tray
+/// it also moves to the menu bar, without the tray the Dock icon stays so
+/// the user can reopen). The single close path: the title-bar CloseRequested
+/// handler (main window), the Ctrl+W shortcut and the sidebar close button
+/// all end up here.
+fn close_main_window(app: &AppHandle) {
+    // Windows/Linux without a tray: nowhere to live, so closing quits.
+    #[cfg(not(target_os = "macos"))]
+    if !tray::tray_enabled_for(app) {
+        app.exit(0);
+        return;
+    }
+
+    if let Some(main_window) = app.get_webview_window("main") {
+        if let Err(e) = main_window.hide() {
+            log::error!("Failed to hide webview window: {}", e);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if tray::tray_enabled_for(app) {
+                // Tray is available: hide the dock icon, app lives in the tray
+                if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
+                    log::error!("Failed to set activation policy: {}", e);
+                }
+            }
+            // No tray: keep the dock icon visible so the user can reopen
+        }
+        return;
+    }
+
+    let webview_labels = app.webview_windows().keys().cloned().collect::<Vec<_>>();
+    log::error!(
+        "Main window not found. Webview labels: {:?}",
+        webview_labels
+    );
+}
+
 /// Choose the macOS activation policy the process *launches* with.
 ///
 /// Must run between `build()` and `run()`: that is the only point where
@@ -421,6 +460,13 @@ fn is_no_tray_flag_set(app: AppHandle) -> bool {
 #[specta::specta]
 fn show_main_window_command(app: AppHandle) -> Result<(), String> {
     show_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn close_main_window_command(app: AppHandle) -> Result<(), String> {
+    close_main_window(&app);
     Ok(())
 }
 
@@ -759,6 +805,7 @@ pub fn run(cli_args: CliArgs) {
             secure_input::run_keyboard_diagnostic,
             trigger_update_check,
             show_main_window_command,
+            close_main_window_command,
             is_no_tray_flag_set,
             commands::cancel_operation,
             commands::is_portable,
@@ -1157,27 +1204,21 @@ pub fn run(cli_args: CliArgs) {
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                let tray_enabled = tray::tray_enabled_for(window.app_handle());
-
-                // Windows/Linux without a tray: nowhere to live, so closing quits.
-                #[cfg(not(target_os = "macos"))]
-                if !tray_enabled && window.label() == "main" {
-                    window.app_handle().exit(0);
+                if window.label() == "main" {
+                    // Same shared close path as Ctrl+W and the sidebar close
+                    // button, so the entry points cannot drift. Whether close
+                    // quits or hides is decided inside close_main_window.
+                    api.prevent_close();
+                    close_main_window(window.app_handle());
                     return;
                 }
 
+                // Non-main windows: plain hide only. No Accessory demotion
+                // here: the main window may still be up (kvnloo's overlay
+                // scenario in the #1931 review).
                 api.prevent_close();
-                let _res = window.hide();
-
-                // macOS: menu bar only (tray on) or stay in the Dock (tray off).
-                #[cfg(target_os = "macos")]
-                if tray_enabled {
-                    let res = window
-                        .app_handle()
-                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                    if let Err(e) = res {
-                        log::error!("Failed to set activation policy: {}", e);
-                    }
+                if let Err(e) = window.hide() {
+                    log::error!("Failed to hide webview window: {}", e);
                 }
             }
             tauri::WindowEvent::ThemeChanged(theme) => {

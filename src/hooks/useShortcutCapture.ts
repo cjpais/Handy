@@ -20,6 +20,17 @@ interface HandyKeysEvent {
   hotkey_string: string;
 }
 
+// Refcount of active shortcut captures in this document. While it is above
+// zero the body carries data-keyboard-capture, which is the stand-down
+// signal the App.tsx close-chord handler checks. The refcount lives at
+// module level so overlapping captures cannot clear each other's marker.
+let openCaptureMarkers = 0;
+const changeCaptureMarkers = (delta: number) => {
+  openCaptureMarkers = Math.max(0, openCaptureMarkers + delta);
+  if (openCaptureMarkers > 0) document.body.dataset.keyboardCapture = "true";
+  else delete document.body.dataset.keyboardCapture;
+};
+
 /**
  * Records a new binding via handy-keys events, or this window's key events
  * with all bindings suspended. `inert` records without saving;
@@ -45,13 +56,31 @@ export const useShortcutCapture = (
 
   // What the capture holds in the backend, released on end or unmount.
   const held = useRef<"handyKeys" | "bindings" | null>(null);
+  // True while a start() roundtrip is in flight, so a second invocation
+  // cannot start a parallel attempt.
+  const starting = useRef(false);
+  // Marker acquisitions made by this instance, given back in `release`.
+  const markers = useRef(0);
+  // Bumped on every accepted start attempt. Recording-effect closures
+  // snapshot it, and a late commit from an older capture must not end (and
+  // release into) a newer one.
+  const captureGen = useRef(0);
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
+    // Snapshot and clear this instance's ownership up front: an overlapping
+    // release or a same-instance restart during teardown then cannot steal
+    // or double-spend these markers.
+    const owned = markers.current;
+    markers.current = 0;
     if (was === "handyKeys")
       await commands.stopHandyKeysRecording().catch(console.error);
     else if (was === "bindings")
       await commands.resumeAllBindings().catch(console.error);
+    // Give them back only after backend teardown settles, so the close
+    // chord stays disabled while the recorder is stopping or bindings are
+    // being resumed.
+    if (owned) changeCaptureMarkers(-owned);
   }, []);
   useEffect(
     () => () => {
@@ -68,7 +97,7 @@ export const useShortcutCapture = (
   }, [release]);
 
   const commit = useCallback(
-    async (binding: string) => {
+    async (binding: string, gen: number) => {
       try {
         if (!inert) await updateBinding(bindingId, binding);
       } catch (error) {
@@ -79,14 +108,39 @@ export const useShortcutCapture = (
           }),
         });
       }
-      await finish();
+      // The save may settle after this capture was cancelled and a newer
+      // one started; only the current generation may end the capture.
+      if (captureGen.current === gen) await finish();
     },
     [bindingId, finish, inert, t, updateBinding],
   );
 
-  /** Resolves to whether capture began. */
+  /**
+   * Start recording a new value for this binding. Resolves `true` when a
+   * capture is active or an attempt is in flight; a duplicate call while
+   * another attempt is pending also resolves `true`, and that attempt may
+   * still fail and notify. Resolves `false` when refused: a capture is
+   * already active, or handy-keys refused the backend start (e.g. macOS
+   * Secure Input is on; the error is notified). Callers like the Demo
+   * screen replay their playback on `false`.
+   */
   const start = useCallback(async () => {
+    // An attempt already in flight is about to record, or has failed and
+    // notified: report started so callers do not treat the duplicate click
+    // as a refusal of their own attempt (the Demo screen replays playback
+    // on false).
+    if (starting.current) return true;
     if (held.current) return false;
+    starting.current = true;
+    captureGen.current += 1;
+    // Stand the close chord down BEFORE the recorder may start: the chord
+    // handler in App.tsx sits on `document` and runs ahead of this hook's
+    // bubble-phase recorder listeners, and in handy-keys mode the recorder
+    // consumes backend events while the chord still reaches this document.
+    // Taking the marker synchronously here (not in an effect) closes the
+    // startup race.
+    changeCaptureMarkers(1);
+    markers.current += 1;
     if (handyKeys) {
       // Refused while macOS Secure Input is on (no key events would arrive);
       // the backend also shows the warning banner the notice points at.
@@ -94,6 +148,13 @@ export const useShortcutCapture = (
         .startHandyKeysRecording(bindingId)
         .catch((error) => ({ status: "error" as const, error: String(error) }));
       if (result.status === "error") {
+        // A pending unmount's release() may already have given these
+        // markers back; only return what this attempt still holds.
+        if (markers.current) {
+          changeCaptureMarkers(-markers.current);
+          markers.current = 0;
+        }
+        starting.current = false;
         if (String(result.error).includes("secure-input-active")) {
           notify({
             title: t("secureInput.recorderBlocked"),
@@ -116,6 +177,7 @@ export const useShortcutCapture = (
       await commands.suspendAllBindings().catch(console.error);
       held.current = "bindings";
     }
+    starting.current = false;
     setPartial("");
     setCapturing(true);
     return true;
@@ -140,6 +202,7 @@ export const useShortcutCapture = (
   // handy-keys: the backend reports keys while recording.
   useEffect(() => {
     if (!capturing || !handyKeys) return;
+    const gen = captureGen.current;
     let keyed = "";
     let modifierOnly = "";
     let stopped = false;
@@ -155,12 +218,12 @@ export const useShortcutCapture = (
         const binding = keyed || hotkey_string;
         if (binding) {
           stopped = true;
-          commit(binding);
+          commit(binding, gen);
         }
       } else if (!is_key_down && !key && !modifiers.length && !keyed) {
         if (modifierOnly) {
           stopped = true;
-          commit(modifierOnly);
+          commit(modifierOnly, gen);
         }
       }
     });
@@ -173,6 +236,7 @@ export const useShortcutCapture = (
   // Tauri shortcuts: this window's own key events.
   useEffect(() => {
     if (!capturing || handyKeys) return;
+    const gen = captureGen.current;
     const pressed = new Set<string>();
     const recorded: string[] = [];
     const onDown = (e: KeyboardEvent) => {
@@ -190,7 +254,7 @@ export const useShortcutCapture = (
       const sorted = [...recorded].sort(
         (a, b) => +!MODIFIERS.includes(a) - +!MODIFIERS.includes(b),
       );
-      commit(sorted.join("+"));
+      commit(sorted.join("+"), gen);
     };
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);

@@ -19,7 +19,8 @@
     "postProcessing": "Հետմշակում",
     "history": "Պատմություն",
     "debug": "Վրիպազերծում",
-    "about": "Ծրագրի մասին"
+    "about": "Ծրագրի մասին",
+    "close": "Փակել"
   },
   "onboarding": {
     "customModelDescription": "Պաշտոնապես չի աջակցվում",
