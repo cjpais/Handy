@@ -122,7 +122,7 @@ fn paste_via_clipboard(
     let paste_result = (|| -> Result<(), String> {
         // Send paste key combo
         #[cfg(target_os = "linux")]
-        let key_combo_sent = try_send_key_combo_linux(paste_method);
+        let key_combo_sent = try_send_key_combo_linux(paste_method.into());
 
         #[cfg(not(target_os = "linux"))]
         let key_combo_sent = false;
@@ -164,13 +164,13 @@ fn paste_via_clipboard(
     })
 }
 
-/// Sends the paste key combination with the first Linux-native tool that works.
+/// Sends a key combination with the first Linux-native tool that works.
 /// A tool that is installed but fails (ydotool without its daemon, wtype on a
 /// compositor without the virtual-keyboard protocol) hands over to the next one.
 /// Returns `false` when none of them sent it, so the caller falls back to enigo.
 #[cfg(target_os = "linux")]
-fn try_send_key_combo_linux(paste_method: &PasteMethod) -> bool {
-    type SendKeyCombo = fn(&PasteMethod) -> Result<(), String>;
+fn try_send_key_combo_linux(combo: KeyCombo) -> bool {
+    type SendKeyCombo = fn(KeyCombo) -> Result<(), String>;
     let mut tools: Vec<(&str, SendKeyCombo)> = Vec::new();
     if is_wayland() {
         // Wayland: prefer wtype (but not on KDE or GNOME), then dotool, then ydotool
@@ -193,9 +193,9 @@ fn try_send_key_combo_linux(paste_method: &PasteMethod) -> bool {
 
     for (name, send) in tools {
         info!("Using {} for key combo", name);
-        match send(paste_method) {
+        match send(combo) {
             Ok(()) => return true,
-            Err(e) => log::warn!("{} could not send the paste keys: {}", name, e),
+            Err(e) => log::warn!("{} could not send {:?}: {}", name, combo, e),
         }
     }
 
@@ -664,20 +664,57 @@ fn write_clipboard_via_wl_copy(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A key combination a typing tool sends: the paste keys or the Auto Submit key.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyCombo {
+    Paste(PasteMethod),
+    AutoSubmit(AutoSubmitKey),
+}
+
+#[cfg(target_os = "linux")]
+impl From<&PasteMethod> for KeyCombo {
+    fn from(paste_method: &PasteMethod) -> Self {
+        KeyCombo::Paste(*paste_method)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl From<AutoSubmitKey> for KeyCombo {
+    fn from(key: AutoSubmitKey) -> Self {
+        KeyCombo::AutoSubmit(key)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wtype_key_args(combo: impl Into<KeyCombo>) -> Result<&'static [&'static str], String> {
+    let args = match combo.into() {
+        KeyCombo::Paste(PasteMethod::CtrlV) => &["-M", "ctrl", "-k", "v", "-m", "ctrl"][..],
+        KeyCombo::Paste(PasteMethod::ShiftInsert) => {
+            &["-M", "shift", "-k", "Insert", "-m", "shift"][..]
+        }
+        KeyCombo::Paste(PasteMethod::CtrlShiftV) => &[
+            "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl",
+        ][..],
+        KeyCombo::AutoSubmit(AutoSubmitKey::Enter) => &["-k", "Return"][..],
+        KeyCombo::AutoSubmit(AutoSubmitKey::CtrlEnter) => {
+            &["-M", "ctrl", "-k", "Return", "-m", "ctrl"][..]
+        }
+        KeyCombo::AutoSubmit(AutoSubmitKey::CmdEnter) => {
+            &["-M", "logo", "-k", "Return", "-m", "logo"][..]
+        }
+        KeyCombo::Paste(_) => return Err("Unsupported paste method".into()),
+    };
+    Ok(args)
+}
+
 /// Send a key combination (e.g., Ctrl+V) via wtype on Wayland.
 #[cfg(target_os = "linux")]
-fn send_key_combo_via_wtype(paste_method: &PasteMethod) -> Result<(), String> {
-    let args: Vec<&str> = match paste_method {
-        PasteMethod::CtrlV => vec!["-M", "ctrl", "-k", "v", "-m", "ctrl"],
-        PasteMethod::ShiftInsert => vec!["-M", "shift", "-k", "Insert", "-m", "shift"],
-        PasteMethod::CtrlShiftV => vec![
-            "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl",
-        ],
-        _ => return Err("Unsupported paste method".into()),
-    };
+fn send_key_combo_via_wtype(combo: KeyCombo) -> Result<(), String> {
+    let args = wtype_key_args(combo)?;
 
     let output = Command::new("wtype")
-        .args(&args)
+        .args(args)
         .output()
         .map_err(|e| format!("Failed to execute wtype: {}", e))?;
 
@@ -689,16 +726,24 @@ fn send_key_combo_via_wtype(paste_method: &PasteMethod) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn dotool_key_command(combo: impl Into<KeyCombo>) -> Result<&'static str, String> {
+    let command = match combo.into() {
+        KeyCombo::Paste(PasteMethod::CtrlV) => "echo key ctrl+v | dotool",
+        KeyCombo::Paste(PasteMethod::ShiftInsert) => "echo key shift+insert | dotool",
+        KeyCombo::Paste(PasteMethod::CtrlShiftV) => "echo key ctrl+shift+v | dotool",
+        KeyCombo::AutoSubmit(AutoSubmitKey::Enter) => "echo key enter | dotool",
+        KeyCombo::AutoSubmit(AutoSubmitKey::CtrlEnter) => "echo key ctrl+enter | dotool",
+        KeyCombo::AutoSubmit(AutoSubmitKey::CmdEnter) => "echo key super+enter | dotool",
+        KeyCombo::Paste(_) => return Err("Unsupported paste method".into()),
+    };
+    Ok(command)
+}
+
 /// Send a key combination (e.g., Ctrl+V) via dotool.
 #[cfg(target_os = "linux")]
-fn send_key_combo_via_dotool(paste_method: &PasteMethod) -> Result<(), String> {
-    let command;
-    match paste_method {
-        PasteMethod::CtrlV => command = "echo key ctrl+v | dotool",
-        PasteMethod::ShiftInsert => command = "echo key shift+insert | dotool",
-        PasteMethod::CtrlShiftV => command = "echo key ctrl+shift+v | dotool",
-        _ => return Err("Unsupported paste method".into()),
-    }
+fn send_key_combo_via_dotool(combo: KeyCombo) -> Result<(), String> {
+    let command = dotool_key_command(combo)?;
     use std::process::Stdio;
     let status = Command::new("sh")
         .arg("-c")
@@ -716,23 +761,45 @@ fn send_key_combo_via_dotool(paste_method: &PasteMethod) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn ydotool_key_args(
-    paste_method: &PasteMethod,
+    combo: impl Into<KeyCombo>,
     syntax: YdotoolKeySyntax,
 ) -> Result<&'static [&'static str], String> {
-    let args = match (paste_method, syntax) {
-        (PasteMethod::CtrlV, YdotoolKeySyntax::Symbolic) => &["key", "ctrl+v"][..],
-        (PasteMethod::CtrlShiftV, YdotoolKeySyntax::Symbolic) => &["key", "ctrl+shift+v"][..],
-        (PasteMethod::ShiftInsert, YdotoolKeySyntax::Symbolic) => &["key", "shift+insert"][..],
-        (PasteMethod::CtrlV, YdotoolKeySyntax::RawKeycodes) => {
+    let args = match (combo.into(), syntax) {
+        (KeyCombo::Paste(PasteMethod::CtrlV), YdotoolKeySyntax::Symbolic) => &["key", "ctrl+v"][..],
+        (KeyCombo::Paste(PasteMethod::CtrlShiftV), YdotoolKeySyntax::Symbolic) => {
+            &["key", "ctrl+shift+v"][..]
+        }
+        (KeyCombo::Paste(PasteMethod::ShiftInsert), YdotoolKeySyntax::Symbolic) => {
+            &["key", "shift+insert"][..]
+        }
+        (KeyCombo::AutoSubmit(AutoSubmitKey::Enter), YdotoolKeySyntax::Symbolic) => {
+            &["key", "enter"][..]
+        }
+        (KeyCombo::AutoSubmit(AutoSubmitKey::CtrlEnter), YdotoolKeySyntax::Symbolic) => {
+            &["key", "ctrl+enter"][..]
+        }
+        (KeyCombo::AutoSubmit(AutoSubmitKey::CmdEnter), YdotoolKeySyntax::Symbolic) => {
+            &["key", "super+enter"][..]
+        }
+        (KeyCombo::Paste(PasteMethod::CtrlV), YdotoolKeySyntax::RawKeycodes) => {
             &["key", "29:1", "47:1", "47:0", "29:0"][..]
         }
-        (PasteMethod::CtrlShiftV, YdotoolKeySyntax::RawKeycodes) => {
+        (KeyCombo::Paste(PasteMethod::CtrlShiftV), YdotoolKeySyntax::RawKeycodes) => {
             &["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"][..]
         }
-        (PasteMethod::ShiftInsert, YdotoolKeySyntax::RawKeycodes) => {
+        (KeyCombo::Paste(PasteMethod::ShiftInsert), YdotoolKeySyntax::RawKeycodes) => {
             &["key", "42:1", "110:1", "110:0", "42:0"][..]
         }
-        _ => return Err("Unsupported paste method".into()),
+        (KeyCombo::AutoSubmit(AutoSubmitKey::Enter), YdotoolKeySyntax::RawKeycodes) => {
+            &["key", "28:1", "28:0"][..]
+        }
+        (KeyCombo::AutoSubmit(AutoSubmitKey::CtrlEnter), YdotoolKeySyntax::RawKeycodes) => {
+            &["key", "29:1", "28:1", "28:0", "29:0"][..]
+        }
+        (KeyCombo::AutoSubmit(AutoSubmitKey::CmdEnter), YdotoolKeySyntax::RawKeycodes) => {
+            &["key", "125:1", "28:1", "28:0", "125:0"][..]
+        }
+        (KeyCombo::Paste(_), _) => return Err("Unsupported paste method".into()),
     };
 
     Ok(args)
@@ -740,9 +807,9 @@ fn ydotool_key_args(
 
 /// Send a key combination (e.g., Ctrl+V) via ydotool (requires ydotoold daemon).
 #[cfg(target_os = "linux")]
-fn send_key_combo_via_ydotool(paste_method: &PasteMethod) -> Result<(), String> {
+fn send_key_combo_via_ydotool(combo: KeyCombo) -> Result<(), String> {
     let syntax = detect_ydotool_key_syntax();
-    let args = ydotool_key_args(paste_method, syntax)?;
+    let args = ydotool_key_args(combo, syntax)?;
 
     let output = ydotool_command()
         .args(args)
@@ -756,15 +823,24 @@ fn send_key_combo_via_ydotool(paste_method: &PasteMethod) -> Result<(), String> 
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn xdotool_key_name(combo: impl Into<KeyCombo>) -> Result<&'static str, String> {
+    let key_combo = match combo.into() {
+        KeyCombo::Paste(PasteMethod::CtrlV) => "ctrl+v",
+        KeyCombo::Paste(PasteMethod::CtrlShiftV) => "ctrl+shift+v",
+        KeyCombo::Paste(PasteMethod::ShiftInsert) => "shift+Insert",
+        KeyCombo::AutoSubmit(AutoSubmitKey::Enter) => "Return",
+        KeyCombo::AutoSubmit(AutoSubmitKey::CtrlEnter) => "ctrl+Return",
+        KeyCombo::AutoSubmit(AutoSubmitKey::CmdEnter) => "super+Return",
+        KeyCombo::Paste(_) => return Err("Unsupported paste method".into()),
+    };
+    Ok(key_combo)
+}
+
 /// Send a key combination (e.g., Ctrl+V) via xdotool on X11.
 #[cfg(target_os = "linux")]
-fn send_key_combo_via_xdotool(paste_method: &PasteMethod) -> Result<(), String> {
-    let key_combo = match paste_method {
-        PasteMethod::CtrlV => "ctrl+v",
-        PasteMethod::CtrlShiftV => "ctrl+shift+v",
-        PasteMethod::ShiftInsert => "shift+Insert",
-        _ => return Err("Unsupported paste method".into()),
-    };
+fn send_key_combo_via_xdotool(combo: KeyCombo) -> Result<(), String> {
+    let key_combo = xdotool_key_name(combo)?;
 
     let output = Command::new("xdotool")
         .arg("key")
@@ -876,6 +952,17 @@ pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Res
 
 fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool {
     auto_submit && paste_method != PasteMethod::None
+}
+
+fn send_auto_submit_key(
+    key: AutoSubmitKey,
+    send_with_tools: impl FnOnce(AutoSubmitKey) -> bool,
+    send_with_enigo: impl FnOnce(AutoSubmitKey) -> Result<(), String>,
+) -> Result<(), String> {
+    if send_with_tools(key) {
+        return Ok(());
+    }
+    send_with_enigo(key)
 }
 
 /// What [`paste`] did with the text.
@@ -1006,9 +1093,14 @@ fn paste_as_configured(
     if should_send_auto_submit(settings.auto_submit, paste_method) {
         std::thread::sleep(Duration::from_millis(50));
         let auto_submit_key = settings.auto_submit_key;
-        if let Err(error) = with_enigo(&app_handle, move |enigo| {
-            send_return_key(enigo, auto_submit_key)
-        }) {
+        if let Err(error) = send_auto_submit_key(
+            auto_submit_key,
+            #[cfg(target_os = "linux")]
+            |key| try_send_key_combo_linux(key.into()),
+            #[cfg(not(target_os = "linux"))]
+            |_| false,
+            |key| with_enigo(&app_handle, move |enigo| send_return_key(enigo, key)),
+        ) {
             log::warn!("Paste succeeded, but auto-submit failed: {error}");
         }
     }
@@ -1105,6 +1197,88 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn generates_raw_ydotool_arguments_for_all_auto_submit_keys() {
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::Enter, YdotoolKeySyntax::RawKeycodes).unwrap(),
+            ["key", "28:1", "28:0"]
+        );
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::CtrlEnter, YdotoolKeySyntax::RawKeycodes).unwrap(),
+            ["key", "29:1", "28:1", "28:0", "29:0"]
+        );
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::CmdEnter, YdotoolKeySyntax::RawKeycodes).unwrap(),
+            ["key", "125:1", "28:1", "28:0", "125:0"]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn generates_symbolic_ydotool_arguments_for_all_auto_submit_keys() {
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::Enter, YdotoolKeySyntax::Symbolic).unwrap(),
+            ["key", "enter"]
+        );
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::CtrlEnter, YdotoolKeySyntax::Symbolic).unwrap(),
+            ["key", "ctrl+enter"]
+        );
+        assert_eq!(
+            ydotool_key_args(AutoSubmitKey::CmdEnter, YdotoolKeySyntax::Symbolic).unwrap(),
+            ["key", "super+enter"]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn generates_wtype_arguments_for_all_auto_submit_keys() {
+        assert_eq!(
+            wtype_key_args(AutoSubmitKey::Enter).unwrap(),
+            ["-k", "Return"]
+        );
+        assert_eq!(
+            wtype_key_args(AutoSubmitKey::CtrlEnter).unwrap(),
+            ["-M", "ctrl", "-k", "Return", "-m", "ctrl"]
+        );
+        assert_eq!(
+            wtype_key_args(AutoSubmitKey::CmdEnter).unwrap(),
+            ["-M", "logo", "-k", "Return", "-m", "logo"]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn generates_dotool_commands_for_all_auto_submit_keys() {
+        assert_eq!(
+            dotool_key_command(AutoSubmitKey::Enter).unwrap(),
+            "echo key enter | dotool"
+        );
+        assert_eq!(
+            dotool_key_command(AutoSubmitKey::CtrlEnter).unwrap(),
+            "echo key ctrl+enter | dotool"
+        );
+        assert_eq!(
+            dotool_key_command(AutoSubmitKey::CmdEnter).unwrap(),
+            "echo key super+enter | dotool"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn generates_xdotool_keys_for_all_auto_submit_keys() {
+        assert_eq!(xdotool_key_name(AutoSubmitKey::Enter).unwrap(), "Return");
+        assert_eq!(
+            xdotool_key_name(AutoSubmitKey::CtrlEnter).unwrap(),
+            "ctrl+Return"
+        );
+        assert_eq!(
+            xdotool_key_name(AutoSubmitKey::CmdEnter).unwrap(),
+            "super+Return"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn dotool_script_types_single_line_text_unchanged() {
         assert_eq!(dotool_type_script("hello world"), "type hello world\n");
         assert_eq!(dotool_type_script(" indented"), "type  indented\n");
@@ -1138,6 +1312,52 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
         assert!(should_send_auto_submit(true, PasteMethod::Direct));
         assert!(should_send_auto_submit(true, PasteMethod::CtrlShiftV));
         assert!(should_send_auto_submit(true, PasteMethod::ShiftInsert));
+    }
+
+    #[test]
+    fn auto_submit_key_uses_typing_tool_before_enigo() {
+        for key in [
+            AutoSubmitKey::Enter,
+            AutoSubmitKey::CtrlEnter,
+            AutoSubmitKey::CmdEnter,
+        ] {
+            let tool_key = Cell::new(None);
+            let enigo_called = Cell::new(false);
+            let result = send_auto_submit_key(
+                key,
+                |k| {
+                    tool_key.set(Some(k));
+                    true
+                },
+                |_| {
+                    enigo_called.set(true);
+                    Ok(())
+                },
+            );
+
+            assert!(result.is_ok());
+            assert_eq!(tool_key.get(), Some(key));
+            assert!(
+                !enigo_called.get(),
+                "enigo sent {key:?} after a tool sent it"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_submit_key_falls_back_to_enigo_when_no_typing_tool_sends_it() {
+        let enigo_key = Cell::new(None);
+        let result = send_auto_submit_key(
+            AutoSubmitKey::CtrlEnter,
+            |_| false,
+            |k| {
+                enigo_key.set(Some(k));
+                Err("enigo failed".into())
+            },
+        );
+
+        assert_eq!(enigo_key.get(), Some(AutoSubmitKey::CtrlEnter));
+        assert_eq!(result.unwrap_err(), "enigo failed");
     }
 
     #[test]
