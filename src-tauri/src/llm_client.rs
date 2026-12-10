@@ -115,11 +115,29 @@ fn endpoint_key(provider: &PostProcessProvider, model: &str) -> String {
     format!("{}|{}", provider.base_url.trim_end_matches('/'), model)
 }
 
+fn rejection_key(provider: &PostProcessProvider, model: &str, strict_routing: bool) -> String {
+    let key = endpoint_key(provider, model);
+    if strict_routing {
+        format!("{key}|require_parameters")
+    } else {
+        key
+    }
+}
+
 fn is_known_rejected(key: &str) -> bool {
     reasoning_rejections()
         .lock()
         .map(|set| set.contains(key))
         .unwrap_or(false)
+}
+
+fn is_reasoning_rejected(
+    provider: &PostProcessProvider,
+    model: &str,
+    strict_routing: bool,
+) -> bool {
+    is_known_rejected(&endpoint_key(provider, model))
+        || (strict_routing && is_known_rejected(&rejection_key(provider, model, true)))
 }
 
 fn remember_rejection(key: String) {
@@ -566,7 +584,10 @@ pub async fn send_chat_completion_with_schema(
 
     let structured_output = response_format.is_some();
     let key = endpoint_key(provider, model);
-    let reasoning = if disable_reasoning && !is_known_rejected(&key) {
+    let provider_routing = require_parameters_routing(provider, structured_output);
+    let strict_routing = provider_routing.is_some();
+    let reasoning = if disable_reasoning && !is_reasoning_rejected(provider, model, strict_routing)
+    {
         if structured_output
             && provider.id == "openrouter"
             && !openrouter_supports_reasoning(provider, &api_key, model, &key).await
@@ -578,8 +599,6 @@ pub async fn send_chat_completion_with_schema(
     } else {
         ReasoningParams::default()
     };
-
-    let provider_routing = require_parameters_routing(provider, structured_output);
 
     let mut request_body = ChatCompletionRequest {
         model: model.to_string(),
@@ -642,7 +661,7 @@ pub async fn send_chat_completion_with_schema(
                 "Retry without reasoning fields succeeded; '{}' (model '{}') will skip them from now on",
                 sanitized_url_for_log(base_url), model
             );
-            remember_rejection(key);
+            remember_rejection(rejection_key(provider, model, strict_routing));
         }
     }
 
@@ -1041,7 +1060,68 @@ mod tests {
         assert!(bodies[1].get("reasoning").is_none());
         assert_eq!(bodies[1]["provider"]["require_parameters"], true);
         assert_eq!(bodies[1]["response_format"]["type"], "json_schema");
-        assert!(is_known_rejected(&endpoint_key(&openrouter, "test-model")));
+        assert!(is_reasoning_rejected(&openrouter, "test-model", true));
+        assert!(!is_reasoning_rejected(&openrouter, "test-model", false));
+    }
+
+    #[tokio::test]
+    async fn openrouter_structured_retry_does_not_suppress_plain_reasoning() {
+        let (base_url, captured) = serve_scripted(vec![
+            ("500 Internal Server Error", "error"),
+            ("404 Not Found", PARAM_REJECTED),
+            ("200 OK", CHAT_OK),
+            ("200 OK", CHAT_OK),
+        ])
+        .await;
+        let openrouter = provider("openrouter", &base_url);
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "transcription": { "type": "string" } },
+            "required": ["transcription"],
+            "additionalProperties": false
+        });
+
+        let structured = send_chat_completion_with_schema(
+            &openrouter,
+            "key".to_string(),
+            "test-model",
+            "hello".to_string(),
+            None,
+            Some(schema),
+            true,
+        )
+        .await;
+        assert!(
+            structured.is_ok(),
+            "structured request failed: {structured:?}"
+        );
+
+        let plain = send_chat_completion_with_schema(
+            &openrouter,
+            "key".to_string(),
+            "test-model",
+            "hello".to_string(),
+            None,
+            None,
+            true,
+        )
+        .await;
+        assert!(plain.is_ok(), "plain request failed: {plain:?}");
+
+        let bodies = captured.lock().unwrap().clone();
+        assert_eq!(
+            bodies.len(),
+            3,
+            "expected structured attempt, retry, and plain call"
+        );
+        assert_eq!(bodies[0]["reasoning"]["effort"], "none");
+        assert_eq!(bodies[0]["provider"]["require_parameters"], true);
+        assert!(bodies[1].get("reasoning").is_none());
+        assert_eq!(bodies[1]["provider"]["require_parameters"], true);
+        assert!(bodies[2].get("response_format").is_none());
+        assert!(bodies[2].get("provider").is_none());
+        assert_eq!(bodies[2]["reasoning"]["effort"], "none");
+        assert_eq!(bodies[2]["reasoning"]["exclude"], true);
     }
 
     #[tokio::test]
