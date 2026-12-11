@@ -19,6 +19,8 @@ interface AudioPlayerProps {
   src?: string;
   /** Called when play is clicked and no src is loaded yet. Should return the audio URL. */
   onLoadRequest?: () => Promise<string | null>;
+  /** Length in seconds to show until the audio itself is loaded. */
+  initialDuration?: number;
   className?: string;
   autoPlay?: boolean;
 }
@@ -58,6 +60,7 @@ export const AudioPlayerGroup: React.FC<React.PropsWithChildren> = ({
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   src: initialSrc,
   onLoadRequest,
+  initialDuration = 0,
   className = "",
   autoPlay = false,
 }) => {
@@ -339,7 +342,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         />
 
         <span className="text-xs text-ink-2 min-w-[30px] tabular-nums">
-          {formatTime(duration)}
+          {formatTime(duration || initialDuration)}
         </span>
       </div>
     </div>
