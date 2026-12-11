@@ -72,7 +72,7 @@ pub struct CapturedAudio {
     /// 16 kHz mono samples that passed the VAD policy.
     pub samples: Vec<f32>,
     /// Every sample received (pre-VAD) was exactly zero, e.g. a muted mic.
-    /// False when no audio arrived at all.
+    /// False when fewer than `MIN_SILENT_SAMPLES` (300 ms) arrived.
     pub input_silent: bool,
     /// The detector the recording borrowed, for the next one.
     pub vad: CaptureVad,
@@ -92,11 +92,17 @@ pub struct CaptureSink {
     ready: Option<mpsc::Sender<()>>,
     samples: Vec<f32>,
     heard_sound: bool,
+    received: usize,
 }
 
 /// Spectrum window at 16 kHz: 32 ms, near the overlay's ~30 Hz refresh.
 const VISUALIZER_WINDOW: usize = 512;
 const VISUALIZER_BUCKETS: usize = 16;
+
+/// 300 ms of 16 kHz audio. A waking microphone sends exact zeros for its first
+/// ~100 ms, so a shorter recording can't tell a start-up from a muted
+/// microphone (#2660).
+const MIN_SILENT_SAMPLES: usize = constants::WHISPER_SAMPLE_RATE as usize * 300 / 1000;
 
 impl CaptureSink {
     /// A sink for one recording. Resets the detector and applies the policy's
@@ -128,6 +134,7 @@ impl CaptureSink {
             ready: Some(ready),
             samples: Vec::new(),
             heard_sound: false,
+            received: 0,
         }
     }
 
@@ -157,8 +164,7 @@ impl CaptureSink {
         }
         CapturedAudio {
             samples: self.samples,
-            // `ready` is spent on the first chunk, so `None` means audio came.
-            input_silent: self.ready.is_none() && !self.heard_sound,
+            input_silent: !self.heard_sound && self.received >= MIN_SILENT_SAMPLES,
             vad: self.vad,
         }
     }
@@ -180,6 +186,7 @@ impl Sink for CaptureSink {
 
         // Mono by construction: the recorder mixes down or picks one channel.
         let real = &chunk.samples[..chunk.valid_frames];
+        self.received += real.len();
         if let Some(levels) = self.visualizer.feed(real) {
             (self.on_levels)(levels);
         }
