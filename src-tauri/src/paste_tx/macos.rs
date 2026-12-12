@@ -25,7 +25,9 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use super::{evaluate, send_chord, TxState, WaitDecision};
-use crate::clipboard::send_return_key;
+use crate::clipboard::{
+    restore_non_text_clipboard, save_non_text_clipboard, send_return_key, SavedClipboard,
+};
 use crate::input::EnigoState;
 use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
 
@@ -96,7 +98,7 @@ impl HandyPasteProvider {
 struct MacPending {
     state: Arc<Mutex<TxState>>,
     saved_text: Option<String>,
-    saved_image: Option<tauri::image::Image<'static>>,
+    saved_non_text: Option<SavedClipboard>,
     change_count: NSInteger,
     provider: Option<Retained<HandyPasteProvider>>,
     auto_submit: bool,
@@ -168,8 +170,8 @@ fn settle(
         let clipboard = app_handle.clipboard();
         if let Some(text) = &p.saved_text {
             let _ = clipboard.write_text(text);
-        } else if let Some(image) = &p.saved_image {
-            let _ = clipboard.write_image(image);
+        } else if let Some(saved) = &p.saved_non_text {
+            restore_non_text_clipboard(app_handle, saved);
         } else {
             let _ = clipboard.clear();
         }
@@ -268,10 +270,9 @@ pub(super) fn run(
 
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
-    // Only probe for an image when there is no text; reading an image decodes
-    // the full bitmap (mirrors the legacy path).
-    let saved_image = if saved_text.is_none() {
-        clipboard.read_image().ok().map(|image| image.to_owned())
+    // Only save non-text content when there is no text (mirrors the legacy path).
+    let saved_non_text = if saved_text.is_none() {
+        save_non_text_clipboard(app_handle)
     } else {
         None
     };
@@ -318,7 +319,7 @@ pub(super) fn run(
     let pending = Arc::new(Mutex::new(MacPending {
         state,
         saved_text,
-        saved_image,
+        saved_non_text,
         change_count,
         provider: Some(provider),
         auto_submit,
