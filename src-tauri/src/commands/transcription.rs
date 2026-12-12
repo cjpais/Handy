@@ -21,6 +21,14 @@ pub fn set_model_unload_timeout(app: AppHandle, timeout: ModelUnloadTimeout) {
     write_settings(&app, settings);
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn set_qwen_context_prompt(app: AppHandle, prompt: String) {
+    let mut settings = get_settings(&app);
+    settings.qwen_context_prompt = prompt;
+    write_settings(&app, settings);
+}
+
 /// The language transcription on `model_id` will use, for the picker.
 #[tauri::command]
 #[specta::specta]
