@@ -88,6 +88,7 @@ pub(crate) fn save_non_text_clipboard(app_handle: &AppHandle) -> Option<SavedCli
         .map(|image| SavedClipboard::Image(image.to_owned()))
 }
 
+/// Puts content saved by [`save_non_text_clipboard`] back on the clipboard.
 pub(crate) fn restore_non_text_clipboard(app_handle: &AppHandle, saved: &SavedClipboard) {
     match saved {
         #[cfg(target_os = "macos")]
