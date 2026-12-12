@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Pengaturan {{model}}"
+      "title": "Pengaturan {{model}}",
+      "contextPrompt": {
+        "title": "Prompt Konteks",
+        "description": "Beri tahu Qwen3-ASR nama atau topik yang mungkin disebutkan. Kosongkan kolom ini jika tidak ingin mengirim prompt.",
+        "placeholder": "Misalnya, diskusi tentang Git dan permintaan HTTP."
+      }
     },
     "general": {
       "title": "Umum",

@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} 設定"
+      "title": "{{model}} 設定",
+      "contextPrompt": {
+        "title": "背景提示",
+        "description": "輸入可能提到的名稱或話題，供 Qwen3-ASR 參考。留空就不會傳送提示。",
+        "placeholder": "例如，討論 Git 和 HTTP 請求。"
+      }
     },
     "general": {
       "title": "一般",

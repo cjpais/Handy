@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Cài đặt {{model}}"
+      "title": "Cài đặt {{model}}",
+      "contextPrompt": {
+        "title": "Prompt ngữ cảnh",
+        "description": "Cho Qwen3-ASR biết những tên hoặc chủ đề có thể được nhắc đến. Để trống nếu bạn không muốn gửi prompt.",
+        "placeholder": "Ví dụ, một cuộc thảo luận về Git và các yêu cầu HTTP."
+      }
     },
     "general": {
       "title": "Chung",

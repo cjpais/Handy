@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Nastavení {{model}}"
+      "title": "Nastavení {{model}}",
+      "contextPrompt": {
+        "title": "Kontextový prompt",
+        "description": "Uveďte pro Qwen3-ASR jména nebo témata, která mohou zaznít. Pokud pole necháte prázdné, žádný prompt se neodešle.",
+        "placeholder": "Například diskuse o systému Git a požadavcích HTTP."
+      }
     },
     "general": {
       "title": "Obecné",
