@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Start skjult",
-        "description": "Vis på meddelelsesområdet uden at åbne vinduet."
+        "description": "Start uden at åbne vinduet.",
+        "needsTray": "Kræver ikonet i systembakken. Uden det afslutter Handy, når vinduet lukkes."
       },
       "autostart": {
         "label": "Start ved opstart",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Vis proceslinjeikon",
-        "description": "Vis Handy-ikonet i meddelelsesområdet."
+        "description": "Vis Handy-ikonet i systembakken. Når det er slået fra, afslutter Handy, når vinduet lukkes.",
+        "descriptionMacos": "Vis Handy-ikonet i menulinjen. Når det er slået fra, bliver Handy i Dock."
       },
       "overlay": {
         "style": {
@@ -940,12 +942,18 @@
     },
     "noInputDeviceTitle": "Ingen mikrofon fundet",
     "noInputDevice": "Ingen lydinputenhed blev registreret. Tilslut en mikrofon eller et headset, og prøv igen.",
+    "microphoneSilentTitle": "Mikrofonen er tavs",
+    "microphoneSilent": "Mikrofonen sendte kun stilhed. Tjek, at den ikke er slået fra, eller vælg en anden mikrofon under Indstillinger.",
     "recordingFailedTitle": "Kunne ikke starte optagelse",
     "modelLoadFailed": "Handy kunne ikke indlæse denne model. Prøv igen, eller vælg en anden.",
     "modelLoadFailedTitle": "Kunne ikke indlæse model",
+    "noModelSelected": "Download eller vælg en model under Indstillinger > Modeller.",
+    "noModelSelectedTitle": "Ingen model valgt",
     "modelDownloadFailed": "Download mislykkedes",
     "pasteFailedTitle": "Kunne ikke indsætte tekst",
     "pasteFailed": "Teksten kunne ikke indsættes i det aktive program.",
+    "pasteBlockedElevatedTitle": "Kan ikke indsætte i admin-apps",
+    "pasteBlockedElevated": "Det aktive program kører som administrator, så Handy kan ikke indsætte i det. Du kan kopiere transskriptionen fra Historik.",
     "postProcessFailedTitle": "Indsat uden efterbehandling",
     "postProcessFailed": "Efterbehandlingen blev ikke færdig, så transskriptionen blev indsat, som den er.",
     "filePostProcessFailedTitle": "Transskriberet uden efterbehandling",
