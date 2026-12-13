@@ -2096,7 +2096,7 @@ mod tests {
             &languages(&["en"]),
         );
 
-        assert_eq!(result, "First sentence.\nSecond \n\n third");
+        assert_eq!(result, "First sentence.\nSecond\n\nthird");
     }
 
     #[test]

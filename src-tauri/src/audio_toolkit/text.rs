@@ -506,11 +506,17 @@ fn expand_replacement_escapes(replacement: &str) -> String {
     expanded
 }
 
+static NEWLINE_SURROUNDING_SPACES: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[ \t]*(\r?\n)[ \t]*").unwrap());
+
 /// Applies user-defined find-and-replace rules to finished transcript text,
 /// in list order. Disabled rules and rules with an empty `find` are skipped.
 /// Regex rules use the `regex` crate syntax and support `$1`-style capture
 /// references in the replacement; an invalid regex is skipped with a warning
 /// so one bad rule never discards the transcription or blocks later rules.
+/// Spaces/tabs beside a newline are stripped at the end: a rule that inserts
+/// `\n` after a period cannot consume the separator space that followed it,
+/// so without this the next line starts with a stray space.
 pub fn apply_text_replacements(text: &str, rules: &[TextReplacementRule]) -> String {
     let mut result = text.to_string();
     for rule in rules {
@@ -536,7 +542,7 @@ pub fn apply_text_replacements(text: &str, rules: &[TextReplacementRule]) -> Str
             result = result.replace(&rule.find, &replacement);
         }
     }
-    result
+    NEWLINE_SURROUNDING_SPACES.replace_all(&result, "$1").to_string()
 }
 
 #[cfg(test)]
@@ -595,6 +601,32 @@ mod tests {
             apply_text_replacements("first{new paragraph}second", &rules),
             "first\n\nsecond"
         );
+    }
+
+    #[test]
+    fn test_text_replacements_strip_spaces_around_inserted_newlines() {
+        // Plain sentence preset: `.` -> `.\n` cannot consume the separator
+        // space after the period, so it must not start the next line.
+        let rules = vec![
+            replacement_rule(".", ".\\n", false, true),
+            replacement_rule("?", "?\\n", false, true),
+            replacement_rule("!", "!\\n", false, true),
+        ];
+        assert_eq!(
+            apply_text_replacements("One. Two? Three! Four", &rules),
+            "One.\nTwo?\nThree!\nFour"
+        );
+
+        // Token surrounded by separator spaces: no stray space on either side,
+        // and the intentional blank line survives.
+        let rules = vec![replacement_rule("{new paragraph}", "\\n\\n", false, true)];
+        assert_eq!(
+            apply_text_replacements("first {new paragraph} second", &rules),
+            "first\n\nsecond"
+        );
+
+        // Text without newlines is untouched.
+        assert_eq!(apply_text_replacements("hello  world", &[]), "hello  world");
     }
 
     #[test]
