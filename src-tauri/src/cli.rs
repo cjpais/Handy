@@ -38,6 +38,10 @@ pub struct CliArgs {
     #[arg(short = 'f', long, value_name = "WAV")]
     pub transcribe_file: Option<PathBuf>,
 
+    /// Run the configured post-processing provider and prompt on the file transcript.
+    #[arg(long, requires = "transcribe_file")]
+    pub post_process: bool,
+
     /// Model id to load for --transcribe-file (default: the selected model).
     #[arg(long)]
     pub model: Option<String>,
@@ -64,4 +68,27 @@ pub struct CliArgs {
     /// Emit --transcribe-file results as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_cleanup_is_opt_in_and_separate_from_recording() {
+        let plain = CliArgs::try_parse_from(["handy", "-f", "speech.wav"]).unwrap();
+        assert!(!plain.post_process);
+
+        let clean = CliArgs::try_parse_from([
+            "handy",
+            "--transcribe-file",
+            "speech.wav",
+            "--post-process",
+            "--json",
+        ])
+        .unwrap();
+        assert!(clean.post_process && clean.json);
+        assert!(!clean.toggle_post_process);
+        assert!(CliArgs::try_parse_from(["handy", "--post-process"]).is_err());
+    }
 }

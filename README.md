@@ -93,6 +93,16 @@ Handy includes an advanced debug mode for development and troubleshooting. Acces
 
 Handy supports command-line flags for controlling a running instance and customizing startup behavior. These work on all platforms (macOS, Windows, Linux). Largely this is a beta feature.
 
+**File transcription with cleanup**
+
+```bash
+handy --transcribe-file recording.wav --post-process --json
+```
+
+Use a 16 kHz mono 16-bit PCM WAV and an installed speech model. Handy transcribes locally, then sends the transcript to the post-processing provider configured in Settings using your selected model, prompt and reasoning effort. With `--repeat`, cleanup runs once after the last transcription. Omit `--post-process` to keep the transcript local.
+
+Read `text` for the result. If cleanup fails, Handy warns on stderr and returns the original transcript with `post_process_failed` set to `true`. This field appears only with `--post-process`. Silence skips cleanup.
+
 **Remote control flags** (sent to an already-running instance via the single-instance plugin; if Handy isn't running, the toggle flags start it and begin recording):
 
 ```bash

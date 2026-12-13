@@ -669,21 +669,34 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         0.0
     };
 
+    // --repeat benchmarks recognition only. Send the final transcript to the provider once.
+    let mut post_process_failed = false;
+    if args.post_process {
+        let processed =
+            tauri::async_runtime::block_on(actions::process_transcription_output(app, &text, true));
+        text = processed.final_text;
+        post_process_failed = processed.post_process_failed;
+        if post_process_failed {
+            eprintln!("warning: post-processing failed, returning the original transcript");
+        }
+    }
+
     if args.json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "model": model_id,
-                "requested_device": requested_device,
-                "bound_backend": bound_backend,
-                "audio_secs": audio_secs,
-                "load_ms": load_ms,
-                "transcribe_ms": times_ms,
-                "best_ms": best_ms,
-                "rtf": rtf,
-                "text": text,
-            })
-        );
+        let mut result = serde_json::json!({
+            "model": model_id,
+            "requested_device": requested_device,
+            "bound_backend": bound_backend,
+            "audio_secs": audio_secs,
+            "load_ms": load_ms,
+            "transcribe_ms": times_ms,
+            "best_ms": best_ms,
+            "rtf": rtf,
+            "text": text,
+        });
+        if args.post_process {
+            result["post_process_failed"] = post_process_failed.into();
+        }
+        println!("{result}");
     } else {
         println!(
             "model={} device={} backend={} audio={:.2}s load={}ms best={}ms rtf={:.2}x",
