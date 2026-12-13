@@ -1742,8 +1742,9 @@ fn post_process_transcription_text(
         // User replacement rules run last, after normalization: normalization
         // collapses repeated whitespace, which would destroy newlines a rule
         // intentionally inserts (\n\n paragraphs, auto-newline after ".").
+        // Trim start only: a trailing newline a rule produced is output.
         let text = apply_text_replacements(&text, &settings.text_replacements)
-            .trim()
+            .trim_start()
             .to_string();
         // Short, wordless clips often come back as just "." or "?".
         if text.chars().any(char::is_alphanumeric) {
@@ -2097,6 +2098,33 @@ mod tests {
         );
 
         assert_eq!(result, "First sentence.\nSecond\n\nthird");
+    }
+
+    #[test]
+    fn user_text_replacements_keep_trailing_newline() {
+        let rules: Vec<_> = [".", "?"]
+            .into_iter()
+            .map(|punctuation| crate::settings::TextReplacementRule {
+                find: punctuation.to_string(),
+                replacement: format!("{punctuation}\\n"),
+                regex: false,
+                enabled: true,
+            })
+            .collect();
+        let settings = AppSettings {
+            text_replacements: rules,
+            ..Default::default()
+        };
+
+        let result = post_process_transcription_text(
+            "First sentence. Second?".to_string(),
+            &settings,
+            false,
+            &OutputLanguageEvidence::UserSelected("en".to_string()),
+            &languages(&["en"]),
+        );
+
+        assert_eq!(result, "First sentence.\nSecond?\n");
     }
 
     #[test]

@@ -32,6 +32,23 @@ pub trait ChunkControl {
     fn progress(&self, done: usize, total: usize);
 }
 
+/// Joins chunk paragraphs with one blank line. Replacement rules may leave a
+/// trailing newline on each paragraph; strip those before joining so the
+/// separators do not stack, then restore the last paragraph's trailing
+/// newlines once at the very end.
+fn join_paragraphs(paragraphs: &[String]) -> String {
+    let trailing_newlines = paragraphs
+        .last()
+        .map_or("", |p| &p[p.trim_end_matches(['\r', '\n']).len()..]);
+    let mut text = paragraphs
+        .iter()
+        .map(|p| p.trim_end_matches(['\r', '\n']))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    text.push_str(trailing_newlines);
+    text
+}
+
 impl TranscriptionManager {
     /// Transcribe `audio` chunk by chunk with the selected model, one
     /// paragraph per chunk. `None` if `control` stopped it.
@@ -131,8 +148,29 @@ impl TranscriptionManager {
             real_time_factor(audio_secs, elapsed_secs)
         );
         Ok(Some(Transcription {
-            text: paragraphs.join("\n\n"),
+            text: join_paragraphs(&paragraphs),
             language: Some(language),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_paragraphs;
+
+    #[test]
+    fn join_paragraphs_keeps_single_blank_line_and_final_newline() {
+        let paragraphs = vec!["One.\n".to_string(), "Two?\n".to_string()];
+        assert_eq!(join_paragraphs(&paragraphs), "One.\n\nTwo?\n");
+    }
+
+    #[test]
+    fn join_paragraphs_preserves_last_trailing_newlines_only() {
+        let paragraphs = vec!["One.\n\n".to_string(), "Two?\n\n".to_string()];
+        assert_eq!(join_paragraphs(&paragraphs), "One.\n\nTwo?\n\n");
+
+        let paragraphs = vec!["One.".to_string(), "Two".to_string()];
+        assert_eq!(join_paragraphs(&paragraphs), "One.\n\nTwo");
+        assert_eq!(join_paragraphs(&[]), "");
     }
 }
