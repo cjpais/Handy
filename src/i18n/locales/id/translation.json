@@ -702,10 +702,13 @@
         "enabled": "Enabled",
         "addRule": "Add Rule",
         "deleteRule": "Delete Rule",
-        "autoNewlinePreset": "Add Auto-Newline Preset",
-        "medasrPreset": "Add MedASR Preset",
+        "autoNewlinePreset": "Add Regex Auto Newline Rule",
         "save": "Save Rules",
-        "empty": "No rules yet. Add a rule or a preset to start."
+        "empty": "No rules yet. Add a rule or a preset to start.",
+        "sentenceNewlinePreset": "Add Normal Auto Newline Rules",
+        "presetWarning": "Warning: use either the regex auto-newline rule or the normal auto-newline rules, not both. Using both creates extra blank lines.",
+        "howToUse": "How to use: type the text to find in the first box, and what to replace it with in the second box. Handy applies every enabled rule, top to bottom, to your transcription before pasting. Use \\n in the replacement box to insert a line break. Click Save Rules when finished.",
+        "howToExample": "Example: a Normal rule with Find = . and Replace = .\\n adds a line break after every period. A Regex rule with Find = ([.!?])\\s+ and Replace = $1\\n does the same after sentence-ending punctuation. The switch on the left turns a rule on or off without deleting it."
       }
     },
     "history": {

@@ -23,13 +23,11 @@ const autoNewlineRule = (): TextReplacementRule => ({
   enabled: true,
 });
 
-const medasrRules = (): TextReplacementRule[] =>
+const sentenceNewlineRules = (): TextReplacementRule[] =>
   [
-    ["{period}", "."],
-    ["{comma}", ","],
-    ["{colon}", ":"],
-    ["{question mark}", "?"],
-    ["{new paragraph}", "\\n\\n"],
+    [".", ".\\n"],
+    ["?", "?\\n"],
+    ["!", "!\\n"],
   ].map(([find, replacement]) => ({
     find,
     replacement,
@@ -83,6 +81,11 @@ export const TextReplacementSettings: React.FC = () => {
       grouped={true}
     >
       <div className="space-y-3">
+        <div className="space-y-2 text-sm text-white">
+          <p>{t("settings.postProcessing.textReplacements.howToUse")}</p>
+          <p>{t("settings.postProcessing.textReplacements.howToExample")}</p>
+        </div>
+
         {draftRules.length === 0 && (
           <p className="text-sm text-ink-3">
             {t("settings.postProcessing.textReplacements.empty")}
@@ -92,7 +95,7 @@ export const TextReplacementSettings: React.FC = () => {
         {draftRules.map((rule, index) => (
           <div key={index} className="flex flex-wrap items-center gap-2">
             <Switch
-              checked={rule.enabled}
+              checked={rule.enabled ?? true}
               onChange={(enabled) => updateRule(index, { enabled })}
               disabled={updating}
               ariaLabel={t("settings.postProcessing.textReplacements.enabled")}
@@ -174,15 +177,21 @@ export const TextReplacementSettings: React.FC = () => {
           </Button>
           <Button
             onClick={() =>
-              setDraftRules((rules) => [...rules, ...medasrRules()])
+              setDraftRules((rules) => [...rules, ...sentenceNewlineRules()])
             }
             variant="secondary"
             size="md"
             disabled={updating}
           >
-            {t("settings.postProcessing.textReplacements.medasrPreset")}
+            {t(
+              "settings.postProcessing.textReplacements.sentenceNewlinePreset",
+            )}
           </Button>
         </div>
+
+        <p className="text-sm font-semibold text-white">
+          {t("settings.postProcessing.textReplacements.presetWarning")}
+        </p>
 
         <div className="flex justify-end pt-1">
           <Button
