@@ -690,6 +690,22 @@
         "cancel": "रद्द गर्नुहोस्",
         "selectToEdit": "विवरण हेर्न र सम्पादन गर्न माथिबाट प्रम्प्ट चयन गर्नुहोस्।",
         "createFirst": "आफ्नो पहिलो पोस्ट-प्रोसेसिङ प्रम्प्ट बनाउन माथिको 'नयाँ प्रम्प्ट बनाउनुहोस्' क्लिक गर्नुहोस्।"
+      },
+      "textReplacements": {
+        "title": "Text Replacements",
+        "rulesTitle": "Replacement Rules",
+        "description": "Apply your own find-and-replace rules to transcription text before it is pasted. Rules run in order after built-in cleanup and work offline, without AI post-processing. Use \\n in a replacement for a newline. In regex rules, use $1 to reuse a captured group. Invalid regex rules are skipped.",
+        "findPlaceholder": "Find text or regex",
+        "replacementPlaceholder": "Replace with",
+        "normal": "Normal",
+        "regex": "Regex",
+        "enabled": "Enabled",
+        "addRule": "Add Rule",
+        "deleteRule": "Delete Rule",
+        "autoNewlinePreset": "Add Auto-Newline Preset",
+        "medasrPreset": "Add MedASR Preset",
+        "save": "Save Rules",
+        "empty": "No rules yet. Add a rule or a preset to start."
       }
     },
     "history": {

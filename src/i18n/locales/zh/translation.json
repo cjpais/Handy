@@ -690,6 +690,22 @@
         "cancel": "取消",
         "selectToEdit": "选择上方的提示词以查看和编辑其详细信息。",
         "createFirst": "点击上方的「创建新提示词」来创建您的第一个后处理提示词。"
+      },
+      "textReplacements": {
+        "title": "Text Replacements",
+        "rulesTitle": "Replacement Rules",
+        "description": "Apply your own find-and-replace rules to transcription text before it is pasted. Rules run in order after built-in cleanup and work offline, without AI post-processing. Use \\n in a replacement for a newline. In regex rules, use $1 to reuse a captured group. Invalid regex rules are skipped.",
+        "findPlaceholder": "Find text or regex",
+        "replacementPlaceholder": "Replace with",
+        "normal": "Normal",
+        "regex": "Regex",
+        "enabled": "Enabled",
+        "addRule": "Add Rule",
+        "deleteRule": "Delete Rule",
+        "autoNewlinePreset": "Add Auto-Newline Preset",
+        "medasrPreset": "Add MedASR Preset",
+        "save": "Save Rules",
+        "empty": "No rules yet. Add a rule or a preset to start."
       }
     },
     "history": {

@@ -1,7 +1,7 @@
 use crate::audio_toolkit::chunking;
 use crate::audio_toolkit::{
-    apply_custom_words, detect_output_language, normalize_transcription_output,
-    remove_filler_words, OutputLanguageEvidence,
+    apply_custom_words, apply_text_replacements, detect_output_language,
+    normalize_transcription_output, remove_filler_words, OutputLanguageEvidence,
 };
 use crate::chinese_script::{chinese_variety_for_text, convert_chinese_script};
 use crate::engine_supervisor::{
@@ -1739,6 +1739,12 @@ fn post_process_transcription_text(
         );
 
         let text = normalize_transcription_output(&without_fillers);
+        // User replacement rules run last, after normalization: normalization
+        // collapses repeated whitespace, which would destroy newlines a rule
+        // intentionally inserts (\n\n paragraphs, auto-newline after ".").
+        let text = apply_text_replacements(&text, &settings.text_replacements)
+            .trim()
+            .to_string();
         // Short, wordless clips often come back as just "." or "?".
         if text.chars().any(char::is_alphanumeric) {
             text
@@ -2061,6 +2067,36 @@ mod tests {
         });
 
         assert_eq!(result, raw);
+    }
+
+    #[test]
+    fn user_text_replacements_apply_after_normalization() {
+        let settings = AppSettings {
+            text_replacements: vec![
+                crate::settings::TextReplacementRule {
+                    find: r"([.!?])\s+".to_string(),
+                    replacement: "$1\\n".to_string(),
+                    regex: true,
+                    enabled: true,
+                },
+                crate::settings::TextReplacementRule {
+                    find: "{new paragraph}".to_string(),
+                    replacement: "\\n\\n".to_string(),
+                    regex: false,
+                    enabled: true,
+                },
+            ],
+            ..Default::default()
+        };
+        let result = post_process_transcription_text(
+            "First sentence. Second {new paragraph} third".to_string(),
+            &settings,
+            false,
+            &OutputLanguageEvidence::UserSelected("en".to_string()),
+            &languages(&["en"]),
+        );
+
+        assert_eq!(result, "First sentence.\nSecond \n\n third");
     }
 
     #[test]

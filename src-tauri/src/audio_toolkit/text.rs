@@ -1,3 +1,5 @@
+use crate::settings::TextReplacementRule;
+use log::warn;
 use natural::phonetics::soundex;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -479,6 +481,64 @@ pub fn normalize_transcription_output(text: &str) -> String {
     normalized.trim().to_string()
 }
 
+/// Expands `\n`, `\t`, `\r`, and `\\` escapes in a replacement string.
+/// Unknown escapes keep both characters so literal backslashes survive.
+fn expand_replacement_escapes(replacement: &str) -> String {
+    let mut expanded = String::with_capacity(replacement.len());
+    let mut chars = replacement.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            expanded.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => expanded.push('\n'),
+            Some('t') => expanded.push('\t'),
+            Some('r') => expanded.push('\r'),
+            Some('\\') => expanded.push('\\'),
+            Some(other) => {
+                expanded.push('\\');
+                expanded.push(other);
+            }
+            None => expanded.push('\\'),
+        }
+    }
+    expanded
+}
+
+/// Applies user-defined find-and-replace rules to finished transcript text,
+/// in list order. Disabled rules and rules with an empty `find` are skipped.
+/// Regex rules use the `regex` crate syntax and support `$1`-style capture
+/// references in the replacement; an invalid regex is skipped with a warning
+/// so one bad rule never discards the transcription or blocks later rules.
+pub fn apply_text_replacements(text: &str, rules: &[TextReplacementRule]) -> String {
+    let mut result = text.to_string();
+    for rule in rules {
+        if !rule.enabled || rule.find.is_empty() {
+            continue;
+        }
+        let replacement = expand_replacement_escapes(&rule.replacement);
+        if rule.regex {
+            match Regex::new(&rule.find) {
+                Ok(pattern) => {
+                    result = pattern
+                        .replace_all(&result, replacement.as_str())
+                        .to_string()
+                }
+                Err(error) => {
+                    warn!(
+                        "Skipping invalid text replacement regex '{}': {error}",
+                        rule.find
+                    );
+                }
+            }
+        } else {
+            result = result.replace(&rule.find, &replacement);
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,6 +554,78 @@ mod tests {
         let language = OutputLanguageEvidence::UserSelected(language.to_string());
         let filtered = remove_filler_words(text, &language, custom_filler_words, true);
         normalize_transcription_output(&filtered)
+    }
+
+    fn replacement_rule(
+        find: &str,
+        replacement: &str,
+        regex: bool,
+        enabled: bool,
+    ) -> TextReplacementRule {
+        TextReplacementRule {
+            find: find.to_string(),
+            replacement: replacement.to_string(),
+            regex,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn test_text_replacements_plain_replaces_all() {
+        let rules = vec![replacement_rule("hello", "hi", false, true)];
+        assert_eq!(
+            apply_text_replacements("hello world hello", &rules),
+            "hi world hi"
+        );
+    }
+
+    #[test]
+    fn test_text_replacements_regex_capture_and_newline_escape() {
+        let rules = vec![replacement_rule(r"([.!?])\s+", "$1\\n", true, true)];
+        assert_eq!(
+            apply_text_replacements("One. Two? Three", &rules),
+            "One.\nTwo?\nThree"
+        );
+    }
+
+    #[test]
+    fn test_text_replacements_plain_newline_escape() {
+        let rules = vec![replacement_rule("{new paragraph}", "\\n\\n", false, true)];
+        assert_eq!(
+            apply_text_replacements("first{new paragraph}second", &rules),
+            "first\n\nsecond"
+        );
+    }
+
+    #[test]
+    fn test_text_replacements_disabled_rule_is_skipped() {
+        let rules = vec![
+            replacement_rule("hello", "hi", false, false),
+            replacement_rule("world", "there", false, true),
+        ];
+        assert_eq!(
+            apply_text_replacements("hello world", &rules),
+            "hello there"
+        );
+    }
+
+    #[test]
+    fn test_text_replacements_invalid_regex_is_skipped() {
+        let rules = vec![
+            replacement_rule("(", "x", true, true),
+            replacement_rule("world", "there", false, true),
+        ];
+        assert_eq!(
+            apply_text_replacements("hello world", &rules),
+            "hello there"
+        );
+    }
+
+    #[test]
+    fn test_text_replacements_empty_rules_and_empty_find() {
+        assert_eq!(apply_text_replacements("hello", &[]), "hello");
+        let rules = vec![replacement_rule("", "x", false, true)];
+        assert_eq!(apply_text_replacements("hello", &rules), "hello");
     }
 
     #[test]

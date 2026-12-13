@@ -94,6 +94,25 @@ pub struct LLMPrompt {
     pub prompt: String,
 }
 
+/// One user-defined find-and-replace rule applied to finished transcript
+/// text. `regex` treats `find` as a regular expression and allows `$1`-style
+/// capture references in `replacement`; otherwise `find` matches literally.
+/// `enabled` defaults to true so rules stored before the toggle existed, and
+/// rows just added in settings, start active.
+#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+pub struct TextReplacementRule {
+    pub find: String,
+    pub replacement: String,
+    #[serde(default)]
+    pub regex: bool,
+    #[serde(default = "default_text_replacement_enabled")]
+    pub enabled: bool,
+}
+
+fn default_text_replacement_enabled() -> bool {
+    true
+}
+
 /// Request format a post-processing endpoint speaks. Built-in providers have a
 /// fixed format; only the custom provider lets the user change it.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Type)]
@@ -497,6 +516,10 @@ pub struct AppSettings {
     pub post_process_prompts: Vec<LLMPrompt>,
     #[serde(default)]
     pub post_process_selected_prompt_id: Option<String>,
+    /// User-defined deterministic find-and-replace rules for transcript text,
+    /// applied in order after built-in cleanup. Empty by default.
+    #[serde(default)]
+    pub text_replacements: Vec<TextReplacementRule>,
     #[serde(default)]
     pub mute_while_recording: bool,
     #[serde(default)]
@@ -1050,6 +1073,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_models: default_post_process_models(),
         post_process_prompts: default_post_process_prompts(),
         post_process_selected_prompt_id: None,
+        text_replacements: Vec::new(),
         mute_while_recording: false,
         append_trailing_space: false,
         app_language: default_app_language(),

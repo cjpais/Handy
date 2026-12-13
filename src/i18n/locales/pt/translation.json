@@ -690,6 +690,22 @@
         "cancel": "Cancelar",
         "selectToEdit": "Selecione um prompt acima para visualizar e editar seus detalhes.",
         "createFirst": "Clique em 'Criar Novo Prompt' acima para criar seu primeiro prompt de pós-processamento."
+      },
+      "textReplacements": {
+        "title": "Text Replacements",
+        "rulesTitle": "Replacement Rules",
+        "description": "Apply your own find-and-replace rules to transcription text before it is pasted. Rules run in order after built-in cleanup and work offline, without AI post-processing. Use \\n in a replacement for a newline. In regex rules, use $1 to reuse a captured group. Invalid regex rules are skipped.",
+        "findPlaceholder": "Find text or regex",
+        "replacementPlaceholder": "Replace with",
+        "normal": "Normal",
+        "regex": "Regex",
+        "enabled": "Enabled",
+        "addRule": "Add Rule",
+        "deleteRule": "Delete Rule",
+        "autoNewlinePreset": "Add Auto-Newline Preset",
+        "medasrPreset": "Add MedASR Preset",
+        "save": "Save Rules",
+        "empty": "No rules yet. Add a rule or a preset to start."
       }
     },
     "history": {
