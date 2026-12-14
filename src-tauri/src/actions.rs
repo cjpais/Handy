@@ -2,6 +2,8 @@
 use crate::apple_intelligence;
 use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
 use crate::audio_toolkit::VadPolicy;
+use crate::cleanup_context::{Capture, Context};
+use crate::llm_client::MessageContent;
 use crate::managers::audio::{recording_notice_code, AudioRecordingManager};
 use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
@@ -157,12 +159,6 @@ fn strip_think_block(s: &str) -> &str {
     s
 }
 
-/// Build a system prompt from the user's prompt template.
-/// Removes `${output}` placeholder since the transcription is sent as the user message.
-fn build_system_prompt(prompt_template: &str) -> String {
-    prompt_template.replace("${output}", "").trim().to_string()
-}
-
 /// Returns `true` when a transcription has no meaningful content to
 /// post-process (empty or whitespace-only). Used to skip the post-processing
 /// LLM call when nothing was actually transcribed, which would otherwise make
@@ -221,6 +217,7 @@ enum PostProcessOutcome {
 async fn post_process_transcription(
     settings: &AppSettings,
     transcription: &str,
+    capture: Option<Capture>,
 ) -> PostProcessOutcome {
     if is_blank_transcription(transcription) {
         debug!("Post-processing skipped because the transcription is empty");
@@ -303,11 +300,16 @@ async fn post_process_transcription(
         None => None,
     };
 
+    let context = match capture {
+        Some(capture) => capture.finish(&provider, &prompt).await,
+        None => Context::default(),
+    };
+    let message = |text| MessageContent::user(text, context.png.as_deref(), &provider.api_format);
+
     if provider.supports_structured_output {
         debug!("Using structured outputs for provider '{}'", provider.id);
 
-        let system_prompt = build_system_prompt(&prompt);
-        let user_content = transcription.to_string();
+        let (system_prompt, user_content) = context.structured(&prompt, transcription);
 
         // Handle Apple Intelligence separately since it uses native Swift APIs
         if provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
@@ -340,7 +342,10 @@ async fn post_process_transcription(
                         }
                     }
                     Err(err) => {
-                        error!("Apple Intelligence post-processing failed: {}", err);
+                        error!(
+                            "Apple Intelligence post-processing failed: {}",
+                            context.error_for_log(&err)
+                        );
                         PostProcessOutcome::Failed
                     }
                 };
@@ -370,7 +375,7 @@ async fn post_process_transcription(
             &provider,
             api_key.clone(),
             &model,
-            user_content,
+            message(user_content),
             Some(system_prompt),
             Some(json_schema),
             reasoning_effort.clone(),
@@ -413,22 +418,22 @@ async fn post_process_transcription(
             Err(e) => {
                 warn!(
                     "Structured output failed for provider '{}': {}. Falling back to legacy mode.",
-                    provider.id, e
+                    provider.id,
+                    context.error_for_log(&e)
                 );
                 // Fall through to legacy mode below
             }
         }
     }
 
-    // Legacy mode: Replace ${output} variable in the prompt with the actual text
-    let processed_prompt = prompt.replace("${output}", transcription);
+    let processed_prompt = context.expand(&prompt, transcription);
     debug!("Processed prompt length: {} chars", processed_prompt.len());
 
     match crate::llm_client::send_chat_completion(
         &provider,
         api_key,
         &model,
-        processed_prompt,
+        message(processed_prompt),
         reasoning_effort,
     )
     .await
@@ -450,7 +455,7 @@ async fn post_process_transcription(
             error!(
                 "LLM post-processing failed for provider '{}': {}. Falling back to original transcription.",
                 provider.id,
-                e
+                context.error_for_log(&e)
             );
             PostProcessOutcome::Failed
         }
@@ -469,6 +474,7 @@ pub(crate) async fn process_transcription_output(
     app: &AppHandle,
     transcription: &str,
     post_process: bool,
+    capture: Option<Capture>,
 ) -> ProcessedTranscription {
     let settings = get_settings(app);
     let mut final_text = transcription.to_string();
@@ -480,7 +486,7 @@ pub(crate) async fn process_transcription_output(
         // A reply that's blank once cleaned is no better than none.
         let outcome = match tokio::time::timeout(
             POST_PROCESS_TIMEOUT,
-            post_process_transcription(&settings, &final_text),
+            post_process_transcription(&settings, &final_text, capture),
         )
         .await
         {
@@ -574,6 +580,11 @@ impl ShortcutAction for TranscribeAction {
         // Get the microphone mode to determine audio feedback timing
         let plan_started = Instant::now();
         let settings = get_settings(app);
+        let capture = if self.post_process {
+            Capture::start(&settings)
+        } else {
+            None
+        };
         let is_always_on = settings.always_on_microphone;
 
         let selected_model_info = app
@@ -628,7 +639,7 @@ impl ShortcutAction for TranscribeAction {
 
         let mut recording_error: Option<anyhow::Error> = None;
         let recording_start_time = Instant::now();
-        match rm.try_start_recording(&binding_id, vad_policy) {
+        match rm.try_start_recording(&binding_id, vad_policy, capture) {
             Ok(readiness) => {
                 debug!(
                     "Recording request accepted in {:?}; waiting for first microphone samples",
@@ -757,7 +768,7 @@ impl ShortcutAction for TranscribeAction {
             );
 
             let stop_recording_time = Instant::now();
-            if let Some(samples) = rm.stop_recording(&binding_id, cancel_generation) {
+            if let Some((samples, capture)) = rm.stop_recording(&binding_id, cancel_generation) {
                 // Read now: by the time transcribing ends, another take may
                 // have replaced it.
                 let input_silent = rm.last_input_silent();
@@ -849,7 +860,12 @@ impl ShortcutAction for TranscribeAction {
                                 }
                             }
                             let Some(processed) = complete_unless_cancelled(
-                                process_transcription_output(&ah, &transcription, post_process),
+                                process_transcription_output(
+                                    &ah,
+                                    &transcription,
+                                    post_process,
+                                    capture,
+                                ),
                                 || rm.was_cancelled_since(cancel_generation),
                             )
                             .await
@@ -1127,9 +1143,11 @@ mod tests {
         post_process_transcription, should_use_streaming_overlay, strip_invisible_chars,
         strip_think_block, PostProcessOutcome,
     };
-    use crate::settings::{get_default_settings, AppSettings, OverlayStyle};
+    use crate::cleanup_context::Capture;
+    use crate::settings::{get_default_settings, AppSettings, OverlayStyle, PostProcessApiFormat};
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use std::future;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -1155,26 +1173,40 @@ mod tests {
         settings
     }
 
-    /// Answers one chat completion request with `body`, and returns its URL.
-    fn serve_once(body: &'static str) -> String {
+    /// Answer one request and let the test inspect the complete JSON body.
+    fn serve_once(body: &'static str) -> (String, thread::JoinHandle<serde_json::Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        thread::spawn(move || {
+        let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 8192];
-            let _ = stream.read(&mut request);
+            let mut reader = BufReader::new(&mut stream);
+            let mut length = None;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+            }
+            let mut request = vec![0; length.unwrap()];
+            reader.read_exact(&mut request).unwrap();
             let response = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
             stream.write_all(response.as_bytes()).unwrap();
+            serde_json::from_slice(&request).unwrap()
         });
-        format!("http://{address}")
+        (format!("http://{address}"), server)
     }
 
     fn run_post_process(settings: &AppSettings, transcription: &str) -> PostProcessOutcome {
-        tauri::async_runtime::block_on(post_process_transcription(settings, transcription))
+        tauri::async_runtime::block_on(post_process_transcription(settings, transcription, None))
     }
 
     #[test]
@@ -1195,20 +1227,90 @@ mod tests {
 
     #[test]
     fn a_post_processing_reply_is_done() {
-        let url = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
+        let (url, server) = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
         assert_eq!(
             run_post_process(&post_process_settings(&url), "hello"),
             PostProcessOutcome::Done("polished".to_string())
         );
+        assert!(server.join().unwrap()["messages"][0]["content"].is_string());
     }
 
     #[test]
     fn a_post_processing_reply_with_no_content_failed() {
-        let url = serve_once(r#"{"choices":[]}"#);
+        let (url, server) = serve_once(r#"{"choices":[]}"#);
         assert_eq!(
             run_post_process(&post_process_settings(&url), "hello"),
             PostProcessOutcome::Failed
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn desktop_context_reaches_each_provider_as_user_data() {
+        use PostProcessApiFormat::{Anthropic, OpenAi};
+        for (format, structured, reply) in [
+            (
+                OpenAi,
+                true,
+                r#"{"choices":[{"message":{"content":"{\"transcription\":\"clean\"}"}}]}"#,
+            ),
+            (
+                OpenAi,
+                false,
+                r#"{"choices":[{"message":{"content":"clean"}}]}"#,
+            ),
+            (
+                Anthropic,
+                false,
+                r#"{"content":[{"type":"text","text":"clean"}]}"#,
+            ),
+        ] {
+            let (url, server) = serve_once(reply);
+            let mut settings = post_process_settings(&url);
+            let id = settings.post_process_provider_id.clone();
+            let provider = settings.post_process_provider_mut(&id).unwrap();
+            provider.api_format = format;
+            provider.supports_structured_output = structured;
+            settings.post_process_prompts[0].prompt =
+                "Clean ${output} using ${field} | ${selected} | ${window_screenshot}".into();
+            let capture = Capture::synthetic(&settings);
+            let result = tauri::async_runtime::block_on(post_process_transcription(
+                &settings,
+                "say ${field}",
+                Some(capture),
+            ));
+            assert_eq!(result, PostProcessOutcome::Done("clean".into()));
+            let request = server.join().unwrap();
+            let messages = request["messages"].as_array().unwrap();
+            let user = messages.last().unwrap();
+            assert_eq!(user["role"], "user");
+            let parts = &user["content"];
+            let text = parts[0]["text"].as_str().unwrap();
+            if structured {
+                assert!(!messages[0]["content"].as_str().unwrap().contains("A line"));
+                let input: serde_json::Value = serde_json::from_str(text).unwrap();
+                assert_eq!(input["output"], "say ${field}");
+                assert_eq!(input["field"], "A line\nwith ${selected}");
+                assert_eq!(input["selected"], "with ${output}");
+            } else {
+                assert!(text.starts_with(
+                    "Clean say ${field} using A line\nwith ${selected} | with ${output} | "
+                ));
+            }
+            let png = match format {
+                OpenAi => parts[1]["image_url"]["url"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("data:image/png;base64,")
+                    .unwrap(),
+                Anthropic => {
+                    assert_eq!(parts[1]["source"]["media_type"], "image/png");
+                    parts[1]["source"]["data"].as_str().unwrap()
+                }
+            };
+            let image = image::load_from_memory(&STANDARD.decode(png).unwrap()).unwrap();
+            assert_eq!((image.width(), image.height()), (2, 1));
+        }
     }
 
     #[test]

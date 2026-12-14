@@ -6,6 +6,7 @@ pub mod audio_toolkit;
 mod autostart;
 mod catalog;
 mod chinese_script;
+mod cleanup_context;
 pub mod cli;
 mod clipboard;
 mod commands;
@@ -672,8 +673,9 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
     // --repeat benchmarks recognition only. Send the final transcript to the provider once.
     let mut post_process_failed = false;
     if args.post_process {
-        let processed =
-            tauri::async_runtime::block_on(actions::process_transcription_output(app, &text, true));
+        let processed = tauri::async_runtime::block_on(actions::process_transcription_output(
+            app, &text, true, None,
+        ));
         text = processed.final_text;
         post_process_failed = processed.post_process_failed;
         if post_process_failed {

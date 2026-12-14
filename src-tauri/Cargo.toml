@@ -25,6 +25,8 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
 once_cell = "1"
 # The OS's preferred languages (macOS, Linux; Windows' fallback). Already
 # pulled in by tauri-plugin-os.
@@ -106,6 +108,9 @@ tauri-plugin-global-shortcut = "2.3.1"
 tauri-plugin-single-instance = "2.3.2"
 tauri-plugin-updater = "2.10.1"
 
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+xcap = "0.10.1"
+
 [target.'cfg(windows)'.dependencies]
 # Used to reach ICoreWebView2Settings3 through the webview's controller
 # (disabling browser accelerator keys in the main window). Must match the
@@ -124,6 +129,7 @@ windows = { version = "0.61.3", features = [
   "Win32_System_Variant",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_UI_Accessibility",
   "Win32_UI_WindowsAndMessaging",
 ] }
 winreg = "0.55"
@@ -168,6 +174,8 @@ transcribe-cpp = { version = "0.6.0", default-features = false, features = ["met
 transcribe-cpp = { version = "0.6.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+accessibility = "0.2"
+core-foundation = "0.10"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 # Used by the receipt-sequenced ("reliable") paste path for lazy NSPasteboard
 # promises. Versions track what Tauri already pulls in.
@@ -177,6 +185,8 @@ objc2-app-kit = "0.3"
 objc2-service-management = "0.3.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+atspi = "0.30"
+x11rb = { version = "0.13", features = ["image"] }
 # PRIMARY selection access for Shift+Insert paste (already in the tree via the clipboard plugin).
 arboard = { version = "3.6.1", default-features = false }
 gtk-layer-shell = { version = "0.8", features = ["v0_6"] }

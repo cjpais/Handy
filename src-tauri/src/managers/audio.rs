@@ -6,6 +6,7 @@ use crate::audio_toolkit::{
     },
     CaptureSink, CaptureVad, SileroVad, SpeechScorer, VadPolicy, VoiceActivityDetector,
 };
+use crate::cleanup_context::Capture;
 use crate::helpers::clamshell;
 use crate::managers::transcription::StreamRouter;
 use crate::notices::NoticeCode;
@@ -338,10 +339,13 @@ const WHISPER_SAMPLE_RATE: usize = 16000;
 
 /* ──────────────────────────────────────────────────────────────── */
 
-#[derive(Clone, Debug)]
-pub enum RecordingState {
+enum RecordingState {
     Idle,
-    Recording { binding_id: String },
+    Recording {
+        binding_id: String,
+        // Owned by this take so cancelling drops the snapshot along with the audio.
+        context: Option<Capture>,
+    },
     Stopping,
 }
 
@@ -1140,6 +1144,7 @@ impl AudioRecordingManager {
         &self,
         binding_id: &str,
         vad_policy: VadPolicy,
+        context: Option<Capture>,
     ) -> Result<RecordingReadiness, anyhow::Error> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, RecordingState::Idle) {
@@ -1185,6 +1190,7 @@ impl AudioRecordingManager {
                         &mut state,
                         RecordingState::Recording {
                             binding_id: binding_id.to_string(),
+                            context,
                         },
                     );
                     debug!("Recording requested for binding {binding_id}");
@@ -1343,14 +1349,20 @@ impl AudioRecordingManager {
         self.cancel_generation.load(Ordering::Acquire) != generation
     }
 
-    pub fn stop_recording(&self, binding_id: &str, cancel_generation: u64) -> Option<Vec<f32>> {
+    pub fn stop_recording(
+        &self,
+        binding_id: &str,
+        cancel_generation: u64,
+    ) -> Option<(Vec<f32>, Option<Capture>)> {
         self.invalidate_recording_readiness();
         let mut state = self.state.lock().unwrap();
 
         match *state {
             RecordingState::Recording {
                 binding_id: ref active,
+                ref mut context,
             } if active == binding_id => {
+                let context = context.take();
                 self.set_state(&mut state, RecordingState::Stopping);
                 drop(state);
 
@@ -1408,9 +1420,9 @@ impl AudioRecordingManager {
                 if s_len < WHISPER_SAMPLE_RATE && s_len > 0 {
                     let mut padded = samples;
                     padded.resize(WHISPER_SAMPLE_RATE * 5 / 4, 0.0);
-                    Some(padded)
+                    Some((padded, context))
                 } else {
-                    Some(samples)
+                    Some((samples, context))
                 }
             }
             _ => None,

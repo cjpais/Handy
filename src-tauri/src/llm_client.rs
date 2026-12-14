@@ -11,7 +11,33 @@ use std::time::Duration;
 #[derive(Debug, Serialize)]
 struct ChatMessage {
     role: String,
-    content: String,
+    content: MessageContent,
+}
+
+/// Keep the original string payload unless this dictation includes a window image.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum MessageContent {
+    Text(String),
+    Parts([Value; 2]),
+}
+
+impl MessageContent {
+    /// Encode the same in-memory PNG in the endpoint's native message format.
+    pub(crate) fn user(text: String, png: Option<&str>, format: &PostProcessApiFormat) -> Self {
+        let Some(png) = png else {
+            return Self::Text(text);
+        };
+        let image = match format {
+            PostProcessApiFormat::OpenAi => serde_json::json!({
+                "type": "image_url", "image_url": {"url": format!("data:image/png;base64,{png}")}
+            }),
+            PostProcessApiFormat::Anthropic => serde_json::json!({
+                "type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}
+            }),
+        };
+        Self::Parts([serde_json::json!({"type": "text", "text": text}), image])
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -448,7 +474,7 @@ pub async fn send_chat_completion(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    prompt: String,
+    prompt: MessageContent,
     reasoning_effort: Option<String>,
 ) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
@@ -482,7 +508,7 @@ pub async fn send_chat_completion_with_schema(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    user_content: String,
+    user_content: MessageContent,
     system_prompt: Option<String>,
     json_schema: Option<Value>,
     reasoning_effort: Option<String>,
@@ -504,7 +530,7 @@ pub async fn send_chat_completion_with_schema(
     if let Some(system) = system_prompt {
         messages.push(ChatMessage {
             role: "system".to_string(),
-            content: system,
+            content: MessageContent::Text(system),
         });
     }
 
@@ -562,12 +588,10 @@ pub async fn send_chat_completion_with_schema(
         && matches!(status.as_u16(), 400 | 422)
         && !request_body.reasoning.is_empty()
     {
-        let error_text = response.text().await.unwrap_or_else(|e| {
-            report_reqwest_error("Failed to read reasoning rejection response", &e)
-        });
+        // Validation errors can echo the field, selection or encoded screenshot.
         info!(
-            "Endpoint rejected request with reasoning fields (status {}): {}. Retrying without reasoning fields",
-            status, error_text
+            "Endpoint rejected request with reasoning fields (status {}). Retrying without reasoning fields",
+            status
         );
 
         request_body.reasoning = ReasoningParams::default();
@@ -635,7 +659,7 @@ async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    prompt: String,
+    prompt: MessageContent,
     reasoning_effort: Option<String>,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
@@ -820,7 +844,7 @@ mod tests {
             model: "test-model".to_string(),
             messages: vec![ChatMessage {
                 role: "user".to_string(),
-                content: "hi".to_string(),
+                content: MessageContent::Text("hi".to_string()),
             }],
             stream: false,
             response_format: None,
@@ -1086,7 +1110,7 @@ mod tests {
             max_tokens: ANTHROPIC_MAX_TOKENS,
             messages: vec![ChatMessage {
                 role: "user".to_string(),
-                content: "hi".to_string(),
+                content: MessageContent::Text("hi".to_string()),
             }],
             thinking: None,
         };
@@ -1121,7 +1145,7 @@ mod tests {
             &anthropic_format_provider(&base_url),
             "key".to_string(),
             "claude-haiku",
-            "raw text".to_string(),
+            MessageContent::Text("raw text".to_string()),
             Some("none".to_string()),
         )
         .await;
@@ -1139,7 +1163,7 @@ mod tests {
             &provider("custom", &base_url),
             "key".to_string(),
             "test-model",
-            "raw text".to_string(),
+            MessageContent::Text("raw text".to_string()),
             None,
         )
         .await;
@@ -1157,7 +1181,7 @@ mod tests {
             &anthropic_format_provider(&base_url),
             "key".to_string(),
             "claude-haiku",
-            "raw text".to_string(),
+            MessageContent::Text("raw text".to_string()),
             Some("none".to_string()),
         )
         .await;
