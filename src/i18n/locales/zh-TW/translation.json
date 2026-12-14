@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "聽寫產生提示詞",
+        "description": "將一般聽寫的最終文字傳送至 {{destination}}，依內建指示潤飾。專用快速鍵使用可編輯的提示詞。從歷史記錄重試時會略過自動潤飾。",
+        "configure": "請先設定服務供應商和模型。"
+      },
       "hotkey": {
         "title": "快捷鍵"
       },

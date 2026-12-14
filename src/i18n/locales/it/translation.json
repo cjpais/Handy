@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dettatura pronta come prompt",
+        "description": "Invia il testo finale della dettatura normale a {{destination}} per la revisione integrata. La scorciatoia dedicata usa il tuo prompt modificabile. I nuovi tentativi dalla cronologia saltano la revisione automatica.",
+        "configure": "Configura prima un fornitore e un modello."
+      },
       "hotkey": {
         "title": "Tasto di scelta rapida"
       },

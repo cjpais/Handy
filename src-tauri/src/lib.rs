@@ -721,6 +721,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_auto_submit_setting,
             shortcut::change_auto_submit_key_setting,
             shortcut::change_post_process_enabled_setting,
+            shortcut::change_prompt_ready_dictation_setting,
             shortcut::change_experimental_enabled_setting,
             shortcut::change_post_process_base_url_setting,
             shortcut::change_post_process_api_format_setting,
@@ -914,10 +915,11 @@ pub fn run(cli_args: CliArgs) {
     // instance instead.
     if !headless_mode {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == "--toggle-transcription") {
-                signal_handle::send_transcription_input(app, "transcribe", "CLI");
-            } else if args.iter().any(|a| a == "--toggle-post-process") {
-                signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
+            if let Some(binding) = cli::dictation_binding(
+                args.iter().any(|a| a == "--toggle-transcription"),
+                args.iter().any(|a| a == "--toggle-post-process"),
+            ) {
+                signal_handle::send_transcription_input(app, binding, "CLI");
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -1143,14 +1145,11 @@ pub fn run(cli_args: CliArgs) {
 
             // Handy wasn't running, so no single-instance callback handles this flag; do it here (#2554).
             // Must stay at the end of setup(): recording starts immediately and needs the managers, tray and overlay.
-            if cli_args.toggle_transcription {
-                signal_handle::send_transcription_input(&app_handle, "transcribe", "CLI");
-            } else if cli_args.toggle_post_process {
-                signal_handle::send_transcription_input(
-                    &app_handle,
-                    "transcribe_with_post_process",
-                    "CLI",
-                );
+            if let Some(binding) = cli::dictation_binding(
+                cli_args.toggle_transcription,
+                cli_args.toggle_post_process,
+            ) {
+                signal_handle::send_transcription_input(&app_handle, binding, "CLI");
             }
 
             Ok(())

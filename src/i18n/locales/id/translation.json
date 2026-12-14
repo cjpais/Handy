@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dikte siap pakai sebagai prompt",
+        "description": "Kirim teks akhir dikte biasa ke {{destination}} untuk penyuntingan bawaan. Pintasan khusus menggunakan prompt yang dapat Anda sunting. Percobaan ulang dari riwayat melewati penyuntingan otomatis.",
+        "configure": "Atur penyedia dan model terlebih dahulu."
+      },
       "hotkey": {
         "title": "Pintasan"
       },

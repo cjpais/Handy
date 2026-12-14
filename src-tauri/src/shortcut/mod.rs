@@ -1109,7 +1109,7 @@ pub fn change_auto_submit_key_setting(app: AppHandle, key: String) -> Result<(),
 #[specta::specta]
 pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.post_process_enabled = enabled;
+    settings.update_post_process_destination(|s| s.post_process_enabled = enabled);
     settings::write_settings(&app, settings.clone());
 
     // Register or unregister the post-processing shortcut
@@ -1131,6 +1131,40 @@ pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Res
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_prompt_ready_dictation_setting(
+    app: AppHandle,
+    enabled: bool,
+    provider_id: String,
+    base_url: String,
+    api_format: settings::PostProcessApiFormat,
+    model: String,
+) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    // Compare against what the user actually saw, even if a field just blurred.
+    if enabled
+        && (!settings.post_process_enabled
+            || model.trim().is_empty()
+            || settings.post_process_models.get(&provider_id) != Some(&model)
+            || (provider_id != "custom"
+                && provider_id != settings::APPLE_INTELLIGENCE_PROVIDER_ID
+                && settings
+                    .post_process_api_keys
+                    .get(&provider_id)
+                    .is_none_or(|k| k.trim().is_empty()))
+            || (provider_id == "custom"
+                && !reqwest::Url::parse(&base_url)
+                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host()))
+            || settings.post_process_endpoint() != Some((provider_id, base_url, api_format)))
+    {
+        return Err("Post-processing destination changed or is incomplete".into());
+    }
+    settings.prompt_ready_dictation = enabled;
+    settings::write_settings(&app, settings);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_experimental_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
     settings.experimental_enabled = enabled;
@@ -1146,23 +1180,15 @@ pub fn change_post_process_base_url_setting(
     base_url: String,
 ) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    let label = settings
-        .post_process_provider(&provider_id)
-        .map(|provider| provider.label.clone())
-        .ok_or_else(|| format!("Provider '{}' not found", provider_id))?;
-
-    let provider = settings
-        .post_process_provider_mut(&provider_id)
-        .expect("Provider looked up above must exist");
-
-    if provider.id != "custom" {
-        return Err(format!(
-            "Provider '{}' does not allow editing the base URL",
-            label
-        ));
+    validate_provider_exists(&settings, &provider_id)?;
+    if provider_id != "custom" {
+        return Err("Only custom endpoints can be edited".into());
     }
-
-    provider.base_url = base_url;
+    settings.update_post_process_destination(|s| {
+        if let Some(provider) = s.post_process_provider_mut(&provider_id) {
+            provider.base_url = base_url;
+        }
+    });
     settings::write_settings(&app, settings);
     Ok(())
 }
@@ -1175,18 +1201,15 @@ pub fn change_post_process_api_format_setting(
     api_format: settings::PostProcessApiFormat,
 ) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    let provider = settings
-        .post_process_provider_mut(&provider_id)
-        .ok_or_else(|| format!("Provider '{}' not found", provider_id))?;
-
-    if provider.id != "custom" {
-        return Err(format!(
-            "Provider '{}' does not allow changing the API format",
-            provider.label
-        ));
+    validate_provider_exists(&settings, &provider_id)?;
+    if provider_id != "custom" {
+        return Err("Only custom endpoints can be edited".into());
     }
-
-    provider.api_format = api_format;
+    settings.update_post_process_destination(|s| {
+        if let Some(provider) = s.post_process_provider_mut(&provider_id) {
+            provider.api_format = api_format;
+        }
+    });
     settings::write_settings(&app, settings);
     Ok(())
 }
@@ -1239,7 +1262,7 @@ pub fn change_post_process_model_setting(
 pub fn set_post_process_provider(app: AppHandle, provider_id: String) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
     validate_provider_exists(&settings, &provider_id)?;
-    settings.post_process_provider_id = provider_id;
+    settings.update_post_process_destination(|s| s.post_process_provider_id = provider_id);
     settings::write_settings(&app, settings);
     Ok(())
 }

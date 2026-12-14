@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "프롬프트용 받아쓰기",
+        "description": "일반 받아쓰기의 최종 텍스트를 {{destination}}에 보내 기본 지침으로 다듬습니다. 전용 단축키는 편집 가능한 프롬프트를 사용합니다. 기록에서 다시 시도하면 자동 편집을 건너뜁니다.",
+        "configure": "먼저 제공업체와 모델을 설정하세요."
+      },
       "hotkey": {
         "title": "단축키"
       },

@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dicteren als kant-en-klare prompt",
+        "description": "Stuur de definitieve tekst van gewone dictaten naar {{destination}} voor ingebouwde bewerking. De aparte sneltoets gebruikt je bewerkbare prompt. Opnieuw proberen via de geschiedenis slaat automatische bewerking over.",
+        "configure": "Stel eerst een aanbieder en model in."
+      },
       "hotkey": {
         "title": "Sneltoets"
       },

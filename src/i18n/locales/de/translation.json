@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Diktat als fertiger Prompt",
+        "description": "Den fertigen Text normaler Diktate zur integrierten Überarbeitung an {{destination}} senden. Das separate Kürzel nutzt deinen eigenen Prompt. Wiederholungen im Verlauf überspringen die automatische Bearbeitung.",
+        "configure": "Richte zuerst Anbieter und Modell ein."
+      },
       "hotkey": {
         "title": "Tastenkürzel"
       },

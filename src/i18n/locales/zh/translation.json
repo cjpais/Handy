@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "听写生成提示词",
+        "description": "将普通听写的最终文本发送至 {{destination}}，按内置指令润色。专用快捷键使用可编辑的提示词。从历史记录重试时跳过自动润色。",
+        "configure": "请先配置服务商和模型。"
+      },
       "hotkey": {
         "title": "快捷键"
       },

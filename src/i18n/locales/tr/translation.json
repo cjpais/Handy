@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "İsteme hazır dikte",
+        "description": "Normal diktenin son metnini yerleşik düzenleme için {{destination}} hedefine gönder. Özel kısayol, düzenlenebilir istemini kullanır. Geçmişten yeniden denemelerde otomatik düzenleme atlanır.",
+        "configure": "Önce sağlayıcıyı ve modeli yapılandır."
+      },
       "hotkey": {
         "title": "Kısayol Tuşu"
       },

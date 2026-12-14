@@ -162,8 +162,25 @@ const settingUpdaters: {
   auto_submit_key: (value) =>
     commands.changeAutoSubmitKeySetting(value as string),
   history_limit: (value) => commands.updateHistoryLimit(value as number),
-  post_process_enabled: (value) =>
-    commands.changePostProcessEnabledSetting(value as boolean),
+  post_process_enabled: async (value) => {
+    const result = await commands.changePostProcessEnabledSetting(!!value);
+    if (result.status === "error") throw new Error(result.error);
+    await useSettingsStore.getState().refreshSettings();
+  },
+  prompt_ready_dictation: async (value) => {
+    const { settings, refreshSettings } = useSettingsStore.getState();
+    const id = settings?.post_process_provider_id ?? "";
+    const provider = settings?.post_process_providers?.find((p) => p.id === id);
+    const result = await commands.changePromptReadyDictationSetting(
+      !!value,
+      id,
+      provider?.base_url ?? "",
+      provider?.api_format ?? "openai",
+      settings?.post_process_models?.[id] ?? "",
+    );
+    if (result.status === "error") throw new Error(result.error);
+    await refreshSettings();
+  },
   post_process_selected_prompt_id: (value) =>
     commands.setPostProcessSelectedPrompt(value as string),
   mute_while_recording: (value) =>
@@ -357,7 +374,12 @@ export const useSettingsStore = create<SettingsStore>()(
       } catch (error) {
         console.error(`Failed to update setting ${String(key)}:`, error);
         if (settings) {
-          set({ settings: { ...settings, [key]: originalValue } });
+          set((state) => ({
+            settings: state.settings
+              ? { ...state.settings, [key]: originalValue }
+              : null,
+          }));
+          if (key === "prompt_ready_dictation") await get().refreshSettings();
         }
       } finally {
         setUpdating(updateKey, false);
@@ -481,7 +503,8 @@ export const useSettingsStore = create<SettingsStore>()(
       setPostProcessModelOptions(providerId, []);
 
       try {
-        await commands.setPostProcessProvider(providerId);
+        const result = await commands.setPostProcessProvider(providerId);
+        if (result.status === "error") throw new Error(result.error);
         await refreshSettings();
       } catch (error) {
         console.error("Failed to set post-process provider:", error);
@@ -563,12 +586,11 @@ export const useSettingsStore = create<SettingsStore>()(
             [providerId]: [],
           },
         }));
-
-        // Single refresh after both backend writes.
-        await refreshSettings();
       } catch (error) {
         console.error("Failed to update post-process base URL:", error);
       } finally {
+        // A successful endpoint write clears consent even if resetting the model failed.
+        await refreshSettings();
         setUpdating(updateKey, false);
       }
     },

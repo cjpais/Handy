@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Đọc chính tả thành câu lệnh",
+        "description": "Gửi văn bản cuối cùng của lần đọc thông thường đến {{destination}} để chỉnh sửa theo hướng dẫn tích hợp. Phím tắt riêng dùng câu lệnh bạn có thể sửa. Khi thử lại từ lịch sử, văn bản không được tự động chỉnh sửa.",
+        "configure": "Trước tiên hãy thiết lập nhà cung cấp và mô hình."
+      },
       "hotkey": {
         "title": "Phím tắt"
       },

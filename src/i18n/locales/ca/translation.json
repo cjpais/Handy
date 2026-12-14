@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dictat a punt per fer servir com a prompt",
+        "description": "Envia el text final del dictat normal a {{destination}} per a la revisió integrada. La drecera específica utilitza el teu prompt editable. Els reintents des de l’historial ometen la revisió automàtica.",
+        "configure": "Configura primer el proveïdor i el model."
+      },
       "hotkey": {
         "title": "Drecera de teclat"
       },

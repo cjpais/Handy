@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Ditado pronto para usar como prompt",
+        "description": "Enviar o texto final do ditado comum para {{destination}} para a revisão integrada. O atalho dedicado usa seu prompt editável. Novas tentativas pelo histórico ignoram a revisão automática.",
+        "configure": "Configure primeiro o provedor e o modelo."
+      },
       "hotkey": {
         "title": "Tecla de atalho"
       },

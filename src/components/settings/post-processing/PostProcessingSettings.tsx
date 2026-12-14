@@ -9,6 +9,7 @@ import {
   SettingContainer,
   SettingsGroup,
   Textarea,
+  ToggleSwitch,
 } from "@/components/ui";
 import { Button } from "../../ui/Button";
 import { ResetButton } from "../../ui/ResetButton";
@@ -22,9 +23,42 @@ import { usePostProcessProviderState } from "../PostProcessingSettingsApi/usePos
 import { ShortcutInput } from "../ShortcutInput";
 import { useSettings } from "../../../hooks/useSettings";
 
+function endpointHost(baseUrl: string) {
+  try {
+    const url = new URL(baseUrl);
+    return ["http:", "https:"].includes(url.protocol) ? url.host : "";
+  } catch {
+    return "";
+  }
+}
+
 const PostProcessingSettingsApiComponent: React.FC = () => {
   const { t } = useTranslation();
   const state = usePostProcessProviderState();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
+  const host = state.isCustomProvider ? endpointHost(state.baseUrl) : "";
+  const ready =
+    state.selectedProvider?.id === state.selectedProviderId &&
+    !!state.model.trim() &&
+    (state.isAppleProvider
+      ? !state.appleIntelligenceUnavailable
+      : state.isCustomProvider
+        ? !!host
+        : !!state.apiKey.trim());
+  const destination = [
+    state.selectedProvider?.label,
+    host,
+    !state.isAppleProvider && state.model,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const enabled = !!getSetting("prompt_ready_dictation");
+  const pending =
+    isUpdating("post_process_provider_id") ||
+    state.isBaseUrlUpdating ||
+    state.isApiFormatUpdating ||
+    state.isModelUpdating ||
+    state.isApiKeyUpdating;
 
   return (
     <>
@@ -177,6 +211,24 @@ const PostProcessingSettingsApiComponent: React.FC = () => {
           </div>
         </SettingContainer>
       )}
+      <ToggleSwitch
+        grouped
+        label={t("settings.postProcessing.promptReady.label")}
+        descriptionMode="inline"
+        description={
+          ready
+            ? t("settings.postProcessing.promptReady.description", {
+                destination,
+              })
+            : t("settings.postProcessing.promptReady.configure")
+        }
+        checked={enabled && !isUpdating("post_process_provider_id")}
+        disabled={
+          pending || !getSetting("post_process_enabled") || (!ready && !enabled)
+        }
+        isUpdating={isUpdating("prompt_ready_dictation")}
+        onChange={(value) => updateSetting("prompt_ready_dictation", value)}
+      />
     </>
   );
 };

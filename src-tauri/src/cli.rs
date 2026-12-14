@@ -65,3 +65,14 @@ pub struct CliArgs {
     #[arg(long)]
     pub json: bool,
 }
+
+/// Map both startup and single-instance CLI flags to the ordinary shortcut actions.
+pub fn dictation_binding(ordinary: bool, explicit: bool) -> Option<&'static str> {
+    if ordinary {
+        Some("transcribe")
+    } else if explicit {
+        Some("transcribe_with_post_process")
+    } else {
+        None
+    }
+}

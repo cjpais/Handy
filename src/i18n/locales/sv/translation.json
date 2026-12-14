@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Diktering som färdig prompt",
+        "description": "Skicka den slutliga texten från vanlig diktering till {{destination}} för inbyggd redigering. Det särskilda kortkommandot använder din redigerbara prompt. Nya försök i historiken hoppar över automatisk redigering.",
+        "configure": "Konfigurera först leverantör och modell."
+      },
       "hotkey": {
         "title": "Snabbkommando"
       },

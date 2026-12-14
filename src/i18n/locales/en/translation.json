@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Prompt-ready dictation",
+        "description": "Send the final text of ordinary dictation to {{destination}} for built-in editing. The dedicated shortcut uses your editable prompt. History retries skip automatic editing.",
+        "configure": "Configure a provider and model first."
+      },
       "hotkey": {
         "title": "Hotkey"
       },

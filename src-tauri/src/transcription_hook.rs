@@ -30,7 +30,7 @@ pub async fn apply(app: &AppHandle, text: String) -> String {
     })
 }
 
-async fn run(hook: &Path, text: &str) -> anyhow::Result<String> {
+pub(crate) async fn run(hook: &Path, text: &str) -> anyhow::Result<String> {
     let mut child = Command::new(hook)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

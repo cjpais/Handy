@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dictée prête à servir de prompt",
+        "description": "Envoyer le texte final des dictées ordinaires à {{destination}} pour la révision intégrée. Le raccourci dédié utilise votre prompt modifiable. Les nouvelles tentatives depuis l’historique ignorent la révision automatique.",
+        "configure": "Configurez d’abord un fournisseur et un modèle."
+      },
       "hotkey": {
         "title": "Raccourci clavier"
       },

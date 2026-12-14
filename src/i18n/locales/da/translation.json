@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Diktering som færdig prompt",
+        "description": "Send den endelige tekst fra almindelig diktering til {{destination}} for indbygget redigering. Den særskilte genvej bruger din redigerbare prompt. Nye forsøg fra historikken springer automatisk redigering over.",
+        "configure": "Vælg først udbyder og model."
+      },
       "hotkey": {
         "title": "Genvejstast"
       },

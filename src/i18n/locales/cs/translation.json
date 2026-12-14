@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Diktování hotových zadání",
+        "description": "Odesílat výsledný text běžného diktování do {{destination}} k vestavěným úpravám. Samostatná zkratka používá vaše upravitelné zadání. Opakování z historie automatické úpravy přeskočí.",
+        "configure": "Nejprve nastavte poskytovatele a model."
+      },
       "hotkey": {
         "title": "Klávesová zkratka"
       },

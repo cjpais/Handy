@@ -485,6 +485,8 @@ pub struct AppSettings {
     pub auto_submit_key: AutoSubmitKey,
     #[serde(default = "default_post_process_enabled")]
     pub post_process_enabled: bool,
+    #[serde(default)]
+    pub prompt_ready_dictation: bool,
     #[serde(default = "default_post_process_provider_id")]
     pub post_process_provider_id: String,
     #[serde(default = "default_post_process_providers")]
@@ -888,6 +890,7 @@ fn default_typing_tool() -> TypingTool {
 }
 
 fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
+    let before = settings.post_process_endpoint();
     let mut changed = false;
     for provider in default_post_process_providers() {
         // Use match to do a single lookup - either sync existing or add new
@@ -949,6 +952,14 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
                 changed = true;
             }
         }
+    }
+
+    // A provider migration can also change the effective API format.
+    if settings.prompt_ready_dictation
+        && (!settings.post_process_enabled || before != settings.post_process_endpoint())
+    {
+        settings.prompt_ready_dictation = false;
+        changed = true;
     }
 
     changed
@@ -1044,6 +1055,7 @@ pub fn get_default_settings() -> AppSettings {
         auto_submit: default_auto_submit(),
         auto_submit_key: AutoSubmitKey::default(),
         post_process_enabled: default_post_process_enabled(),
+        prompt_ready_dictation: false,
         post_process_provider_id: default_post_process_provider_id(),
         post_process_providers: default_post_process_providers(),
         post_process_api_keys: default_post_process_api_keys(),
@@ -1096,10 +1108,22 @@ impl AppSettings {
         self.language_detection_window_secs.clamp(min, max) as usize * 16_000
     }
 
+    /// Consent follows the endpoint, not the editable template or the model.
+    pub fn update_post_process_destination(&mut self, update: impl FnOnce(&mut Self)) {
+        let before = self.post_process_endpoint();
+        update(self);
+        if !self.post_process_enabled || self.post_process_endpoint() != before {
+            self.prompt_ready_dictation = false;
+        }
+    }
+
+    pub fn post_process_endpoint(&self) -> Option<(String, String, PostProcessApiFormat)> {
+        let p = self.active_post_process_provider()?;
+        Some((p.id.clone(), p.base_url.clone(), p.api_format))
+    }
+
     pub fn active_post_process_provider(&self) -> Option<&PostProcessProvider> {
-        self.post_process_providers
-            .iter()
-            .find(|provider| provider.id == self.post_process_provider_id)
+        self.post_process_provider(&self.post_process_provider_id)
     }
 
     pub fn post_process_provider(&self, provider_id: &str) -> Option<&PostProcessProvider> {
@@ -1519,6 +1543,63 @@ pub fn get_recording_retention_period(app: &AppHandle) -> RecordingRetentionPeri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_ready_dictation_is_opt_in() {
+        let mut settings = get_default_settings();
+        assert!(!settings.prompt_ready_dictation);
+        settings.post_process_enabled = true;
+        settings.post_process_provider_id = "custom".into();
+        settings
+            .post_process_models
+            .insert("custom".into(), "llama".into());
+        settings.post_process_prompts[0].prompt = "Translate ${output}".into();
+        let mut old = serde_json::to_value(&settings).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("prompt_ready_dictation");
+        let mut loaded: AppSettings = serde_json::from_value(old).unwrap();
+        assert!(!loaded.prompt_ready_dictation);
+        assert_eq!(loaded.post_process_provider_id, "custom");
+        assert_eq!(loaded.post_process_models["custom"], "llama");
+        assert_eq!(loaded.post_process_prompts[0].prompt, "Translate ${output}");
+        loaded.prompt_ready_dictation = true;
+        loaded.post_process_selected_prompt_id = None;
+        let restored: AppSettings =
+            serde_json::from_value(serde_json::to_value(loaded).unwrap()).unwrap();
+        assert!(restored.prompt_ready_dictation);
+    }
+
+    #[test]
+    fn prompt_ready_dictation_resets_only_on_destination_change_or_disable() {
+        let mut settings = get_default_settings();
+        settings.post_process_provider_id = "custom".into();
+        settings.post_process_enabled = true;
+        settings.prompt_ready_dictation = true;
+        settings.update_post_process_destination(|s| s.post_process_provider_id = "custom".into());
+        assert!(settings.prompt_ready_dictation);
+        let changes: [fn(&mut AppSettings); 4] = [
+            |s| {
+                s.post_process_provider_mut("custom")
+                    .unwrap()
+                    .base_url
+                    .push('/')
+            },
+            |s| {
+                s.post_process_provider_mut("custom").unwrap().api_format =
+                    PostProcessApiFormat::Anthropic
+            },
+            |s| s.post_process_provider_id = "openai".into(),
+            |s| s.post_process_enabled = false,
+        ];
+        for change in changes {
+            settings.prompt_ready_dictation = true;
+            settings.update_post_process_destination(change);
+            assert!(!settings.prompt_ready_dictation);
+        }
+        settings.update_post_process_destination(|s| s.post_process_enabled = true);
+        assert!(!settings.prompt_ready_dictation);
+    }
 
     #[test]
     fn stored_binding_returns_the_requested_binding() {

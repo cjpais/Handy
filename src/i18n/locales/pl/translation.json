@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dyktowanie gotowych poleceń",
+        "description": "Wysyłaj końcowy tekst zwykłego dyktowania do {{destination}} w celu automatycznej redakcji. Osobny skrót używa edytowalnego polecenia. Ponowienia z historii pomijają automatyczną redakcję.",
+        "configure": "Najpierw skonfiguruj dostawcę i model."
+      },
       "hotkey": {
         "title": "Skrót klawiszowy"
       },

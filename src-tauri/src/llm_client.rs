@@ -143,6 +143,8 @@ const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 
 #[derive(Debug, Serialize)]
 struct AnthropicMessagesRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
     model: String,
     max_tokens: u32,
     messages: Vec<ChatMessage>,
@@ -196,6 +198,9 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
     headers.insert("X-Title", HeaderValue::from_static("Handy"));
 
     // Provider-specific auth headers
+    if provider.api_format == PostProcessApiFormat::Anthropic {
+        headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
+    }
     if !api_key.is_empty() {
         if provider.api_format == PostProcessApiFormat::Anthropic {
             headers.insert(
@@ -203,7 +208,6 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
                 HeaderValue::from_str(api_key)
                     .map_err(|e| format!("Invalid API key header value: {}", e))?,
             );
-            headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         } else {
             headers.insert(
                 AUTHORIZATION,
@@ -254,15 +258,22 @@ fn is_loopback(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Process-wide clients, one that follows the system proxy and one that
-/// connects directly for loopback providers. A short idle timeout and TCP
+/// Separate pools for direct loopback and proxied requests. Automatic edits
+/// never follow redirects, even to another local port. A short idle timeout and TCP
 /// keepalive keep the pool from handing out connections that died during sleep
 /// or a network change.
-fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
+fn shared_client(base_url: &str, automatic: bool) -> Result<&'static reqwest::Client, String> {
     static PROXIED: OnceLock<reqwest::Client> = OnceLock::new();
     static DIRECT: OnceLock<reqwest::Client> = OnceLock::new();
     let direct = is_loopback(base_url);
-    let cell = if direct { &DIRECT } else { &PROXIED };
+    static AUTO_PROXIED: OnceLock<reqwest::Client> = OnceLock::new();
+    static AUTO_DIRECT: OnceLock<reqwest::Client> = OnceLock::new();
+    let cell = match (direct, automatic) {
+        (true, true) => &AUTO_DIRECT,
+        (false, true) => &AUTO_PROXIED,
+        (true, false) => &DIRECT,
+        (false, false) => &PROXIED,
+    };
     if let Some(client) = cell.get() {
         return Ok(client);
     }
@@ -270,6 +281,9 @@ fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
         .pool_idle_timeout(Duration::from_secs(30))
         .tcp_keepalive(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(10));
+    if automatic {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
     if direct {
         builder = builder.no_proxy();
     }
@@ -280,9 +294,13 @@ fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
 }
 
 /// Create an HTTP client with provider-specific headers
-fn create_client(provider: &PostProcessProvider, api_key: &str) -> Result<ProviderClient, String> {
+fn create_client(
+    provider: &PostProcessProvider,
+    api_key: &str,
+    automatic: bool,
+) -> Result<ProviderClient, String> {
     Ok(ProviderClient {
-        client: shared_client(&provider.base_url)?,
+        client: shared_client(&provider.base_url, automatic)?,
         headers: build_headers(provider, api_key)?,
     })
 }
@@ -410,25 +428,30 @@ pub async fn send_chat_completion(
     prompt: String,
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
-    if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
-    }
-
     send_chat_completion_with_schema(
         provider,
         api_key,
         model,
-        prompt,
-        None,
+        CompletionInput {
+            user: prompt,
+            system: None,
+            automatic: false,
+        },
         None,
         disable_reasoning,
     )
     .await
 }
 
+pub struct CompletionInput {
+    pub user: String,
+    pub system: Option<String>,
+    pub automatic: bool,
+}
+
 /// Send a chat completion request with structured output support.
 /// When json_schema is provided, uses structured outputs mode.
-/// system_prompt is used as the system message when provided.
+/// The optional system instruction stays separate from the user text.
 ///
 /// When disable_reasoning is set, the request carries the reasoning-disable
 /// fields the endpoint is expected to understand. Not every OpenAI-compatible
@@ -440,11 +463,13 @@ pub async fn send_chat_completion_with_schema(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    user_content: String,
-    system_prompt: Option<String>,
+    input: CompletionInput,
     json_schema: Option<Value>,
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
+    if provider.api_format == PostProcessApiFormat::Anthropic {
+        return send_anthropic_message(provider, api_key, model, input).await;
+    }
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{}/chat/completions", base_url);
 
@@ -453,13 +478,13 @@ pub async fn send_chat_completion_with_schema(
         sanitized_url_for_log(&url)
     );
 
-    let client = create_client(provider, &api_key)?;
+    let client = create_client(provider, &api_key, input.automatic)?;
 
     // Build messages vector
     let mut messages = Vec::new();
 
     // Add system prompt if provided
-    if let Some(system) = system_prompt {
+    if let Some(system) = input.system {
         messages.push(ChatMessage {
             role: "system".to_string(),
             content: system,
@@ -469,7 +494,7 @@ pub async fn send_chat_completion_with_schema(
     // Add user message
     messages.push(ChatMessage {
         role: "user".to_string(),
-        content: user_content,
+        content: input.user,
     });
 
     // Build response_format if schema is provided
@@ -517,13 +542,7 @@ pub async fn send_chat_completion_with_schema(
         && matches!(status.as_u16(), 400 | 422)
         && !request_body.reasoning.is_empty()
     {
-        let error_text = response.text().await.unwrap_or_else(|e| {
-            report_reqwest_error("Failed to read reasoning rejection response", &e)
-        });
-        info!(
-            "Endpoint rejected request with reasoning disabled (status {}): {}. Retrying without reasoning fields",
-            status, error_text
-        );
+        info!("Endpoint rejected reasoning fields ({status}). Retrying without them");
 
         request_body.reasoning = ReasoningParams::default();
         response = client
@@ -576,10 +595,13 @@ pub async fn send_chat_completion_with_schema(
         return Err("Response was truncated at the provider's output token limit".to_string());
     }
 
+    if input.automatic && !matches!(choice.finish_reason.as_deref(), None | Some("stop")) {
+        return Err("Incomplete chat completion".into());
+    }
     Ok(choice.message.content)
 }
 
-/// Send a single-prompt request to an Anthropic Messages API (`/messages`).
+/// Send a request to an Anthropic Messages API (`/messages`).
 /// Used by every provider with the Anthropic format (the built-in Anthropic
 /// provider and a custom provider set to it). None of them use structured
 /// output, and thinking is off unless requested, so no reasoning fields are
@@ -588,7 +610,7 @@ async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    prompt: String,
+    input: CompletionInput,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -598,15 +620,16 @@ async fn send_anthropic_message(
     );
 
     let request_body = AnthropicMessagesRequest {
+        system: input.system,
         model: model.to_string(),
         max_tokens: ANTHROPIC_MAX_TOKENS,
         messages: vec![ChatMessage {
             role: "user".to_string(),
-            content: prompt,
+            content: input.user,
         }],
     };
 
-    let response = create_client(provider, &api_key)?
+    let response = create_client(provider, &api_key, input.automatic)?
         .post(&url)
         .json(&request_body)
         .send()
@@ -645,6 +668,14 @@ async fn send_anthropic_message(
         ));
     }
 
+    if input.automatic
+        && !matches!(
+            message.stop_reason.as_deref(),
+            None | Some("end_turn" | "stop_sequence")
+        )
+    {
+        return Err("Incomplete Messages response".into());
+    }
     Ok(message.into_text())
 }
 
@@ -659,7 +690,7 @@ pub async fn fetch_models(
 
     debug!("Fetching models from: {}", sanitized_url_for_log(&url));
 
-    let client = create_client(provider, &api_key)?;
+    let client = create_client(provider, &api_key, false)?;
 
     let response = client
         .get(&url)
@@ -970,6 +1001,7 @@ mod tests {
     #[test]
     fn anthropic_request_carries_required_max_tokens() {
         let request = AnthropicMessagesRequest {
+            system: None,
             model: "claude-haiku".to_string(),
             max_tokens: ANTHROPIC_MAX_TOKENS,
             messages: vec![ChatMessage {

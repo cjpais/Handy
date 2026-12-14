@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Diktálás kész utasításként",
+        "description": "A szokásos diktálás végleges szövegét a(z) {{destination}} kapja meg beépített szerkesztésre. A külön gyorsbillentyű a szerkeszthető utasítást használja. Az előzményekből indított újrapróbálkozás kihagyja az automatikus szerkesztést.",
+        "configure": "Előbb állítson be szolgáltatót és modellt."
+      },
       "hotkey": {
         "title": "Billentyűparancs"
       },

@@ -124,6 +124,18 @@ This runs Handy with no window and no tray icon; control it with your shortcut o
 > /Applications/Handy.app/Contents/MacOS/Handy --toggle-transcription
 > ```
 
+### Prompt-ready dictation
+
+1. Open **Advanced**, enable **Experimental Features**, then turn on **Post Processing**.
+2. Open **Post Process** and select a provider and model. For a local server, choose **Custom**, set its API format and base URL, then enter the model ID. A local server can work without a key. For a hosted service, enter its API key.
+3. Check the destination beside **Prompt-ready dictation** before switching it on. The provider receives the final text of every ordinary dictation. Hosted services may charge for requests. A custom server can forward text elsewhere.
+
+The regular shortcut and `handy --toggle-transcription` now use built-in editing instructions to clean up speech and resolve corrections. The dedicated Post Process shortcut and `handy --toggle-post-process` use only your selected editable prompt. The switch defaults to off and resets when you disable Post Processing or change the provider, custom URL or API format.
+
+Check a few examples with your chosen model before relying on it. A model can return a fluent edit that changes a constraint or follows a command you meant to dictate.
+
+If editing fails or times out, Handy pastes the original transcript and warns you. Cancelling stops the paste. History keeps the original and any successful rewrite before your paste hook runs. Imports and retries of ordinary dictations skip automatic editing. Retrying an explicit Post Process entry uses the current editable prompt.
+
 ### Transcription hook
 
 Advanced users on macOS and Linux can rewrite text right before Handy pastes it. Put an executable at `hooks/transcription` in Handy's app data folder (`~/Library/Application Support/com.pais.handy/` on macOS, `~/.local/share/com.pais.handy/` on Linux). Handy writes the text to its stdin, after any LLM post-processing, and pastes its stdout. One trailing newline is removed, and empty output pastes nothing. If the hook fails or runs longer than 30 seconds, the original text is pasted.

@@ -630,6 +630,11 @@
       }
     },
     "postProcessing": {
+      "promptReady": {
+        "label": "Dictado listo para usar como prompt",
+        "description": "Enviar el texto final del dictado normal a {{destination}} para la edición integrada. El atajo específico usa tu prompt editable. Los reintentos del historial omiten la edición automática.",
+        "configure": "Configura primero el proveedor y el modelo."
+      },
       "hotkey": {
         "title": "Tecla de acceso rápido"
       },
