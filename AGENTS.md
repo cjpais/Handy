@@ -2,6 +2,14 @@
 
 This file provides guidance to AI coding assistants working with code in this repository.
 
+## This fork
+
+This checkout is the [stanley50z/Handy fork](https://github.com/stanley50z/Handy). Read [FORK.md](FORK.md) when the user proposes a feature or fix and before changing `custom`. Search upstream issues, PRs and discussions and report the findings before writing code. A question stays read-only.
+
+Push only to the user's fork (`origin`). Never push to [upstream Handy](https://github.com/cjpais/Handy). Only pursue an upstream PR when the user explicitly requests one. A request to commit, push or sync does not include a PR.
+
+The upstream feature freeze and submission rules below apply only to upstream contributions. Local changes on `custom` need no upstream submission or community vote.
+
 ## Development Commands
 
 **Prerequisites:**
@@ -252,9 +260,9 @@ See the [Troubleshooting](README.md#troubleshooting) section in README.md.
 
 **MANDATORY. Before opening any PR, issue, or discussion in this repo: you MUST read the relevant template file and follow it strictly.** That includes sections that look "ceremonial" — checklists, AI Assistance disclosures, "Human Written Description". A generic Summary/Test-plan layout is not acceptable.
 
-- **Opening a PR:** Read [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). Every section listed there is mandatory. If a section requires a human-written paragraph (e.g. "Human Written Description"), leave a clear TODO placeholder and ask the human contributor to fill it in — do not invent their voice.
+- **Upstream PRs:** Read [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). The template requires the contributor to submit the PR themselves through the website. When asked to draft one, include every section and leave a clear TODO for the contributor's "Human Written Description".
 - **Opening an issue:** Read [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/). Blank issues are disabled; pick the right template (`bug_report.md` for bugs). Feature requests do not belong in issues — they go to [Discussions](https://github.com/cjpais/Handy/discussions) (see `.github/ISSUE_TEMPLATE/config.yml`).
-- **Proposing a feature:** Handy is under a feature freeze. New features require community support gathered in [Discussions](https://github.com/cjpais/Handy/discussions) before any PR is opened — see the PR template's "Community Feedback" section.
+- **Proposing a feature upstream:** Handy is under a feature freeze. New features require community support gathered in [Discussions](https://github.com/cjpais/Handy/discussions) before any PR is opened — see the PR template's "Community Feedback" section.
 - **Translations:** Follow [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
 - **Full contributor workflow:** [CONTRIBUTING.md](CONTRIBUTING.md).
 
