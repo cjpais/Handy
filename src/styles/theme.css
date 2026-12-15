@@ -1,7 +1,8 @@
 /* Handy Colors: every color the app uses comes from here. Pick by job:
  * greys (ink-2, ink-3, line-strong, line, wash) for text, edges and fills;
- * logo-primary / background-ui for brand and primary actions; plum for keys
- * and picks (onboarding); moss / warning / error (+ -wash) for status.
+ * logo-primary / background-ui for brand and primary actions, on-* for what
+ * sits on them; plum for keys and picks (onboarding); moss / warning / error
+ * (+ -wash) for status; scrim, shade and shadow-* for depth.
  * demo-*, wordmark and mascot are illustration, not UI.
  *
  * Tokens using color-mix() need a precomputed copy in the @supports block at
@@ -128,7 +129,42 @@
 
   /* Tokens that do not change between light and dark */
   --color-background-ui: #da5893;
+  /* Text and icons drawn on a background-ui fill. */
+  --color-on-background-ui: #fff;
+  /* Text on a logo-primary fill (the portable update button). */
+  --color-on-logo-primary: #fff;
+  /* The switch's knob, on and off. */
+  --color-switch-knob: #fff;
+  /* The dimmed backdrop behind a dialog. */
+  --color-scrim: rgb(0 0 0 / 0.5);
+  /* What surfaces darken toward, like the log console. */
+  --color-shade: #000;
   --color-mid-gray: #808080;
+  /* Mascot's glove, its shadow and tongue; the shine on the wordmark. */
+  --color-mascot-glove: #fff;
+  --color-mascot-shade: #dadada;
+  --color-mascot-tongue: #faa2ca;
+  --color-wordmark-shine: #f9c5e8;
+  /* Demo's laptop: the lid's rim, camera and notch, the base's top edge and
+     the shadow under its windows; and its pointer, with edge and shadow. */
+  --color-demo-lid-rim: rgb(255 255 255 / 0.08);
+  --color-demo-cam: rgb(255 255 255 / 0.25);
+  --color-demo-notch: #000;
+  --color-demo-base-rim: rgb(255 255 255 / 0.35);
+  --color-demo-window-shadow: rgb(40 20 50 / 0.16);
+  --color-demo-pointer: #111;
+  --color-demo-pointer-edge: #fff;
+  --color-demo-pointer-shadow: rgb(0 0 0 / 0.25);
+
+  /* Shadows under floating UI: menus, popovers, the language select,
+     tooltips, and Try It's bubble and panel. */
+  --shadow-menu:
+    0 14px 36px -10px rgb(0 0 0 / 0.35), 0 2px 6px rgb(0 0 0 / 0.08);
+  --shadow-popover: 0 12px 32px -12px rgba(0, 0, 0, 0.35);
+  --shadow-select: 0 10px 30px rgba(15, 15, 15, 0.2);
+  --shadow-tooltip: 0 8px 24px -10px rgba(0, 0, 0, 0.45);
+  --shadow-bubble: 0 6px 18px -8px rgb(0 0 0 / 0.22);
+  --shadow-panel: 0 14px 34px -12px rgb(0 0 0 / 0.3);
 
   /* Active palette — defaults to light, follows the OS via the media query
      below, or is forced by `data-theme` (see the overrides below). */
