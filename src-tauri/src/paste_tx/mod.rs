@@ -42,6 +42,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::flush_pending;
 #[cfg(target_os = "windows")]
 mod windows;
 
