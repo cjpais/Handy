@@ -271,6 +271,7 @@
       "fromAll": "सभी मॉडलों में से"
     },
     "speed": "गति",
+    "speedHeader": "गति",
     "size": "आकार",
     "accuracy": "सटीकता",
     "search": "मॉडल खोजें",

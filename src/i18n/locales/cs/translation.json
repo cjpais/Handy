@@ -271,6 +271,7 @@
       "fromAll": "Ze všech modelů"
     },
     "speed": "Rychlost",
+    "speedHeader": "Rychlost",
     "size": "Velikost",
     "accuracy": "Přesnost",
     "search": "Hledat modely",

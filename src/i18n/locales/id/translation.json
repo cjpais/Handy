@@ -271,6 +271,7 @@
       "fromAll": "Dari semua model"
     },
     "speed": "Kecepatan",
+    "speedHeader": "Kecepatan",
     "size": "Ukuran",
     "accuracy": "Akurasi",
     "search": "Cari model",
