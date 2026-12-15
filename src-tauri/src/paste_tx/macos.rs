@@ -7,12 +7,12 @@
 //! (see `paste_tx::evaluate`) the transaction settles: the auto-submit Enter
 //! goes out and the previous clipboard is restored by `clipboard_restore`,
 //! `clipboard_restore_delay_ms` after the read, guarded by the pasteboard
-//! `changeCount` so we never clobber a newer user copy.
+//! `changeCount` to detect newer user copies.
 //!
 //! Threading: publishing and chord injection happen on the calling (main)
 //! thread, because promised pasteboard data is serviced by AppKit on the main
 //! run loop. The (potentially seconds-long) wait runs on a worker thread; the
-//! guarded restore is dispatched back to the main thread.
+//! transaction settles on the main thread and hands off any delayed restore.
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -24,7 +24,6 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::{NSArray, NSInteger, NSObject, NSString};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use super::{evaluate, send_chord, TxState, WaitDecision};
 use crate::clipboard::send_return_key;
@@ -159,29 +158,30 @@ fn settle(
         }
     }
 
-    let still_ours =
-        !ownership_lost && NSPasteboard::generalPasteboard().changeCount() == p.change_count;
-    if !still_ours {
+    let board = NSPasteboard::generalPasteboard();
+    if ownership_lost || board.changeCount() != p.change_count {
         info!("[reliable-paste] clipboard changed externally; leaving it untouched");
-    } else if p.preserve_transcript {
-        // The user asked for the transcript to stay on the clipboard: replace
-        // the concealed promise with plain text so clipboard managers record
-        // it and it survives this app exiting.
-        let _ = app_handle.clipboard().write_text(&p.transcript);
-        info!("[reliable-paste] left transcript on clipboard as plain text");
     } else if let Some(saved) = p.saved.take() {
-        match read_at {
-            // Read: leave the transcript up for the rest of the restore delay,
-            // as data, since the promise's owner goes away below.
-            Some(read_at) => {
-                let change_count = replace_promise_with_data(&p.transcript);
-                clipboard_restore::schedule(app_handle, saved, change_count, read_at);
+        // The provider goes away below. Keep a temporary transcript concealed,
+        // but leave ordinary text for CopyToClipboard, even after a timeout.
+        let publish = |markers: &[&str]| {
+            clipboard_restore::publish(&board, p.change_count, &p.transcript, markers, || {
+                saved.restore(app_handle)
+            })
+        };
+        if p.preserve_transcript {
+            if let Err(e) = publish(&[]) {
+                error!("[reliable-paste] {e}");
             }
+        } else if let Some(read_at) = read_at {
+            match publish(&CONCEALMENT_TYPES) {
+                Ok(count) => clipboard_restore::schedule(app_handle, saved, count, read_at),
+                Err(e) => error!("[reliable-paste] {e}"),
+            }
+        } else {
             // Nobody read it within the timeout: waiting longer won't help.
-            None => {
-                saved.restore(app_handle);
-                info!("[reliable-paste] restored previous clipboard");
-            }
+            saved.restore(app_handle);
+            info!("[reliable-paste] restored previous clipboard");
         }
     }
 
@@ -190,24 +190,9 @@ fn settle(
     p.provider = None;
 }
 
-/// Puts the transcript itself on the pasteboard in place of the promise, with
-/// the same concealment markers. Returns the new changeCount.
-fn replace_promise_with_data(text: &str) -> NSInteger {
-    let pasteboard = NSPasteboard::generalPasteboard();
-    pasteboard.clearContents();
-    // SAFETY: NSPasteboardTypeString is a read-only framework static.
-    let _ =
-        pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
-    let marker = NSString::from_str("");
-    for t in CONCEALMENT_TYPES {
-        let _ = pasteboard.setString_forType(&marker, &NSString::from_str(t));
-    }
-    pasteboard.changeCount()
-}
-
 /// If a previous transaction is still holding the clipboard, settle it now so
 /// the caller's snapshot captures the user's original clipboard content.
-fn flush_pending(app_handle: &AppHandle, enigo: &mut enigo::Enigo) {
+pub(crate) fn flush_pending(app_handle: &AppHandle, enigo: &mut enigo::Enigo) {
     let previous = match PENDING.lock() {
         Ok(mut slot) => slot.take(),
         Err(_) => None,
@@ -289,7 +274,7 @@ pub(super) fn run(
     // Settle any previous transaction first, and take over a restore still
     // pending, so the snapshot is the user's clipboard, not a transcript.
     flush_pending(app_handle, enigo);
-    let saved = clipboard_restore::take_saved(app_handle);
+    let (saved, before) = clipboard_restore::take_saved(app_handle);
 
     let state = Arc::new(Mutex::new(TxState::new()));
     let provider = HandyPasteProvider::new(state.clone(), text.to_string());
@@ -304,11 +289,16 @@ pub(super) fn run(
 
     // declareTypes:owner: clears the pasteboard and puts our promise on it;
     // the return value is the new changeCount.
+    if pasteboard.changeCount() != before {
+        return Err("Clipboard changed before declaring the pasteboard promise".into());
+    }
     let change_count: NSInteger =
         unsafe { msg_send![&*pasteboard, declareTypes: &*types, owner: &*provider] };
     if change_count <= 0 {
         // Put back what `take_saved` took over, for the fallback paste to save.
-        saved.restore(app_handle);
+        if pasteboard.changeCount() == before {
+            saved.restore(app_handle);
+        }
         return Err("declareTypes:owner: failed".to_string());
     }
     info!("[reliable-paste] published transcript as lazy promise (changeCount {change_count})");

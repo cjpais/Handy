@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use crate::clipboard_restore;
 use crate::input::{self, EnigoState};
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
@@ -115,9 +117,27 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    #[cfg(target_os = "macos")] clipboard_handling: ClipboardHandling,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let saved = crate::clipboard_restore::take_saved(app_handle);
+    let (saved, change_count) = {
+        // Reliable Paste can be switched off while its promise is still live.
+        // Settle it before taking the next snapshot, just as another reliable paste would.
+        let app = app_handle.clone();
+        with_enigo(app_handle, move |enigo| {
+            crate::paste_tx::flush_pending(&app, enigo);
+            Ok(())
+        })?;
+        let (saved, before) = clipboard_restore::take_saved(app_handle);
+        let count = clipboard_restore::publish(
+            &objc2_app_kit::NSPasteboard::generalPasteboard(),
+            before,
+            text,
+            &[],
+            || saved.restore(app_handle),
+        )?;
+        (saved, count)
+    };
     #[cfg(not(target_os = "macos"))]
     let saved = SavedClipboard::read(app_handle);
 
@@ -139,18 +159,14 @@ fn paste_via_clipboard(
     };
 
     // Write text to clipboard first
+    #[cfg(not(target_os = "macos"))]
     if let Err(e) = write_text_to_clipboard(app_handle, text) {
         #[cfg(target_os = "linux")]
         if let Some(saved) = saved_primary {
             crate::primary_selection::restore(saved);
         }
-        // A previous transcript may still be up, its restore taken over.
-        #[cfg(target_os = "macos")]
-        saved.restore(app_handle);
         return Err(e);
     }
-    #[cfg(target_os = "macos")]
-    let change_count = crate::clipboard_restore::change_count();
 
     std::thread::sleep(Duration::from_millis(paste_delay_ms));
 
@@ -167,13 +183,19 @@ fn paste_via_clipboard(
         // Fall back to enigo if no native tool handled it
         if !key_combo_sent {
             let paste_method = *paste_method;
-            with_enigo(app_handle, move |enigo| match paste_method {
-                // The legacy path cannot detect a mistimed chord, so it keeps the
-                // conservative 100ms modifier hold.
-                PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
-                PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
-                PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
-                _ => Err("Invalid paste method for clipboard paste".into()),
+            with_enigo(app_handle, move |enigo| {
+                #[cfg(target_os = "macos")]
+                if !clipboard_restore::still_ours(change_count) {
+                    return Err("Clipboard changed before the paste keystroke".into());
+                }
+                match paste_method {
+                    // The legacy path cannot detect a mistimed chord, so it keeps the
+                    // conservative 100ms modifier hold.
+                    PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
+                    PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
+                    PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
+                    _ => Err("Invalid paste method for clipboard paste".into()),
+                }
             })?;
         }
 
@@ -185,10 +207,10 @@ fn paste_via_clipboard(
     finish_clipboard_paste(paste_result, paste_delay_after_ms, || {
         // Restore the original clipboard even when key injection failed.
         #[cfg(target_os = "macos")]
-        if pasted {
-            crate::clipboard_restore::schedule(app_handle, saved, change_count, Instant::now());
-        } else {
+        if !pasted && clipboard_restore::still_ours(change_count) {
             saved.restore(app_handle);
+        } else if pasted && clipboard_handling == ClipboardHandling::DontModify {
+            clipboard_restore::schedule(app_handle, saved, change_count, Instant::now());
         }
         #[cfg(not(target_os = "macos"))]
         saved.restore(app_handle);
@@ -1031,6 +1053,8 @@ fn paste_as_configured(
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                #[cfg(target_os = "macos")]
+                settings.clipboard_handling,
             )?
         }
         PasteMethod::ExternalScript => {
@@ -1051,6 +1075,16 @@ fn paste_as_configured(
         }) {
             log::warn!("Paste succeeded, but auto-submit failed: {error}");
         }
+    }
+
+    // A macOS clipboard paste already left the transcript in place for
+    // CopyToClipboard. Writing it again here could overwrite a newer copy.
+    #[cfg(target_os = "macos")]
+    if matches!(
+        paste_method,
+        PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert
+    ) {
+        return Ok(());
     }
 
     // After pasting, optionally copy to clipboard based on settings
