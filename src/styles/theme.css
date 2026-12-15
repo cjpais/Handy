@@ -144,6 +144,16 @@
   --color-mascot-shade: #dadada;
   --color-mascot-tongue: #faa2ca;
   --color-wordmark-shine: #f9c5e8;
+  /* Demo's laptop: the lid's rim, camera and notch, the base's top edge and
+     the shadow under its windows; and its pointer, with edge and shadow. */
+  --color-demo-lid-rim: rgb(255 255 255 / 0.08);
+  --color-demo-cam: rgb(255 255 255 / 0.25);
+  --color-demo-notch: #000;
+  --color-demo-base-rim: rgb(255 255 255 / 0.35);
+  --color-demo-window-shadow: rgb(40 20 50 / 0.16);
+  --color-demo-pointer: #111;
+  --color-demo-pointer-edge: #fff;
+  --color-demo-pointer-shadow: rgb(0 0 0 / 0.25);
 
   /* Active palette — defaults to light, follows the OS via the media query
      below, or is forced by `data-theme` (see the overrides below). */
