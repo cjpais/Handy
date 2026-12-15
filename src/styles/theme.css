@@ -128,6 +128,8 @@
 
   /* Tokens that do not change between light and dark */
   --color-background-ui: #da5893;
+  /* Text and icons drawn on a background-ui fill. */
+  --color-on-background-ui: #fff;
   --color-mid-gray: #808080;
 
   /* Active palette — defaults to light, follows the OS via the media query
