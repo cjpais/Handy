@@ -130,6 +130,14 @@
   --color-background-ui: #da5893;
   /* Text and icons drawn on a background-ui fill. */
   --color-on-background-ui: #fff;
+  /* Text on a logo-primary fill (the portable update button). */
+  --color-on-logo-primary: #fff;
+  /* The switch's knob, on and off. */
+  --color-switch-knob: #fff;
+  /* The dimmed backdrop behind a dialog. */
+  --color-scrim: rgb(0 0 0 / 0.5);
+  /* What surfaces darken toward, like the log console. */
+  --color-shade: #000;
   --color-mid-gray: #808080;
   /* Mascot's glove, its shadow and tongue; the shine on the wordmark. */
   --color-mascot-glove: #fff;
