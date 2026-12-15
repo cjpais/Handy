@@ -18,6 +18,9 @@
   --color-plum-pick: var(--color-plum-pick);
   --color-demo-window: var(--color-demo-window);
   --color-mascot-line: var(--color-mascot-line);
+  --color-mascot-glove: var(--color-mascot-glove);
+  --color-mascot-shade: var(--color-mascot-shade);
+  --color-mascot-tongue: var(--color-mascot-tongue);
   --color-wash: var(--color-wash);
   --color-moss-wash: var(--color-moss-wash);
   --color-warning-wash: var(--color-warning-wash);
@@ -270,4 +273,8 @@
   fill: var(--color-wordmark-stroke);
   stroke: var(--color-wordmark-stroke);
   stroke-width: 1;
+}
+
+.logo-shine {
+  fill: var(--color-wordmark-shine);
 }

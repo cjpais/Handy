@@ -131,6 +131,11 @@
   /* Text and icons drawn on a background-ui fill. */
   --color-on-background-ui: #fff;
   --color-mid-gray: #808080;
+  /* Mascot's glove, its shadow and tongue; the shine on the wordmark. */
+  --color-mascot-glove: #fff;
+  --color-mascot-shade: #dadada;
+  --color-mascot-tongue: #faa2ca;
+  --color-wordmark-shine: #f9c5e8;
 
   /* Active palette — defaults to light, follows the OS via the media query
      below, or is forced by `data-theme` (see the overrides below). */
