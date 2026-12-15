@@ -271,6 +271,7 @@
       "fromAll": "De todos os modelos"
     },
     "speed": "Velocidade",
+    "speedHeader": "Velocidade",
     "size": "Tamanho",
     "accuracy": "Precisão",
     "search": "Buscar modelos",

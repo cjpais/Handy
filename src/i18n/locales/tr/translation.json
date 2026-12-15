@@ -271,6 +271,7 @@
       "fromAll": "Tüm modeller arasından"
     },
     "speed": "Hız",
+    "speedHeader": "Hız",
     "size": "Boyut",
     "accuracy": "Doğruluk",
     "search": "Model ara",

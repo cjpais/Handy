@@ -271,6 +271,7 @@
       "fromAll": "Bland alla modeller"
     },
     "speed": "Hastighet",
+    "speedHeader": "Hastighet",
     "size": "Storlek",
     "accuracy": "Noggrannhet",
     "search": "Sök modeller",

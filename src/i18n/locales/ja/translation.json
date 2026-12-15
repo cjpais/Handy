@@ -271,6 +271,7 @@
       "fromAll": "すべてのモデルから"
     },
     "speed": "速度",
+    "speedHeader": "速度",
     "size": "サイズ",
     "accuracy": "精度",
     "search": "モデルを検索",

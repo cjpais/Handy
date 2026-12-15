@@ -271,6 +271,7 @@
       "fromAll": "전체 모델에서"
     },
     "speed": "속도",
+    "speedHeader": "속도",
     "size": "크기",
     "accuracy": "정확도",
     "search": "모델 검색",

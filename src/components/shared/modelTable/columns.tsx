@@ -38,6 +38,10 @@ export const rowGrid = (actions: boolean) =>
 export const CODE_CLASS =
   "text-tag font-semibold leading-[14px] tracking-[0.02em] text-ink-3 uppercase";
 
+/** Truncates instead of spilling into its neighbour, since translations often outgrow the column.
+ * The extra 6px lets a word that is just too wide borrow the gap. */
+const HEAD_CLASS = `min-w-0 max-w-[calc(100%+6px)] truncate ${CODE_CLASS}`;
+
 /** A part's view-transition name (onboarding's moves), or nothing. */
 export type VtName = (part?: string) => Record<string, string> | undefined;
 
@@ -64,12 +68,16 @@ export const Codes: React.FC<{ langs: string[]; vt?: VtName }> = ({
           </span>
         ))
       ) : (
-        <span className={CODE_CLASS} title={t("modelTable.accuracy")}>
+        <span className={HEAD_CLASS} title={t("modelTable.accuracy")}>
           {t("modelTable.allLanguages")}
         </span>
       )}
-      <span className={CODE_CLASS}>{t("modelTable.speed")}</span>
-      <span className={CODE_CLASS}>{t("modelTable.size")}</span>
+      <span className={HEAD_CLASS} title={t("modelTable.speed")}>
+        {t("modelTable.speedHeader")}
+      </span>
+      <span className={HEAD_CLASS} title={t("modelTable.size")}>
+        {t("modelTable.size")}
+      </span>
     </span>
   );
 };

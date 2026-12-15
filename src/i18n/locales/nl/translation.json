@@ -271,6 +271,7 @@
       "fromAll": "Uit alle modellen"
     },
     "speed": "Snelheid",
+    "speedHeader": "Snelheid",
     "size": "Grootte",
     "accuracy": "Nauwkeurigheid",
     "search": "Modellen zoeken",
