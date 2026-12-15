@@ -866,6 +866,12 @@ impl ShortcutAction for TranscribeAction {
                                     processed.post_processed_text.clone(),
                                     processed.post_process_prompt.clone(),
                                     language,
+                                    Some(
+                                        sample_count as f64
+                                            / crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE
+                                                as f64
+                                            * 1000.0,
+                                    ),
                                 ) {
                                     error!("Failed to save history entry: {}", err);
                                 }
@@ -1014,6 +1020,7 @@ impl ShortcutAction for TranscribeAction {
                                     file_name,
                                     String::new(),
                                     post_process,
+                                    None,
                                     None,
                                     None,
                                     None,

@@ -18,6 +18,7 @@
     "advanced": "Erweitert",
     "postProcessing": "Nachbearbeitung",
     "history": "Verlauf",
+    "stats": "Stats",
     "debug": "Debug",
     "about": "Info"
   },
@@ -900,6 +901,21 @@
           "details": "Handy verwendet ggml für schnelle, lokale Sprach-zu-Text-Verarbeitung. Dank an Georgi Gerganov und die Mitwirkenden für ihre großartige Arbeit."
         }
       }
+    },
+    "stats": {
+      "title": "Stats",
+      "wordsToday": "Words today",
+      "dictations": "{{n}} dictations, {{time}} spoken",
+      "empty": "No dictations yet",
+      "streak": "Streak",
+      "keepGoing": "Keep it going",
+      "startStreak": "Speak once a day to start",
+      "avgWpm": "Avg speaking WPM",
+      "allTime": "{{words}} words all time, {{n}} dictations",
+      "timeSaved": "Time saved",
+      "vsTyping": "vs typing at {{wpm}} WPM",
+      "last7Days": "Last 7 days",
+      "estimatedNote": "Durations are estimated for {{n}} older dictations."
     }
   },
   "footer": {

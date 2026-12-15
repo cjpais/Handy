@@ -18,6 +18,7 @@
     "advanced": "Розширені",
     "postProcessing": "Постобробка",
     "history": "Історія",
+    "stats": "Stats",
     "debug": "Дебаг",
     "about": "Інфо"
   },
@@ -900,6 +901,21 @@
           "details": "Handy використовує ggml для швидкої локальної обробки мовлення в текст. Дякуємо за чудову роботу Георгію Герганову та контриб'юторам."
         }
       }
+    },
+    "stats": {
+      "title": "Stats",
+      "wordsToday": "Words today",
+      "dictations": "{{n}} dictations, {{time}} spoken",
+      "empty": "No dictations yet",
+      "streak": "Streak",
+      "keepGoing": "Keep it going",
+      "startStreak": "Speak once a day to start",
+      "avgWpm": "Avg speaking WPM",
+      "allTime": "{{words}} words all time, {{n}} dictations",
+      "timeSaved": "Time saved",
+      "vsTyping": "vs typing at {{wpm}} WPM",
+      "last7Days": "Last 7 days",
+      "estimatedNote": "Durations are estimated for {{n}} older dictations."
     }
   },
   "footer": {

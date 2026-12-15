@@ -18,6 +18,7 @@
     "advanced": "高级",
     "postProcessing": "后处理",
     "history": "历史记录",
+    "stats": "Stats",
     "debug": "调试",
     "about": "关于"
   },
@@ -900,6 +901,21 @@
           "details": "Handy 使用 ggml 进行快速的本地语音转文字处理。感谢 Georgi Gerganov 和贡献者们的出色工作。"
         }
       }
+    },
+    "stats": {
+      "title": "Stats",
+      "wordsToday": "Words today",
+      "dictations": "{{n}} dictations, {{time}} spoken",
+      "empty": "No dictations yet",
+      "streak": "Streak",
+      "keepGoing": "Keep it going",
+      "startStreak": "Speak once a day to start",
+      "avgWpm": "Avg speaking WPM",
+      "allTime": "{{words}} words all time, {{n}} dictations",
+      "timeSaved": "Time saved",
+      "vsTyping": "vs typing at {{wpm}} WPM",
+      "last7Days": "Last 7 days",
+      "estimatedNote": "Durations are estimated for {{n}} older dictations."
     }
   },
   "footer": {
