@@ -1,7 +1,8 @@
 /* Handy Colors: every color the app uses comes from here. Pick by job:
  * greys (ink-2, ink-3, line-strong, line, wash) for text, edges and fills;
- * logo-primary / background-ui for brand and primary actions; plum for keys
- * and picks (onboarding); moss / warning / error (+ -wash) for status.
+ * logo-primary / background-ui for brand and primary actions, on-* for what
+ * sits on them; plum for keys and picks (onboarding); moss / warning / error
+ * (+ -wash) for status; scrim, shade and shadow-* for depth.
  * demo-*, wordmark and mascot are illustration, not UI.
  *
  * Tokens using color-mix() need a precomputed copy in the @supports block at
@@ -154,6 +155,16 @@
   --color-demo-pointer: #111;
   --color-demo-pointer-edge: #fff;
   --color-demo-pointer-shadow: rgb(0 0 0 / 0.25);
+
+  /* Shadows under floating UI: menus, popovers, the language select,
+     tooltips, and Try It's bubble and panel. */
+  --shadow-menu:
+    0 14px 36px -10px rgb(0 0 0 / 0.35), 0 2px 6px rgb(0 0 0 / 0.08);
+  --shadow-popover: 0 12px 32px -12px rgba(0, 0, 0, 0.35);
+  --shadow-select: 0 10px 30px rgba(15, 15, 15, 0.2);
+  --shadow-tooltip: 0 8px 24px -10px rgba(0, 0, 0, 0.45);
+  --shadow-bubble: 0 6px 18px -8px rgb(0 0 0 / 0.22);
+  --shadow-panel: 0 14px 34px -12px rgb(0 0 0 / 0.3);
 
   /* Active palette — defaults to light, follows the OS via the media query
      below, or is forced by `data-theme` (see the overrides below). */

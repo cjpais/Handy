@@ -32,6 +32,9 @@
   --color-ink-3: var(--color-ink-3);
   --color-line: var(--color-line);
   --color-line-strong: var(--color-line-strong);
+  --shadow-menu: var(--shadow-menu);
+  --shadow-popover: var(--shadow-popover);
+  --shadow-tooltip: var(--shadow-tooltip);
 }
 
 /* Noto Sans CJK subset (see src/lib/utils/cjkFont.ts): Windows' CJK fonts
