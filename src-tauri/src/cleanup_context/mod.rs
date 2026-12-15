@@ -110,7 +110,9 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    /// A provider may echo part of the input in its error response.
+    /// Native Apple Intelligence errors can quote the input. HTTP providers
+    /// return a sanitized diagnostic from llm_client instead.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub fn error_for_log<'a>(&self, error: &'a str) -> &'a str {
         if self.png.is_some() || !self.field.is_empty() || !self.selected.is_empty() {
             "provider error details omitted for desktop context"
@@ -226,6 +228,12 @@ use platform::focused_window;
 fn encode_png(image: RgbaImage) -> Option<String> {
     let mut png = Cursor::new(Vec::new());
     image.write_to(&mut png, ImageFormat::Png).ok()?;
+    log::debug!(
+        "Post-processing screenshot: {}x{} png_bytes={}",
+        image.width(),
+        image.height(),
+        png.get_ref().len()
+    );
     Some(STANDARD.encode(png.into_inner()))
 }
 

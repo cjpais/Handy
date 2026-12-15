@@ -418,8 +418,7 @@ async fn post_process_transcription(
             Err(e) => {
                 warn!(
                     "Structured output failed for provider '{}': {}. Falling back to legacy mode.",
-                    provider.id,
-                    context.error_for_log(&e)
+                    provider.id, e
                 );
                 // Fall through to legacy mode below
             }
@@ -455,7 +454,7 @@ async fn post_process_transcription(
             error!(
                 "LLM post-processing failed for provider '{}': {}. Falling back to original transcription.",
                 provider.id,
-                context.error_for_log(&e)
+                e
             );
             PostProcessOutcome::Failed
         }

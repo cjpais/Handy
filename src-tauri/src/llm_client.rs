@@ -467,6 +467,50 @@ fn report_reqwest_error(context: &str, error: &reqwest::Error) -> String {
     details
 }
 
+/// Accept machine identifiers and parameter paths such as messages[0].content[1].
+fn diagnostic_id(value: &str) -> Option<&str> {
+    (!value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.[]".contains(&b)))
+    .then_some(value)
+}
+
+/// Summarize each failure before retrying. A provider's message, raw body or
+/// JSON parsing error can quote the prompt, captured text or encoded image.
+async fn completion_error(response: reqwest::Response) -> String {
+    let mut details = format!("API request failed with status {}", response.status());
+    let request_id = [
+        "apim-request-id",
+        "x-request-id",
+        "x-ms-request-id",
+        "request-id",
+    ]
+    .into_iter()
+    .find_map(|name| diagnostic_id(response.headers().get(name)?.to_str().ok()?));
+    if let Some(id) = request_id {
+        details.push_str(&format!(" request_id={id}"));
+    }
+    let Ok(body) = response.json::<Value>().await else {
+        return details;
+    };
+    let error = &body["error"];
+    for (name, value) in [
+        ("code", &error["code"]),
+        ("type", &error["type"]),
+        ("inner_code", &error["innererror"]["code"]),
+        ("param", &error["param"]),
+        ("target", &error["target"]),
+    ] {
+        if let Some(id) = value.as_str().and_then(diagnostic_id) {
+            details.push_str(&format!(" {name}={id}"));
+        } else if let Some(number) = value.as_i64() {
+            details.push_str(&format!(" {name}={number}"));
+        }
+    }
+    details
+}
+
 /// Send a chat completion request to an OpenAI-compatible API
 /// Returns Ok(Some(content)) on success, Ok(None) if response has no content,
 /// or Err on actual errors (HTTP, parsing, etc.)
@@ -582,17 +626,14 @@ pub async fn send_chat_completion_with_schema(
         sanitized_url(response.url())
     );
 
-    // A 400/422 on a request carrying reasoning fields is almost always
-    // the endpoint rejecting those fields — retry once without them.
+    // A 400/422 can have other causes. Remember a rejection only if omitting
+    // the reasoning fields resolves it.
     if !status.is_success()
         && matches!(status.as_u16(), 400 | 422)
         && !request_body.reasoning.is_empty()
     {
-        // Validation errors can echo the field, selection or encoded screenshot.
-        info!(
-            "Endpoint rejected request with reasoning fields (status {}). Retrying without reasoning fields",
-            status
-        );
+        let failure = completion_error(response).await;
+        info!("{failure}. Retrying without reasoning fields");
 
         request_body.reasoning = ReasoningParams::default();
         response = client
@@ -621,14 +662,7 @@ pub async fn send_chat_completion_with_schema(
     }
 
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
-        return Err(format!(
-            "API request failed with status {}: {}",
-            status, error_text
-        ));
+        return Err(completion_error(response).await);
     }
 
     let completion: ChatCompletionResponse = response
@@ -700,14 +734,7 @@ async fn send_anthropic_message(
     );
 
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
-        return Err(format!(
-            "API request failed with status {}: {}",
-            status, error_text
-        ));
+        return Err(completion_error(response).await);
     }
 
     let message: AnthropicMessagesResponse = response
@@ -854,18 +881,30 @@ mod tests {
     }
 
     async fn serve_one_response(status: &str, body: &str) -> String {
+        serve_responses(&[(status, body)]).await
+    }
+
+    /// Serve one response per connection so a retry can have its own request ID.
+    async fn serve_responses(responses: &[(&str, &str)]) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
+        let replies: Vec<_> = responses
+            .iter()
+            .map(|(status, body)| {
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            })
+            .collect();
 
         tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0_u8; 2048];
-            let _ = stream.read(&mut request).await.unwrap();
-            stream.write_all(response.as_bytes()).await.unwrap();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0_u8; 2048];
+                let _ = stream.read(&mut request).await.unwrap();
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
         });
 
         format!("http://{address}")
@@ -923,6 +962,70 @@ mod tests {
         assert_eq!(
             sanitized_url_for_log("not a URL containing secret"),
             "<invalid URL>"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejection_keeps_azure_metadata_without_echoing_desktop_content() {
+        let url = serve_one_response(
+            "400 Bad Request\r\napim-request-id: first-id\r\nx-request-id: other-id",
+            r#"{"error":{"code":"content_filter","type":"invalid_request_error",
+                "innererror":{"code":"ResponsibleAIPolicyViolation","message":"private field"},
+                "param":"messages[0].content[1].image_url",
+                "message":"private transcript data:image/png;base64,secret"}}"#,
+        )
+        .await;
+        let response = reqwest::get(url).await.unwrap();
+        assert_eq!(
+            completion_error(response).await,
+            "API request failed with status 400 Bad Request request_id=first-id code=content_filter type=invalid_request_error inner_code=ResponsibleAIPolicyViolation param=messages[0].content[1].image_url"
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_reports_its_own_rejection_without_logging_free_text() {
+        let url = serve_responses(&[
+            (
+                "400 Bad Request\r\napim-request-id: first-id",
+                "private text",
+            ),
+            (
+                "400 Bad Request\r\nx-request-id: retry-id",
+                r#"{"error":{"code":400,"param":"private text","target":"image_url",
+                    "message":"private field","type":"data:image/png;base64,secret"}}"#,
+            ),
+        ])
+        .await;
+        let error = send_chat_completion(
+            &provider("custom", &url),
+            "key".into(),
+            "test-model",
+            MessageContent::user(
+                "private text".into(),
+                Some("secret"),
+                &PostProcessApiFormat::OpenAi,
+            ),
+            Some("medium".into()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "API request failed with status 400 Bad Request request_id=retry-id code=400 target=image_url"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_json_rejection_keeps_status_and_request_id_only() {
+        let url = serve_one_response(
+            "502 Bad Gateway\r\nx-ms-request-id: gateway-id",
+            "<html>private transcript</html>",
+        )
+        .await;
+        let response = reqwest::get(url).await.unwrap();
+        assert_eq!(
+            completion_error(response).await,
+            "API request failed with status 502 Bad Gateway request_id=gateway-id"
         );
     }
 

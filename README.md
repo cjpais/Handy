@@ -106,7 +106,10 @@ Window: ${window_screenshot}
 
 Text depends on what the app exposes through accessibility. Screenshots require a model that accepts images, and on macOS, Screen Recording permission. The built-in Apple Intelligence provider uses text only. Linux window capture uses X11 and skips screenshots on Wayland. If a source is unavailable, cleanup continues without it.
 
-On macOS, check `~/Library/Logs/com.pais.handy/handy.log` for capture warnings and `~/Library/Logs/DiagnosticReports/` for system crash reports.
+**Troubleshooting.** At the Debug log level, search for `Post-processing screenshot` to see the image dimensions and PNG byte count. Search for `API request failed` to see the HTTP status and any request ID, error code or rejected parameter the provider supplied. A retry without reasoning settings can have a different request ID. These entries omit the image, dictation, captured text and provider's error message.
+
+- Windows stores the log in `%LOCALAPPDATA%\com.pais.handy\logs\handy.log`. If [Windows crash dump collection](https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps) is enabled, its default folder is `%LOCALAPPDATA%\CrashDumps\`.
+- On macOS, check `~/Library/Logs/com.pais.handy/handy.log` for the log and `~/Library/Logs/DiagnosticReports/` for system crash reports.
 
 ### Debug Mode
 
