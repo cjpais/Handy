@@ -37,12 +37,17 @@ static MIGRATIONS: &[M] = &[
 
 /// Nullable columns added outside [`MIGRATIONS`]; see
 /// [`HistoryManager::apply_migrations`].
-const ADDED_COLUMNS: &[&str] = &["source_name", "language", "language_source"];
+const ADDED_COLUMNS: &[(&str, &str)] = &[
+    ("source_name", "TEXT"),
+    ("language", "TEXT"),
+    ("language_source", "TEXT"),
+    ("duration_ms", "REAL"),
+];
 
 /// Every column a [`HistoryEntry`] is read from.
 const ENTRY_COLUMNS: &str = "id, file_name, timestamp, saved, title, transcription_text, \
     post_processed_text, post_process_prompt, post_process_requested, source_name, language, \
-    language_source";
+    language_source, duration_ms";
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct PaginatedHistory {
@@ -81,6 +86,32 @@ pub struct HistoryEntry {
     pub language: Option<String>,
     /// How that language was chosen; `None` before it was recorded.
     pub language_source: Option<LanguageSource>,
+    /// How long the recording ran, in milliseconds; `None` for entries saved
+    /// before durations were tracked and for file transcriptions.
+    pub duration_ms: Option<f64>,
+}
+
+/// One day of dictation totals for the stats page.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct StatsDay {
+    pub date: String,
+    pub label: String,
+    pub words: i64,
+}
+
+/// Aggregate dictation stats shown in the Stats tab.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct DictationStats {
+    pub today_words: i64,
+    pub today_count: i64,
+    pub today_seconds: f64,
+    pub streak: i64,
+    pub total_words: i64,
+    pub total_count: i64,
+    pub total_seconds: f64,
+    pub avg_wpm: f64,
+    pub measured_count: i64,
+    pub week: Vec<StatsDay>,
 }
 
 pub struct HistoryManager {
@@ -173,10 +204,10 @@ impl HistoryManager {
 
         // Not a migration: a higher user_version makes released builds refuse
         // the database, while an extra nullable column is invisible to them.
-        for column in ADDED_COLUMNS {
+        for (column, sql_type) in ADDED_COLUMNS {
             if !Self::has_column(conn, column)? {
                 conn.execute(
-                    &format!("ALTER TABLE transcription_history ADD COLUMN {column} TEXT"),
+                    &format!("ALTER TABLE transcription_history ADD COLUMN {column} {sql_type}"),
                     [],
                 )?;
                 info!("Added the {column} column to transcription history");
@@ -272,6 +303,7 @@ impl HistoryManager {
                 .get::<_, Option<String>>("language_source")?
                 .as_deref()
                 .and_then(LanguageSource::parse),
+            duration_ms: row.get("duration_ms")?,
         })
     }
 
@@ -289,6 +321,7 @@ impl HistoryManager {
         post_processed_text: Option<String>,
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
+        duration_ms: Option<f64>,
     ) -> Result<HistoryEntry> {
         let (language, language_source) = split_language(language);
         let entry = self.insert_entry(HistoryEntry {
@@ -304,6 +337,7 @@ impl HistoryManager {
             source_name: None,
             language,
             language_source,
+            duration_ms,
         })?;
 
         self.cleanup_old_entries()?;
@@ -328,6 +362,7 @@ impl HistoryManager {
             source_name: Some(source_name),
             language: None,
             language_source: None,
+            duration_ms: None,
         })
     }
 
@@ -348,8 +383,9 @@ impl HistoryManager {
                 post_process_requested,
                 source_name,
                 language,
-                language_source
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                language_source,
+                duration_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 &entry.file_name,
                 entry.timestamp,
@@ -362,6 +398,7 @@ impl HistoryManager {
                 &entry.source_name,
                 &entry.language,
                 entry.language_source.map(LanguageSource::as_str),
+                entry.duration_ms,
             ],
         )?;
         entry.id = conn.last_insert_rowid();
@@ -609,6 +646,115 @@ impl HistoryManager {
         }
 
         Ok(PaginatedHistory { entries, has_more })
+    }
+
+    /// Aggregate stats over dictations. File transcriptions are left out: they
+    /// are not spoken words.
+    pub fn get_dictation_stats(&self) -> Result<DictationStats> {
+        use chrono::{NaiveDate, TimeZone};
+        use std::collections::HashMap;
+
+        const SPEAKING_WPM_FALLBACK: f64 = 150.0;
+
+        let conn = self.get_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT timestamp, transcription_text, post_processed_text, duration_ms
+             FROM transcription_history
+             WHERE source_name IS NULL
+             ORDER BY timestamp ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ))
+        })?;
+
+        let today = Local::now().date_naive();
+        let mut per_day: HashMap<NaiveDate, i64> = HashMap::new();
+        let mut total_words = 0i64;
+        let mut total_seconds = 0.0f64;
+        let mut total_count = 0i64;
+        let mut measured_count = 0i64;
+        let mut today_words = 0i64;
+        let mut today_seconds = 0.0f64;
+        let mut today_count = 0i64;
+
+        for row in rows {
+            let (timestamp, text, post, duration_ms) = row?;
+            let words = post
+                .unwrap_or(text)
+                .split_whitespace()
+                .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+                .count() as i64;
+            let seconds = match duration_ms {
+                Some(ms) if ms > 0.0 => {
+                    measured_count += 1;
+                    ms / 1000.0
+                }
+                _ => words as f64 * 60.0 / SPEAKING_WPM_FALLBACK,
+            };
+
+            total_words += words;
+            total_seconds += seconds;
+            total_count += 1;
+
+            let Some(dt) = Local.timestamp_opt(timestamp, 0).single() else {
+                continue;
+            };
+            let day = dt.date_naive();
+            *per_day.entry(day).or_insert(0) += words;
+            if day == today {
+                today_words += words;
+                today_seconds += seconds;
+                today_count += 1;
+            }
+        }
+
+        // A streak survives today until the day ends.
+        let mut streak = 0i64;
+        let mut cursor = if per_day.contains_key(&today) {
+            today
+        } else {
+            today - chrono::Duration::days(1)
+        };
+        while per_day.contains_key(&cursor) {
+            streak += 1;
+            cursor -= chrono::Duration::days(1);
+        }
+
+        let week: Vec<StatsDay> = (0..7)
+            .rev()
+            .map(|back| {
+                let day = today - chrono::Duration::days(back);
+                StatsDay {
+                    date: day.format("%Y-%m-%d").to_string(),
+                    label: day.format("%a").to_string(),
+                    words: per_day.get(&day).copied().unwrap_or(0),
+                }
+            })
+            .collect();
+
+        let avg_wpm = if total_seconds > 0.0 {
+            total_words as f64 / (total_seconds / 60.0)
+        } else {
+            0.0
+        };
+
+        Ok(DictationStats {
+            today_words,
+            today_count,
+            today_seconds,
+            streak,
+            total_words,
+            total_count,
+            total_seconds,
+            avg_wpm,
+            measured_count,
+            week,
+        })
     }
 
     #[cfg(test)]

@@ -18,6 +18,7 @@
     "advanced": "Avanzate",
     "postProcessing": "Post-Elaborazione",
     "history": "Cronologia",
+    "stats": "Stats",
     "debug": "Debug",
     "about": "Informazioni"
   },
@@ -900,6 +901,21 @@
           "details": "Handy usa ggml per il riconoscimento vocale veloce in locale. Grazie a Georgi Gerganov e collaboratori per il fantastico lavoro."
         }
       }
+    },
+    "stats": {
+      "title": "Stats",
+      "wordsToday": "Words today",
+      "dictations": "{{n}} dictations, {{time}} spoken",
+      "empty": "No dictations yet",
+      "streak": "Streak",
+      "keepGoing": "Keep it going",
+      "startStreak": "Speak once a day to start",
+      "avgWpm": "Avg speaking WPM",
+      "allTime": "{{words}} words all time, {{n}} dictations",
+      "timeSaved": "Time saved",
+      "vsTyping": "vs typing at {{wpm}} WPM",
+      "last7Days": "Last 7 days",
+      "estimatedNote": "Durations are estimated for {{n}} older dictations."
     }
   },
   "footer": {

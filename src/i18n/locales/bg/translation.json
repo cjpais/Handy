@@ -18,6 +18,7 @@
     "advanced": "Разширени",
     "postProcessing": "Постобработка",
     "history": "История",
+    "stats": "Stats",
     "debug": "Отстраняване",
     "about": "За приложението"
   },
@@ -900,6 +901,21 @@
           "details": "Handy използва ggml за бързо локално реч-към-текст. Благодарности на Georgi Gerganov и сътрудниците за отличната работа."
         }
       }
+    },
+    "stats": {
+      "title": "Stats",
+      "wordsToday": "Words today",
+      "dictations": "{{n}} dictations, {{time}} spoken",
+      "empty": "No dictations yet",
+      "streak": "Streak",
+      "keepGoing": "Keep it going",
+      "startStreak": "Speak once a day to start",
+      "avgWpm": "Avg speaking WPM",
+      "allTime": "{{words}} words all time, {{n}} dictations",
+      "timeSaved": "Time saved",
+      "vsTyping": "vs typing at {{wpm}} WPM",
+      "last7Days": "Last 7 days",
+      "estimatedNote": "Durations are estimated for {{n}} older dictations."
     }
   },
   "footer": {

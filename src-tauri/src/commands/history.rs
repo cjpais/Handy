@@ -1,5 +1,5 @@
 use crate::managers::{
-    history::{HistoryEntry, HistoryManager, PaginatedHistory},
+    history::{DictationStats, HistoryEntry, HistoryManager, PaginatedHistory},
     transcription_jobs::TranscriptionJobManager,
 };
 use std::path::PathBuf;
@@ -90,6 +90,16 @@ pub async fn transcribe_file(
     tauri::async_runtime::spawn_blocking(move || jobs.transcribe_file(PathBuf::from(path)))
         .await
         .map_err(|e| format!("Failed to read the file: {}", e))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_dictation_stats(
+    history_manager: State<'_, Arc<HistoryManager>>,
+) -> Result<DictationStats, String> {
+    history_manager
+        .get_dictation_stats()
         .map_err(|e| e.to_string())
 }
 
