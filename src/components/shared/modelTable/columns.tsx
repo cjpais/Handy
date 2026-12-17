@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import type { CatalogModel } from "@handy-computer/models";
+import type { GradedModel } from "@/lib/models/catalog";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { GradeChip } from "@/components/shared/GradeChip";
 import { SpeedBars, speedLevel } from "@/components/shared/SpeedBars";
@@ -23,10 +23,10 @@ export const isDense = (langs: string[]) =>
 /** The grade, speed and size columns: the same grid in heads and rows. */
 export const columnsClass = (langs: string[]) =>
   gradeMode(langs) === "overall"
-    ? "grid-cols-[44px_40px_52px] gap-x-[6px]"
+    ? "grid-cols-[44px_68px_54px] gap-x-[6px]"
     : isDense(langs)
-      ? "grid-cols-[repeat(var(--n),26px)_36px_50px] gap-x-[3px]"
-      : "grid-cols-[repeat(var(--n),32px)_40px_52px] gap-x-[6px]";
+      ? "grid-cols-[repeat(var(--n),26px)_68px_54px] gap-x-[3px]"
+      : "grid-cols-[repeat(var(--n),32px)_68px_54px] gap-x-[6px]";
 
 export const columnsStyle = (langs: string[]) =>
   ({ "--n": langs.length }) as React.CSSProperties;
@@ -68,8 +68,15 @@ export const Codes: React.FC<{ langs: string[]; vt?: VtName }> = ({
           {t("modelTable.allLanguages")}
         </span>
       )}
-      <span className={CODE_CLASS}>{t("modelTable.speed")}</span>
-      <span className={CODE_CLASS}>{t("modelTable.size")}</span>
+      {(["modelTable.speed", "modelTable.size"] as const).map((key) => (
+        <span
+          key={key}
+          title={t(key)}
+          className={`${CODE_CLASS} max-w-full truncate`}
+        >
+          {t(key)}
+        </span>
+      ))}
     </span>
   );
 };
@@ -77,7 +84,7 @@ export const Codes: React.FC<{ langs: string[]; vt?: VtName }> = ({
 /** Tooltip for a grade chip: what the letter means, or why there's no grade. */
 export const GradeTip: React.FC<{
   grading: Grading;
-  model: CatalogModel | undefined;
+  model: GradedModel | undefined;
   /** The languages the chip grades: one, or all of yours. */
   langs: string[];
   children: React.ReactElement;
@@ -151,7 +158,7 @@ export const useSpeedWords = () => {
 /** Tooltip for the speed bars, shaped like the grade hint. */
 export const SpeedTip: React.FC<{
   grading: Grading;
-  model: CatalogModel | undefined;
+  model: GradedModel | undefined;
   /** It previews your words while you talk. */
   streaming: boolean;
   className?: string;
@@ -187,7 +194,7 @@ export const SpeedTip: React.FC<{
 /** A row's grade, speed and size cells. */
 export const Values: React.FC<{
   grading: Grading;
-  model: CatalogModel | undefined;
+  model: GradedModel | undefined;
   streaming: boolean;
   sizeMb: number;
   vt?: VtName;

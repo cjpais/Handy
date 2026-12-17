@@ -15,6 +15,14 @@ import type { GradeLetter } from "@/components/shared/GradeChip";
 
 export type { CatalogModel, MachineTier };
 
+export type GradedModel =
+  | CatalogModel
+  | {
+      id: string;
+      languages: readonly string[];
+      fleurs: Readonly<Record<string, number>>;
+    };
+
 const M = catalog.methodology;
 
 /** Curated speech models. */
@@ -24,10 +32,14 @@ export const CURATED_ASR: CatalogModel[] = catalog.curatedModels.filter(
 
 /** Measured word (or character) error for one language, in percent. */
 export const errorFor = (
-  model: CatalogModel,
+  model: GradedModel,
   language: string,
-): number | undefined =>
-  catalog.data.results[model.id]?.accuracy[languageIdentity(language)]?.error;
+): number | undefined => {
+  const code = languageIdentity(language);
+  return "fleurs" in model
+    ? model.fleurs[code]
+    : catalog.data.results[model.id]?.accuracy[code]?.error;
+};
 
 export interface Grade {
   letter: GradeLetter;
@@ -45,12 +57,11 @@ export const GRADE_CEILINGS = { A: 5, B: 10, C: 20, D: 30 } as const;
 // The package writes the minus as a hyphen; the design sets a real minus.
 const minus = (label: string) => label.replace("-", "−");
 
-export const gradeFor = (model: CatalogModel, language: string): Grade => {
+export const gradeFor = (model: GradedModel, language: string): Grade => {
   if (!modelMatchesLanguage(model, language))
     return { letter: "none", label: "—", unsupported: true };
-  const grade = catalog.languageAccuracyGrade(model, language);
-  if (!grade) return { letter: "none", label: "?" };
-  return { letter: grade.letter, label: minus(grade.label) };
+  const error = errorFor(model, language);
+  return error == null ? { letter: "none", label: "?" } : gradeForError(error);
 };
 
 /** The grade for an error in percent (an average over several languages). */

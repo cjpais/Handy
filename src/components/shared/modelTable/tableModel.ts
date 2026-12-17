@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { catalog } from "@handy-computer/models";
 import type { ModelInfo } from "@/bindings";
+import { tinyAsrGrades } from "@/lib/models/tinyasr";
 import { repoIdOf } from "@/lib/models/retired";
 import {
   getTranslatedModelDescription,
@@ -49,6 +50,6 @@ export const toTableModel = (info: ModelInfo, t: TFunction): TableModel => {
         : model?.curated
           ? "curated"
           : "catalog",
-    model,
+    model: model ?? (info.is_custom ? undefined : tinyAsrGrades(info)),
   };
 };
