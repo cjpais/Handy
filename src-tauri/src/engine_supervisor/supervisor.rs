@@ -1633,6 +1633,42 @@ mod tests {
         clip.repeat((secs * 16_000).div_ceil(clip.len()))
     }
 
+    #[cfg(feature = "tinyasr")]
+    #[test]
+    #[ignore = "requires a TinyASR worker, .tzf.gz pack and matching speech WAV"]
+    fn tinyasr_preview_and_batch_after_cancel() {
+        let engine = EngineSupervisor::new(false);
+        let info = engine.load(spec().cpu()).unwrap();
+        assert!(info.capabilities.supports_streaming);
+        assert!(!info.on_gpu);
+        let pcm = test_pcm();
+        let (tx, rx) = mpsc::channel();
+        let stream = engine
+            .start_stream(Default::default(), Default::default(), move |p| {
+                if let Some(text) = p.text.filter(|t| !t.display().is_empty()) {
+                    let _ = tx.send(text.display());
+                }
+            })
+            .unwrap();
+        feed_paced(&stream, &pcm);
+        let preview = rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("live text before stop");
+        eprintln!("preview: {preview}");
+        engine.cancel();
+        assert!(matches!(stream.finalize(true), Err(EngineError::Cancelled)));
+        let empty = stream_all(&engine, &[0.0; 16000]).unwrap().unwrap();
+        assert!(empty.text.display().is_empty());
+        let result = stream_all(&engine, &pcm).unwrap().unwrap();
+        assert!(result.update.is_final);
+        assert!(result.text.tentative.is_empty());
+        assert!(!result.text.committed.is_empty());
+        assert_eq!(result.text.committed, result.text.full);
+        let batch = engine.transcribe(pcm, Default::default()).unwrap();
+        eprintln!("final: {} / batch: {}", result.text.full, batch.text);
+        assert!(!batch.text.is_empty());
+    }
+
     /// Never two workers: a reload or unload has fully stopped the old
     /// worker before anything else happens.
     #[test]

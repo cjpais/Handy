@@ -99,6 +99,28 @@ bun run tauri build
 
 This compiles a release binary and generates platform-specific bundles (deb, rpm, AppImage on Linux; dmg on macOS; msi on Windows).
 
+### Optional TinyASR build
+
+[TinyASR](https://github.com/dkaraush/tinyasr) and its language packs are
+GPL-3.0-or-later. The default build leaves this feature off. Review the
+[upstream license and attribution](https://github.com/dkaraush/tinyasr#license)
+before distributing an enabled build.
+
+TinyASR needs the ONNX version of Silero VAD for sentence boundaries.
+After normal setup, run these commands from the repository root on macOS
+or Linux. The checked file is embedded in the executable.
+
+```sh
+curl -fL https://raw.githubusercontent.com/dkaraush/tinyasr/fe093cb214523821999dc66caca0a5ba0d87c07e/models/silero_vad.onnx.gz -o src-tauri/silero_vad.onnx.gz
+echo "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13  src-tauri/silero_vad.onnx.gz" | shasum -a 256 -c - && bun run tauri dev --features tinyasr
+```
+
+In Settings → Models, search for `TinyASR` and click a pack such as
+`TinyASR · EN-RU-UK` to download and activate it. Each pack runs offline
+on the CPU. Auto chooses among its languages. Selecting a specific language
+reduces decoding work. The live overlay previews speech while you dictate.
+File transcription uses the full-context decoder. Translation is unavailable.
+
 ## Linux Install (from source)
 
 The raw binary (`src-tauri/target/release/handy`) cannot run standalone — it needs Tauri resource files (tray icons, sounds, VAD model) to be co-located at the expected path.

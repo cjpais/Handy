@@ -577,3 +577,32 @@ async fn http_cancel_during_stalled_body_keeps_partial() {
         "bytes received before the cancel must be kept for resume"
     );
 }
+
+#[cfg(feature = "tinyasr")]
+#[tokio::test]
+#[ignore = "downloads the TinyASR English/Russian/Ukrainian pack from GitHub"]
+async fn tinyasr_download_recovers_from_corrupt_partial() {
+    let model = super::super::tinyasr::models()
+        .find(|m| m.id == "tinyasr-en-ru-uk")
+        .unwrap();
+    let super::super::ModelSource::Url {
+        url,
+        sha256: Some(hash),
+    } = model.source
+    else {
+        panic!("expected a pinned TinyASR download");
+    };
+    let (_dir, path) = write_temp_file(b"corrupt prefix");
+    let cancel = CancellationToken::new();
+    // A server may ignore Range and replace the partial in one request.
+    if run_download(&url, &path, None, Some(&hash), &cancel)
+        .await
+        .is_err()
+    {
+        assert!(!path.exists());
+        run_download(&url, &path, None, Some(&hash), &cancel)
+            .await
+            .unwrap();
+    }
+    assert_eq!(ModelManager::compute_sha256(&path).unwrap(), hash);
+}

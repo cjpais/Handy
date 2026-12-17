@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod download;
+#[cfg(feature = "tinyasr")]
+mod tinyasr;
 
 use download::{
     HttpDownloadOutcome, RateMeter, DOWNLOAD_STALL_TIMEOUT, PROGRESS_THROTTLE, PROGRESS_TICK,
@@ -1056,6 +1058,11 @@ impl ModelManager {
                 supports_language_detection: true,
             },
         );
+
+        #[cfg(feature = "tinyasr")]
+        for model in tinyasr::models() {
+            available_models.insert(model.id.clone(), model);
+        }
 
         // Seed the bundled offline catalog before the on-disk scans, so a model
         // already in the HF cache dedups onto its richer catalog entry (the scans

@@ -602,6 +602,10 @@ impl TranscriptionManager {
         // loadable device (a host without GPU access lists none).
         let (backend, device) = match device_index {
             Some(index) => (Backend::Auto, DeviceSelector::Index(index)),
+            #[cfg(feature = "tinyasr")]
+            None if model_info.filename.ends_with(".tzf.gz") => {
+                (Backend::Cpu, DeviceSelector::Auto)
+            }
             None => {
                 let settings = get_settings(&self.app_handle);
                 let accelerator = settings.transcribe_accelerator;
@@ -644,7 +648,7 @@ impl TranscriptionManager {
         // The bound backend may differ from the request (e.g. CPU
         // fallback under Auto or after a GPU crash); log what loaded.
         info!(
-            "Loaded transcribe-cpp model '{}' (requested {:?}, requested device {}, \
+            "Loaded model '{}' (requested {:?}, requested device {}, \
              bound backend '{}', bound device '{}' (uuid {}), supports_streaming={}, \
              supports_translate={}, supports_language_detect={})",
             model_id,
@@ -867,7 +871,7 @@ impl TranscriptionManager {
         // for run-path capabilities.
         let Some(info) = self.engine.loaded() else {
             info!(
-                "Live preview: model '{}' is not a loaded transcribe-cpp model; \
+                "Live preview: model '{}' is not loaded; \
                  streaming is unavailable, using batch transcription",
                 model_id
             );
@@ -1334,7 +1338,7 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
     let model_supports_translate = info.capabilities.supports_translate;
     let languages = info.capabilities.languages.clone();
     debug!(
-        "transcribe-cpp model '{}' on '{}': initial_prompt={}, vocabulary={}, translate={}, languages={:?}",
+        "Transcription model '{}' on '{}': initial_prompt={}, vocabulary={}, translate={}, languages={:?}",
         settings.selected_model,
         info.backend,
         info.supports_initial_prompt,
@@ -1383,7 +1387,7 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
     };
 
     debug!(
-        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}",
+        "Transcription run: task={:?}, language={:?}, vocabulary_terms={}",
         run_options.task,
         run_options.language,
         run_options.vocabulary.len()
@@ -1402,7 +1406,7 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
 fn engine_error(e: EngineError) -> anyhow::Error {
     match e {
         EngineError::Cancelled => EngineError::Cancelled.into(),
-        e => anyhow::anyhow!("transcribe-cpp transcription failed: {}", e),
+        e => anyhow::anyhow!("Transcription failed: {}", e),
     }
 }
 

@@ -10,7 +10,9 @@ import type { TableModel } from "./context";
 
 // Legacy (Url-sourced .bin) models still run from disk but aren't offered.
 export const isLegacyModel = (model: ModelInfo): boolean =>
-  typeof model.source === "object" && "Url" in model.source;
+  typeof model.source === "object" &&
+  "Url" in model.source &&
+  model.filename.endsWith(".bin");
 
 // Extract a GGUF quantization label from a filename, if present (e.g. "Q8_0").
 const quantOf = (filename: string): string | null => {

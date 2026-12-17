@@ -19,6 +19,15 @@ use transcribe_cpp::{
     Backend, BackendMask, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
 };
 
+#[cfg(feature = "tinyasr")]
+mod tinyasr;
+
+enum Engine {
+    Native(Session),
+    #[cfg(feature = "tinyasr")]
+    Tiny(Box<::tinyasr::Models>),
+}
+
 /// Prefix on worker log lines so the parent can tell them apart from raw
 /// native output (e.g. a `GGML_ASSERT` message right before an abort).
 pub(super) const LOG_LINE_PREFIX: &str = "\u{1}";
@@ -79,7 +88,7 @@ pub fn run() -> i32 {
     );
 
     let mut output = protocol_out;
-    let mut session: Option<(Session, LoadedInfo)> = None;
+    let mut session: Option<(Engine, LoadedInfo)> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let finished_run = matches!(request, Request::Run { .. });
@@ -113,7 +122,11 @@ pub fn run() -> i32 {
                 }
             }
             Request::Run { options } => match session.as_mut() {
-                Some((session, info)) => {
+                #[cfg(feature = "tinyasr")]
+                Some((Engine::Tiny(models), _)) => {
+                    Response::Transcript(tinyasr::run(models, &pcm, options.language.as_deref()))
+                }
+                Some((Engine::Native(session), info)) => {
                     if inject_fault("run", info.on_gpu) {
                         injected_backend_error()
                     } else {
@@ -126,7 +139,7 @@ pub fn run() -> i32 {
                 None => not_loaded(),
             },
             Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some((session, info)) => match session.stream(&run, &stream) {
+                Some((engine, info)) => match engine.stream(&run, &stream) {
                     Ok(stream) => {
                         if write_message(&mut output, &Response::Ok, None).is_err() {
                             return 1;
@@ -192,8 +205,31 @@ fn exit_now(code: i32) -> ! {
 }
 
 /// Serve requests against an active stream until it is finalized or reset.
+enum ActiveStream<'a> {
+    Native(Stream<'a>),
+    #[cfg(feature = "tinyasr")]
+    Tiny(Box<tinyasr::Live<'a>>),
+}
+
+impl Engine {
+    fn stream(
+        &mut self,
+        run: &transcribe_cpp::RunOptions,
+        options: &transcribe_cpp::StreamOptions,
+    ) -> Result<ActiveStream<'_>, transcribe_cpp::Error> {
+        match self {
+            Self::Native(session) => session.stream(run, options).map(ActiveStream::Native),
+            #[cfg(feature = "tinyasr")]
+            Self::Tiny(models) => Ok(ActiveStream::Tiny(Box::new(tinyasr::Live::new(
+                models,
+                run.language.as_deref(),
+            )))),
+        }
+    }
+}
+
 fn serve_stream(
-    mut stream: Stream<'_>,
+    mut stream: ActiveStream<'_>,
     requests: &mpsc::Receiver<Incoming>,
     output: &mut impl Write,
     on_gpu: bool,
@@ -205,13 +241,17 @@ fn serve_stream(
                     write_message(output, &injected_backend_error(), None)?;
                     continue;
                 }
-                match stream.feed(&pcm) {
-                    Ok(update) => {
-                        let text = (update.committed_changed || update.tentative_changed)
-                            .then(|| stream.text());
-                        (Response::Fed { update, text }, false)
-                    }
-                    Err(e) => (run_error(e), false),
+                match &mut stream {
+                    #[cfg(feature = "tinyasr")]
+                    ActiveStream::Tiny(live) => (live.feed(&pcm), false),
+                    ActiveStream::Native(stream) => match stream.feed(&pcm) {
+                        Ok(update) => {
+                            let text = (update.committed_changed || update.tentative_changed)
+                                .then(|| stream.text());
+                            (Response::Fed { update, text }, false)
+                        }
+                        Err(e) => (run_error(e), false),
+                    },
                 }
             }
             Request::Finalize { want_language } => {
@@ -219,31 +259,33 @@ fn serve_stream(
                     write_message(output, &injected_backend_error(), None)?;
                     break;
                 }
-                match stream.finalize() {
-                    Ok(update) => {
-                        let language = if want_language {
-                            stream.snapshot().language
-                        } else {
-                            None
-                        };
-                        let text = stream.text();
-                        (
-                            Response::Finalized {
-                                update,
-                                text,
-                                language,
-                            },
-                            true,
-                        )
-                    }
-                    // Finalize ends the stream even when it fails.
-                    Err(e) => (run_error(e), true),
+                match &mut stream {
+                    #[cfg(feature = "tinyasr")]
+                    ActiveStream::Tiny(live) => (live.finish(want_language), true),
+                    ActiveStream::Native(stream) => match stream.finalize() {
+                        Ok(update) => {
+                            let language = if want_language {
+                                stream.snapshot().language
+                            } else {
+                                None
+                            };
+                            let text = stream.text();
+                            (
+                                Response::Finalized {
+                                    update,
+                                    text,
+                                    language,
+                                },
+                                true,
+                            )
+                        }
+                        // Finalize ends the stream even when it fails.
+                        Err(e) => (run_error(e), true),
+                    },
                 }
             }
-            Request::StreamReset => {
-                stream.reset();
-                (Response::Ok, true)
-            }
+            // Leaving the loop drops the session. Native Stream::drop calls reset.
+            Request::StreamReset => (Response::Ok, true),
             _ => (
                 Response::Error("a stream is active; finalize or reset it first".to_string()),
                 false,
@@ -281,7 +323,14 @@ fn load(
     path: &Path,
     backend: Backend,
     selector: DeviceSelector,
-) -> Result<(Session, LoadedInfo), String> {
+) -> Result<(Engine, LoadedInfo), String> {
+    #[cfg(feature = "tinyasr")]
+    if path.to_string_lossy().ends_with(".tzf.gz") {
+        if matches!(selector, DeviceSelector::Index(_)) {
+            return Err("TinyASR uses the CPU and does not support --device-index".into());
+        }
+        return tinyasr::load(path).map_err(|e| format!("Failed to load TinyASR: {e}"));
+    }
     let device = match selector {
         DeviceSelector::Auto => None,
         DeviceSelector::Key(key) => {
@@ -349,7 +398,7 @@ fn load(
         supports_long_form: model.supports(Feature::LongForm),
         supports_vocabulary: model.supports(Feature::Vocabulary),
     };
-    Ok((session, info))
+    Ok((Engine::Native(session), info))
 }
 
 /// Debug-build fault injection for exercising crash/hang recovery:
