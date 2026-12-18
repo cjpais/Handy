@@ -347,7 +347,7 @@
           },
           "transcribe_with_post_process": {
             "name": "Post-Processing Hotkey",
-            "description": "Optional: A dedicated hotkey that always applies AI post-processing to your transcription."
+            "description": "Use this hotkey instead of your regular Transcribe shortcut when you want AI text cleanup."
           }
         },
         "errors": {
@@ -808,7 +808,7 @@
       },
       "postProcessingToggle": {
         "label": "Post Processing",
-        "description": "Enable AI-powered text refinement after transcription"
+        "description": "Enable a separate hotkey for AI text cleanup. The regular Transcribe shortcut skips this step."
       },
       "muteWhileRecording": {
         "label": "Mute While Recording",
