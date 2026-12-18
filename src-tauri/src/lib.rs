@@ -1167,6 +1167,9 @@ pub fn run(cli_args: CliArgs) {
                 }
 
                 api.prevent_close();
+                // The window is hidden, not destroyed, so the webview keeps
+                // running: tell the frontend to stop any audio it is playing.
+                let _ = window.emit("main-window-hidden", ());
                 let _res = window.hide();
 
                 // macOS: menu bar only (tray on) or stay in the Dock (tray off).

@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Play, Pause } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -47,6 +48,28 @@ export const AudioPlayerGroup: React.FC<React.PropsWithChildren> = ({
     }),
     [],
   );
+
+  // Closing the main window hides it instead of destroying it, so the webview
+  // keeps running and audio would keep playing out of sight. The backend
+  // emits this event right before hiding the window.
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    listen("main-window-hidden", () => {
+      activeAudioRef.current?.pause();
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {
+        // Not inside Tauri (e.g. a plain browser preview): nothing to listen for.
+      });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, []);
 
   return (
     <AudioPlayerGroupContext.Provider value={value}>
