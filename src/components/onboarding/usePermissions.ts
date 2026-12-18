@@ -24,6 +24,9 @@ export interface Permissions {
   /** Something still needs allowing (decided by the first check). */
   needed: boolean;
   allGranted: boolean;
+  /** Enough to go on: the microphone. Accessibility is optional on macOS;
+   * without it Handy leaves the transcript on the clipboard. */
+  canContinue: boolean;
   /** Asked once already: asking again opens the OS settings instead. */
   microphoneAsked: boolean;
   requestMicrophone: () => Promise<void>;
@@ -68,6 +71,7 @@ export const usePermissions = (preview: boolean): Permissions => {
     : isWindows
       ? microphone === "granted"
       : true;
+  const canContinue = microphone === "granted";
 
   const hasWindowsMicrophoneAccess = useCallback(async () => {
     const status = await commands.getWindowsMicrophonePermissionStatus();
@@ -258,6 +262,7 @@ export const usePermissions = (preview: boolean): Permissions => {
     checked: microphone !== "checking" && accessibility !== "checking",
     needed,
     allGranted,
+    canContinue,
     microphoneAsked,
     requestMicrophone,
     requestAccessibility,

@@ -82,7 +82,7 @@
       "waiting": "等待中",
       "turnOnMac": "请在“系统设置”中打开 Handy，然后回到这里。",
       "turnOnWindows": "请在“Windows 设置”中打开麦克风访问权限，然后回到这里。",
-      "hintBoth": "请允许两项权限后继续",
+      "hintAccessibilityOptional": "辅助功能为可选项。未授权时，Handy 会复制文本，你可用 ⌘V 粘贴。",
       "hintMicrophone": "请允许使用麦克风后继续",
       "welcomeBack": "欢迎回来，我们接着刚才的步骤继续。",
       "relaunch": "之后快捷键没有反应？<relaunch>重新启动 Handy</relaunch>，您会直接回到这里。"

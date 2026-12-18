@@ -82,7 +82,7 @@
       "waiting": "Oczekiwanie",
       "turnOnMac": "Włącz Handy w Ustawieniach systemowych, a potem wróć tutaj.",
       "turnOnWindows": "Włącz dostęp do mikrofonu w Ustawieniach systemu Windows, a potem wróć tutaj.",
-      "hintBoth": "Zezwól na oba, aby kontynuować",
+      "hintAccessibilityOptional": "Dostępność jest opcjonalna. Bez niej Handy kopiuje tekst, a Ty wklejasz go za pomocą ⌘V.",
       "hintMicrophone": "Zezwól na mikrofon, aby kontynuować",
       "welcomeBack": "Witaj z powrotem. Kontynuujemy od miejsca, w którym skończyliśmy.",
       "relaunch": "Skrót nadal nie reaguje? <relaunch>Uruchom Handy ponownie</relaunch>, a wrócisz dokładnie tutaj."

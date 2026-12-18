@@ -82,7 +82,7 @@
       "waiting": "대기 중",
       "turnOnMac": "시스템 설정에서 Handy를 켠 다음 여기로 돌아오세요.",
       "turnOnWindows": "Windows 설정에서 마이크 접근을 켠 다음 여기로 돌아오세요.",
-      "hintBoth": "계속하려면 둘 다 허용하세요",
+      "hintAccessibilityOptional": "손쉬운 사용은 선택 사항입니다. 허용하지 않으면 Handy가 텍스트를 복사하고 ⌘V로 붙여넣으면 됩니다.",
       "hintMicrophone": "계속하려면 마이크를 허용하세요",
       "welcomeBack": "다시 오셨네요. 하던 곳에서 이어갑니다.",
       "relaunch": "이후에도 단축키가 반응하지 않나요? <relaunch>Handy를 다시 실행</relaunch>하면 바로 이 화면으로 돌아옵니다."

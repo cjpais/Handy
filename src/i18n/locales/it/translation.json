@@ -82,7 +82,7 @@
       "waiting": "In attesa",
       "turnOnMac": "Attiva Handy in Impostazioni di Sistema, poi torna qui.",
       "turnOnWindows": "Attiva l'accesso al microfono in Impostazioni di Windows, poi torna qui.",
-      "hintBoth": "Consenti entrambi per continuare",
+      "hintAccessibilityOptional": "L'accessibilità è facoltativa. Senza, Handy copia il testo e lo incolli con ⌘V.",
       "hintMicrophone": "Consenti il microfono per continuare",
       "welcomeBack": "Bentornato. Riprendiamo da dove eri rimasto.",
       "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui."

@@ -82,7 +82,7 @@
       "waiting": "Warten",
       "turnOnMac": "Aktiviere Handy in den Systemeinstellungen und komm dann hierher zurück.",
       "turnOnWindows": "Aktiviere den Mikrofonzugriff in den Windows-Einstellungen und komm dann hierher zurück.",
-      "hintBoth": "Erlaube beides, um fortzufahren",
+      "hintAccessibilityOptional": "Bedienungshilfen sind optional. Ohne sie kopiert Handy den Text und du fügst ihn mit ⌘V ein.",
       "hintMicrophone": "Erlaube das Mikrofon, um fortzufahren",
       "welcomeBack": "Willkommen zurück. Es geht dort weiter, wo du aufgehört hast.",
       "relaunch": "Tastenkürzel reagiert danach nicht? <relaunch>Handy neu starten</relaunch> und du landest direkt wieder hier."

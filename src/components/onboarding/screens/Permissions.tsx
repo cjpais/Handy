@@ -123,17 +123,15 @@ export const Permissions: React.FC<PermissionsProps> = ({
       hint={
         permissions.allGranted
           ? ""
-          : t(
-              isMac
-                ? "onboarding.permissions.hintBoth"
-                : "onboarding.permissions.hintMicrophone",
-            )
+          : permissions.canContinue
+            ? t("onboarding.permissions.hintAccessibilityOptional")
+            : t("onboarding.permissions.hintMicrophone")
       }
       primary={
         <Button
           variant="primary"
           size="lg"
-          disabled={!permissions.allGranted}
+          disabled={!permissions.canContinue}
           onClick={() => {
             if (welcomeBack) set({ welcomeBack: false });
             onContinue();
