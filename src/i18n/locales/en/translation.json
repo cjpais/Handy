@@ -82,7 +82,7 @@
       "waiting": "Waiting",
       "turnOnMac": "Turn on Handy in System Settings, then come back here.",
       "turnOnWindows": "Turn on microphone access in Windows Settings, then come back here.",
-      "hintBoth": "Allow both to continue",
+      "hintAccessibilityOptional": "Accessibility is optional. Without it, Handy copies the text and you paste it with ⌘V.",
       "hintMicrophone": "Allow the microphone to continue",
       "welcomeBack": "Welcome back. Picking up where you left off.",
       "relaunch": "Shortcut not responding after this? <relaunch>Relaunch Handy</relaunch> and you'll land right back here."

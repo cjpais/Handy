@@ -82,7 +82,7 @@
       "waiting": "Venter",
       "turnOnMac": "Slå Handy til i Systemindstillinger, og kom så tilbage hertil.",
       "turnOnWindows": "Slå adgang til mikrofonen til i Windows-indstillinger, og kom så tilbage hertil.",
-      "hintBoth": "Tillad begge for at fortsætte",
+      "hintAccessibilityOptional": "Hjælpemidler er valgfrit. Uden det kopierer Handy teksten, og du indsætter den med ⌘V.",
       "hintMicrophone": "Tillad mikrofonen for at fortsætte",
       "welcomeBack": "Velkommen tilbage. Vi fortsætter, hvor du slap.",
       "relaunch": "Reagerer genvejen ikke efter dette? <relaunch>Genstart Handy</relaunch>, så lander du lige her igen."

@@ -82,7 +82,7 @@
       "waiting": "Aguardando",
       "turnOnMac": "Ative o Handy em Ajustes do Sistema e depois volte aqui.",
       "turnOnWindows": "Ative o acesso ao microfone em Configurações do Windows e depois volte aqui.",
-      "hintBoth": "Permita as duas para continuar",
+      "hintAccessibilityOptional": "A acessibilidade é opcional. Sem ela, o Handy copia o texto e você cola com ⌘V.",
       "hintMicrophone": "Permita o microfone para continuar",
       "welcomeBack": "Bem-vindo de volta. Retomando de onde você parou.",
       "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá."

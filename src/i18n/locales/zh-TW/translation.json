@@ -82,7 +82,7 @@
       "waiting": "等待中",
       "turnOnMac": "請在「系統設定」中開啟 Handy，然後回到這裡。",
       "turnOnWindows": "請在「Windows 設定」中開啟麥克風存取權，然後回到這裡。",
-      "hintBoth": "請允許兩項權限以繼續",
+      "hintAccessibilityOptional": "輔助使用為選用項目。未授權時，Handy 會複製文字，你可用 ⌘V 貼上。",
       "hintMicrophone": "請允許麥克風以繼續",
       "welcomeBack": "歡迎回來，我們從上次中斷的地方繼續。",
       "relaunch": "之後快捷鍵沒有反應嗎？<relaunch>重新啟動 Handy</relaunch>，就會直接回到這裡。"

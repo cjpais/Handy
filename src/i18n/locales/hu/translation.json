@@ -82,7 +82,7 @@
       "waiting": "Várakozás",
       "turnOnMac": "Kapcsold be a Handyt a Rendszerbeállításokban, majd gyere vissza ide.",
       "turnOnWindows": "Kapcsold be a mikrofonhozzáférést a Windows beállításaiban, majd gyere vissza ide.",
-      "hintBoth": "A folytatáshoz engedélyezd mindkettőt",
+      "hintAccessibilityOptional": "A Kisegítő lehetőségek opcionálisak. Nélkülük a Handy kimásolja a szöveget, te pedig a ⌘V-vel illeszted be.",
       "hintMicrophone": "A folytatáshoz engedélyezd a mikrofont",
       "welcomeBack": "Üdv újra! Ott folytatjuk, ahol abbahagytad.",
       "relaunch": "Ezután sem reagál a billentyűparancs? <relaunch>Indítsd újra a Handyt</relaunch>, és pontosan ide térsz vissza."

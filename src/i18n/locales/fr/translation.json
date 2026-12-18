@@ -82,7 +82,7 @@
       "waiting": "En attente",
       "turnOnMac": "Activez Handy dans Réglages Système, puis revenez ici.",
       "turnOnWindows": "Activez l'accès au microphone dans les Paramètres Windows, puis revenez ici.",
-      "hintBoth": "Autorisez les deux pour continuer",
+      "hintAccessibilityOptional": "L'accessibilité est facultative. Sans elle, Handy copie le texte et vous le collez avec ⌘V.",
       "hintMicrophone": "Autorisez le microphone pour continuer",
       "welcomeBack": "Content de vous revoir. On reprend là où vous en étiez.",
       "relaunch": "Le raccourci ne répond pas après ça ? <relaunch>Relancez Handy</relaunch> et vous reviendrez directement ici."

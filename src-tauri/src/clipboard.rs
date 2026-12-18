@@ -939,6 +939,15 @@ fn paste_as_configured(
         paste_method, paste_delay_ms, paste_delay_after_ms
     );
 
+    // Without Accessibility (optional on macOS) Handy can't send keystrokes,
+    // so leave the transcript on the clipboard for the user to paste with Cmd+V
+    // instead of failing and losing it.
+    #[cfg(target_os = "macos")]
+    if sends_keys(paste_method) && app_handle.try_state::<EnigoState>().is_none() {
+        info!("No Accessibility access: leaving the transcript on the clipboard");
+        return write_text_to_clipboard(&app_handle, &text);
+    }
+
     // Perform the paste operation
     match paste_method {
         PasteMethod::None => {

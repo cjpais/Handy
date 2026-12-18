@@ -82,7 +82,7 @@
       "waiting": "En espera",
       "turnOnMac": "Activeu el Handy a Configuració del Sistema i torneu aquí.",
       "turnOnWindows": "Activeu l'accés al micròfon a Configuració de Windows i torneu aquí.",
-      "hintBoth": "Permeteu-los tots dos per continuar",
+      "hintAccessibilityOptional": "L'accessibilitat és opcional. Sense ella, Handy copia el text i l'enganxeu amb ⌘V.",
       "hintMicrophone": "Permeteu el micròfon per continuar",
       "welcomeBack": "Us donem la benvinguda de nou. Continuem on ho havíeu deixat.",
       "relaunch": "La drecera no respon després d'això? <relaunch>Reinicieu el Handy</relaunch> i tornareu a aparèixer just aquí."
