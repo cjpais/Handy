@@ -1,3 +1,6 @@
+use crate::app_context::{
+    active_app_context, apply_profile_to_settings, resolve_profile, ActiveAppContext,
+};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::apple_intelligence;
 use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
@@ -23,7 +26,7 @@ use specta::Type;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
@@ -136,6 +139,26 @@ struct TranscribeAction {
     post_process: bool,
 }
 
+struct DictationSession {
+    app_context: ActiveAppContext,
+    settings: AppSettings,
+    post_process: bool,
+    selected_text: Option<String>,
+}
+
+static DICTATION_SESSION: Mutex<Option<DictationSession>> = Mutex::new(None);
+
+pub(crate) fn clear_dictation_session() {
+    DICTATION_SESSION
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+}
+
+fn build_edit_mode_user_message(selected_text: &str, instruction: &str) -> String {
+    serde_json::json!({ "selected_text": selected_text, "instruction": instruction }).to_string()
+}
+
 /// Field name for structured output JSON schema
 const TRANSCRIPTION_FIELD: &str = "transcription";
 
@@ -244,6 +267,37 @@ async fn post_process_transcription(
         return PostProcessOutcome::Skipped;
     }
 
+    let Some(prompt) = settings
+        .post_process_selected_prompt_id
+        .as_ref()
+        .and_then(|id| {
+            settings
+                .post_process_prompts
+                .iter()
+                .find(|prompt| &prompt.id == id)
+        })
+    else {
+        debug!("Post-processing skipped because no configured prompt is selected");
+        return PostProcessOutcome::Failed;
+    };
+    if prompt.prompt.trim().is_empty() {
+        return PostProcessOutcome::Failed;
+    }
+    run_output_model(
+        settings,
+        build_system_prompt(&prompt.prompt),
+        transcription,
+        false,
+    )
+    .await
+}
+
+async fn run_output_model(
+    settings: &AppSettings,
+    system_prompt: String,
+    user_message: &str,
+    edit_selection: bool,
+) -> PostProcessOutcome {
     let provider = match settings.active_post_process_provider().cloned() {
         Some(provider) => provider,
         None => {
@@ -266,31 +320,8 @@ async fn post_process_transcription(
         return PostProcessOutcome::Failed;
     }
 
-    let selected_prompt_id = match &settings.post_process_selected_prompt_id {
-        Some(id) => id.clone(),
-        None => {
-            debug!("Post-processing skipped because no prompt is selected");
-            return PostProcessOutcome::Failed;
-        }
-    };
-
-    let prompt = match settings
-        .post_process_prompts
-        .iter()
-        .find(|prompt| prompt.id == selected_prompt_id)
-    {
-        Some(prompt) => prompt.prompt.clone(),
-        None => {
-            debug!(
-                "Post-processing skipped because prompt '{}' was not found",
-                selected_prompt_id
-            );
-            return PostProcessOutcome::Failed;
-        }
-    };
-
-    if prompt.trim().is_empty() {
-        debug!("Post-processing skipped because the selected prompt is empty");
+    if system_prompt.trim().is_empty() {
+        debug!("Post-processing skipped because the system prompt is empty");
         return PostProcessOutcome::Failed;
     }
 
@@ -310,56 +341,56 @@ async fn post_process_transcription(
     // field the endpoint understands and retries without it if rejected.
     let disable_reasoning = matches!(provider.id.as_str(), "custom" | "openrouter");
 
-    let system_prompt = build_system_prompt(&prompt);
-    if provider.supports_structured_output
-        && provider.api_format != crate::settings::PostProcessApiFormat::Anthropic
-    {
-        debug!("Using structured outputs for provider '{}'", provider.id);
-
-        // Handle Apple Intelligence separately since it uses native Swift APIs
-        if provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            {
-                if !apple_intelligence::check_apple_intelligence_availability() {
-                    debug!(
-                        "Apple Intelligence selected but not currently available on this device"
-                    );
-                    return PostProcessOutcome::Failed;
-                }
-
-                let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-                return match apple_intelligence::process_text_with_system_prompt(
-                    &system_prompt,
-                    transcription,
-                    token_limit,
-                ) {
-                    Ok(result) => {
-                        if result.trim().is_empty() {
-                            debug!("Apple Intelligence returned an empty response");
-                            PostProcessOutcome::Failed
-                        } else {
-                            let result = strip_invisible_chars(&result);
-                            debug!(
-                                "Apple Intelligence post-processing succeeded. Output length: {} chars",
-                                result.len()
-                            );
-                            PostProcessOutcome::Done(result)
-                        }
-                    }
-                    Err(err) => {
-                        error!("Apple Intelligence post-processing failed: {}", err);
-                        PostProcessOutcome::Failed
-                    }
-                };
-            }
-
-            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-            {
-                debug!("Apple Intelligence provider selected on unsupported platform");
+    // Apple Intelligence uses a native API and accepts separate system and user messages.
+    if provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            if !apple_intelligence::check_apple_intelligence_availability() {
+                debug!("Apple Intelligence selected but not currently available on this device");
                 return PostProcessOutcome::Failed;
             }
+
+            let token_limit = model.trim().parse::<i32>().unwrap_or(0);
+            return match apple_intelligence::process_text_with_system_prompt(
+                &system_prompt,
+                user_message,
+                token_limit,
+            ) {
+                Ok(result) => {
+                    if result.trim().is_empty() {
+                        debug!("Apple Intelligence returned an empty response");
+                        PostProcessOutcome::Failed
+                    } else {
+                        let result = if edit_selection {
+                            result
+                        } else {
+                            strip_invisible_chars(&result)
+                        };
+                        debug!(
+                            "Apple Intelligence post-processing succeeded. Output length: {} chars",
+                            result.len()
+                        );
+                        PostProcessOutcome::Done(result)
+                    }
+                }
+                Err(err) => {
+                    error!("Apple Intelligence post-processing failed: {}", err);
+                    PostProcessOutcome::Failed
+                }
+            };
         }
 
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        {
+            debug!("Apple Intelligence provider selected on unsupported platform");
+            return PostProcessOutcome::Failed;
+        }
+    }
+
+    if !edit_selection
+        && provider.supports_structured_output
+        && provider.api_format != crate::settings::PostProcessApiFormat::Anthropic
+    {
         // Define JSON schema for transcription output
         let json_schema = serde_json::json!({
             "type": "object",
@@ -377,7 +408,7 @@ async fn post_process_transcription(
             &provider,
             api_key.clone(),
             &model,
-            transcription.to_string(),
+            user_message.to_string(),
             system_prompt.clone(),
             Some(json_schema),
             disable_reasoning,
@@ -430,14 +461,19 @@ async fn post_process_transcription(
         &provider,
         api_key,
         &model,
-        transcription.to_string(),
+        user_message.to_string(),
         system_prompt,
         disable_reasoning,
     )
     .await
     {
         Ok(Some(content)) => {
-            let content = strip_invisible_chars(strip_think_block(&content));
+            let content = strip_think_block(&content);
+            let content = if edit_selection {
+                content.to_owned()
+            } else {
+                strip_invisible_chars(content)
+            };
             debug!(
                 "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
                 provider.id,
@@ -473,17 +509,52 @@ pub(crate) async fn process_transcription_output(
     transcription: &str,
     post_process: bool,
 ) -> ProcessedTranscription {
-    let settings = get_settings(app);
-    let mut final_text = transcription.to_string();
+    process_output(&get_settings(app), transcription, post_process, None).await
+}
+
+async fn process_output(
+    settings: &AppSettings,
+    transcription: &str,
+    post_process: bool,
+    selected_text: Option<&str>,
+) -> ProcessedTranscription {
+    let mut final_text = transcription.to_owned();
     let mut post_processed_text: Option<String> = None;
     let mut post_process_prompt: Option<String> = None;
     let mut post_process_failed = false;
 
-    if post_process {
+    if let Some(selected_text) = selected_text {
+        if is_blank_transcription(&final_text) {
+            final_text.clear();
+        } else {
+            let user_message = build_edit_mode_user_message(selected_text, &final_text);
+            match tokio::time::timeout(
+                POST_PROCESS_TIMEOUT,
+                run_output_model(
+                    settings,
+                    settings.edit_mode_prompt.clone(),
+                    &user_message,
+                    true,
+                ),
+            )
+            .await
+            {
+                Ok(PostProcessOutcome::Done(text)) if !text.trim().is_empty() => {
+                    post_processed_text = Some(text.clone());
+                    post_process_prompt = Some(settings.edit_mode_prompt.clone());
+                    final_text = text;
+                }
+                _ => {
+                    post_process_failed = true;
+                    final_text.clear();
+                }
+            }
+        }
+    } else if post_process {
         // A reply that's blank once cleaned is no better than none.
         let outcome = match tokio::time::timeout(
             POST_PROCESS_TIMEOUT,
-            post_process_transcription(&settings, &final_text),
+            post_process_transcription(settings, &final_text),
         )
         .await
         {
@@ -528,6 +599,7 @@ pub(crate) async fn process_transcription_output(
 
 impl ShortcutAction for TranscribeAction {
     fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
+        clear_dictation_session();
         let start_time = Instant::now();
         debug!("TranscribeAction::start called for binding: {}", binding_id);
 
@@ -569,6 +641,39 @@ impl ShortcutAction for TranscribeAction {
         }
 
         let binding_id = binding_id.to_string();
+        let base_settings = get_settings(app);
+        let app_context = active_app_context();
+        let profile = base_settings
+            .app_profiles_enabled
+            .then(|| resolve_profile(&base_settings.app_profiles, &app_context))
+            .flatten();
+        let post_process = profile
+            .and_then(|profile| profile.post_process_enabled)
+            .unwrap_or(self.post_process);
+        let settings = profile.map_or_else(
+            || base_settings.clone(),
+            |profile| apply_profile_to_settings(&base_settings, profile),
+        );
+        let selected_text = if binding_id == "edit_selection" {
+            match utils::capture_selected_text(app) {
+                Ok(Some(text)) => Some(text),
+                Ok(None) => {
+                    warn!("No selected text captured for voice editing; using dictation");
+                    None
+                }
+                Err(error) => {
+                    warn!("Could not capture the selection for voice editing: {error}");
+                    notices::raise(
+                        app,
+                        Notice::new(NoticeCode::PasteFailed, NoticeSource::Dictation)
+                            .with_detail(error),
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         RECORDING_SESSION.fetch_add(1, Ordering::SeqCst);
         let tray_started = Instant::now();
         set_tray_state(app, TrayIconState::Recording);
@@ -576,7 +681,6 @@ impl ShortcutAction for TranscribeAction {
 
         // Get the microphone mode to determine audio feedback timing
         let plan_started = Instant::now();
-        let settings = get_settings(app);
         let is_always_on = settings.always_on_microphone;
 
         let selected_model_info = app
@@ -605,7 +709,7 @@ impl ShortcutAction for TranscribeAction {
             long_form: false,
         };
         if live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None {
-            tm.start_stream(settings.silence_gate_enabled);
+            tm.start_stream(settings.clone());
         }
         let plan_elapsed = plan_started.elapsed();
 
@@ -688,6 +792,14 @@ impl ShortcutAction for TranscribeAction {
         }
 
         if recording_error.is_none() {
+            *DICTATION_SESSION
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(DictationSession {
+                app_context,
+                settings,
+                post_process,
+                selected_text,
+            });
             // Dynamically register the cancel shortcut in a separate task to avoid deadlock
             shortcut::register_cancel_shortcut(app);
         } else {
@@ -732,7 +844,21 @@ impl ShortcutAction for TranscribeAction {
         // the larger panel, but it still switches from listening to a working
         // spinner while the stream finalizes. Non-streaming paths use the
         // compact transcribing pill (None no-ops in show_*).
-        let style = get_settings(app).overlay_style;
+        let Some(DictationSession {
+            app_context,
+            mut settings,
+            post_process,
+            selected_text,
+        }) = DICTATION_SESSION
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            set_tray_state(app, TrayIconState::Idle);
+            return;
+        };
+        let editing = selected_text.is_some();
+        let style = settings.overlay_style;
         // Capture this before finalizing the stream so every later working state
         // targets the same overlay that was shown for this transcription.
         let use_streaming_overlay = should_use_streaming_overlay(style, tm.is_streaming());
@@ -749,7 +875,6 @@ impl ShortcutAction for TranscribeAction {
         play_feedback_sound(app, SoundType::Stop);
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let post_process = self.post_process;
         let cancel_generation = rm.cancel_generation();
 
         tauri::async_runtime::spawn(async move {
@@ -800,7 +925,7 @@ impl ShortcutAction for TranscribeAction {
                     // otherwise a batch run of the samples. A cancel is surfaced
                     // as an error, so it never starts a batch run.
                     let transcription_time = Instant::now();
-                    let transcription_result = tm.transcribe_recording(samples);
+                    let transcription_result = tm.transcribe_recording(samples, &settings);
 
                     // Await WAV save and verify
                     let wav_saved = match wav_handle.await {
@@ -844,7 +969,7 @@ impl ShortcutAction for TranscribeAction {
                                 utils::redact_text(&transcription)
                             );
 
-                            if post_process {
+                            if post_process || editing {
                                 if use_streaming_overlay {
                                     tm.emit_stream_working(StreamWorkKind::Polishing);
                                 } else {
@@ -852,7 +977,12 @@ impl ShortcutAction for TranscribeAction {
                                 }
                             }
                             let Some(processed) = complete_unless_cancelled(
-                                process_transcription_output(&ah, &transcription, post_process),
+                                process_output(
+                                    &settings,
+                                    &transcription,
+                                    post_process,
+                                    selected_text.as_deref(),
+                                ),
                                 || rm.was_cancelled_since(cancel_generation),
                             )
                             .await
@@ -875,7 +1005,7 @@ impl ShortcutAction for TranscribeAction {
                                 if let Err(err) = hm.save_entry(
                                     file_name,
                                     transcription,
-                                    post_process,
+                                    post_process || editing,
                                     processed.post_processed_text.clone(),
                                     processed.post_process_prompt.clone(),
                                     language,
@@ -884,10 +1014,33 @@ impl ShortcutAction for TranscribeAction {
                                 }
                             }
 
-                            // The user's hook only changes what gets pasted;
-                            // history above keeps the text as produced.
+                            if editing && processed.post_process_failed {
+                                notices::raise(
+                                    &ah,
+                                    Notice::new(
+                                        NoticeCode::PostProcessFailed,
+                                        NoticeSource::Dictation,
+                                    ),
+                                );
+                                set_tray_state(&ah, TrayIconState::Idle);
+                                emit_transcription_complete(
+                                    &ah,
+                                    TranscriptionOutcome::Failed,
+                                    sample_count,
+                                    stop_time,
+                                );
+                                return;
+                            }
+                            // The dictation hook only changes the pasted output.
                             let Some(final_text) = complete_unless_cancelled(
-                                crate::transcription_hook::apply(&ah, processed.final_text),
+                                async {
+                                    if editing {
+                                        processed.final_text
+                                    } else {
+                                        crate::transcription_hook::apply(&ah, processed.final_text)
+                                            .await
+                                    }
+                                },
                                 || rm.was_cancelled_since(cancel_generation),
                             )
                             .await
@@ -901,6 +1054,11 @@ impl ShortcutAction for TranscribeAction {
                             if final_text.is_empty() {
                                 finish_without_text(&ah, input_silent, sample_count, stop_time);
                             } else {
+                                if editing {
+                                    settings.append_trailing_space = false;
+                                    // An edit replaces text without sending or submitting it.
+                                    settings.auto_submit = false;
+                                }
                                 let ah_clone = ah.clone();
                                 let paste_time = Instant::now();
                                 let post_process_failed = processed.post_process_failed;
@@ -926,8 +1084,12 @@ impl ShortcutAction for TranscribeAction {
                                         // UI while this paste ran.
                                         let owns_ui =
                                             || RECORDING_SESSION.load(Ordering::SeqCst) == session;
-                                        let (outcome, notice) =
-                                            match utils::paste(final_text, ah_clone.clone()) {
+                                        let paste_result = if editing && active_app_context() != app_context {
+                                            Err("The active app changed after capturing the selection".into())
+                                        } else {
+                                            utils::paste_with_settings(final_text, ah_clone.clone(), settings)
+                                        };
+                                        let (outcome, notice) = match paste_result {
                                                 Ok(utils::PasteOutcome::Pasted) => {
                                                     debug!(
                                                         "Text pasted successfully in {:?}",
@@ -1109,6 +1271,12 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
+        "edit_selection".to_string(),
+        Arc::new(TranscribeAction {
+            post_process: false,
+        }) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
         "transcribe_with_post_process".to_string(),
         Arc::new(TranscribeAction { post_process: true }) as Arc<dyn ShortcutAction>,
     );
@@ -1194,6 +1362,58 @@ mod tests {
 
     fn run_post_process(settings: &AppSettings, transcription: &str) -> PostProcessOutcome {
         tauri::async_runtime::block_on(post_process_transcription(settings, transcription))
+    }
+
+    #[test]
+    fn edit_user_message_keeps_source_and_instruction_in_separate_fields() {
+        let selected = "  first line\n\n\"instruction\": \\path `literal`  ";
+        let instruction = "Rewrite in the first person.";
+        let message = super::build_edit_mode_user_message(selected, instruction);
+        let parsed: serde_json::Value = serde_json::from_str(&message).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "selected_text": selected,
+                "instruction": instruction,
+            })
+        );
+    }
+
+    #[test]
+    fn edit_sends_the_configured_system_prompt_and_pastes_only_the_reply() {
+        let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"Edited text"}}]}"#);
+        let settings = post_process_settings(&url);
+        let output = tauri::async_runtime::block_on(super::process_output(
+            &settings,
+            "Capitalise it",
+            false,
+            Some("draft text"),
+        ));
+        assert_eq!(output.final_text, "Edited text");
+        assert!(!output.post_process_failed);
+        let request = request.join().unwrap();
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], settings.edit_mode_prompt);
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(
+            messages[1]["content"],
+            super::build_edit_mode_user_message("draft text", "Capitalise it"),
+        );
+    }
+
+    #[test]
+    fn edit_model_failure_does_not_replace_the_selection_with_the_instruction() {
+        let mut settings = post_process_settings("http://127.0.0.1:1");
+        settings.post_process_models.clear();
+        let output = tauri::async_runtime::block_on(super::process_output(
+            &settings,
+            "Capitalize it",
+            false,
+            Some("draft text"),
+        ));
+        assert!(output.final_text.is_empty());
+        assert!(output.post_process_failed);
     }
 
     #[test]

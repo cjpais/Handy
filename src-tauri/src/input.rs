@@ -74,7 +74,7 @@ mod macos {
     ///
     /// TIS APIs must run on the main thread; paste reaches this via
     /// `clipboard::with_enigo`, which hops there.
-    fn resolve_command_v_keycode() -> Result<u16, String> {
+    fn resolve_command_keycode(letter: u8) -> Result<u16, String> {
         // SAFETY: This function is called on the macOS main thread. The returned
         // source follows the Create Rule and is released by InputSource::drop.
         let source = InputSource(unsafe { TISCopyCurrentKeyboardLayoutInputSource() });
@@ -123,15 +123,27 @@ mod macos {
                 )
             };
 
-            status == 0 && length == 1 && chars[0] == u16::from(b'v')
+            status == 0 && length == 1 && chars[0] == u16::from(letter)
         })
-        .ok_or_else(|| "could not map Cmd+V in the current macOS keyboard layout".to_string())?;
+        .ok_or_else(|| {
+            format!(
+                "could not map Cmd+{} in the current macOS keyboard layout",
+                char::from(letter)
+            )
+        })?;
 
         Ok(keycode)
     }
 
+    pub(super) fn command_c_key() -> Key {
+        const ANSI_C_KEYCODE: u16 = 8;
+        Key::Other(u32::from(
+            resolve_command_keycode(b'c').unwrap_or(ANSI_C_KEYCODE),
+        ))
+    }
+
     pub(super) fn command_v_key() -> Key {
-        match resolve_command_v_keycode() {
+        match resolve_command_keycode(b'v') {
             Ok(keycode) => {
                 debug!("Resolved Cmd+V for the active macOS layout to keycode {keycode}");
                 Key::Other(u32::from(keycode))
@@ -200,6 +212,22 @@ pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> 
         .map_err(|e| format!("Failed to release modifier key: {}", e))?;
 
     Ok(())
+}
+
+pub(crate) fn send_copy(enigo: &mut Enigo) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let (modifier, key) = (Key::Meta, macos::command_c_key());
+    #[cfg(target_os = "windows")]
+    let (modifier, key) = (Key::Control, Key::Other(0x43)); // VK_C
+    #[cfg(target_os = "linux")]
+    let (modifier, key) = (Key::Control, Key::Unicode('c'));
+
+    enigo
+        .key(modifier, enigo::Direction::Press)
+        .map_err(|error| error.to_string())?;
+    let copy = enigo.key(key, enigo::Direction::Click);
+    let release = enigo.key(modifier, enigo::Direction::Release);
+    copy.and(release).map_err(|error| error.to_string())
 }
 
 /// Sends a Ctrl+Shift+V paste command.

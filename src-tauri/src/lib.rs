@@ -1,4 +1,5 @@
 mod actions;
+mod app_context;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod apple_intelligence;
 mod audio_feedback;
@@ -919,6 +920,8 @@ pub fn run(cli_args: CliArgs) {
                 signal_handle::send_transcription_input(app, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
+            } else if args.iter().any(|a| a == "--toggle-edit-selection") {
+                signal_handle::send_transcription_input(app, "edit_selection", "CLI");
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -1156,6 +1159,8 @@ pub fn run(cli_args: CliArgs) {
                     "transcribe_with_post_process",
                     "CLI",
                 );
+            } else if cli_args.toggle_edit_selection {
+                signal_handle::send_transcription_input(&app_handle, "edit_selection", "CLI");
             }
 
             Ok(())

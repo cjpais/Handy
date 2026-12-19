@@ -28,9 +28,29 @@ fn tools() -> Vec<Tool> {
         ("handy_update_dictionary", "Add or remove custom dictionary words. Empty arguments read the resulting dictionary.", UpdateDictionary, json!({"add":{"type":"array","items":{"type":"string"}},"remove":{"type":"array","items":{"type":"string"}}}), &[]),
         ("handy_upsert_prompt", "Create or update a post-processing prompt and optionally select it.", UpsertPrompt, json!({"id":{"type":"string"},"name":{"type":"string"},"prompt":{"type":"string"},"select":{"type":"boolean"}}), &["name","prompt"]),
         ("handy_delete_prompt", "Delete a post-processing prompt by ID.", DeletePrompt, json!({"id":{"type":"string"}}), &["id"]),
+        ("handy_get_active_app", "Get the frontmost app and the ID of its matched profile.", GetActiveApp, json!({}), &[]),
+        ("handy_list_profiles", "List app-aware transcription profiles.", ListProfiles, json!({}), &[]),
+        ("handy_upsert_profile", "Create or replace an app-aware transcription profile by ID.", UpsertProfile, json!({
+            "id":{"type":"string"}, "name":{"type":"string"}, "enabled":{"type":"boolean","default":true},
+            "app_bundle_ids":{"type":"array","items":{"type":"string"}},
+            "app_name_patterns":{"type":"array","items":{"type":"string"}},
+            "selected_language":{"type":["string","null"]},
+            "post_process_enabled":{"type":["boolean","null"]},
+            "post_process_prompt_id":{"type":["string","null"]},
+            "custom_words":{"type":"array","items":{"type":"string"}},
+            "auto_submit":{"type":["boolean","null"]}
+        }), &["id","name"]),
+        ("handy_delete_profile", "Delete an app-aware transcription profile by ID.", DeleteProfile, json!({"id":{"type":"string"}}), &["id"]),
+        ("handy_list_replacements", "List deterministic transcription replacement rules.", ListReplacements, json!({}), &[]),
+        ("handy_upsert_replacement", "Create or replace a deterministic replacement rule by ID.", UpsertReplacement, json!({
+            "id":{"type":"string"}, "pattern":{"type":"string"}, "replacement":{"type":"string"},
+            "is_regex":{"type":"boolean","default":false}, "case_sensitive":{"type":"boolean","default":false},
+            "enabled":{"type":"boolean","default":true}
+        }), &["id","pattern","replacement"]),
+        ("handy_delete_replacement", "Delete a deterministic replacement rule by ID.", DeleteReplacement, json!({"id":{"type":"string"}}), &["id"]),
         ("handy_search_history", "List transcription history or search for matching text.", SearchHistory, json!({"cursor":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":100},"q":{"type":"string"}}), &[]),
         ("handy_transcribe_file", "Queue a file for transcription using its absolute path.", TranscribeFile, json!({"path":{"type":"string"}}), &["path"]),
-        ("handy_toggle_recording", "Toggle dictation recording and optionally request post-processing.", Toggle, json!({"post_process":{"type":"boolean","default":false}}), &[]),
+        ("handy_toggle_recording", "Toggle dictation, dictation with post-processing, or voice editing of the selected text.", Toggle, json!({"mode":{"type":"string","enum":["transcribe","post_process","edit_selection"]},"post_process":{"type":"boolean","default":false}}), &[]),
         ("handy_cancel", "Cancel the current dictation operation.", Cancel, json!({}), &[]),
     ]
     .into_iter()
@@ -169,6 +189,13 @@ mod tests {
                 "handy_update_dictionary",
                 "handy_upsert_prompt",
                 "handy_delete_prompt",
+                "handy_get_active_app",
+                "handy_list_profiles",
+                "handy_upsert_profile",
+                "handy_delete_profile",
+                "handy_list_replacements",
+                "handy_upsert_replacement",
+                "handy_delete_replacement",
                 "handy_search_history",
                 "handy_transcribe_file",
                 "handy_toggle_recording",
@@ -176,6 +203,58 @@ mod tests {
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
+    }
+
+    #[tokio::test]
+    async fn tools_dispatch_profile_replacement_and_toggle_arguments() {
+        for (name, operation, arguments) in [
+            ("handy_get_active_app", Operation::GetActiveApp, json!({})),
+            ("handy_list_profiles", Operation::ListProfiles, json!({})),
+            (
+                "handy_upsert_profile",
+                Operation::UpsertProfile,
+                json!({"id":"app","name":"App"}),
+            ),
+            (
+                "handy_delete_profile",
+                Operation::DeleteProfile,
+                json!({"id":"app"}),
+            ),
+            (
+                "handy_list_replacements",
+                Operation::ListReplacements,
+                json!({}),
+            ),
+            (
+                "handy_upsert_replacement",
+                Operation::UpsertReplacement,
+                json!({"id":"rule","pattern":"x","replacement":""}),
+            ),
+            (
+                "handy_delete_replacement",
+                Operation::DeleteReplacement,
+                json!({"id":"rule"}),
+            ),
+            (
+                "handy_toggle_recording",
+                Operation::Toggle,
+                json!({"mode":"edit_selection"}),
+            ),
+        ] {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name": name, "arguments": arguments
+            }});
+            let response = dispatch(
+                &serde_json::to_vec(&request).unwrap(),
+                |actual, args| async move {
+                    assert_eq!(actual, operation);
+                    assert_eq!(args, arguments);
+                    Ok(json!({}))
+                },
+            )
+            .await;
+            assert_eq!(response.body.unwrap()["result"]["content"][0]["text"], "{}");
+        }
     }
 
     #[tokio::test]

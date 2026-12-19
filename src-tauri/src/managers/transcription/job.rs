@@ -42,7 +42,8 @@ impl TranscriptionManager {
     ) -> Result<Option<Transcription>> {
         let started = Instant::now();
         let total = audio.len();
-        if should_skip_audio(&audio, &crate::settings::get_settings(&self.app_handle)) {
+        let settings = crate::settings::get_settings(&self.app_handle);
+        if should_skip_audio(&audio, &settings) {
             if total > 0 {
                 if !control.proceed() {
                     return Ok(None);
@@ -63,7 +64,7 @@ impl TranscriptionManager {
             active_model,
             setup,
             ..
-        } = self.batch_context(&audio)?;
+        } = self.batch_context(&audio, &settings)?;
 
         let backend = settings.vad_backend;
         let app_handle = self.app_handle.clone();
@@ -136,8 +137,12 @@ impl TranscriptionManager {
             elapsed_secs,
             real_time_factor(audio_secs, elapsed_secs)
         );
+        let text = crate::audio_toolkit::text::apply_replacement_rules(
+            &paragraphs.join("\n\n"),
+            &settings.replacement_rules,
+        );
         Ok(Some(Transcription {
-            text: paragraphs.join("\n\n"),
+            text,
             language: Some(language),
         }))
     }

@@ -577,7 +577,10 @@ pub struct TranscriptionCoordinator {
 }
 
 pub fn is_transcribe_binding(id: &str) -> bool {
-    id == "transcribe" || id == "transcribe_with_post_process"
+    matches!(
+        id,
+        "transcribe" | "transcribe_with_post_process" | "edit_selection"
+    )
 }
 
 impl TranscriptionCoordinator {
@@ -629,6 +632,7 @@ impl TranscriptionCoordinator {
                             // A cancel while transcribing ends the take too.
                             let busy =
                                 recording_was_active || matches!(state.stage, Stage::Processing);
+                            crate::actions::clear_dictation_session();
                             state.on_cancel(recording_was_active);
                             if busy {
                                 emit_recording_phase(&app, RecordingPhase::Cancelled);

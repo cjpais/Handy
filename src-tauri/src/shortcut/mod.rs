@@ -171,8 +171,9 @@ pub fn change_binding(
     id: String,
     binding: String,
 ) -> Result<BindingResponse, String> {
-    // Reject empty bindings — every shortcut should have a value
-    if binding.trim().is_empty() {
+    // Edit mode is opt-in and can be reset to an unassigned shortcut.
+    let unassigned = id == "edit_selection" && binding.trim().is_empty();
+    if !unassigned && binding.trim().is_empty() {
         return Err("Binding cannot be empty".to_string());
     }
 
@@ -228,11 +229,14 @@ pub fn change_binding(
     }
 
     // Validate the new shortcut for the current keyboard implementation
-    if let Err(e) = validate_shortcut_for_implementation(&binding, settings.keyboard_implementation)
-    {
-        warn!("change_binding validation error: {}", e);
-        restore_registration(&app, &binding_to_modify);
-        return Err(e);
+    if !unassigned {
+        if let Err(e) =
+            validate_shortcut_for_implementation(&binding, settings.keyboard_implementation)
+        {
+            warn!("change_binding validation error: {}", e);
+            restore_registration(&app, &binding_to_modify);
+            return Err(e);
+        }
     }
 
     // Create an updated binding
@@ -516,6 +520,10 @@ fn register_all_shortcuts_for_implementation(
             .get(id)
             .cloned()
             .unwrap_or_else(|| default_binding.clone());
+
+        if id == "edit_selection" && binding.current_binding.trim().is_empty() {
+            continue;
+        }
 
         // Validate the shortcut for the target implementation
         if let Err(e) =

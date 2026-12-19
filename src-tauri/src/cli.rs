@@ -22,6 +22,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub toggle_post_process: bool,
 
+    /// Toggle voice editing of the selected text
+    #[arg(long)]
+    pub toggle_edit_selection: bool,
+
     /// Cancel the current operation (sent to the running instance; does
     /// nothing if Handy isn't running yet)
     #[arg(long)]

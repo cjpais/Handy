@@ -1,7 +1,7 @@
 use crate::input::{self, EnigoState};
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
-use crate::settings::{get_settings, AppSettings, AutoSubmitKey, ClipboardHandling, PasteMethod};
+use crate::settings::{AppSettings, AutoSubmitKey, ClipboardHandling, PasteMethod};
 use enigo::{Direction, Enigo, Key, Keyboard};
 use log::info;
 use std::process::Command;
@@ -16,7 +16,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 
 /// Serializes pastes: overlapping ones would restore each other's transcript as
-/// the user's clipboard. Only taken by `paste`, which never runs on the main thread.
+/// the user's clipboard. Selection capture shares this lock. Both run on worker threads.
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Runs `f` with the shared Enigo on the main thread (macOS TIS APIs require it)
@@ -45,6 +45,89 @@ fn with_enigo<T: Send + 'static>(
     // A dropped closure (event loop shutting down) closes the channel.
     rx.recv()
         .map_err(|_| "Main thread dropped the input request".to_string())?
+}
+
+/// Copies the focused selection and restores the previous clipboard. Call on a worker thread.
+pub fn capture_selected_text(app_handle: &AppHandle) -> Result<Option<String>, String> {
+    let _clipboard = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let selection = copy_and_restore_selection(app_handle)?;
+    Ok(selection.filter(|text| !text.trim().is_empty()))
+}
+
+#[cfg(target_os = "macos")]
+fn copy_and_restore_selection(app: &AppHandle) -> Result<Option<String>, String> {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{
+        NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting,
+    };
+    use objc2_foundation::NSArray;
+
+    let clipboard = NSPasteboard::generalPasteboard();
+    let initial_count = clipboard.changeCount();
+    // Snapshot the contents before sending Copy. Original pasteboard items can
+    // become invalid when their owner changes.
+    let mut snapshot = Vec::new();
+    if let Some(items) = clipboard.pasteboardItems() {
+        for item in items.iter() {
+            let saved = NSPasteboardItem::new();
+            for kind in item.types().iter() {
+                let data = item
+                    .dataForType(&kind)
+                    .ok_or("Could not read clipboard item")?;
+                if !saved.setData_forType(&data, &kind) {
+                    return Err("Could not snapshot clipboard item".into());
+                }
+            }
+            snapshot.push(ProtocolObject::<dyn NSPasteboardWriting>::from_retained(
+                saved,
+            ));
+        }
+    }
+    if clipboard.changeCount() != initial_count {
+        return Err("Clipboard changed during selection capture".into());
+    }
+
+    let copy = with_enigo(app, input::send_copy);
+    std::thread::sleep(Duration::from_millis(80));
+    let copied_count = clipboard.changeCount();
+    if copied_count == initial_count {
+        return copy.map(|()| None);
+    }
+    // SAFETY: AppKit exports this process-lifetime pasteboard type constant.
+    let selection = clipboard.stringForType(unsafe { NSPasteboardTypeString });
+    if clipboard.changeCount() != copied_count {
+        return Err("Clipboard changed while reading the copied selection".into());
+    }
+    clipboard.clearContents();
+    if !snapshot.is_empty() && !clipboard.writeObjects(&NSArray::from_retained_slice(&snapshot)) {
+        return Err("Could not restore the previous clipboard".into());
+    }
+    copy.map(|()| selection.map(|text| text.to_string()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_and_restore_selection(app: &AppHandle) -> Result<Option<String>, String> {
+    let clipboard = app.clipboard();
+    let saved_text = clipboard.read_text().ok();
+    let saved_image = clipboard.read_image().ok();
+    let mut marker = [0_u8; 16];
+    getrandom::fill(&mut marker).map_err(|error| error.to_string())?;
+    let sentinel = format!("Handy selection marker {marker:?}");
+    write_text_to_clipboard(app, &sentinel)?;
+    let copy = with_enigo(app, input::send_copy);
+    std::thread::sleep(Duration::from_millis(80));
+    let selection = clipboard.read_text().ok().filter(|text| text != &sentinel);
+
+    if let Some(text) = saved_text {
+        write_text_to_clipboard(app, &text)?;
+    } else if let Some(image) = saved_image {
+        clipboard
+            .write_image(&image)
+            .map_err(|error| error.to_string())?;
+    } else {
+        clipboard.clear().map_err(|error| error.to_string())?;
+    }
+    copy.map(|()| selection)
 }
 
 fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), String> {
@@ -904,9 +987,12 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 
 /// Pastes `text` into the focused app. Call from a worker thread, never the main
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
-pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
+pub(crate) fn paste_with_settings(
+    text: String,
+    app_handle: AppHandle,
+    settings: AppSettings,
+) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let settings = get_settings(&app_handle);
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
     // not say so, so ask before pasting instead of trusting the result. The

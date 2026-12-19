@@ -205,15 +205,27 @@ fn rest_operation(
         ("GET", "/v1/dictionary") => GetDictionary,
         ("POST", "/v1/dictionary") => UpdateDictionary,
         ("GET", "/v1/prompts") => GetPrompts,
+        ("GET", "/v1/active-app") => GetActiveApp,
+        ("GET", "/v1/profiles") => ListProfiles,
+        ("POST", "/v1/profiles") => UpsertProfile,
+        ("GET", "/v1/replacements") => ListReplacements,
+        ("POST", "/v1/replacements") => UpsertReplacement,
         ("POST", "/v1/prompts") => UpsertPrompt,
         ("GET", "/v1/history") => SearchHistory,
         ("POST", "/v1/transcribe/file") => TranscribeFile,
         ("POST", "/v1/control/toggle") => Toggle,
         ("POST", "/v1/control/cancel") => Cancel,
-        ("DELETE", path) if path.starts_with("/v1/prompts/") => {
-            let id = &path["/v1/prompts/".len()..];
+        ("DELETE", path) => {
+            let (operation, id) = [
+                (DeletePrompt, "/v1/prompts/"),
+                (DeleteProfile, "/v1/profiles/"),
+                (DeleteReplacement, "/v1/replacements/"),
+            ]
+            .into_iter()
+            .find_map(|(operation, prefix)| path.strip_prefix(prefix).map(|id| (operation, id)))
+            .ok_or_else(|| ApiError(404, "Endpoint not found".into()))?;
             if id.is_empty() || id.contains('/') {
-                return Err(ApiError::bad("Invalid prompt ID"));
+                return Err(ApiError::bad("Invalid ID"));
             }
             // Form decoding treats '+' specially. Path segments preserve it.
             let encoded = format!("id={}", id.replace('+', "%2B"));
@@ -222,7 +234,7 @@ fn rest_operation(
             let id = form_urlencoded::parse(encoded.as_bytes())
                 .next()
                 .map(|(_, id)| id.into_owned());
-            return Ok((DeletePrompt, json!({"id": id})));
+            return Ok((operation, json!({"id": id})));
         }
         _ => return Err(ApiError(404, "Endpoint not found".into())),
     };
@@ -241,7 +253,8 @@ fn rest_operation(
             }
             Value::Object(args)
         }
-        Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel => json!({}),
+        Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
+        | ListProfiles | ListReplacements => json!({}),
         Toggle if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
@@ -301,6 +314,86 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
         assert_eq!(operation, Operation::DeletePrompt);
         assert_eq!(args, json!({"id":"a+b/c&d"}));
+    }
+
+    #[test]
+    fn rest_routes_profile_replacement_and_toggle_operations() {
+        for (method, path, body, operation, expected) in [
+            (
+                "GET",
+                "/v1/active-app",
+                "",
+                Operation::GetActiveApp,
+                json!({}),
+            ),
+            (
+                "GET",
+                "/v1/profiles",
+                "",
+                Operation::ListProfiles,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/profiles",
+                r#"{"id":"a","name":"Editor"}"#,
+                Operation::UpsertProfile,
+                json!({"id":"a","name":"Editor"}),
+            ),
+            (
+                "DELETE",
+                "/v1/profiles/a%2Fb",
+                "",
+                Operation::DeleteProfile,
+                json!({"id":"a/b"}),
+            ),
+            (
+                "GET",
+                "/v1/replacements",
+                "",
+                Operation::ListReplacements,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/replacements",
+                r#"{"id":"a","pattern":"x","replacement":"y"}"#,
+                Operation::UpsertReplacement,
+                json!({"id":"a","pattern":"x","replacement":"y"}),
+            ),
+            (
+                "DELETE",
+                "/v1/replacements/a+b",
+                "",
+                Operation::DeleteReplacement,
+                json!({"id":"a+b"}),
+            ),
+            (
+                "POST",
+                "/v1/control/toggle",
+                "",
+                Operation::Toggle,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/control/toggle",
+                r#"{"mode":"edit_selection"}"#,
+                Operation::Toggle,
+                json!({"mode":"edit_selection"}),
+            ),
+        ] {
+            let request = Request {
+                method: method.into(),
+                target: path.into(),
+                headers: Default::default(),
+                body: body.as_bytes().to_vec(),
+            };
+            assert_eq!(
+                rest_operation(&request, path, "").unwrap(),
+                (operation, expected)
+            );
+        }
     }
 
     #[tokio::test]

@@ -1,7 +1,89 @@
 use natural::phonetics::soundex;
 use once_cell::sync::Lazy;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use strsim::levenshtein;
+
+use crate::settings::ReplacementRule;
+
+static PROTECTED_TEXT: Lazy<Regex> = Lazy::new(|| {
+    // Consume protected spans as units so a URL inside code, for example,
+    // cannot split the code into separate matches.
+    Regex::new(
+        r#"(?is:`{3}.*?(?:`{3}|\z))|`[^`\r\n]*`|(?i:https?://)[^\s<>`"'\[\]]+|(?:^|[\s("'=:\[{])(/[^/\s`"'<>|\[\]{}(),;]+(?:/[^\s`"'<>|\[\]{}(),;]*)?)"#,
+    )
+    .expect("valid protected text pattern")
+});
+
+/// Applies enabled rules in order, skipping matches that intersect protected spans.
+pub fn apply_replacement_rules(text: &str, rules: &[ReplacementRule]) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut text = text.to_owned();
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.enabled && !rule.pattern.is_empty())
+    {
+        let pattern = if rule.is_regex {
+            rule.pattern.clone()
+        } else {
+            let start = if rule.pattern.starts_with(char::is_alphanumeric) {
+                r"\b"
+            } else {
+                ""
+            };
+            let end = if rule.pattern.ends_with(char::is_alphanumeric) {
+                r"\b"
+            } else {
+                ""
+            };
+            format!("{start}{}{end}", regex::escape(&rule.pattern))
+        };
+
+        let matcher = match RegexBuilder::new(&pattern)
+            .case_insensitive(!rule.case_sensitive)
+            .build()
+        {
+            Ok(matcher) => matcher,
+            Err(_) => {
+                log::warn!("Ignoring invalid replacement regex for rule '{}'", rule.id);
+                continue;
+            }
+        };
+
+        let mut protected = PROTECTED_TEXT
+            .captures_iter(&text)
+            .map(|capture| capture.get(1).unwrap_or_else(|| capture.get(0).unwrap()))
+            .peekable();
+        let mut output = String::with_capacity(text.len());
+        let mut cursor = 0;
+        for capture in matcher.captures_iter(&text) {
+            let matched = capture.get(0).expect("every capture has a full match");
+            while protected
+                .peek()
+                .is_some_and(|span| span.end() <= matched.start())
+            {
+                protected.next();
+            }
+            if protected
+                .peek()
+                .is_some_and(|span| matched.end() > span.start() || matched.start() == span.start())
+            {
+                continue;
+            }
+            output.push_str(&text[cursor..matched.start()]);
+            if rule.is_regex {
+                capture.expand(&rule.replacement, &mut output);
+            } else {
+                output.push_str(&rule.replacement);
+            }
+            cursor = matched.end();
+        }
+        output.push_str(&text[cursor..]);
+        text = output;
+    }
+    text
+}
 
 /// Collapse runs of at least three identical punctuated phrases.
 pub fn collapse_repeated_sentences(text: &str) -> String {
@@ -980,5 +1062,79 @@ mod tests {
         let custom_words = vec!["你号".to_string()];
         let result = apply_custom_words(text, &custom_words, 1.0);
         assert_eq!(result, text);
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    fn rule(pattern: &str, replacement: &str) -> ReplacementRule {
+        ReplacementRule {
+            id: pattern.into(),
+            pattern: pattern.into(),
+            replacement: replacement.into(),
+            is_regex: false,
+            case_sensitive: false,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn literal_replacements_respect_each_word_boundary_and_case() {
+        assert_eq!(
+            apply_replacement_rules("Cat cat cats bobcat cat_cat CAT", &[rule("cat", "$1")]),
+            "$1 $1 cats bobcat cat_cat $1"
+        );
+        let mut literal = rule("#Cat", "dog");
+        literal.case_sensitive = true;
+        assert_eq!(
+            apply_replacement_rules("a#Cat #cat #Cats", &[literal]),
+            "adog #cat #Cats"
+        );
+    }
+
+    #[test]
+    fn regex_captures_rules_in_order_and_ignores_invalid_or_disabled_rules() {
+        let mut invalid = rule("(", "broken");
+        invalid.is_regex = true;
+        let mut number = rule(r"ticket (\d+)", "#$1");
+        number.is_regex = true;
+        let mut disabled = rule("issue", "unused");
+        disabled.enabled = false;
+        assert_eq!(
+            apply_replacement_rules(
+                "Ticket 42",
+                &[invalid, number, rule("#42", "issue"), disabled]
+            ),
+            "issue"
+        );
+    }
+
+    #[test]
+    fn protects_fenced_and_inline_code_urls_and_paths() {
+        let fence = "```rs\ncat(/cat/cat);\n```";
+        let protected = format!("https://host/cat?q=cat HTTP://cat.test /cat/cat `cat` {fence}");
+        let input = format!("cat {protected} cat");
+        assert_eq!(
+            apply_replacement_rules(&input, &[rule("cat", "dog")]),
+            format!("dog {protected} dog")
+        );
+        assert_eq!(
+            apply_replacement_rules("cat ```\ncat", &[rule("cat", "dog")]),
+            "dog ```\ncat"
+        );
+    }
+
+    #[test]
+    fn regex_cannot_span_protected_text_or_match_anchors_after_it() {
+        let mut crosses = rule(r"foo.*bar", "deleted");
+        crosses.is_regex = true;
+        let mut anchored = rule("^ bar", "incorrect");
+        anchored.is_regex = true;
+        assert_eq!(
+            apply_replacement_rules("foo `x` bar", &[crosses, anchored]),
+            "foo `x` bar"
+        );
     }
 }

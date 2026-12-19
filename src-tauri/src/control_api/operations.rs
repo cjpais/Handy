@@ -1,5 +1,6 @@
 use super::{http::ApiError, random_hex, VERSION};
 use crate::{
+    app_context::{active_app_context, resolve_profile},
     commands,
     managers::{
         audio::{AudioRecordingManager, MicrophoneMode},
@@ -7,7 +8,10 @@ use crate::{
         model::{ModelManager, ModelSource},
         transcription::TranscriptionManager,
     },
-    settings::{get_settings, write_settings, AppSettings, LLMPrompt, OverlayStyle},
+    settings::{
+        get_settings, write_settings, AppProfile, AppSettings, LLMPrompt, OverlayStyle,
+        ReplacementRule,
+    },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -32,6 +36,13 @@ pub(super) enum Operation {
     GetDictionary,
     UpdateDictionary,
     GetPrompts,
+    GetActiveApp,
+    ListProfiles,
+    UpsertProfile,
+    DeleteProfile,
+    ListReplacements,
+    UpsertReplacement,
+    DeleteReplacement,
     UpsertPrompt,
     DeletePrompt,
     SearchHistory,
@@ -103,6 +114,22 @@ impl Control {
             ListModels => serialize(app.state::<Arc<ModelManager>>().get_available_models()),
             GetDictionary => serialize(get_settings(app).custom_words),
             GetPrompts => Ok(prompt_list(&get_settings(app))),
+            GetActiveApp => {
+                let context = active_app_context();
+                let settings = get_settings(app);
+                let profile_id = settings
+                    .app_profiles_enabled
+                    .then(|| resolve_profile(&settings.app_profiles, &context))
+                    .flatten()
+                    .map(|profile| &profile.id);
+                Ok(json!({
+                    "bundle_id": context.bundle_id,
+                    "app_name": context.app_name,
+                    "matched_profile_id": profile_id,
+                }))
+            }
+            ListProfiles => serialize(get_settings(app).app_profiles),
+            ListReplacements => serialize(get_settings(app).replacement_rules),
             SearchHistory => {
                 let args: HistoryQuery = decode(arguments)?;
                 let limit = args.limit.unwrap_or(50);
@@ -152,12 +179,7 @@ impl Control {
                 )
             }
             Toggle => {
-                let ToggleArgs { post_process } = decode(arguments)?;
-                let binding = if post_process {
-                    "transcribe_with_post_process"
-                } else {
-                    "transcribe"
-                };
+                let binding = decode::<ToggleArgs>(arguments)?.binding();
                 crate::signal_handle::send_transcription_input(app, binding, "Control API");
                 Ok(json!({"queued": true}))
             }
@@ -170,7 +192,8 @@ impl Control {
                 .map_err(ApiError::internal)?;
                 Ok(json!({"ok": true}))
             }
-            PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt => {
+            PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
+            | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement => {
                 let _guard = self.settings_updates.lock().await;
                 let handle = app.clone();
                 tokio::task::spawn_blocking(move || update(&handle, operation, arguments))
@@ -199,8 +222,29 @@ struct FileArgs {
 }
 #[derive(Deserialize)]
 struct ToggleArgs {
+    mode: Option<RecordingMode>,
     #[serde(default)]
     post_process: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RecordingMode {
+    Transcribe,
+    PostProcess,
+    EditSelection,
+}
+
+impl ToggleArgs {
+    fn binding(&self) -> &'static str {
+        match self.mode {
+            Some(RecordingMode::Transcribe) => "transcribe",
+            Some(RecordingMode::EditSelection) => "edit_selection",
+            Some(RecordingMode::PostProcess) => "transcribe_with_post_process",
+            None if self.post_process => "transcribe_with_post_process",
+            None => "transcribe",
+        }
+    }
 }
 #[derive(Deserialize)]
 struct HistoryQuery {
@@ -227,7 +271,7 @@ struct PromptArgs {
     select: Option<bool>,
 }
 #[derive(Deserialize)]
-struct DeletePromptArgs {
+struct DeleteArgs {
     id: String,
 }
 
@@ -258,9 +302,15 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
         }
         Operation::UpsertPrompt => serialize(upsert_prompt(&mut settings, decode(arguments)?)?)?,
         Operation::DeletePrompt => {
-            let DeletePromptArgs { id } = decode(arguments)?;
+            let DeleteArgs { id } = decode(arguments)?;
             delete_prompt(&mut settings, &id)?;
             prompt_list(&settings)
+        }
+        Operation::UpsertProfile
+        | Operation::DeleteProfile
+        | Operation::UpsertReplacement
+        | Operation::DeleteReplacement => {
+            update_profiles_or_replacements(&mut settings, operation, arguments)?
         }
         _ => unreachable!("only settings operations run here"),
     };
@@ -281,6 +331,68 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
         previous.selected_microphone != settings.selected_microphone,
     );
     Ok(result)
+}
+
+fn update_profiles_or_replacements(
+    settings: &mut AppSettings,
+    operation: Operation,
+    arguments: Value,
+) -> Result<Value, ApiError> {
+    match operation {
+        Operation::UpsertProfile => {
+            let profile: AppProfile = decode(arguments)?;
+            upsert_by_id(&mut settings.app_profiles, profile, |item| &item.id)
+        }
+        Operation::DeleteProfile => {
+            let DeleteArgs { id } = decode(arguments)?;
+            delete_by_id(&mut settings.app_profiles, &id, |item| &item.id, "Profile")
+        }
+        Operation::UpsertReplacement => {
+            let rule: ReplacementRule = decode(arguments)?;
+            upsert_by_id(&mut settings.replacement_rules, rule, |item| &item.id)
+        }
+        Operation::DeleteReplacement => {
+            let DeleteArgs { id } = decode(arguments)?;
+            delete_by_id(
+                &mut settings.replacement_rules,
+                &id,
+                |item| &item.id,
+                "Replacement",
+            )
+        }
+        _ => unreachable!("only profile and replacement operations run here"),
+    }
+}
+
+fn upsert_by_id<T: Serialize>(
+    items: &mut Vec<T>,
+    item: T,
+    id: impl Fn(&T) -> &str,
+) -> Result<Value, ApiError> {
+    if id(&item).trim().is_empty() {
+        return Err(ApiError::bad("ID cannot be empty"));
+    }
+    let result = serialize(&item)?;
+    if let Some(existing) = items.iter_mut().find(|existing| id(existing) == id(&item)) {
+        *existing = item;
+    } else {
+        items.push(item);
+    }
+    Ok(result)
+}
+
+fn delete_by_id<T: Serialize>(
+    items: &mut Vec<T>,
+    wanted_id: &str,
+    id: impl Fn(&T) -> &str,
+    label: &str,
+) -> Result<Value, ApiError> {
+    let count = items.len();
+    items.retain(|item| id(item) != wanted_id);
+    if count == items.len() {
+        return Err(ApiError(404, format!("{label} not found")));
+    }
+    serialize(items)
 }
 
 fn settings_changed(app: &AppHandle, microphone_changed: bool) {
@@ -496,6 +608,82 @@ fn delete_prompt(settings: &mut AppSettings, id: &str) -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_honors_explicit_mode_and_legacy_flag() {
+        for (args, binding) in [
+            (json!({}), "transcribe"),
+            (json!({"post_process": false}), "transcribe"),
+            (
+                json!({"post_process": true}),
+                "transcribe_with_post_process",
+            ),
+            (
+                json!({"mode":"transcribe","post_process":true}),
+                "transcribe",
+            ),
+            (
+                json!({"mode":"post_process"}),
+                "transcribe_with_post_process",
+            ),
+            (
+                json!({"mode":"edit_selection","post_process":true}),
+                "edit_selection",
+            ),
+        ] {
+            assert_eq!(decode::<ToggleArgs>(args).unwrap().binding(), binding);
+        }
+        assert_eq!(
+            decode::<ToggleArgs>(json!({"mode":"unknown"}))
+                .err()
+                .unwrap()
+                .0,
+            400
+        );
+    }
+
+    #[test]
+    fn profile_and_replacement_operations_upsert_in_place_and_delete_by_id() {
+        let mut settings = AppSettings::default();
+        for (add, remove, first, second, updated) in [
+            (
+                Operation::UpsertProfile,
+                Operation::DeleteProfile,
+                json!({"id":"a","name":"Original"}),
+                json!({"id":"b","name":"Other"}),
+                json!({"id":"a","name":"Edited","auto_submit":true}),
+            ),
+            (
+                Operation::UpsertReplacement,
+                Operation::DeleteReplacement,
+                json!({"id":"a","pattern":"x","replacement":"y"}),
+                json!({"id":"b","pattern":"p","replacement":"q"}),
+                json!({"id":"a","pattern":"x","replacement":"z","case_sensitive":true}),
+            ),
+        ] {
+            let original = update_profiles_or_replacements(&mut settings, add, first).unwrap();
+            assert_eq!(original["enabled"], true);
+            update_profiles_or_replacements(&mut settings, add, second).unwrap();
+            let saved = update_profiles_or_replacements(&mut settings, add, updated).unwrap();
+            assert_eq!(saved["id"], "a");
+            let items = if add == Operation::UpsertProfile {
+                assert_eq!(saved["auto_submit"], true);
+                serialize(&settings.app_profiles).unwrap()
+            } else {
+                assert_eq!(saved["replacement"], "z");
+                assert_eq!(saved["case_sensitive"], true);
+                serialize(&settings.replacement_rules).unwrap()
+            };
+            assert_eq!(items[0], saved);
+            assert_eq!(items[1]["id"], "b");
+            let remaining =
+                update_profiles_or_replacements(&mut settings, remove, json!({"id":"a"})).unwrap();
+            assert_eq!(remaining, json!([items[1]]));
+            let error = update_profiles_or_replacements(&mut settings, remove, json!({"id":"a"}))
+                .unwrap_err();
+            assert_eq!(error.0, 404);
+        }
+    }
 
     #[test]
     fn merge_patch_recurses_and_replaces_arrays_and_scalars() {
