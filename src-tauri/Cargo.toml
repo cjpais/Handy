@@ -183,6 +183,9 @@ gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 # Renderer policy in src/webkit_renderer.rs compares the linked WebKitGTK
 # version against the release that introduced damage-based compositing.
 webkit2gtk-sys = "2.0"
+# WebView::terminate_web_process (WebKitGTK 2.34) frees the web process of a
+# destroyed window; see utils::terminate_webview_process. Already in the tree via wry.
+webkit2gtk = { version = "2.0", features = ["v2_34"] }
 gtk = "0.18"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = [
   "dynamic-backends",
