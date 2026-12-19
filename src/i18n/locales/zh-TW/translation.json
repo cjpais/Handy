@@ -951,7 +951,7 @@
     "noModelSelected": "請在 設定 > 模型 中下載或選擇模型。",
     "noModelSelectedTitle": "未選擇模型",
     "modelDownloadFailed": "下載失敗",
-    "reeditCopiedTitle": "已複製編輯後的文字",
+    "pasteCopiedTitle": "文字已複製，可手動貼上",
     "reeditUnavailableTitle": "沒有最近的聽寫",
     "pasteFailedTitle": "貼上文字失敗",
     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",

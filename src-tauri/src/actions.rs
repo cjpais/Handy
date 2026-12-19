@@ -110,11 +110,64 @@ const POST_PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 /// doesn't reset the tray or hide the overlay of a newer one.
 static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 
+static RECORDING_STARTING: AtomicBool = AtomicBool::new(false);
+
+struct RecordingStart;
+
+impl RecordingStart {
+    fn begin() -> (Self, u64) {
+        utils::with_paste_lock(|| {
+            RECORDING_STARTING.store(true, Ordering::SeqCst);
+            (Self, RECORDING_SESSION.fetch_add(1, Ordering::SeqCst) + 1)
+        })
+    }
+}
+
+impl Drop for RecordingStart {
+    fn drop(&mut self) {
+        RECORDING_STARTING.store(false, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RecordingIdentity {
+    session: u64,
+    cancel_generation: u64,
+}
+
+impl RecordingIdentity {
+    fn is_active(self, rm: &AudioRecordingManager) -> bool {
+        owns_recording(
+            self.session,
+            RECORDING_SESSION.load(Ordering::SeqCst),
+            rm.was_cancelled_since(self.cancel_generation),
+        )
+    }
+
+    fn paste_guard(
+        self,
+        rm: Arc<AudioRecordingManager>,
+        target: Option<ActiveAppContext>,
+    ) -> utils::PasteGuard {
+        utils::PasteGuard {
+            target,
+            is_active: Arc::new(move || self.is_active(&rm)),
+        }
+    }
+}
+
+fn owns_recording(session: u64, current: u64, cancelled: bool) -> bool {
+    session == current && !cancelled
+}
+
 /// Drop guard that finishes the transcription pipeline, including immediate
 /// model unloading on early exits.
-struct FinishGuard(AppHandle, Arc<TranscriptionManager>);
+struct FinishGuard(AppHandle, Arc<TranscriptionManager>, u64);
 impl Drop for FinishGuard {
     fn drop(&mut self) {
+        if RECORDING_SESSION.load(Ordering::SeqCst) != self.2 {
+            return;
+        }
         self.1.maybe_unload_immediately("transcription session");
         if let Some(c) = self.0.try_state::<TranscriptionCoordinator>() {
             c.notify_processing_finished();
@@ -138,6 +191,7 @@ struct TranscribeAction {
 }
 
 struct DictationSession {
+    identity: RecordingIdentity,
     app_context: ActiveAppContext,
     settings: AppSettings,
     post_process: bool,
@@ -254,6 +308,7 @@ fn compact_context(text: &str, limit: usize) -> String {
         .collect()
 }
 
+#[cfg(test)]
 fn build_contextual_user_message(
     transcription: &str,
     app_ctx: Option<&ActiveAppContext>,
@@ -414,18 +469,37 @@ async fn post_process_transcription(
     if prompt.prompt.trim().is_empty() {
         return PostProcessOutcome::Failed;
     }
-    let (system_prompt, user_message) = build_post_process_messages(&prompt.prompt, transcription);
+    let ([transcription], placeholders) = redact_output_fields(settings, [transcription]);
+    let (system_prompt, user_message) = build_post_process_messages(&prompt.prompt, &transcription);
     let user_message =
         if settings.context_aware_post_processing && !prompt.prompt.contains("${output}") {
-            if settings.redact_secrets_before_llm {
-                build_contextual_message(transcription, app_context, recent, true).into()
+            let recent = if settings.include_recent_history_context {
+                recent
             } else {
-                build_contextual_user_message(transcription, app_context, recent).into()
-            }
+                &[]
+            };
+            build_contextual_message(
+                &transcription,
+                app_context,
+                recent,
+                settings.redact_secrets_before_llm,
+            )
+            .into()
         } else {
             user_message
         };
-    run_output_model(settings, system_prompt, &user_message, false).await
+    run_output_model(settings, system_prompt, &user_message, false, &placeholders).await
+}
+
+fn redact_output_fields<const N: usize>(
+    settings: &AppSettings,
+    fields: [&str; N],
+) -> ([String; N], Vec<(String, String)>) {
+    if settings.redact_secrets_before_llm {
+        crate::audio_toolkit::text::redact_secret_fields(fields)
+    } else {
+        (fields.map(str::to_owned), Vec::new())
+    }
 }
 
 async fn run_output_model(
@@ -433,16 +507,21 @@ async fn run_output_model(
     system_prompt: String,
     user_message: &str,
     edit_selection: bool,
+    placeholders: &[(String, String)],
 ) -> PostProcessOutcome {
-    let (user_message, placeholders) = if settings.redact_secrets_before_llm {
-        crate::audio_toolkit::text::redact_secrets(user_message)
-    } else {
-        (user_message.to_owned(), Vec::new())
-    };
-    match request_output_model(settings, system_prompt, &user_message, edit_selection).await {
-        PostProcessOutcome::Done(text) => PostProcessOutcome::Done(
-            crate::audio_toolkit::text::restore_secrets(&text, &placeholders),
-        ),
+    match request_output_model(settings, system_prompt, user_message, edit_selection).await {
+        PostProcessOutcome::Done(text) => {
+            let Some(restored) = crate::audio_toolkit::text::restore_secrets(&text, placeholders)
+            else {
+                warn!("Post-processing reply lost a secret placeholder");
+                return PostProcessOutcome::Failed;
+            };
+            PostProcessOutcome::Done(if edit_selection {
+                restored
+            } else {
+                strip_invisible_chars(&restored)
+            })
+        }
         outcome => outcome,
     }
 }
@@ -521,11 +600,6 @@ async fn request_output_model(
                         debug!("Apple Intelligence returned an empty response");
                         PostProcessOutcome::Failed
                     } else {
-                        let result = if edit_selection {
-                            result
-                        } else {
-                            strip_invisible_chars(&result)
-                        };
                         debug!(
                             "Apple Intelligence post-processing succeeded. Output length: {} chars",
                             result.len()
@@ -587,7 +661,7 @@ async fn request_output_model(
                         if let Some(transcription_value) =
                             json.get(TRANSCRIPTION_FIELD).and_then(|t| t.as_str())
                         {
-                            let result = strip_invisible_chars(transcription_value);
+                            let result = transcription_value.to_owned();
                             debug!(
                                 "Structured output post-processing succeeded for provider '{}'. Output length: {} chars",
                                 provider.id,
@@ -596,7 +670,7 @@ async fn request_output_model(
                             return PostProcessOutcome::Done(result);
                         } else {
                             error!("Structured output response missing 'transcription' field");
-                            return PostProcessOutcome::Done(strip_invisible_chars(content));
+                            return PostProcessOutcome::Done(content.to_owned());
                         }
                     }
                     Err(e) => {
@@ -604,7 +678,7 @@ async fn request_output_model(
                             "Failed to parse structured output JSON: {}. Returning raw content.",
                             e
                         );
-                        return PostProcessOutcome::Done(strip_invisible_chars(content));
+                        return PostProcessOutcome::Done(content.to_owned());
                     }
                 }
             }
@@ -633,11 +707,7 @@ async fn request_output_model(
     {
         Ok(Some(content)) => {
             let content = strip_think_block(&content);
-            let content = if edit_selection {
-                content.to_owned()
-            } else {
-                strip_invisible_chars(content)
-            };
+            let content = content.to_owned();
             debug!(
                 "LLM post-processing succeeded for provider '{}'. Output length: {} chars",
                 provider.id,
@@ -701,7 +771,9 @@ async fn process_output(
         if is_blank_transcription(&final_text) {
             final_text.clear();
         } else {
-            let user_message = build_edit_mode_user_message(selected_text, &final_text);
+            let ([selected_text, instruction], placeholders) =
+                redact_output_fields(settings, [selected_text, &final_text]);
+            let user_message = build_edit_mode_user_message(&selected_text, &instruction);
             match tokio::time::timeout(
                 POST_PROCESS_TIMEOUT,
                 run_output_model(
@@ -709,6 +781,7 @@ async fn process_output(
                     settings.edit_mode_prompt.clone(),
                     &user_message,
                     true,
+                    &placeholders,
                 ),
             )
             .await
@@ -823,13 +896,13 @@ async fn send_partial_chunks(
     mut settings: AppSettings,
     app_context: ActiveAppContext,
     post_process: bool,
-    generation: u64,
-    mut chunks: tokio::sync::mpsc::UnboundedReceiver<Vec<f32>>,
+    identity: RecordingIdentity,
+    mut chunks: tokio::sync::mpsc::Receiver<Vec<f32>>,
 ) -> PartialProgress {
     let rm = Arc::clone(&app.state::<Arc<AudioRecordingManager>>());
     let tm = Arc::clone(&app.state::<Arc<TranscriptionManager>>());
     let history = Arc::clone(&app.state::<Arc<HistoryManager>>());
-    let cancelled = || rm.was_cancelled_since(generation);
+    let cancelled = || !identity.is_active(&rm);
     let mut progress = PartialProgress::default();
     settings.append_trailing_space = true;
     settings.auto_submit = false;
@@ -844,13 +917,18 @@ async fn send_partial_chunks(
         let decode = {
             let tm = Arc::clone(&tm);
             let settings = settings.clone();
+            let rm = Arc::clone(&rm);
             tauri::async_runtime::spawn_blocking(move || {
-                let result = tm.transcribe_recording(samples.clone(), &settings);
-                (result, samples)
+                if !identity.is_active(&rm) {
+                    return None;
+                }
+                let result = tm.transcribe_batch(samples.clone(), &settings);
+                Some((result, samples))
             })
         };
         let (result, samples) = match decode.await {
-            Ok(result) => result,
+            Ok(Some(result)) => result,
+            Ok(None) => break,
             Err(error) => {
                 warn!("Pause chunk worker failed: {error}");
                 progress.failed = true;
@@ -910,12 +988,14 @@ async fn send_partial_chunks(
         let app = app.clone();
         let history = Arc::clone(&history);
         let rm = Arc::clone(&rm);
-        let settings = settings.clone();
+        let mut settings = settings.clone();
+        let guard = identity.paste_guard(Arc::clone(&rm), Some(app_context.clone()));
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let cancelled = || rm.was_cancelled_since(generation);
+            let cancelled = || !identity.is_active(&rm);
             if cancelled() {
                 return None;
             }
+            settings.privacy_mode_ram_only |= get_settings(&app).privacy_mode_ram_only;
             let ram_limit = settings
                 .privacy_mode_ram_only
                 .then_some(settings.history_limit);
@@ -943,9 +1023,9 @@ async fn send_partial_chunks(
                 app.clone(),
                 text,
                 output.trim_end().to_owned(),
-                settings,
-                None,
-                cancelled,
+                &settings,
+                &guard,
+                true,
             );
             if cancelled() {
                 return None;
@@ -957,6 +1037,8 @@ async fn send_partial_chunks(
                         Notice::new(NoticeCode::PostProcessFailed, NoticeSource::Dictation)
                     })
                 }
+                Ok(utils::PasteOutcome::Inactive) => return None,
+                Ok(utils::PasteOutcome::CopiedForManualPaste) => Some(manual_paste_notice()),
                 Ok(utils::PasteOutcome::Blocked) => Some(Notice::new(
                     NoticeCode::PasteBlockedElevated,
                     NoticeSource::Dictation,
@@ -969,7 +1051,10 @@ async fn send_partial_chunks(
             if let Some(notice) = notice {
                 notices::raise_without_overlay(&app, notice);
             }
-            Some(result == Ok(utils::PasteOutcome::Pasted))
+            Some(
+                result == Ok(utils::PasteOutcome::Pasted)
+                    && settings.paste_method != crate::settings::PasteMethod::None,
+            )
         })
         .await;
         match result {
@@ -983,6 +1068,7 @@ async fn send_partial_chunks(
 
 impl ShortcutAction for TranscribeAction {
     fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
+        let (_starting, session) = RecordingStart::begin();
         clear_dictation_session();
         let start_time = Instant::now();
         debug!("TranscribeAction::start called for binding: {}", binding_id);
@@ -992,6 +1078,10 @@ impl ShortcutAction for TranscribeAction {
         let rm = app.state::<Arc<AudioRecordingManager>>();
 
         let cancel_generation = rm.cancel_generation();
+        let identity = RecordingIdentity {
+            session,
+            cancel_generation,
+        };
         let mut edit_start = (binding_id == "edit_selection").then(|| EditStart::begin(app));
         let edit_cancelled =
             || binding_id == "edit_selection" && rm.was_cancelled_since(cancel_generation);
@@ -1072,7 +1162,6 @@ impl ShortcutAction for TranscribeAction {
         } else {
             None
         };
-        RECORDING_SESSION.fetch_add(1, Ordering::SeqCst);
         let tray_started = Instant::now();
         set_tray_state(app, TrayIconState::Recording);
         let tray_elapsed = tray_started.elapsed();
@@ -1143,7 +1232,7 @@ impl ShortcutAction for TranscribeAction {
             return;
         }
         let (pause_chunks, partial_rx) = if partial_send {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
             (Some((settings.partial_send_pause_ms, tx)), Some(rx))
         } else {
             (None, None)
@@ -1216,13 +1305,14 @@ impl ShortcutAction for TranscribeAction {
                     settings.clone(),
                     app_context.clone(),
                     post_process,
-                    cancel_generation,
+                    identity,
                     rx,
                 ))
             });
             if !publish_session(
                 &DICTATION_SESSION,
                 DictationSession {
+                    identity,
                     app_context,
                     settings,
                     post_process,
@@ -1282,6 +1372,7 @@ impl ShortcutAction for TranscribeAction {
         // spinner while the stream finalizes. Non-streaming paths use the
         // compact transcribing pill (None no-ops in show_*).
         let Some(DictationSession {
+            identity,
             app_context,
             mut settings,
             post_process,
@@ -1314,10 +1405,15 @@ impl ShortcutAction for TranscribeAction {
         play_feedback_sound(app, SoundType::Stop);
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let cancel_generation = rm.cancel_generation();
+        let partial_send = partial_worker.is_some();
+        let guard = identity.paste_guard(
+            Arc::clone(&rm),
+            (editing || partial_send).then(|| app_context.clone()),
+        );
+        let cancel_generation = identity.cancel_generation;
 
         tauri::async_runtime::spawn(async move {
-            let _guard = FinishGuard(ah.clone(), Arc::clone(&tm));
+            let _guard = FinishGuard(ah.clone(), Arc::clone(&tm), identity.session);
             debug!(
                 "Starting async transcription task for binding: {}",
                 binding_id
@@ -1330,6 +1426,9 @@ impl ShortcutAction for TranscribeAction {
             } else {
                 PartialProgress::default()
             };
+            if !identity.is_active(&rm) {
+                return;
+            }
             if let Some(samples) = samples {
                 settings.privacy_mode_ram_only |= get_settings(&ah).privacy_mode_ram_only;
                 // Read now: by the time transcribing ends, another take may
@@ -1341,11 +1440,8 @@ impl ShortcutAction for TranscribeAction {
                     samples.len()
                 );
 
-                if rm.was_cancelled_since(cancel_generation) {
+                if !identity.is_active(&rm) {
                     debug!("Transcription operation cancelled after recording stop");
-                    tm.cancel_stream();
-                    utils::hide_recording_overlay(&ah);
-                    set_tray_state(&ah, TrayIconState::Idle);
                     return;
                 }
 
@@ -1353,7 +1449,13 @@ impl ShortcutAction for TranscribeAction {
                     debug!("Recording produced no audio samples; skipping persistence");
                     // Tear down any streaming worker so its channel doesn't leak
                     // and block the next start_stream.
-                    tm.cancel_stream();
+                    if !partial_send {
+                        tm.cancel_stream();
+                    }
+                    submit_partial(&ah, &settings, &guard, progress.pasted).await;
+                    if !identity.is_active(&rm) {
+                        return;
+                    }
                     finish_dictation_tail(&ah, progress, input_silent, 0, stop_time);
                 } else {
                     // Save WAV concurrently with transcription
@@ -1371,7 +1473,11 @@ impl ShortcutAction for TranscribeAction {
                     });
 
                     let transcription_time = Instant::now();
-                    let transcription_result = tm.transcribe_recording(samples, &settings);
+                    let transcription_result = if partial_send {
+                        tm.transcribe_batch(samples, &settings)
+                    } else {
+                        tm.transcribe_recording(samples, &settings)
+                    };
                     let wav_saved = if let Some(handle) = wav_handle {
                         handle.await.unwrap_or_else(|error| {
                             warn!("WAV save task failed: {error}");
@@ -1381,10 +1487,8 @@ impl ShortcutAction for TranscribeAction {
                         false
                     };
 
-                    if rm.was_cancelled_since(cancel_generation) {
+                    if !identity.is_active(&rm) {
                         debug!("Transcription operation cancelled before output handling");
-                        utils::hide_recording_overlay(&ah);
-                        set_tray_state(&ah, TrayIconState::Idle);
                         return;
                     }
 
@@ -1419,20 +1523,16 @@ impl ShortcutAction for TranscribeAction {
                                     Some(&app_context),
                                     &recent,
                                 ),
-                                || rm.was_cancelled_since(cancel_generation),
+                                || !identity.is_active(&rm),
                             )
                             .await
                             else {
                                 debug!("Transcription operation cancelled during output handling");
-                                utils::hide_recording_overlay(&ah);
-                                set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             };
 
-                            if rm.was_cancelled_since(cancel_generation) {
+                            if !identity.is_active(&rm) {
                                 debug!("Transcription operation cancelled before paste");
-                                utils::hide_recording_overlay(&ah);
-                                set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             }
 
@@ -1478,17 +1578,21 @@ impl ShortcutAction for TranscribeAction {
                                             .await
                                     }
                                 },
-                                || rm.was_cancelled_since(cancel_generation),
+                                || !identity.is_active(&rm),
                             )
                             .await
                             else {
                                 debug!("Transcription operation cancelled during hook");
-                                utils::hide_recording_overlay(&ah);
-                                set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             };
 
-                            if final_text.is_empty() {
+                            if final_text.is_empty()
+                                || (partial_send && final_text.trim().is_empty())
+                            {
+                                submit_partial(&ah, &settings, &guard, progress.pasted).await;
+                                if !identity.is_active(&rm) {
+                                    return;
+                                }
                                 finish_dictation_tail(
                                     &ah,
                                     progress,
@@ -1502,109 +1606,115 @@ impl ShortcutAction for TranscribeAction {
                                     // An edit replaces text without sending or submitting it.
                                     settings.auto_submit = false;
                                 }
+                                let submit_settings = settings.clone();
+                                if partial_send {
+                                    settings.auto_submit = false;
+                                }
                                 let ah_clone = ah.clone();
                                 let paste_time = Instant::now();
                                 let post_process_failed = processed.post_process_failed;
-                                let rm_for_paste = Arc::clone(&rm);
-                                // Taken before the paste thread exists, and so
-                                // before the next session can start.
-                                let session = RECORDING_SESSION.load(Ordering::SeqCst);
                                 // Off the main thread: paste sleeps between steps, and a
                                 // paste into Handy's own windows needs the main thread free.
-                                std::thread::Builder::new()
-                                    .name("paste".into())
-                                    .spawn(move || {
-                                        if rm_for_paste.was_cancelled_since(cancel_generation) {
-                                            debug!(
-                                                "Transcription operation cancelled before paste"
-                                            );
-                                            utils::hide_recording_overlay(&ah_clone);
-                                            set_tray_state(&ah_clone, TrayIconState::Idle);
-                                            return;
-                                        }
-
-                                        // A new session may have taken over the
-                                        // UI while this paste ran.
-                                        let owns_ui =
-                                            || RECORDING_SESSION.load(Ordering::SeqCst) == session;
-                                        let paste_result = paste_dictation(
-                                            ah_clone.clone(),
-                                            transcription,
-                                            final_text,
-                                            settings,
-                                            editing.then_some(&app_context),
-                                            || rm_for_paste.was_cancelled_since(cancel_generation),
+                                let dispatch = move || {
+                                    let owns_ui = || {
+                                        RECORDING_SESSION.load(Ordering::SeqCst) == identity.session
+                                    };
+                                    let paste_result = paste_dictation(
+                                        ah_clone.clone(),
+                                        transcription,
+                                        final_text,
+                                        &settings,
+                                        &guard,
+                                        !editing,
+                                    );
+                                    if !(guard.is_active)() {
+                                        return;
+                                    }
+                                    if partial_send {
+                                        utils::submit_dictation(
+                                            &ah_clone,
+                                            &submit_settings,
+                                            &guard,
+                                            progress.pasted
+                                                || paste_result == Ok(utils::PasteOutcome::Pasted),
                                         );
-                                        if rm_for_paste.was_cancelled_since(cancel_generation) {
-                                            return;
+                                    }
+                                    let (outcome, notice) = match paste_result {
+                                        Ok(utils::PasteOutcome::Pasted) => {
+                                            debug!(
+                                                "Text pasted successfully in {:?}",
+                                                paste_time.elapsed()
+                                            );
+                                            // Leave a newer session's notice alone.
+                                            if owns_ui() {
+                                                notices::clear(&ah_clone, NoticeSource::Dictation);
+                                            }
+                                            let notice = post_process_failed.then(|| {
+                                                Notice::new(
+                                                    NoticeCode::PostProcessFailed,
+                                                    NoticeSource::Dictation,
+                                                )
+                                            });
+                                            (TranscriptionOutcome::Typed, notice)
                                         }
-                                        let (outcome, notice) = match paste_result {
-                                            Ok(utils::PasteOutcome::Pasted) => {
-                                                debug!(
-                                                    "Text pasted successfully in {:?}",
-                                                    paste_time.elapsed()
-                                                );
-                                                // Leave a newer session's notice alone.
-                                                if owns_ui() {
-                                                    notices::clear(
-                                                        &ah_clone,
-                                                        NoticeSource::Dictation,
-                                                    );
-                                                }
-                                                let notice = post_process_failed.then(|| {
+                                        Ok(utils::PasteOutcome::Inactive) => return,
+                                        Ok(utils::PasteOutcome::CopiedForManualPaste) => (
+                                            TranscriptionOutcome::Failed,
+                                            Some(manual_paste_notice()),
+                                        ),
+                                        Ok(utils::PasteOutcome::Blocked) => (
+                                            TranscriptionOutcome::Failed,
+                                            Some(Notice::new(
+                                                NoticeCode::PasteBlockedElevated,
+                                                NoticeSource::Dictation,
+                                            )),
+                                        ),
+                                        Err(e) => {
+                                            error!("Failed to paste transcription: {}", e);
+                                            (
+                                                TranscriptionOutcome::Failed,
+                                                Some(
                                                     Notice::new(
-                                                        NoticeCode::PostProcessFailed,
+                                                        NoticeCode::PasteFailed,
                                                         NoticeSource::Dictation,
                                                     )
-                                                });
-                                                (TranscriptionOutcome::Typed, notice)
-                                            }
-                                            Ok(utils::PasteOutcome::Blocked) => (
-                                                TranscriptionOutcome::Failed,
-                                                Some(Notice::new(
-                                                    NoticeCode::PasteBlockedElevated,
-                                                    NoticeSource::Dictation,
-                                                )),
-                                            ),
-                                            Err(e) => {
-                                                error!("Failed to paste transcription: {}", e);
-                                                (
-                                                    TranscriptionOutcome::Failed,
-                                                    Some(
-                                                        Notice::new(
-                                                            NoticeCode::PasteFailed,
-                                                            NoticeSource::Dictation,
-                                                        )
-                                                        .with_detail(e),
-                                                    ),
-                                                )
-                                            }
-                                        };
-                                        match (owns_ui(), notice) {
-                                            (true, Some(notice)) => {
-                                                notices::raise(&ah_clone, notice)
-                                            }
-                                            (true, None) => {
-                                                utils::hide_recording_overlay(&ah_clone)
-                                            }
-                                            (false, Some(notice)) => {
-                                                notices::raise_without_overlay(&ah_clone, notice)
-                                            }
-                                            (false, None) => {}
+                                                    .with_detail(e),
+                                                ),
+                                            )
                                         }
-                                        if owns_ui() {
-                                            set_tray_state(&ah_clone, TrayIconState::Idle);
+                                    };
+                                    match (owns_ui(), notice) {
+                                        (true, Some(notice)) => notices::raise(&ah_clone, notice),
+                                        (true, None) => utils::hide_recording_overlay(&ah_clone),
+                                        (false, Some(notice)) => {
+                                            notices::raise_without_overlay(&ah_clone, notice)
                                         }
-                                        emit_transcription_complete(
-                                            &ah_clone,
-                                            outcome,
-                                            sample_count + progress.samples,
-                                            stop_time,
-                                        );
-                                    })
-                                    .map(|_| ())
-                                    .unwrap_or_else(|e| {
-                                        error!("Failed to start the paste thread: {:?}", e);
+                                        (false, None) => {}
+                                    }
+                                    if owns_ui() {
+                                        set_tray_state(&ah_clone, TrayIconState::Idle);
+                                    }
+                                    emit_transcription_complete(
+                                        &ah_clone,
+                                        outcome,
+                                        sample_count + progress.samples,
+                                        stop_time,
+                                    );
+                                };
+                                let result = if partial_send {
+                                    tauri::async_runtime::spawn_blocking(dispatch)
+                                        .await
+                                        .map_err(|error| error.to_string())
+                                } else {
+                                    std::thread::Builder::new()
+                                        .name("paste".into())
+                                        .spawn(dispatch)
+                                        .map(|_| ())
+                                        .map_err(|error| error.to_string())
+                                };
+                                if let Err(error) = result {
+                                    error!("Paste worker failed: {error}");
+                                    if identity.is_active(&rm) {
                                         utils::hide_recording_overlay(&ah);
                                         set_tray_state(&ah, TrayIconState::Idle);
                                         emit_transcription_complete(
@@ -1613,19 +1723,22 @@ impl ShortcutAction for TranscribeAction {
                                             sample_count,
                                             stop_time,
                                         );
-                                    });
+                                    }
+                                }
                             }
                         }
                         Err(err) => {
-                            if rm.was_cancelled_since(cancel_generation) {
+                            if !identity.is_active(&rm) {
                                 debug!(
                                     "Transcription operation cancelled after transcription error"
                                 );
-                                utils::hide_recording_overlay(&ah);
-                                set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             }
 
+                            submit_partial(&ah, &settings, &guard, progress.pasted).await;
+                            if !identity.is_active(&rm) {
+                                return;
+                            }
                             error!("Transcription failed: {}", err);
                             notices::raise(
                                 &ah,
@@ -1662,11 +1775,12 @@ impl ShortcutAction for TranscribeAction {
             } else {
                 debug!("No samples retrieved from recording stop");
                 // Tear down any streaming worker so its channel doesn't leak.
-                tm.cancel_stream();
-                utils::hide_recording_overlay(&ah);
-                set_tray_state(&ah, TrayIconState::Idle);
-                if !rm.was_cancelled_since(cancel_generation) {
-                    emit_transcription_complete(&ah, TranscriptionOutcome::Empty, 0, stop_time);
+                if !partial_send {
+                    tm.cancel_stream();
+                }
+                submit_partial(&ah, &settings, &guard, progress.pasted).await;
+                if identity.is_active(&rm) {
+                    finish_dictation_tail(&ah, progress, false, 0, stop_time);
                 }
             }
         });
@@ -1678,92 +1792,74 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
-// Cancel Action
+async fn submit_partial(
+    app: &AppHandle,
+    settings: &AppSettings,
+    guard: &utils::PasteGuard,
+    pasted: bool,
+) {
+    if pasted && settings.auto_submit {
+        let (app, settings, guard) = (app.clone(), settings.clone(), guard.clone());
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            utils::submit_dictation(&app, &settings, &guard, pasted);
+        })
+        .await;
+    }
+}
+
+fn manual_paste_notice() -> Notice {
+    Notice::new(NoticeCode::PasteCopied, NoticeSource::Dictation)
+}
+
 #[derive(Clone)]
 struct LastDictation {
     raw_text: String,
-    pasted_text: String,
-    char_count: usize,
-    app_context: ActiveAppContext,
     timestamp: Instant,
 }
 
 impl LastDictation {
     fn is_available(&self, now: Instant) -> bool {
         !self.raw_text.trim().is_empty()
-            && !self.pasted_text.is_empty()
             && now.saturating_duration_since(self.timestamp) <= Duration::from_secs(600)
-    }
-
-    fn can_replace(&self, current: &ActiveAppContext) -> bool {
-        self.char_count > 0
-            && self.char_count <= 2000
-            && self.app_context.verifies_edit_target(current)
     }
 }
 
 static LAST_DICTATION: Mutex<Option<LastDictation>> = Mutex::new(None);
 
-fn remembered_dictation(
-    raw_text: String,
-    mut pasted_text: String,
-    settings: &AppSettings,
-    target: ActiveAppContext,
-) -> LastDictation {
-    use unicode_segmentation::UnicodeSegmentation;
-    if settings.append_trailing_space {
-        pasted_text.push(' ');
-    }
-    LastDictation {
-        raw_text,
-        char_count: pasted_text.graphemes(true).count(),
-        pasted_text,
-        app_context: target,
-        timestamp: Instant::now(),
-    }
-}
-
 fn paste_dictation(
     app: AppHandle,
     raw_text: String,
     text: String,
-    settings: AppSettings,
-    edit_target: Option<&ActiveAppContext>,
-    cancelled: impl FnOnce() -> bool,
+    settings: &AppSettings,
+    guard: &utils::PasteGuard,
+    remember: bool,
 ) -> Result<utils::PasteOutcome, String> {
     let mut last = LAST_DICTATION
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if cancelled() {
-        return Err("Dictation was cancelled".into());
+    let outcome = utils::paste_with_settings(text, app, settings, guard);
+    if remember
+        && settings.paste_method != crate::settings::PasteMethod::None
+        && outcome == Ok(utils::PasteOutcome::Pasted)
+    {
+        *last = Some(LastDictation {
+            raw_text,
+            timestamp: Instant::now(),
+        });
     }
-    let next =
-        if edit_target.is_none() && settings.paste_method != crate::settings::PasteMethod::None {
-            let target = if utils::can_replace_dictation(&settings) {
-                crate::app_context::active_edit_context()
-            } else {
-                ActiveAppContext::default()
-            };
-            Some(remembered_dictation(
-                raw_text,
-                text.clone(),
-                &settings,
-                target,
-            ))
-        } else {
-            None
-        };
-    let outcome = utils::paste_with_settings(text, app, settings, edit_target);
-    // An attempted paste can move the caret even when the platform reports an error.
-    *last = if outcome == Ok(utils::PasteOutcome::Pasted) {
-        next
-    } else {
-        None
-    };
     outcome
 }
 
 pub(crate) fn reedit_last(app: &AppHandle) {
+    let recording_session = RECORDING_SESSION.load(Ordering::SeqCst);
+    let rm = app.state::<Arc<AudioRecordingManager>>();
+    let cancel_generation = rm.cancel_generation();
+    if RECORDING_STARTING.load(Ordering::SeqCst)
+        || rm.is_recording()
+        || crate::tray::dictation_in_progress(app)
+    {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let last = LAST_DICTATION
@@ -1778,8 +1874,13 @@ pub(crate) fn reedit_last(app: &AppHandle) {
             return;
         };
         let rm = app.state::<Arc<AudioRecordingManager>>();
-        let cancel_generation = rm.cancel_generation();
-        let recording_session = RECORDING_SESSION.load(Ordering::SeqCst);
+        let inactive = || {
+            rm.was_cancelled_since(cancel_generation)
+                || RECORDING_SESSION.load(Ordering::SeqCst) != recording_session
+        };
+        if inactive() {
+            return;
+        }
         let current = crate::app_context::active_edit_context();
         let mut settings = get_settings(&app);
         if settings.app_profiles_enabled {
@@ -1801,7 +1902,7 @@ pub(crate) fn reedit_last(app: &AppHandle) {
                 Some(&current),
                 &recent,
             ),
-            || rm.was_cancelled_since(cancel_generation),
+            inactive,
         )
         .await
         else {
@@ -1814,61 +1915,30 @@ pub(crate) fn reedit_last(app: &AppHandle) {
             );
             return;
         }
-        settings.auto_submit = false;
-        settings.append_trailing_space = last.pasted_text.ends_with(' ');
         let text = processed.final_text;
         tauri::async_runtime::spawn_blocking(move || {
-            let mut slot = LAST_DICTATION
+            let slot = LAST_DICTATION
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let rm = app.state::<Arc<AudioRecordingManager>>();
-            if rm.was_cancelled_since(cancel_generation) {
-                return;
-            }
-            let can_replace = slot
-                .as_ref()
-                .is_some_and(|current| current.timestamp == last.timestamp)
-                && last.is_available(Instant::now())
-                && last.can_replace(&crate::app_context::active_edit_context())
-                && !rm.is_recording()
-                && RECORDING_SESSION.load(Ordering::SeqCst) == recording_session;
-            match utils::replace_last_dictation(
-                app.clone(),
-                text.clone(),
-                settings.clone(),
-                &last.app_context,
-                last.char_count,
-                can_replace,
-            ) {
-                Ok(true) => {
-                    *slot = Some(remembered_dictation(
-                        last.raw_text,
-                        text,
-                        &settings,
-                        last.app_context,
-                    ));
-                    notices::clear(&app, NoticeSource::Dictation);
-                }
-                Ok(false) => {
-                    if can_replace {
-                        *slot = None;
-                    }
-                    notices::raise_without_overlay(
-                        &app,
-                        Notice::new(NoticeCode::ReeditCopied, NoticeSource::Dictation),
-                    );
-                }
-                Err(error) => {
-                    // A partial keyboard operation cannot safely be retried.
-                    if can_replace {
-                        *slot = None;
-                    }
-                    notices::raise_without_overlay(
-                        &app,
-                        Notice::new(NoticeCode::PasteFailed, NoticeSource::Dictation)
-                            .with_detail(error.to_string()),
-                    );
-                }
+            let copied = utils::copy_dictation_for_manual_paste(&app, &text, || {
+                slot.as_ref()
+                    .is_some_and(|current| current.timestamp == last.timestamp)
+                    && last.is_available(Instant::now())
+                    && !RECORDING_STARTING.load(Ordering::SeqCst)
+                    && !rm.is_recording()
+                    && !crate::tray::dictation_in_progress(&app)
+                    && !rm.was_cancelled_since(cancel_generation)
+                    && RECORDING_SESSION.load(Ordering::SeqCst) == recording_session
+            });
+            match copied {
+                Ok(true) => notices::raise_without_overlay(&app, manual_paste_notice()),
+                Ok(false) => {}
+                Err(error) => notices::raise_without_overlay(
+                    &app,
+                    Notice::new(NoticeCode::PasteFailed, NoticeSource::Dictation)
+                        .with_detail(error),
+                ),
             }
         })
         .await
@@ -2067,10 +2137,80 @@ mod tests {
     }
 
     #[test]
+    fn contextual_request_redacts_each_source_before_truncation() {
+        let (url, request) =
+            serve_once(r#"{"choices":[{"message":{"content":"Kept __SECRET_0__"}}]}"#);
+        let mut settings = post_process_settings(&url);
+        settings.context_aware_post_processing = true;
+        settings.include_recent_history_context = true;
+        let secret = "bearer\tAbcdefghijklmnop+/12345==";
+        let mut app = crate::app_context::ActiveAppContext::default();
+        app.window_title = Some(format!("{} {secret}", "w".repeat(109)));
+        let result = tauri::async_runtime::block_on(post_process_transcription(
+            &settings,
+            secret,
+            Some(&app),
+            &[format!("{} {secret}", "h".repeat(189))],
+        ));
+        let request = request.join().unwrap();
+        let user = request["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(user.matches("[redacted]").count(), 2);
+        assert!(!user.contains("bearer"));
+        assert!(!user.contains("Abcdefghijklmnop"));
+        assert_eq!(result, PostProcessOutcome::Done(format!("Kept {secret}")));
+    }
+
+    #[test]
+    fn a_missing_or_rewritten_placeholder_preserves_the_original_transcript() {
+        for response in [
+            r#"{"choices":[{"message":{"content":"Edited"}}]}"#,
+            r#"{"choices":[{"message":{"content":"Edited __SE\u200bCRET_0__"}}]}"#,
+        ] {
+            let (url, request) = serve_once(response);
+            let settings = post_process_settings(&url);
+            let original = "keep bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ+/=";
+            let output = tauri::async_runtime::block_on(super::process_output(
+                &settings,
+                original,
+                true,
+                None,
+                None,
+                &[],
+            ));
+            assert_eq!(output.final_text, original);
+            assert!(output.post_process_failed);
+            assert!(request.join().unwrap()["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("__SECRET_0__"));
+        }
+    }
+
+    #[test]
+    fn a_missing_placeholder_leaves_the_edit_selection_intact() {
+        let (url, request) =
+            serve_once(r#"{"choices":[{"message":{"content":"Edited __SECRET_1__"}}]}"#);
+        let settings = post_process_settings(&url);
+        let output = tauri::async_runtime::block_on(super::process_output(
+            &settings,
+            "Remove bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ+/=",
+            false,
+            Some("ghp_abcdefghijklmnopqrst"),
+            None,
+            &[],
+        ));
+        assert!(output.final_text.is_empty());
+        assert!(output.post_process_failed);
+        request.join().unwrap();
+    }
+
+    #[test]
     fn actual_request_keeps_system_static_and_legacy_user_unchanged() {
         for template in ["Clean the text.", "Clean this: ${output}"] {
             let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"Edited"}}]}"#);
             let mut settings = post_process_settings(&url);
+            settings.context_aware_post_processing = true;
+            settings.include_recent_history_context = true;
             let prompt = settings.post_process_selected_prompt_id.as_ref().unwrap();
             settings
                 .post_process_prompts
@@ -2099,7 +2239,7 @@ mod tests {
     #[test]
     fn edit_mode_redacts_both_fields_and_restores_the_reply() {
         let (url, request) =
-            serve_once(r#"{"choices":[{"message":{"content":"HANDY_REDACTED_SECRET_1_END"}}]}"#);
+            serve_once(r#"{"choices":[{"message":{"content":"__SECRET_1__ __SECRET_0__"}}]}"#);
         let settings = post_process_settings(&url);
         let selected = "ghp_abcdefghijklmnopqrst";
         let instruction = "Remove Bearer abcdefghijklmnopqrstuvwxyz";
@@ -2111,47 +2251,33 @@ mod tests {
             None,
             &[],
         ));
-        assert_eq!(output.final_text, selected);
+        assert_eq!(
+            output.final_text,
+            format!("Bearer abcdefghijklmnopqrstuvwxyz {selected}")
+        );
         let request = request.join().unwrap();
         let user = request["messages"][1]["content"].as_str().unwrap();
         assert!(!user.contains(selected));
         assert!(!user.contains("abcdefghijklmnopqrstuvwxyz"));
-        assert!(user.contains("HANDY_REDACTED_SECRET_0_END"));
-        assert!(user.contains("HANDY_REDACTED_SECRET_1_END"));
+        assert!(user.contains("__SECRET_0__"));
+        assert!(user.contains("__SECRET_1__"));
     }
 
     #[test]
-    fn last_dictation_expires_and_unknown_window_cannot_be_replaced() {
-        let mut settings = get_default_settings();
-        settings.append_trailing_space = true;
-        let last = super::remembered_dictation(
-            "draft".into(),
-            "a\u{301}".into(),
-            &settings,
-            Default::default(),
-        );
-        assert_eq!(last.char_count, 2);
-        assert!(last.is_available(last.timestamp + std::time::Duration::from_secs(600)));
-        assert!(!last.is_available(last.timestamp + std::time::Duration::from_secs(601)));
-        assert!(!last.can_replace(&Default::default()));
+    fn last_dictation_expires() {
+        let last = super::LastDictation {
+            raw_text: "draft".into(),
+            timestamp: std::time::Instant::now(),
+        };
+        assert!(last.is_available(last.timestamp + Duration::from_secs(600)));
+        assert!(!last.is_available(last.timestamp + Duration::from_secs(601)));
     }
 
     #[test]
-    fn last_dictation_requires_matching_window_and_bounded_replacement() {
-        let target = crate::app_context::tests::edit_context();
-        let mut last = super::remembered_dictation(
-            "draft".into(),
-            "x".repeat(2000),
-            &get_default_settings(),
-            target.clone(),
-        );
-        last.char_count = 2000;
-        assert!(last.can_replace(&target));
-        let mut other = target.clone();
-        other.window_title = Some("Different draft".into());
-        assert!(!last.can_replace(&other));
-        last.char_count = 2001;
-        assert!(!last.can_replace(&target));
+    fn only_the_uncancelled_owner_can_decode_or_dispatch() {
+        assert!(super::owns_recording(3, 3, false));
+        assert!(!super::owns_recording(2, 3, false));
+        assert!(!super::owns_recording(3, 3, true));
     }
 
     #[test]
@@ -2216,6 +2342,10 @@ mod tests {
         let generation = std::sync::atomic::AtomicU64::new(1);
         let started_at = generation.load(Ordering::SeqCst);
         let session = || super::DictationSession {
+            identity: super::RecordingIdentity {
+                session: 1,
+                cancel_generation: started_at,
+            },
             partial_worker: None,
             app_context: Default::default(),
             settings: AppSettings::default(),

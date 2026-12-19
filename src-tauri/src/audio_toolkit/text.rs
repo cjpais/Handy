@@ -7,35 +7,49 @@ use crate::settings::ReplacementRule;
 
 static SECRETS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
-        r"Bearer [A-Za-z0-9._-]{20,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+        r"(?i:\bbearer\s+[A-Za-z0-9._+/=-]{20,})|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
         r"|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}",
         r"|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
     ))
     .expect("valid secret patterns")
 });
 
-/// Replace sensitive tokens with unique, text-safe placeholders.
-pub fn redact_secrets(text: &str) -> (String, Vec<(String, String)>) {
-    let mut prefix = "HANDY_REDACTED_SECRET_".to_owned();
-    while text.contains(&prefix) {
+/// Redact each field before formatting it, sharing a placeholder namespace.
+pub(crate) fn redact_secret_fields<const N: usize>(
+    fields: [&str; N],
+) -> ([String; N], Vec<(String, String)>) {
+    let mut prefix = "__SECRET_".to_owned();
+    while fields.iter().any(|field| field.contains(&prefix)) {
         prefix.push('_');
     }
     let mut placeholders = Vec::new();
-    let redacted = SECRETS.replace_all(text, |matched: &regex::Captures<'_>| {
-        let placeholder = format!("{}{}_END", prefix, placeholders.len());
-        placeholders.push((placeholder.clone(), matched[0].to_owned()));
-        placeholder
+    let redacted = fields.map(|field| {
+        SECRETS
+            .replace_all(field, |matched: &regex::Captures<'_>| {
+                let placeholder = format!("{}{}__", prefix, placeholders.len());
+                placeholders.push((placeholder.clone(), matched[0].to_owned()));
+                placeholder
+            })
+            .into_owned()
     });
-    (redacted.into_owned(), placeholders)
+    (redacted, placeholders)
 }
 
-/// Restore exact placeholders that survived post-processing.
-pub fn restore_secrets(text: &str, placeholders: &[(String, String)]) -> String {
-    placeholders
+/// Reject a reply that dropped or rewrote any placeholder.
+pub(crate) fn restore_secrets(text: &str, placeholders: &[(String, String)]) -> Option<String> {
+    if placeholders
         .iter()
-        .fold(text.to_owned(), |text, (placeholder, secret)| {
-            text.replace(placeholder, secret)
-        })
+        .any(|(placeholder, _)| !text.contains(placeholder))
+    {
+        return None;
+    }
+    Some(
+        placeholders
+            .iter()
+            .fold(text.to_owned(), |text, (placeholder, secret)| {
+                text.replace(placeholder, secret)
+            }),
+    )
 }
 
 pub(crate) fn hide_secrets(text: &str) -> String {
@@ -55,13 +69,14 @@ mod secret_tests {
             "github_pat_example_01234567890ABCDE",
             "AKIA0123456789ABCDEF",
             "Bearer abcdefghijklmnop.12345-",
+            "bearer\tAbcdefghijklmnop+/.12345-==",
             "eyJexample.eyJanother.signature",
         ];
         let original = secrets.join(", ");
-        let (redacted, placeholders) = redact_secrets(&original);
+        let ([redacted], placeholders) = redact_secret_fields([&original]);
         assert_eq!(placeholders.len(), secrets.len());
         assert!(secrets.iter().all(|secret| !redacted.contains(secret)));
-        assert_eq!(restore_secrets(&redacted, &placeholders), original);
+        assert_eq!(restore_secrets(&redacted, &placeholders), Some(original));
         let reversed = placeholders
             .iter()
             .rev()
@@ -69,18 +84,18 @@ mod secret_tests {
             .collect::<Vec<_>>();
         assert_eq!(
             restore_secrets(&reversed.join(" "), &placeholders),
-            secrets.into_iter().rev().collect::<Vec<_>>().join(" ")
+            Some(secrets.into_iter().rev().collect::<Vec<_>>().join(" "))
         );
     }
 
     #[test]
     fn keeps_short_tokens_and_placeholder_like_input() {
-        let plain = "sk-short and HANDY_REDACTED_SECRET_0_END";
-        assert_eq!(redact_secrets(plain), (plain.to_owned(), vec![]));
+        let plain = "sk-short and __SECRET_0__";
+        assert_eq!(redact_secret_fields([plain]), ([plain.to_owned()], vec![]));
         let text = format!("{plain}, AKIA0123456789ABCDEF");
-        let (redacted, placeholders) = redact_secrets(&text);
+        let ([redacted], placeholders) = redact_secret_fields([&text]);
         assert!(redacted.starts_with(plain));
-        assert_eq!(restore_secrets(&redacted, &placeholders), text);
+        assert_eq!(restore_secrets(&redacted, &placeholders), Some(text));
     }
 }
 

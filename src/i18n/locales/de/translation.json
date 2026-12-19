@@ -951,7 +951,7 @@
     "noModelSelected": "Lade ein Modell herunter oder wähle eines unter Einstellungen > Modelle.",
     "noModelSelectedTitle": "Kein Modell ausgewählt",
     "modelDownloadFailed": "Download fehlgeschlagen",
-    "reeditCopiedTitle": "Bearbeiteter Text kopiert",
+    "pasteCopiedTitle": "Text zum manuellen Einfügen kopiert",
     "reeditUnavailableTitle": "Kein jüngstes Diktat",
     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",

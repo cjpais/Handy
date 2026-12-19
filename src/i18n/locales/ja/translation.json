@@ -951,7 +951,7 @@
     "noModelSelected": "設定 > モデルでモデルをダウンロードまたは選択してください。",
     "noModelSelectedTitle": "モデルが選択されていません",
     "modelDownloadFailed": "ダウンロードに失敗しました",
-    "reeditCopiedTitle": "編集したテキストをコピーしました",
+    "pasteCopiedTitle": "手動で貼り付けるためにテキストをコピーしました",
     "reeditUnavailableTitle": "最近の音声入力がありません",
     "pasteFailedTitle": "テキストの貼り付けに失敗しました",
     "pasteFailed": "アクティブなアプリにテキストを貼り付けられませんでした。",

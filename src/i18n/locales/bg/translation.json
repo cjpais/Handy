@@ -951,7 +951,7 @@
     "noModelSelected": "Изтеглете или изберете модел от Настройки > Модели.",
     "noModelSelectedTitle": "Няма избран модел",
     "modelDownloadFailed": "Изтеглянето е неуспешно",
-    "reeditCopiedTitle": "Редактираният текст е копиран",
+    "pasteCopiedTitle": "Текстът е копиран за ръчно поставяне",
     "reeditUnavailableTitle": "Няма скорошна диктовка",
     "pasteFailedTitle": "Неуспешно поставяне на текст",
     "pasteFailed": "Текстът не можа да бъде поставен в активното приложение.",

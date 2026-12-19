@@ -1,3 +1,4 @@
+use crate::app_context::{active_edit_context, ActiveAppContext};
 use crate::input::{self, EnigoState};
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
@@ -7,7 +8,7 @@ use log::info;
 use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::sync::OnceLock;
-use std::sync::{mpsc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -18,6 +19,40 @@ use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 /// Serializes pastes: overlapping ones would restore each other's transcript as
 /// the user's clipboard. Selection capture shares this lock. Both run on worker threads.
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn with_paste_lock<T>(operation: impl FnOnce() -> T) -> T {
+    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    operation()
+}
+
+const INACTIVE_PASTE: &str = "Dictation is no longer active";
+const UNVERIFIED_TARGET: &str = "Could not verify the original paste target";
+
+#[derive(Clone)]
+pub(crate) struct PasteGuard {
+    pub target: Option<ActiveAppContext>,
+    pub is_active: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl PasteGuard {
+    fn check(&self) -> Result<(), String> {
+        let target_matches = self
+            .target
+            .as_ref()
+            .is_none_or(|target| target.verifies_edit_target(&active_edit_context()));
+        check_dispatch((self.is_active)(), target_matches)
+    }
+}
+
+fn check_dispatch(active: bool, target_matches: bool) -> Result<(), String> {
+    if !active {
+        Err(INACTIVE_PASTE.into())
+    } else if !target_matches {
+        Err(UNVERIFIED_TARGET.into())
+    } else {
+        Ok(())
+    }
+}
 
 /// Runs `f` with the shared Enigo on the main thread (macOS TIS APIs require it)
 /// and waits for the result. Runs inline if already on the main thread, so no deadlock.
@@ -164,6 +199,7 @@ fn paste_via_clipboard(
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
     handling: ClipboardHandling,
+    guard: &PasteGuard,
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
@@ -207,9 +243,11 @@ fn paste_via_clipboard(
     // Capture key injection errors so the original clipboard is restored before
     // propagating them to the caller.
     let paste_result = (|| -> Result<(), String> {
-        // Send paste key combo
         #[cfg(target_os = "linux")]
-        let key_combo_sent = try_send_key_combo_linux(paste_method);
+        let key_combo_sent = {
+            guard.check()?;
+            try_send_key_combo_linux(paste_method)
+        };
 
         #[cfg(not(target_os = "linux"))]
         let key_combo_sent = false;
@@ -217,19 +255,32 @@ fn paste_via_clipboard(
         // Fall back to enigo if no native tool handled it
         if !key_combo_sent {
             let paste_method = *paste_method;
-            with_enigo(app_handle, move |enigo| match paste_method {
+            let guard = guard.clone();
+            with_enigo(app_handle, move |enigo| {
+                guard.check()?;
                 // The legacy path cannot detect a mistimed chord, so it keeps the
                 // conservative 100ms modifier hold.
-                PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
-                PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
-                PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
-                _ => Err("Invalid paste method for clipboard paste".into()),
+                match paste_method {
+                    PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
+                    PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
+                    PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
+                    _ => Err("Invalid paste method for clipboard paste".into()),
+                }
             })?;
         }
 
         Ok(())
     })();
 
+    let handling = if paste_result
+        .as_ref()
+        .err()
+        .is_some_and(|error| error == INACTIVE_PASTE || error == UNVERIFIED_TARGET)
+    {
+        ClipboardHandling::DontModify
+    } else {
+        handling
+    };
     let result = finish_clipboard_paste(paste_result, paste_delay_after_ms, handling, || {
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
@@ -903,10 +954,12 @@ fn paste_via_external_script(text: &str, script_path: &str) -> Result<(), String
 fn paste_direct(
     text: &str,
     app_handle: &AppHandle,
+    guard: &PasteGuard,
     #[cfg(target_os = "linux")] typing_tool: TypingTool,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
+        guard.check()?;
         if try_direct_typing_linux(text, typing_tool)? {
             return Ok(());
         }
@@ -914,7 +967,9 @@ fn paste_direct(
     }
 
     let text = text.to_string();
+    let guard = guard.clone();
     with_enigo(app_handle, move |enigo| {
+        guard.check()?;
         input::paste_text_direct(enigo, &text)
     })
 }
@@ -970,6 +1025,8 @@ fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasteOutcome {
     Pasted,
+    CopiedForManualPaste,
+    Inactive,
     /// The focused window takes no input from Handy, so nothing arrived.
     Blocked,
 }
@@ -990,88 +1047,87 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 pub(crate) fn paste_with_settings(
     text: String,
     app_handle: AppHandle,
-    settings: AppSettings,
-    edit_target: Option<&crate::app_context::ActiveAppContext>,
+    settings: &AppSettings,
+    guard: &PasteGuard,
 ) -> Result<PasteOutcome, String> {
-    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-
-    if edit_target.is_some_and(|target| {
-        !target.verifies_edit_target(&crate::app_context::active_edit_context())
-    }) {
-        write_text_to_clipboard(&app_handle, &text).map_err(|error| {
-            format!("Could not verify the Edit Mode target or copy the edited text: {error}")
-        })?;
-        return Err("Could not verify the Edit Mode target. Edited text was copied to the clipboard for manual paste.".into());
-    }
-
-    // Windows drops the keystrokes Handy sends to an elevated window and may
-    // not say so, so ask before pasting instead of trusting the result. The
-    // paste still runs as usual; only what Handy reports changes.
-    let blocked =
-        sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
-    let result = paste_as_configured(text, app_handle, settings, blocked);
-    if !blocked {
-        return result.map(|()| PasteOutcome::Pasted);
-    }
-    if let Err(e) = result {
-        log::warn!("Paste into an elevated window failed: {e}");
-    }
-    Ok(PasteOutcome::Blocked)
+    with_paste_lock(|| {
+        let blocked =
+            sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
+        let result = guard
+            .check()
+            .and_then(|()| paste_as_configured(&text, &app_handle, settings, blocked, guard));
+        match result {
+            Err(error) if error == INACTIVE_PASTE => Ok(PasteOutcome::Inactive),
+            Err(error) if error == UNVERIFIED_TARGET => {
+                if !(guard.is_active)() {
+                    return Ok(PasteOutcome::Inactive);
+                }
+                write_text_to_clipboard(&app_handle, &text)?;
+                Ok(PasteOutcome::CopiedForManualPaste)
+            }
+            result if blocked => {
+                if let Err(error) = result {
+                    log::warn!("Paste into an elevated window failed: {error}");
+                }
+                Ok(PasteOutcome::Blocked)
+            }
+            result => result.map(|()| PasteOutcome::Pasted),
+        }
+    })
 }
 
-/// Replace a verified dictation or copy the new text for manual insertion.
-pub(crate) fn replace_last_dictation(
-    app: AppHandle,
-    text: String,
-    settings: AppSettings,
-    target: &crate::app_context::ActiveAppContext,
-    char_count: usize,
-    allow_replacement: bool,
+pub(crate) fn copy_dictation_for_manual_paste(
+    app: &AppHandle,
+    text: &str,
+    is_current: impl FnOnce() -> bool,
 ) -> Result<bool, String> {
-    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let replaced = if allow_replacement && sends_keys(settings.paste_method) {
-        let target = target.clone();
-        with_enigo(&app, move |enigo| {
-            if !target.verifies_edit_target(&crate::app_context::active_edit_context())
-                || crate::utils::foreground_window_is_elevated()
-            {
-                return Ok(false);
-            }
-            for _ in 0..char_count {
-                enigo
-                    .key(Key::Backspace, Direction::Click)
-                    .map_err(|error| error.to_string())?;
-            }
-            Ok(true)
-        })?
-    } else {
-        false
-    };
-    if replaced && target.verifies_edit_target(&crate::app_context::active_edit_context()) {
-        paste_as_configured(text, app, settings, false)?;
-        return Ok(true);
-    }
-    write_text_to_clipboard(&app, &text)?;
-    Ok(false)
+    with_paste_lock(|| {
+        if !is_current() {
+            return Ok(false);
+        }
+        write_text_to_clipboard(app, text)?;
+        Ok(true)
+    })
 }
 
-pub(crate) fn can_replace_dictation(settings: &AppSettings) -> bool {
-    sends_keys(settings.paste_method) && !settings.auto_submit
+pub(crate) fn submit_dictation(
+    app: &AppHandle,
+    settings: &AppSettings,
+    guard: &PasteGuard,
+    pasted: bool,
+) {
+    if !pasted || !should_send_auto_submit(settings.auto_submit, settings.paste_method) {
+        return;
+    }
+    with_paste_lock(|| {
+        std::thread::sleep(Duration::from_millis(50));
+        let guard = guard.clone();
+        let key = settings.auto_submit_key;
+        if let Err(error) = with_enigo(app, move |enigo| {
+            guard.check()?;
+            send_return_key(enigo, key)
+        }) {
+            log::debug!("Dictation auto-submit skipped or failed: {error}");
+        }
+    });
 }
 
 fn paste_as_configured(
-    text: String,
-    app_handle: AppHandle,
-    settings: AppSettings,
+    text: &str,
+    app_handle: &AppHandle,
+    settings: &AppSettings,
     blocked: bool,
+    guard: &PasteGuard,
 ) -> Result<(), String> {
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
     let paste_delay_after_ms = settings.paste_delay_after_ms;
 
     // Append trailing space if setting is enabled
+    let with_space;
     let text = if settings.append_trailing_space {
-        format!("{} ", text)
+        with_space = format!("{text} ");
+        &with_space
     } else {
         text
     };
@@ -1083,7 +1139,7 @@ fn paste_as_configured(
 
     let handling = settings.clipboard_handling;
     if blocked && handling == ClipboardHandling::CopyOnFailure {
-        return write_text_to_clipboard(&app_handle, &text);
+        return write_text_to_clipboard(app_handle, text);
     }
 
     let paste_result = (|| -> Result<bool, String> {
@@ -1093,8 +1149,9 @@ fn paste_as_configured(
             }
             PasteMethod::Direct => {
                 paste_direct(
-                    &text,
-                    &app_handle,
+                    text,
+                    app_handle,
+                    guard,
                     #[cfg(target_os = "linux")]
                     settings.typing_tool,
                 )?;
@@ -1106,15 +1163,17 @@ fn paste_as_configured(
                 // clipboard handling) asynchronously; on failure fall through to
                 // the legacy path untouched.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
-                if settings.reliable_paste {
+                if settings.reliable_paste && guard.target.is_none() {
                     // Runs entirely on the main thread, as it requires.
-                    let (text, app) = (text.clone(), app_handle.clone());
+                    let (text, app) = (text.to_owned(), app_handle.clone());
                     let (auto_submit, auto_submit_key, clipboard_handling) = (
                         settings.auto_submit,
                         settings.auto_submit_key,
                         settings.clipboard_handling,
                     );
-                    let reliable_result = with_enigo(&app_handle, move |enigo| {
+                    let guard = guard.clone();
+                    let reliable_result = with_enigo(app_handle, move |enigo| {
+                        guard.check()?;
                         crate::paste_tx::try_reliable_paste(
                             &text,
                             &app,
@@ -1135,12 +1194,13 @@ fn paste_as_configured(
                     }
                 }
                 paste_via_clipboard(
-                    &text,
-                    &app_handle,
+                    text,
+                    app_handle,
                     &paste_method,
                     paste_delay_ms,
                     paste_delay_after_ms,
                     handling,
+                    guard,
                 )?
             }
             PasteMethod::ExternalScript => {
@@ -1149,7 +1209,11 @@ fn paste_as_configured(
                     .as_ref()
                     .filter(|p| !p.is_empty())
                     .ok_or("External script path is not configured")?;
-                paste_via_external_script(&text, script_path)?;
+                if guard.target.is_some() {
+                    return Err(UNVERIFIED_TARGET.into());
+                }
+                guard.check()?;
+                paste_via_external_script(text, script_path)?;
             }
         }
 
@@ -1159,8 +1223,11 @@ fn paste_as_configured(
         Ok(true) => return Ok(()),
         Ok(false) => {}
         Err(error) => {
-            if handling == ClipboardHandling::CopyOnFailure {
-                if let Err(copy_error) = write_text_to_clipboard(&app_handle, &text) {
+            if handling == ClipboardHandling::CopyOnFailure
+                && error != INACTIVE_PASTE
+                && error != UNVERIFIED_TARGET
+            {
+                if let Err(copy_error) = write_text_to_clipboard(app_handle, text) {
                     return Err(format!("{error}; clipboard fallback failed: {copy_error}"));
                 }
             }
@@ -1171,7 +1238,9 @@ fn paste_as_configured(
     if should_send_auto_submit(settings.auto_submit, paste_method) {
         std::thread::sleep(Duration::from_millis(50));
         let auto_submit_key = settings.auto_submit_key;
-        if let Err(error) = with_enigo(&app_handle, move |enigo| {
+        let guard = guard.clone();
+        if let Err(error) = with_enigo(app_handle, move |enigo| {
+            guard.check()?;
             send_return_key(enigo, auto_submit_key)
         }) {
             log::warn!("Paste succeeded, but auto-submit failed: {error}");
@@ -1180,7 +1249,7 @@ fn paste_as_configured(
 
     // After pasting, optionally copy to clipboard based on settings
     if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
-        write_text_to_clipboard(&app_handle, &text)?;
+        write_text_to_clipboard(app_handle, text)?;
     }
 
     Ok(())
@@ -1284,6 +1353,14 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
             dotool_type_script("first line\nkey super+l\r\nclick left\n"),
             "type first line\nkey enter\ntype key super+l\nkey enter\ntype click left\nkey enter\n"
         );
+    }
+
+    #[test]
+    fn guarded_dispatch_requires_current_session_and_verified_target() {
+        assert_eq!(check_dispatch(true, true), Ok(()));
+        assert_eq!(check_dispatch(true, false), Err(UNVERIFIED_TARGET.into()));
+        assert_eq!(check_dispatch(false, true), Err(INACTIVE_PASTE.into()));
+        assert_eq!(check_dispatch(false, false), Err(INACTIVE_PASTE.into()));
     }
 
     #[test]

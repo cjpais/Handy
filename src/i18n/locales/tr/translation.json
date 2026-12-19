@@ -951,7 +951,7 @@
     "noModelSelected": "Ayarlar > Modeller bölümünden bir model indirin veya seçin.",
     "noModelSelectedTitle": "Model seçilmedi",
     "modelDownloadFailed": "İndirme başarısız oldu",
-    "reeditCopiedTitle": "Düzenlenmiş metin kopyalandı",
+    "pasteCopiedTitle": "Metin elle yapıştırmak için kopyalandı",
     "reeditUnavailableTitle": "Yakın zamanda dikte yok",
     "pasteFailedTitle": "Metin yapıştırılamadı",
     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",

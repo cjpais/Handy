@@ -951,7 +951,7 @@
     "noModelSelected": "सेटिङहरू > मोडेलहरूमा गएर मोडेल डाउनलोड गर्नुहोस् वा छान्नुहोस्।",
     "noModelSelectedTitle": "कुनै मोडेल छानिएको छैन",
     "modelDownloadFailed": "डाउनलोड असफल भयो",
-    "reeditCopiedTitle": "सम्पादित पाठ प्रतिलिपि भयो",
+    "pasteCopiedTitle": "म्यानुअल रूपमा टाँस्न पाठ प्रतिलिपि गरियो",
     "reeditUnavailableTitle": "हालको श्रुतलेखन छैन",
     "pasteFailedTitle": "टेक्स्ट पेस्ट गर्न सकिएन",
     "pasteFailed": "सक्रिय एपमा टेक्स्ट पेस्ट गर्न सकिएन।",

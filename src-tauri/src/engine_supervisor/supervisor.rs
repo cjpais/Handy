@@ -916,8 +916,16 @@ impl Owner {
         run: &RunOptions,
         epoch: u64,
     ) -> Result<Transcript, EngineError> {
-        // A stream left open would make the worker refuse the run.
-        self.end_stream();
+        // The worker cannot run both at once. Stale batch work must leave a
+        // newer recording's live stream in place.
+        if self.shared.cancelled_since(epoch) {
+            return Err(EngineError::Cancelled);
+        }
+        if self.stream.is_some() {
+            return Err(EngineError::Failed(
+                "Cannot run batch transcription during a live stream".into(),
+            ));
+        }
         let request = Request::Run {
             options: run.clone(),
         };
@@ -1513,6 +1521,32 @@ fn forward_worker_log(line: &str) {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn batch_dispatch_leaves_an_active_stream_open() {
+        let shared = Arc::new(Shared::default());
+        let epoch = shared.epoch();
+        let mut owner = Owner {
+            shared,
+            worker: None,
+            spec: None,
+            stream: Some(ActiveStream {
+                id: 7,
+                epoch,
+                closed: Arc::new(AtomicBool::new(false)),
+                on_progress: Box::new(|_| {}),
+                pending_ms: 0,
+            }),
+            unloads_done: 0,
+            gpu_backend_error: false,
+        };
+
+        let result = owner.transcribe(&[], &RunOptions::default(), epoch);
+        assert!(
+            matches!(result, Err(EngineError::Failed(message)) if message.contains("live stream"))
+        );
+        assert_eq!(owner.stream.as_ref().map(|stream| stream.id), Some(7));
+    }
 
     #[test]
     fn deadlines_scale_with_the_audio_above_a_floor() {

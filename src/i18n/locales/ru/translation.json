@@ -951,7 +951,7 @@
     "noModelSelected": "Скачайте или выберите модель в разделе Настройки > Модели.",
     "noModelSelectedTitle": "Модель не выбрана",
     "modelDownloadFailed": "Ошибка загрузки",
-    "reeditCopiedTitle": "Изменённый текст скопирован",
+    "pasteCopiedTitle": "Текст скопирован для ручной вставки",
     "reeditUnavailableTitle": "Нет недавней диктовки",
     "pasteFailedTitle": "Не удалось вставить текст",
     "pasteFailed": "Не удалось вставить текст в активное приложение.",

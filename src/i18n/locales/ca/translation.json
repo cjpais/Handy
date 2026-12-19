@@ -951,7 +951,7 @@
     "noModelSelected": "Baixa o tria un model a Configuració > Models.",
     "noModelSelectedTitle": "Cap model seleccionat",
     "modelDownloadFailed": "Ha fallat la baixada",
-    "reeditCopiedTitle": "Text editat copiat",
+    "pasteCopiedTitle": "Text copiat per enganxar-lo manualment",
     "reeditUnavailableTitle": "Cap dictat recent",
     "pasteFailedTitle": "No s'ha pogut enganxar el text",
     "pasteFailed": "No s'ha pogut enganxar el text a l'aplicació activa.",

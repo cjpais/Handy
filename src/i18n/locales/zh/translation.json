@@ -951,7 +951,7 @@
     "noModelSelected": "请在 设置 > 模型 中下载或选择一个模型。",
     "noModelSelectedTitle": "未选择模型",
     "modelDownloadFailed": "下载失败",
-    "reeditCopiedTitle": "已复制编辑后的文本",
+    "pasteCopiedTitle": "文本已复制，可手动粘贴",
     "reeditUnavailableTitle": "没有最近的听写",
     "pasteFailedTitle": "粘贴文本失败",
     "pasteFailed": "无法将文本粘贴到当前活动的应用程序中。",

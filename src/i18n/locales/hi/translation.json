@@ -951,7 +951,7 @@
     "noModelSelected": "सेटिंग > मॉडल में कोई मॉडल डाउनलोड करें या चुनें।",
     "noModelSelectedTitle": "कोई मॉडल नहीं चुना गया",
     "modelDownloadFailed": "डाउनलोड विफल रहा",
-    "reeditCopiedTitle": "संपादित टेक्स्ट कॉपी हुआ",
+    "pasteCopiedTitle": "मैन्युअल रूप से पेस्ट करने के लिए टेक्स्ट कॉपी हुआ",
     "reeditUnavailableTitle": "हाल की कोई डिक्टेशन नहीं",
     "pasteFailedTitle": "टेक्स्ट पेस्ट नहीं हो सका",
     "pasteFailed": "खुले हुए ऐप्लिकेशन में टेक्स्ट पेस्ट नहीं किया जा सका.",

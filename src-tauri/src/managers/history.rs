@@ -352,23 +352,51 @@ impl HistoryManager {
         self.cleanup_old_entries()
     }
 
-    /// Save the entry for a file whose audio is already at `file_name`.
-    /// Retention never removes it (only deleting it does); never
-    /// post-processed.
-    pub fn save_file_entry(&self, file_name: String, source_name: String) -> Result<HistoryEntry> {
-        self.insert_entry(HistoryEntry {
-            id: 0,
-            file_name,
-            timestamp: Utc::now().timestamp(),
-            saved: false,
-            title: String::new(),
-            transcription_text: String::new(),
-            post_processed_text: None,
-            post_process_prompt: None,
-            post_process_requested: false,
-            source_name: Some(source_name),
-            language: None,
-            language_source: None,
+    pub(crate) fn ensure_disk_jobs_allowed(&self) -> Result<()> {
+        if crate::settings::get_settings(&self.app_handle).privacy_mode_ram_only {
+            return Err(anyhow!(
+                "File transcription and disk retries are disabled while RAM-only privacy mode is active"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Commit a file's recording and its entry together when disk jobs are allowed.
+    pub(crate) fn save_file_entry(
+        &self,
+        file_name: String,
+        source_name: String,
+        samples: &[f32],
+    ) -> Result<HistoryEntry> {
+        crate::settings::with_disk_job_settings(|| {
+            self.ensure_disk_jobs_allowed()?;
+            let recording = self.get_audio_file_path(&file_name);
+            // Written aside and renamed, so a crash never leaves a partial recording.
+            let partial = recording.with_extension("wav.partial");
+            if let Err(error) = crate::audio_toolkit::save_wav_file(&partial, samples)
+                .and_then(|()| fs::rename(&partial, &recording).map_err(Into::into))
+            {
+                remove_failed_import(&partial);
+                return Err(error);
+            }
+            let entry = self.insert_entry(HistoryEntry {
+                id: 0,
+                file_name,
+                timestamp: Utc::now().timestamp(),
+                saved: false,
+                title: String::new(),
+                transcription_text: String::new(),
+                post_processed_text: None,
+                post_process_prompt: None,
+                post_process_requested: false,
+                source_name: Some(source_name),
+                language: None,
+                language_source: None,
+            });
+            if entry.is_err() {
+                remove_failed_import(&recording);
+            }
+            entry
         })
     }
 
@@ -428,35 +456,39 @@ impl HistoryManager {
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
     ) -> Result<HistoryEntry> {
-        let (language, language_source) = split_language(language);
-        let conn = self.get_connection()?;
-        let updated = conn.execute(
-            "UPDATE transcription_history
-             SET transcription_text = ?1,
-                 post_processed_text = ?2,
-                 post_process_prompt = ?3,
-                 language = ?4,
-                 language_source = ?5
-             WHERE id = ?6",
-            params![
-                transcription_text,
-                post_processed_text,
-                post_process_prompt,
-                language,
-                language_source.map(LanguageSource::as_str),
-                id
-            ],
-        )?;
+        let entry = crate::settings::with_disk_job_settings(|| -> Result<_> {
+            self.ensure_disk_jobs_allowed()?;
+            let (language, language_source) = split_language(language);
+            let conn = self.get_connection()?;
+            let updated = conn.execute(
+                "UPDATE transcription_history
+                 SET transcription_text = ?1,
+                     post_processed_text = ?2,
+                     post_process_prompt = ?3,
+                     language = ?4,
+                     language_source = ?5
+                 WHERE id = ?6",
+                params![
+                    transcription_text,
+                    post_processed_text,
+                    post_process_prompt,
+                    language,
+                    language_source.map(LanguageSource::as_str),
+                    id
+                ],
+            )?;
 
-        if updated == 0 {
-            return Err(anyhow!("History entry {} not found", id));
-        }
+            if updated == 0 {
+                return Err(anyhow!("History entry {} not found", id));
+            }
 
-        let entry = conn.query_row(
-            &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
-            params![id],
-            Self::map_history_entry,
-        )?;
+            let entry = conn.query_row(
+                &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
+                params![id],
+                Self::map_history_entry,
+            )?;
+            Ok(entry)
+        })?;
 
         debug!("Updated transcription for history entry {}", id);
 
@@ -681,9 +713,9 @@ impl HistoryManager {
         if !ram_only {
             let conn = self.get_connection()?;
             let mut stmt = conn.prepare(
-                "SELECT MAX(timestamp), TRIM(transcription_text) AS text FROM transcription_history
+                "SELECT MAX(timestamp), transcription_text AS text FROM transcription_history
                  WHERE timestamp >= ?1 AND source_name IS NULL AND TRIM(transcription_text) NOT IN ('', ?2)
-                 GROUP BY text ORDER BY MAX(timestamp) DESC, MAX(id) DESC LIMIT 16",
+                 GROUP BY TRIM(transcription_text) ORDER BY MAX(timestamp) DESC, MAX(id) DESC LIMIT 16",
             )?;
             for row in stmt.query_map(params![cutoff, current.trim()], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -696,8 +728,8 @@ impl HistoryManager {
         seen.insert(current.trim().to_owned());
         Ok(candidates
             .into_iter()
-            .map(|(_, text)| text.trim().to_owned())
-            .filter(|text| !text.is_empty() && seen.insert(text.clone()))
+            .map(|(_, text)| text)
+            .filter(|text| !text.trim().is_empty() && seen.insert(text.trim().to_owned()))
             .collect())
     }
 
@@ -862,6 +894,14 @@ impl HistoryManager {
             local_datetime.format("%B %e, %Y - %l:%M%p").to_string()
         } else {
             format!("Recording {}", timestamp)
+        }
+    }
+}
+
+fn remove_failed_import(path: &std::path::Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            error!("Failed to remove {}: {error}", path.display());
         }
     }
 }

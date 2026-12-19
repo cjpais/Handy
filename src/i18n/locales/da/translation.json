@@ -951,7 +951,7 @@
     "noModelSelected": "Download eller vælg en model under Indstillinger > Modeller.",
     "noModelSelectedTitle": "Ingen model valgt",
     "modelDownloadFailed": "Download mislykkedes",
-    "reeditCopiedTitle": "Redigeret tekst kopieret",
+    "pasteCopiedTitle": "Tekst kopieret til manuel indsættelse",
     "reeditUnavailableTitle": "Ingen nylig diktering",
     "pasteFailedTitle": "Kunne ikke indsætte tekst",
     "pasteFailed": "Teksten kunne ikke indsættes i det aktive program.",

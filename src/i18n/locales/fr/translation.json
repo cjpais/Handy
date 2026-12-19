@@ -951,7 +951,7 @@
     "noModelSelected": "Téléchargez ou choisissez un modèle dans Paramètres > Modèles.",
     "noModelSelectedTitle": "Aucun modèle sélectionné",
     "modelDownloadFailed": "Échec du téléchargement",
-    "reeditCopiedTitle": "Texte modifié copié",
+    "pasteCopiedTitle": "Texte copié pour un collage manuel",
     "reeditUnavailableTitle": "Aucune dictée récente",
     "pasteFailedTitle": "Échec du collage du texte",
     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",

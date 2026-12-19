@@ -951,7 +951,7 @@
     "noModelSelected": "Tải xuống hoặc chọn một mô hình trong Cài đặt > Mô hình.",
     "noModelSelectedTitle": "Chưa chọn mô hình",
     "modelDownloadFailed": "Tải xuống thất bại",
-    "reeditCopiedTitle": "Đã sao chép văn bản đã sửa",
+    "pasteCopiedTitle": "Đã sao chép văn bản để dán thủ công",
     "reeditUnavailableTitle": "Không có bản đọc gần đây",
     "pasteFailedTitle": "Không thể dán văn bản",
     "pasteFailed": "Không thể dán văn bản vào ứng dụng đang hoạt động.",

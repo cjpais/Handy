@@ -951,7 +951,7 @@
     "noModelSelected": "Unduh atau pilih model di Pengaturan > Model.",
     "noModelSelectedTitle": "Tidak Ada Model Dipilih",
     "modelDownloadFailed": "Unduhan gagal",
-    "reeditCopiedTitle": "Teks yang diedit disalin",
+    "pasteCopiedTitle": "Teks disalin untuk ditempel secara manual",
     "reeditUnavailableTitle": "Tidak ada dikte terbaru",
     "pasteFailedTitle": "Gagal Menempelkan Teks",
     "pasteFailed": "Teks tidak dapat ditempelkan ke aplikasi aktif.",

@@ -951,7 +951,7 @@
     "noModelSelected": "Ladda ned eller välj en modell under Inställningar > Modeller.",
     "noModelSelectedTitle": "Ingen modell vald",
     "modelDownloadFailed": "Nedladdningen misslyckades",
-    "reeditCopiedTitle": "Redigerad text kopierad",
+    "pasteCopiedTitle": "Texten kopierades för manuell inklistring",
     "reeditUnavailableTitle": "Ingen nylig diktering",
     "pasteFailedTitle": "Det gick inte att klistra in texten",
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",

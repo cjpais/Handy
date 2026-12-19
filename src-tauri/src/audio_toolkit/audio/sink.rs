@@ -104,7 +104,7 @@ impl PauseChunkTracker {
     }
 }
 
-pub(crate) type PauseChunks = (u64, tokio::sync::mpsc::UnboundedSender<Vec<f32>>);
+pub(crate) type PauseChunks = (u64, tokio::sync::mpsc::Sender<Vec<f32>>);
 
 /// What a finished recording hands back.
 pub struct CapturedAudio {
@@ -131,10 +131,7 @@ pub struct CaptureSink {
     ready: Option<mpsc::Sender<()>>,
     samples: Vec<f32>,
     heard_sound: bool,
-    pause_chunks: Option<(
-        PauseChunkTracker,
-        tokio::sync::mpsc::UnboundedSender<Vec<f32>>,
-    )>,
+    pause_chunks: Option<(PauseChunkTracker, tokio::sync::mpsc::Sender<Vec<f32>>)>,
 }
 
 /// Spectrum window at 16 kHz: 32 ms, near the overlay's ~30 Hz refresh.
@@ -266,9 +263,12 @@ impl Sink for CaptureSink {
         if let Some((tracker, sender)) = &mut self.pause_chunks {
             let voiced = self.vad.detector.last_frame_voiced().unwrap_or(speech);
             if tracker.observe(voiced, real.len()) && !self.samples.is_empty() {
-                let _ = sender.send(std::mem::take(&mut self.samples));
-                // Pre-roll frames before this boundary belong to the drained take.
-                self.vad.detector.reset();
+                // A busy decoder leaves the audio here for the next pause or final tail.
+                if let Ok(permit) = sender.try_reserve() {
+                    permit.send(std::mem::take(&mut self.samples));
+                    // Pre-roll frames before this boundary belong to the drained take.
+                    self.vad.detector.reset();
+                }
             }
         }
     }

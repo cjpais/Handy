@@ -951,7 +951,7 @@
     "noModelSelected": "ดาวน์โหลดหรือเลือกโมเดลใน การตั้งค่า > โมเดล",
     "noModelSelectedTitle": "ยังไม่ได้เลือกโมเดล",
     "modelDownloadFailed": "ดาวน์โหลดไม่สำเร็จ",
-    "reeditCopiedTitle": "คัดลอกข้อความที่แก้ไขแล้ว",
+    "pasteCopiedTitle": "คัดลอกข้อความเพื่อวางด้วยตนเองแล้ว",
     "reeditUnavailableTitle": "ไม่มีการป้อนตามคำบอกล่าสุด",
     "pasteFailedTitle": "วางข้อความไม่สำเร็จ",
     "pasteFailed": "ไม่สามารถวางข้อความลงในแอปที่กำลังใช้งานอยู่ได้",

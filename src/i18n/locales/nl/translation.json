@@ -951,7 +951,7 @@
     "noModelSelected": "Download of kies een model via Instellingen > Modellen.",
     "noModelSelectedTitle": "Geen model geselecteerd",
     "modelDownloadFailed": "Downloaden mislukt",
-    "reeditCopiedTitle": "Bewerkte tekst gekopieerd",
+    "pasteCopiedTitle": "Tekst gekopieerd om handmatig te plakken",
     "reeditUnavailableTitle": "Geen recent dictee",
     "pasteFailedTitle": "Tekst plakken mislukt",
     "pasteFailed": "Tekst kon niet worden geplakt in de actieve applicatie.",

@@ -41,7 +41,7 @@ pub enum NoticeSource {
 pub enum NoticeCode {
     TranscriptionFailed,
     PasteFailed,
-    ReeditCopied,
+    PasteCopied,
     ReeditUnavailable,
     PasteBlockedElevated,
     NoMicrophone,
@@ -70,7 +70,7 @@ impl NoticeCode {
             | Self::FileTranscriptionFailed => NoticeLevel::Error,
             Self::PostProcessFailed
             | Self::FilePostProcessFailed
-            | Self::ReeditCopied
+            | Self::PasteCopied
             | Self::ReeditUnavailable => NoticeLevel::Warning,
         }
     }
@@ -80,7 +80,7 @@ impl NoticeCode {
         match self {
             Self::TranscriptionFailed => &strings.transcription_failed_title,
             Self::PasteFailed => &strings.paste_failed_title,
-            Self::ReeditCopied => &strings.reedit_copied_title,
+            Self::PasteCopied => &strings.paste_copied_title,
             Self::ReeditUnavailable => &strings.reedit_unavailable_title,
             Self::PasteBlockedElevated => &strings.paste_blocked_elevated_title,
             Self::NoMicrophone => &strings.no_input_device_title,

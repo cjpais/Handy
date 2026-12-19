@@ -1000,7 +1000,18 @@ impl TranscriptionManager {
     /// a file from the CLI.
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
         let settings = get_settings(&self.app_handle);
-        Ok(self.complete(Instant::now(), audio, None, &settings)?.text)
+        let result = self.transcribe_batch(audio, &settings)?;
+        self.maybe_unload_immediately("transcription");
+        Ok(result.text)
+    }
+
+    /// Decode a clip without touching the live stream.
+    pub(crate) fn transcribe_batch(
+        &self,
+        audio: Vec<f32>,
+        settings: &AppSettings,
+    ) -> Result<Transcription> {
+        self.complete(Instant::now(), audio, None, settings)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
@@ -1017,7 +1028,9 @@ impl TranscriptionManager {
         } else {
             self.finalize_live(samples.len())?
         };
-        self.complete(started, samples, live, settings)
+        let result = self.complete(started, samples, live, settings)?;
+        self.maybe_unload_immediately("transcription");
+        Ok(result)
     }
 
     /// The final text of one transcription, from its live result or else a
@@ -1040,7 +1053,6 @@ impl TranscriptionManager {
         debug!("Audio vector length: {}", audio_len);
         if should_skip_audio(&audio, settings) {
             debug!("Skipping transcription of empty or quiet audio");
-            self.maybe_unload_immediately("empty or quiet audio");
             return Ok(Transcription {
                 text: String::new(),
                 language: None,
@@ -1080,8 +1092,6 @@ impl TranscriptionManager {
                 crate::utils::redact_text(&final_result)
             );
         }
-
-        self.maybe_unload_immediately("transcription");
 
         Ok(Transcription {
             text: final_result,

@@ -529,9 +529,9 @@ pub struct AppSettings {
     pub app_profiles: Vec<AppProfile>,
     #[serde(default = "default_edit_mode_prompt")]
     pub edit_mode_prompt: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub context_aware_post_processing: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub include_recent_history_context: bool,
     #[serde(default)]
     pub mid_recording_partial_send: bool,
@@ -1171,8 +1171,8 @@ pub fn get_default_settings() -> AppSettings {
         app_profiles_enabled: default_true(),
         app_profiles: Vec::new(),
         edit_mode_prompt: default_edit_mode_prompt(),
-        context_aware_post_processing: true,
-        include_recent_history_context: true,
+        context_aware_post_processing: false,
+        include_recent_history_context: false,
         mid_recording_partial_send: false,
         partial_send_pause_ms: default_partial_send_pause_ms(),
         privacy_mode_ram_only: false,
@@ -1632,12 +1632,24 @@ pub fn update_checks_effectively_enabled(settings: &AppSettings) -> bool {
     settings.update_checks_enabled && !update_checks_forced_disabled()
 }
 
+// Keeps a privacy-setting change and a disk job's commit from overlapping.
+static DISK_JOB_SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn with_disk_job_settings<T>(operation: impl FnOnce() -> T) -> T {
+    let _settings = DISK_JOB_SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    operation()
+}
+
 pub fn write_settings(app: &AppHandle, settings: AppSettings) {
     let store = app
         .store(crate::portable::store_path(SETTINGS_STORE_PATH))
         .expect("Failed to initialize store");
 
-    store.set("settings", serde_json::to_value(&settings).unwrap());
+    with_disk_job_settings(|| {
+        store.set("settings", serde_json::to_value(&settings).unwrap());
+    });
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
@@ -1667,6 +1679,21 @@ pub fn get_recording_retention_period(app: &AppHandle) -> RecordingRetentionPeri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn llm_context_sharing_requires_explicit_opt_in() {
+        let defaults = get_default_settings();
+        assert!(!defaults.context_aware_post_processing);
+        assert!(!defaults.include_recent_history_context);
+
+        let mut stored = serde_json::to_value(defaults).unwrap();
+        let fields = stored.as_object_mut().unwrap();
+        fields.remove("context_aware_post_processing");
+        fields.remove("include_recent_history_context");
+        let upgraded: AppSettings = serde_json::from_value(stored).unwrap();
+        assert!(!upgraded.context_aware_post_processing);
+        assert!(!upgraded.include_recent_history_context);
+    }
 
     #[test]
     fn stored_binding_returns_the_requested_binding() {

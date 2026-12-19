@@ -8,7 +8,7 @@ use specta::Type;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
 use crate::actions::process_transcription_output;
-use crate::audio_toolkit::{decode_audio_file, read_wav_samples, save_wav_file};
+use crate::audio_toolkit::{decode_audio_file, read_wav_samples};
 use crate::managers::history::{HistoryEntry, HistoryManager};
 use crate::managers::transcription::{
     panic_payload_message, ChunkControl, Transcription, TranscriptionManager,
@@ -118,6 +118,8 @@ impl TranscriptionJobManager {
     /// Decodes `path` into a recording, then adds it to History and queues
     /// it. The recording exists first, so no entry is ever without audio.
     pub fn transcribe_file(&self, path: PathBuf) -> Result<HistoryEntry> {
+        let hm = self.app.state::<Arc<HistoryManager>>();
+        hm.ensure_disk_jobs_allowed()?;
         // A malformed file may panic the decoder.
         let samples = catch_unwind(AssertUnwindSafe(|| decode_audio_file(&path))).unwrap_or_else(
             |payload| {
@@ -131,30 +133,15 @@ impl TranscriptionJobManager {
             return Err(anyhow!("The file has no audio"));
         }
 
-        let hm = self.app.state::<Arc<HistoryManager>>();
-        let file_name = format!("handy-file-{}.wav", chrono::Utc::now().timestamp_millis());
-        let recording = hm.get_audio_file_path(&file_name);
-        // Written aside and renamed, so a crash never leaves a partial one.
-        let partial = recording.with_extension("wav.partial");
-        if let Err(e) = save_wav_file(&partial, &samples)
-            .and_then(|()| std::fs::rename(&partial, &recording).map_err(Into::into))
-        {
-            remove_recording(&partial);
-            return Err(e);
-        }
-        drop(samples);
-
+        let file_name = format!(
+            "handy-file-{}.wav",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
         let source_name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let entry = match hm.save_file_entry(file_name, source_name) {
-            Ok(entry) => entry,
-            Err(e) => {
-                remove_recording(&recording);
-                return Err(e);
-            }
-        };
+        let entry = hm.save_file_entry(file_name, source_name, &samples)?;
         info!("Queued file transcription for history entry {}", entry.id);
         self.queue(entry.id, false);
         Ok(entry)
@@ -163,7 +150,23 @@ impl TranscriptionJobManager {
     /// Queues the entry to be transcribed again from its recording, ahead
     /// of any file.
     pub fn retry(&self, entry_id: i64) {
+        let hm = self.app.state::<Arc<HistoryManager>>();
+        if let Err(error) = hm.ensure_disk_jobs_allowed() {
+            let status = self.report_failure(entry_id, error.to_string());
+            self.emit(entry_id, status);
+            return;
+        }
         self.queue(entry_id, true);
+    }
+
+    fn report_failure(&self, entry_id: i64, error: String) -> TranscriptionJobStatus {
+        warn!("Transcription of history entry {entry_id} failed: {error}");
+        notices::raise(
+            &self.app,
+            Notice::new(NoticeCode::FileTranscriptionFailed, NoticeSource::File)
+                .with_detail(error.clone()),
+        );
+        TranscriptionJobStatus::Failed { error }
     }
 
     /// Queues the entry to be transcribed from its recording, unless it
@@ -269,15 +272,7 @@ impl TranscriptionJobManager {
             }
             let status = match result {
                 Err(e) if !cancelled.load(Ordering::Acquire) => {
-                    warn!("Transcription of history entry {} failed: {}", entry_id, e);
-                    notices::raise(
-                        &self.app,
-                        Notice::new(NoticeCode::FileTranscriptionFailed, NoticeSource::File)
-                            .with_detail(e.to_string()),
-                    );
-                    TranscriptionJobStatus::Failed {
-                        error: e.to_string(),
-                    }
+                    self.report_failure(entry_id, e.to_string())
                 }
                 Ok(JobEnd::Finished {
                     post_process_failed,
@@ -300,6 +295,7 @@ impl TranscriptionJobManager {
 
     fn run_job(&self, entry_id: i64, cancelled: &AtomicBool) -> Result<JobEnd> {
         let hm = Arc::clone(&self.app.state::<Arc<HistoryManager>>());
+        hm.ensure_disk_jobs_allowed()?;
         let tm = Arc::clone(&self.app.state::<Arc<TranscriptionManager>>());
         let entry = tauri::async_runtime::block_on(hm.get_entry_by_id(entry_id))?
             .ok_or_else(|| anyhow!("History entry {} not found", entry_id))?;
@@ -355,15 +351,6 @@ enum JobEnd {
     Cancelled,
 }
 
-/// Best-effort cleanup; the caller is already reporting the failure.
-fn remove_recording(path: &Path) {
-    if let Err(e) = std::fs::remove_file(path) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            error!("Failed to remove {}: {}", path.display(), e);
-        }
-    }
-}
-
 fn crashed(payload: &(dyn std::any::Any + Send)) -> anyhow::Error {
     anyhow!("Transcription crashed: {}", panic_payload_message(payload))
 }
@@ -379,7 +366,6 @@ struct Control<'a> {
 impl ChunkControl for Control<'_> {
     fn proceed(&self) -> bool {
         // Dictation goes first: wait out a recording and its transcription.
-        // A chunk started while a stream is open would end that stream.
         loop {
             if self.cancelled.load(Ordering::Acquire) {
                 return false;

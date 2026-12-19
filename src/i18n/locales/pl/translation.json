@@ -951,7 +951,7 @@
     "noModelSelected": "Pobierz lub wybierz model w Ustawienia > Modele.",
     "noModelSelectedTitle": "Nie wybrano modelu",
     "modelDownloadFailed": "Pobieranie nie powiodło się",
-    "reeditCopiedTitle": "Skopiowano edytowany tekst",
+    "pasteCopiedTitle": "Skopiowano tekst do ręcznego wklejenia",
     "reeditUnavailableTitle": "Brak ostatniego dyktowania",
     "pasteFailedTitle": "Nie udało się wkleić tekstu",
     "pasteFailed": "Nie można było wkleić tekstu do aktywnej aplikacji.",

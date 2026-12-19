@@ -17,7 +17,7 @@ const NOTICE_DISPLAY: Record<NoticeCode, NoticeDisplay> = {
     title: "errors.pasteFailedTitle",
     explanation: (t) => t("errors.pasteFailed"),
   },
-  ReeditCopied: { title: "errors.reeditCopiedTitle" },
+  PasteCopied: { title: "errors.pasteCopiedTitle" },
   ReeditUnavailable: { title: "errors.reeditUnavailableTitle" },
   PasteBlockedElevated: {
     title: "errors.pasteBlockedElevatedTitle",
