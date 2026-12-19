@@ -735,6 +735,18 @@ impl Drop for RescanGuard {
     }
 }
 
+/// Keep a model's partial files exclusively owned until its download unwinds.
+struct ModelDownloadSlot<'a> {
+    active: &'a Mutex<HashSet<String>>,
+    model_id: &'a str,
+}
+
+impl Drop for ModelDownloadSlot<'_> {
+    fn drop(&mut self) {
+        self.active.lock().unwrap().remove(self.model_id);
+    }
+}
+
 /// RAII guard that cleans up download state (`is_downloading` flag and cancel flag)
 /// when dropped, unless explicitly disarmed. This ensures consistent cleanup on
 /// every error path without requiring manual cleanup at each `?` or `return Err`.
@@ -869,6 +881,7 @@ pub struct ModelManager {
     models_dir: PathBuf,
     available_models: Mutex<HashMap<String, ModelInfo>>,
     cancel_flags: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    active_downloads: Mutex<HashSet<String>>,
     /// Single-flight guard for [`Self::rescan_local_models`] so concurrent
     /// refresh requests coalesce instead of scanning the disk in parallel.
     is_rescanning: Arc<AtomicBool>,
@@ -1077,6 +1090,7 @@ impl ModelManager {
             models_dir,
             available_models: Mutex::new(available_models),
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
+            active_downloads: Mutex::new(HashSet::new()),
             is_rescanning: Arc::new(AtomicBool::new(false)),
             detector_download: tokio::sync::Mutex::new(()),
         };
@@ -2262,6 +2276,18 @@ impl ModelManager {
     }
 
     pub async fn download_model(&self, model_id: &str) -> Result<()> {
+        if !self
+            .active_downloads
+            .lock()
+            .unwrap()
+            .insert(model_id.into())
+        {
+            return Ok(());
+        }
+        let _slot = ModelDownloadSlot {
+            active: &self.active_downloads,
+            model_id,
+        };
         let model_info = {
             let models = self.available_models.lock().unwrap();
             models.get(model_id).cloned()

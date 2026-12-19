@@ -1,0 +1,594 @@
+use super::{http::ApiError, random_hex, VERSION};
+use crate::{
+    commands,
+    managers::{
+        audio::{AudioRecordingManager, MicrophoneMode},
+        history::HistoryManager,
+        model::{ModelManager, ModelSource},
+        transcription::TranscriptionManager,
+    },
+    settings::{get_settings, write_settings, AppSettings, LLMPrompt, OverlayStyle},
+};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{atomic::Ordering, Arc},
+};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Mutex;
+
+const REDACTED: &str = "[REDACTED]";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Operation {
+    Status,
+    GetSettings,
+    PatchSettings,
+    ListModels,
+    SelectModel,
+    DownloadModel,
+    GetDictionary,
+    UpdateDictionary,
+    GetPrompts,
+    UpsertPrompt,
+    DeletePrompt,
+    SearchHistory,
+    TranscribeFile,
+    Toggle,
+    Cancel,
+}
+
+impl Operation {
+    pub fn success_status(self) -> u16 {
+        match self {
+            Self::DownloadModel | Self::TranscribeFile | Self::Toggle => 202,
+            _ => 200,
+        }
+    }
+}
+
+pub(super) struct Control {
+    app: AppHandle,
+    settings_updates: Mutex<()>,
+}
+
+impl Control {
+    pub fn new(app: AppHandle) -> Self {
+        Self {
+            app,
+            settings_updates: Mutex::new(()),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        get_settings(&self.app).control_api_enabled
+    }
+
+    pub async fn run(&self, operation: Operation, arguments: Value) -> Result<Value, ApiError> {
+        use Operation::*;
+        let app = &self.app;
+        match operation {
+            Status => {
+                let settings = get_settings(app);
+                let is_recording = commands::audio::is_recording(app.clone());
+                let model = commands::transcription::get_model_load_status(app.state())
+                    .map_err(ApiError::internal)?;
+                let (microphones, outputs) = futures_util::join!(
+                    commands::audio::get_available_microphones(),
+                    commands::audio::get_available_output_devices(),
+                );
+                let devices_or_empty = |devices: Result<_, String>| {
+                    devices.unwrap_or_else(|error| {
+                        log::warn!("Control API device enumeration failed: {error}");
+                        Vec::new()
+                    })
+                };
+                Ok(json!({
+                    "version": VERSION,
+                    "is_recording": is_recording,
+                    "model_load_status": model,
+                    "selected_model": settings.selected_model,
+                    "selected_language": settings.selected_language,
+                    "selected_microphone": settings.selected_microphone,
+                    "post_process_enabled": settings.post_process_enabled,
+                    "post_process_provider_id": settings.post_process_provider_id,
+                    "available_microphones": devices_or_empty(microphones),
+                    "available_output_devices": devices_or_empty(outputs),
+                    "active_notices": crate::notices::get_active_notices(app.state()),
+                }))
+            }
+            GetSettings => serialize(redact(get_settings(app))),
+            ListModels => serialize(app.state::<Arc<ModelManager>>().get_available_models()),
+            GetDictionary => serialize(get_settings(app).custom_words),
+            GetPrompts => Ok(prompt_list(&get_settings(app))),
+            SearchHistory => {
+                let args: HistoryQuery = decode(arguments)?;
+                let limit = args.limit.unwrap_or(50);
+                if !(1..=100).contains(&limit) {
+                    return Err(ApiError::bad("limit must be between 1 and 100"));
+                }
+                let history = app.state::<Arc<HistoryManager>>().inner().clone();
+                tokio::task::spawn_blocking(move || {
+                    let page = history.search_history(args.cursor, limit, args.q.as_deref())
+                        .map_err(ApiError::internal)?;
+                    let next_cursor = page.entries.last().filter(|_| page.has_more).map(|entry| entry.id);
+                    Ok(json!({"entries": page.entries, "has_more": page.has_more, "next_cursor": next_cursor}))
+                }).await.map_err(ApiError::internal)?
+            }
+            DownloadModel => {
+                let ModelArgs { model_id } = decode(arguments)?;
+                let models = app.state::<Arc<ModelManager>>();
+                let model = models
+                    .get_model_info(&model_id)
+                    .ok_or_else(|| ApiError(404, "Model not found".into()))?;
+                if model.is_downloading
+                    || (model.is_downloaded && matches!(model.source, ModelSource::Local))
+                {
+                    return Ok(json!({"model_id": model_id, "queued": false}));
+                }
+                if matches!(model.source, ModelSource::Local) {
+                    return Err(ApiError(409, "No download source for model".into()));
+                }
+                let handle = app.clone();
+                let queued_id = model_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ =
+                        commands::models::download_model(handle.clone(), handle.state(), queued_id)
+                            .await;
+                });
+                Ok(json!({"model_id": model_id, "queued": true}))
+            }
+            TranscribeFile => {
+                let FileArgs { path } = decode(arguments)?;
+                if !Path::new(&path).is_absolute() {
+                    return Err(ApiError::bad("path must be absolute"));
+                }
+                serialize(
+                    commands::history::transcribe_file(app.state(), path)
+                        .await
+                        .map_err(ApiError::bad)?,
+                )
+            }
+            Toggle => {
+                let ToggleArgs { post_process } = decode(arguments)?;
+                let binding = if post_process {
+                    "transcribe_with_post_process"
+                } else {
+                    "transcribe"
+                };
+                crate::signal_handle::send_transcription_input(app, binding, "Control API");
+                Ok(json!({"queued": true}))
+            }
+            Cancel => {
+                let handle = app.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::utils::cancel_current_operation(&handle)
+                })
+                .await
+                .map_err(ApiError::internal)?;
+                Ok(json!({"ok": true}))
+            }
+            PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt => {
+                let _guard = self.settings_updates.lock().await;
+                let handle = app.clone();
+                tokio::task::spawn_blocking(move || update(&handle, operation, arguments))
+                    .await
+                    .map_err(ApiError::internal)?
+            }
+        }
+    }
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
+    serde_json::from_value(value).map_err(|error| ApiError::bad(error.to_string()))
+}
+
+fn serialize<T: Serialize>(value: T) -> Result<Value, ApiError> {
+    serde_json::to_value(value).map_err(ApiError::internal)
+}
+
+#[derive(Deserialize)]
+struct ModelArgs {
+    model_id: String,
+}
+#[derive(Deserialize)]
+struct FileArgs {
+    path: String,
+}
+#[derive(Deserialize)]
+struct ToggleArgs {
+    #[serde(default)]
+    post_process: bool,
+}
+#[derive(Deserialize)]
+struct HistoryQuery {
+    cursor: Option<i64>,
+    limit: Option<usize>,
+    q: Option<String>,
+}
+#[derive(Deserialize)]
+struct PatchArgs {
+    patch: Value,
+}
+#[derive(Deserialize)]
+struct DictionaryArgs {
+    #[serde(default)]
+    add: Vec<String>,
+    #[serde(default)]
+    remove: Vec<String>,
+}
+#[derive(Deserialize)]
+struct PromptArgs {
+    id: Option<String>,
+    name: String,
+    prompt: String,
+    select: Option<bool>,
+}
+#[derive(Deserialize)]
+struct DeletePromptArgs {
+    id: String,
+}
+
+fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Value, ApiError> {
+    if !get_settings(app).control_api_enabled {
+        return Err(ApiError(503, "Control API disabled".into()));
+    }
+    if operation == Operation::SelectModel {
+        let ModelArgs { model_id } = decode(arguments)?;
+        commands::models::switch_active_model(app, &model_id)
+            .map_err(|error| ApiError(409, error))?;
+        settings_changed(app, false);
+        return Ok(json!({"selected_model": model_id}));
+    }
+
+    let previous = get_settings(app);
+    let mut settings = previous.clone();
+    let result = match operation {
+        Operation::PatchSettings => {
+            let PatchArgs { patch } = decode(arguments)?;
+            settings = apply_patch(&previous, patch)?;
+            validate_model_change(app, &previous, &settings)?;
+            serialize(redact(settings.clone()))?
+        }
+        Operation::UpdateDictionary => {
+            update_dictionary(&mut settings.custom_words, decode(arguments)?);
+            serialize(&settings.custom_words)?
+        }
+        Operation::UpsertPrompt => serialize(upsert_prompt(&mut settings, decode(arguments)?)?)?,
+        Operation::DeletePrompt => {
+            let DeletePromptArgs { id } = decode(arguments)?;
+            delete_prompt(&mut settings, &id)?;
+            prompt_list(&settings)
+        }
+        _ => unreachable!("only settings operations run here"),
+    };
+
+    write_settings(app, settings.clone());
+    if operation == Operation::PatchSettings {
+        if let Err(error) = apply_audio_settings(app, &previous, &settings) {
+            write_settings(app, previous.clone());
+            if let Err(error) = apply_audio_settings(app, &settings, &previous) {
+                log::warn!("Could not restore audio settings: {error}");
+            }
+            return Err(ApiError(409, error.to_string()));
+        }
+        apply_runtime_settings(app, &previous, &settings);
+    }
+    settings_changed(
+        app,
+        previous.selected_microphone != settings.selected_microphone,
+    );
+    Ok(result)
+}
+
+fn settings_changed(app: &AppHandle, microphone_changed: bool) {
+    let payload = if microphone_changed {
+        json!({"setting": "selected_microphone"})
+    } else {
+        json!({})
+    };
+    let _ = app.emit("settings-changed", payload);
+}
+
+fn validate_model_change(
+    app: &AppHandle,
+    previous: &AppSettings,
+    current: &AppSettings,
+) -> Result<(), ApiError> {
+    if previous.selected_model != current.selected_model && !current.selected_model.is_empty() {
+        let model = app
+            .state::<Arc<ModelManager>>()
+            .get_model_info(&current.selected_model);
+        if !model.is_some_and(|model| model.is_downloaded) {
+            return Err(ApiError::bad(
+                "selected_model must refer to a downloaded model",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn apply_audio_settings(
+    app: &AppHandle,
+    previous: &AppSettings,
+    current: &AppSettings,
+) -> anyhow::Result<()> {
+    let audio = app.state::<Arc<AudioRecordingManager>>();
+    if previous.selected_channel != current.selected_channel {
+        audio.update_selected_channel(current.selected_channel)?;
+    }
+    if previous.vad_backend != current.vad_backend {
+        audio.update_vad_backend(current.vad_backend)?;
+    }
+    if previous.airpods_mode != current.airpods_mode {
+        audio.update_airpods_mode(current.airpods_mode)?;
+    }
+    if previous.selected_microphone != current.selected_microphone
+        || previous.clamshell_microphone != current.clamshell_microphone
+    {
+        audio.update_selected_device()?;
+    }
+    if previous.always_on_microphone != current.always_on_microphone {
+        audio.update_mode(if current.always_on_microphone {
+            MicrophoneMode::AlwaysOn
+        } else {
+            MicrophoneMode::OnDemand
+        })?;
+    }
+    Ok(())
+}
+
+fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &AppSettings) {
+    let cli = app.state::<crate::cli::CliArgs>();
+    let level: tauri_plugin_log::LogLevel = if cli.debug {
+        crate::settings::LogLevel::Trace
+    } else {
+        current.log_level
+    }
+    .into();
+    let level: log::Level = level.into();
+    crate::FILE_LOG_LEVEL.store(level.to_level_filter() as u8, Ordering::Relaxed);
+    crate::WEBVIEW_LOG_STREAMING.store(cli.debug || current.debug_mode, Ordering::Relaxed);
+    crate::overlay::update_overlay_enabled_cache(current.overlay_style != OverlayStyle::None);
+    if previous.overlay_position != current.overlay_position
+        || previous.overlay_style != current.overlay_style
+    {
+        crate::utils::update_overlay_position(app);
+    }
+    let accelerator_changed = previous.transcribe_accelerator != current.transcribe_accelerator;
+    if previous.selected_model != current.selected_model
+        || accelerator_changed
+        || previous.transcribe_gpu_device != current.transcribe_gpu_device
+    {
+        let transcription = app.state::<Arc<TranscriptionManager>>();
+        transcription.reload_model_on_next_use();
+        if accelerator_changed {
+            transcription.retry_transcribe_gpu("the transcribe.cpp accelerator setting changed");
+        }
+    }
+    if previous.post_process_enabled != current.post_process_enabled {
+        crate::shortcut::sync_post_process_shortcut(app, current);
+    }
+    if previous.theme != current.theme {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        crate::shortcut::apply_window_theme(app, current.theme);
+        let _ = app.emit("theme-changed", current.theme);
+    }
+    if previous.show_tray_icon != current.show_tray_icon {
+        crate::tray::set_tray_visibility(app, crate::tray::tray_enabled_for(app));
+    }
+    if previous.app_language != current.app_language {
+        crate::tray::update_tray_menu(app);
+    }
+    if previous.autostart_enabled != current.autostart_enabled {
+        crate::autostart::apply_autostart(app, current.autostart_enabled);
+    }
+}
+
+fn redact(mut settings: AppSettings) -> AppSettings {
+    for key in settings.post_process_api_keys.values_mut() {
+        if !key.is_empty() {
+            *key = REDACTED.into();
+        }
+    }
+    settings
+}
+
+fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, ApiError> {
+    if let Some(keys) = patch
+        .get_mut("post_process_api_keys")
+        .and_then(Value::as_object_mut)
+    {
+        keys.retain(|_, value| value.as_str() != Some(REDACTED));
+    }
+    let mut target = serialize(current)?;
+    merge_patch(&mut target, patch);
+    if !target.is_object() {
+        return Err(ApiError::bad("Settings must be an object"));
+    }
+    // Deserialization errors may echo user-supplied values, including credentials.
+    serde_json::from_value(target)
+        .map_err(|_| ApiError::bad("Patch does not produce valid settings"))
+}
+
+fn merge_patch(target: &mut Value, patch: Value) {
+    match patch {
+        Value::Object(patch) => {
+            if !target.is_object() {
+                *target = json!({});
+            }
+            if let Some(target) = target.as_object_mut() {
+                for (key, value) in patch {
+                    if value.is_null() {
+                        target.remove(&key);
+                    } else {
+                        merge_patch(target.entry(key).or_insert(Value::Null), value);
+                    }
+                }
+            }
+        }
+        value => *target = value,
+    }
+}
+
+fn update_dictionary(words: &mut Vec<String>, args: DictionaryArgs) {
+    let removed: HashSet<_> = args.remove.into_iter().collect();
+    let mut seen = HashSet::new();
+    words.extend(args.add);
+    words.retain(|word| !removed.contains(word) && seen.insert(word.clone()));
+}
+
+fn prompt_list(settings: &AppSettings) -> Value {
+    json!({"prompts": settings.post_process_prompts, "selected_prompt_id": settings.post_process_selected_prompt_id})
+}
+
+fn upsert_prompt(settings: &mut AppSettings, args: PromptArgs) -> Result<LLMPrompt, ApiError> {
+    let id = match args.id {
+        Some(id) if !id.is_empty() => id,
+        Some(_) => return Err(ApiError::bad("Prompt ID cannot be empty")),
+        None => format!("prompt_{}", random_hex::<16>().map_err(ApiError::internal)?),
+    };
+    let prompt = LLMPrompt {
+        id: id.clone(),
+        name: args.name,
+        prompt: args.prompt,
+    };
+    if let Some(existing) = settings
+        .post_process_prompts
+        .iter_mut()
+        .find(|item| item.id == id)
+    {
+        *existing = prompt.clone();
+    } else {
+        settings.post_process_prompts.push(prompt.clone());
+    }
+    if args.select == Some(true) {
+        settings.post_process_selected_prompt_id = Some(id);
+    }
+    Ok(prompt)
+}
+
+fn delete_prompt(settings: &mut AppSettings, id: &str) -> Result<(), ApiError> {
+    if !settings
+        .post_process_prompts
+        .iter()
+        .any(|prompt| prompt.id == id)
+    {
+        return Err(ApiError(404, "Prompt not found".into()));
+    }
+    if settings.post_process_prompts.len() == 1 {
+        return Err(ApiError(409, "Cannot delete the last prompt".into()));
+    }
+    settings
+        .post_process_prompts
+        .retain(|prompt| prompt.id != id);
+    if settings.post_process_selected_prompt_id.as_deref() == Some(id) {
+        settings.post_process_selected_prompt_id = settings
+            .post_process_prompts
+            .first()
+            .map(|prompt| prompt.id.clone());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_patch_recurses_and_replaces_arrays_and_scalars() {
+        let mut target = json!({"a":{"b":1,"c":2},"d":[1,2],"e":42});
+        merge_patch(
+            &mut target,
+            json!({"a":{"b":null,"x":5},"d":[3],"e":{"nested":true}}),
+        );
+        assert_eq!(
+            target,
+            json!({"a":{"c":2,"x":5},"d":[3],"e":{"nested":true}})
+        );
+        merge_patch(&mut target, json!("replacement"));
+        assert_eq!(target, json!("replacement"));
+    }
+
+    #[test]
+    fn settings_keep_omitted_and_redacted_keys_and_accept_explicit_changes() {
+        let mut settings = AppSettings::default();
+        for (id, key) in [("openai", "private"), ("other", "retained"), ("empty", "")] {
+            settings.post_process_api_keys.insert(id.into(), key.into());
+        }
+        let visible = serialize(redact(settings.clone())).unwrap();
+        assert_eq!(visible["post_process_api_keys"]["openai"], REDACTED);
+        assert_eq!(visible["post_process_api_keys"]["empty"], "");
+        assert!(!visible.to_string().contains("private"));
+        let updated = apply_patch(
+            &settings,
+            json!({"post_process_api_keys":{"openai":REDACTED, "new":"new-key"},"debug_mode":true}),
+        )
+        .unwrap();
+        assert_eq!(updated.post_process_api_keys["openai"], "private");
+        assert_eq!(updated.post_process_api_keys["other"], "retained");
+        assert_eq!(updated.post_process_api_keys["new"], "new-key");
+        assert!(updated.debug_mode);
+        let deleted = apply_patch(&updated, json!({"post_process_api_keys":{"new":null}})).unwrap();
+        assert!(!deleted.post_process_api_keys.contains_key("new"));
+        assert!(apply_patch(&settings, json!({"debug_mode":"yes"})).is_err());
+        assert!(apply_patch(&settings, json!([])).is_err());
+    }
+
+    #[test]
+    fn dictionary_preserves_order_and_removal_wins() {
+        let mut words = vec!["first".into(), "first".into(), "remove".into()];
+        update_dictionary(
+            &mut words,
+            DictionaryArgs {
+                add: vec!["first".into(), "new".into(), "remove".into()],
+                remove: vec!["remove".into()],
+            },
+        );
+        assert_eq!(words, ["first", "new"]);
+    }
+
+    #[test]
+    fn prompts_upsert_and_reselect_after_delete() {
+        let mut settings = AppSettings::default();
+        let baseline = settings.post_process_prompts[0].id.clone();
+        let created = upsert_prompt(
+            &mut settings,
+            PromptArgs {
+                id: None,
+                name: "Name".into(),
+                prompt: "Text".into(),
+                select: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            settings.post_process_selected_prompt_id.as_deref(),
+            Some(created.id.as_str())
+        );
+        upsert_prompt(
+            &mut settings,
+            PromptArgs {
+                id: Some(created.id.clone()),
+                name: "Updated".into(),
+                prompt: "New".into(),
+                select: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(settings.post_process_prompts.len(), 2);
+        assert_eq!(settings.post_process_prompts[1].name, "Updated");
+        delete_prompt(&mut settings, &created.id).unwrap();
+        assert_eq!(
+            settings.post_process_selected_prompt_id.as_deref(),
+            Some(baseline.as_str())
+        );
+        assert_eq!(
+            delete_prompt(&mut settings, &created.id).unwrap_err().0,
+            404
+        );
+        assert_eq!(delete_prompt(&mut settings, &baseline).unwrap_err().0, 409);
+    }
+}

@@ -611,6 +611,55 @@ impl HistoryManager {
         Ok(PaginatedHistory { entries, has_more })
     }
 
+    /// Search in descending cursor order and count only matching entries toward the page.
+    pub(crate) fn search_history(
+        &self,
+        cursor: Option<i64>,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<PaginatedHistory> {
+        let conn = self.get_connection()?;
+        let filter = if cursor.is_some() {
+            "WHERE id < ?1"
+        } else {
+            ""
+        };
+        let mut statement = conn.prepare(&format!(
+            "SELECT {ENTRY_COLUMNS} FROM transcription_history {filter} ORDER BY id DESC"
+        ))?;
+        let mut rows = match cursor {
+            Some(id) => statement.query([id])?,
+            None => statement.query([])?,
+        };
+        let query = query
+            .filter(|query| !query.is_empty())
+            .map(str::to_lowercase);
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            let entry = Self::map_history_entry(row)?;
+            if query.as_ref().is_some_and(|query| {
+                !entry.transcription_text.to_lowercase().contains(query)
+                    && !entry
+                        .post_processed_text
+                        .as_ref()
+                        .is_some_and(|text| text.to_lowercase().contains(query))
+            }) {
+                continue;
+            }
+            if entries.len() == limit {
+                return Ok(PaginatedHistory {
+                    entries,
+                    has_more: true,
+                });
+            }
+            entries.push(entry);
+        }
+        Ok(PaginatedHistory {
+            entries,
+            has_more: false,
+        })
+    }
+
     #[cfg(test)]
     fn get_latest_entry_with_conn(conn: &Connection) -> Result<Option<HistoryEntry>> {
         let mut stmt = conn.prepare(&format!(

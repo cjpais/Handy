@@ -1095,6 +1095,8 @@ transcriptionJob: "transcription-job"
  * Field-level defaults below take precedence where present.
  */
 export type AppSettings = { 
+control_api_enabled?: boolean;
+control_api_port?: number;
 /**
  * Internal settings schema marker for one-time migrations. Fresh installs
  * start at the current version; existing stores missing this key are

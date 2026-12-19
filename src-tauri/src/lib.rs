@@ -9,6 +9,7 @@ mod chinese_script;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod control_api;
 pub mod engine_supervisor;
 mod helpers;
 mod input;
@@ -1118,6 +1119,10 @@ pub fn run(cli_args: CliArgs) {
             overlay::update_overlay_enabled_cache(
                 settings.overlay_style != settings::OverlayStyle::None,
             );
+
+            if settings.control_api_enabled {
+                control_api::start(app_handle.clone(), settings.control_api_port);
+            }
 
             // Pre-warm GPU/accelerator enumeration on a background thread. The first
             // device listing opens the GPU, which on macOS loads ggml's Metal library

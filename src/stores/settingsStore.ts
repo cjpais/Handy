@@ -689,6 +689,22 @@ export const useSettingsStore = create<SettingsStore>()(
         loadUpdateChecksLocked,
       } = get();
 
+      // Subscribe before the initial fetch so changes from the control API
+      // also reach the settings window while it is opening.
+      await Promise.all([
+        listen("model-state-changed", () => {
+          void get().refreshSettings();
+        }),
+        listen<{ setting?: string }>("settings-changed", (event) => {
+          void get().refreshSettings();
+          if (event.payload.setting === "selected_microphone") {
+            void get().refreshAudioDevices();
+          }
+        }),
+      ]).catch((error) =>
+        console.error("Failed to listen for settings changes:", error),
+      );
+
       // Note: Audio devices are NOT refreshed here. The frontend (App.tsx)
       // is responsible for calling refreshAudioDevices/refreshOutputDevices
       // after onboarding completes. This avoids triggering permission dialogs
@@ -699,18 +715,6 @@ export const useSettingsStore = create<SettingsStore>()(
         checkCustomSounds(),
         loadUpdateChecksLocked(),
       ]);
-
-      // Re-fetch settings when the backend changes them (e.g. language
-      // reset during model switch). The backend is the source of truth.
-      listen("model-state-changed", () => {
-        get().refreshSettings();
-      });
-      listen<{ setting?: string }>("settings-changed", (event) => {
-        get().refreshSettings();
-        if (event.payload.setting === "selected_microphone") {
-          get().refreshAudioDevices();
-        }
-      });
     },
   })),
 );

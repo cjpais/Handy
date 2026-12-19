@@ -1112,21 +1112,24 @@ pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Res
     settings.post_process_enabled = enabled;
     settings::write_settings(&app, settings.clone());
 
-    // Register or unregister the post-processing shortcut
+    sync_post_process_shortcut(&app, &settings);
+    Ok(())
+}
+
+pub(crate) fn sync_post_process_shortcut(app: &AppHandle, settings: &settings::AppSettings) {
     if let Some(binding) = settings
         .bindings
         .get("transcribe_with_post_process")
         .cloned()
     {
-        if enabled {
-            let _ = register_shortcut(&app, binding);
+        if settings.post_process_enabled {
+            let _ = register_shortcut(app, binding);
         } else {
-            let _ = unregister_shortcut(&app, binding);
+            let _ = unregister_shortcut(app, binding);
         }
     }
 
-    crate::secure_input::reconcile_fallback(&app);
-    Ok(())
+    crate::secure_input::reconcile_fallback(app);
 }
 
 #[tauri::command]

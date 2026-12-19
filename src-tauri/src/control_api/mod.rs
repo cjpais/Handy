@@ -1,0 +1,314 @@
+//! Authenticated loopback control for the desktop process.
+mod http;
+mod mcp;
+mod operations;
+
+use self::http::{ApiError, Request, Response};
+use operations::{Control, Operation};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
+    net::Ipv4Addr,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tauri::AppHandle;
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Serialize, Deserialize)]
+struct Discovery {
+    url: String,
+    mcp_url: String,
+    token: String,
+    pid: u32,
+    version: String,
+}
+
+fn random_hex<const N: usize>() -> anyhow::Result<String> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow::anyhow!("System randomness unavailable: {error}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn read_token(path: &Path) -> anyhow::Result<Option<String>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(
+        file.metadata()?.is_file(),
+        "Control API discovery path is not a file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+
+    let mut buffer = Vec::new();
+    file.take(4096).read_to_end(&mut buffer)?;
+    Ok(serde_json::from_slice::<Discovery>(&buffer)
+        .ok()
+        .map(|entry| entry.token)
+        .filter(|token| token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())))
+}
+
+fn publish_discovery(dir: &Path, authority: &str) -> anyhow::Result<String> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join("control_api.json");
+    let token = match read_token(&path)? {
+        Some(token) => token,
+        None => random_hex::<32>()?,
+    };
+    let url = format!("http://{authority}");
+    let discovery = Discovery {
+        mcp_url: format!("{url}/mcp"),
+        url,
+        token,
+        pid: std::process::id(),
+        version: VERSION.into(),
+    };
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    serde_json::to_writer_pretty(&mut file, &discovery)?;
+    writeln!(file)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(discovery.token)
+}
+
+/// Start the loopback listener after the desktop managers have been registered.
+pub(crate) fn start(app: AppHandle, configured_port: u16) {
+    let port = std::env::var("HANDY_CONTROL_PORT")
+        .ok()
+        .and_then(|value| match value.parse() {
+            Ok(port) => Some(port),
+            Err(_) => {
+                log::warn!("Ignoring invalid HANDY_CONTROL_PORT");
+                None
+            }
+        })
+        .unwrap_or(configured_port);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = serve(app, port).await {
+            log::warn!("Control API stopped: {error}");
+        }
+    });
+}
+
+async fn bind(port: u16) -> io::Result<TcpListener> {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await
+        }
+        bound => bound,
+    }
+}
+
+async fn serve(app: AppHandle, port: u16) -> anyhow::Result<()> {
+    let listener = bind(port).await?;
+    let authority: Arc<str> = listener.local_addr()?.to_string().into();
+    let dir = crate::portable::app_data_dir(&app)?;
+    let publish_authority = authority.clone();
+    let token: Arc<str> =
+        tokio::task::spawn_blocking(move || publish_discovery(&dir, &publish_authority))
+            .await??
+            .into();
+    log::info!("Control API listening at http://{authority}");
+
+    let control = Arc::new(Control::new(app));
+    let connections = Arc::new(Semaphore::new(32));
+    loop {
+        let permit = connections.clone().acquire_owned().await?;
+        let (mut socket, _) = listener.accept().await?;
+        let (control, token, authority) = (control.clone(), token.clone(), authority.clone());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let response =
+                match timeout(IO_TIMEOUT, Request::read(&mut socket, &token, &authority)).await {
+                    Ok(Ok(request)) => route(&control, request).await,
+                    Ok(Err(error)) => error.into(),
+                    Err(_) => ApiError(408, "Request timed out".into()).into(),
+                };
+            let _ = timeout(IO_TIMEOUT, response.write(&mut socket)).await;
+        });
+    }
+}
+
+async fn route(control: &Control, request: Request) -> Response {
+    if !control.enabled() {
+        return ApiError(503, "Control API disabled".into()).into();
+    }
+    let (path, query) = request
+        .target
+        .split_once('?')
+        .unwrap_or((&request.target, ""));
+    if path == "/mcp" {
+        if request.method != "POST" {
+            return Response::empty(405);
+        }
+        if request
+            .headers
+            .get("mcp-protocol-version")
+            .is_some_and(|version| !mcp::VERSIONS.contains(&version.as_str()))
+        {
+            return ApiError::bad("Unsupported MCP-Protocol-Version").into();
+        }
+        return mcp::dispatch(&request.body, |operation, arguments| {
+            control.run(operation, arguments)
+        })
+        .await;
+    }
+
+    match rest_operation(&request, path, query) {
+        Ok((operation, arguments)) => match control.run(operation, arguments).await {
+            Ok(value) => Response::json(operation.success_status(), value),
+            Err(error) => error.into(),
+        },
+        Err(error) => error.into(),
+    }
+}
+
+fn rest_operation(
+    request: &Request,
+    path: &str,
+    query: &str,
+) -> Result<(Operation, Value), ApiError> {
+    use Operation::*;
+    let operation = match (request.method.as_str(), path) {
+        ("GET", "/v1/status") => Status,
+        ("GET", "/v1/settings") => GetSettings,
+        ("PATCH", "/v1/settings") => PatchSettings,
+        ("GET", "/v1/models") => ListModels,
+        ("POST", "/v1/models/select") => SelectModel,
+        ("POST", "/v1/models/download") => DownloadModel,
+        ("GET", "/v1/dictionary") => GetDictionary,
+        ("POST", "/v1/dictionary") => UpdateDictionary,
+        ("GET", "/v1/prompts") => GetPrompts,
+        ("POST", "/v1/prompts") => UpsertPrompt,
+        ("GET", "/v1/history") => SearchHistory,
+        ("POST", "/v1/transcribe/file") => TranscribeFile,
+        ("POST", "/v1/control/toggle") => Toggle,
+        ("POST", "/v1/control/cancel") => Cancel,
+        ("DELETE", path) if path.starts_with("/v1/prompts/") => {
+            let id = &path["/v1/prompts/".len()..];
+            if id.is_empty() || id.contains('/') {
+                return Err(ApiError::bad("Invalid prompt ID"));
+            }
+            // Form decoding treats '+' specially. Path segments preserve it.
+            let encoded = format!("id={}", id.replace('+', "%2B"));
+            // A literal '&' is also a valid path character.
+            let encoded = encoded.replace('&', "%26");
+            let id = form_urlencoded::parse(encoded.as_bytes())
+                .next()
+                .map(|(_, id)| id.into_owned());
+            return Ok((DeletePrompt, json!({"id": id})));
+        }
+        _ => return Err(ApiError(404, "Endpoint not found".into())),
+    };
+    let args = match operation {
+        SearchHistory => {
+            let mut args = serde_json::Map::new();
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                let number = || ApiError::bad(format!("Invalid {key}"));
+                let parsed = match key.as_ref() {
+                    "cursor" => json!(value.parse::<i64>().map_err(|_| number())?),
+                    "limit" => json!(value.parse::<usize>().map_err(|_| number())?),
+                    "q" => json!(value),
+                    _ => continue,
+                };
+                args.insert(key.into_owned(), parsed);
+            }
+            Value::Object(args)
+        }
+        Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel => json!({}),
+        Toggle if request.body.is_empty() => json!({}),
+        Operation::PatchSettings => {
+            let patch = serde_json::from_slice::<Value>(&request.body)
+                .map_err(|_| ApiError::bad("Invalid JSON body"))?;
+            json!({"patch": patch})
+        }
+        _ => {
+            serde_json::from_slice(&request.body).map_err(|_| ApiError::bad("Invalid JSON body"))?
+        }
+    };
+    Ok((operation, args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_reuses_the_token_and_updates_the_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = publish_discovery(dir.path(), "127.0.0.1:18423").unwrap();
+        assert_eq!(token.len(), 64);
+        assert_eq!(
+            publish_discovery(dir.path(), "127.0.0.1:18424").unwrap(),
+            token
+        );
+        let path = dir.path().join("control_api.json");
+        let info: Discovery = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(info.mcp_url, "http://127.0.0.1:18424/mcp");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn rest_preserves_patch_and_decodes_history_query_and_prompt_id() {
+        let mut request = Request {
+            method: "PATCH".into(),
+            target: "/v1/settings".into(),
+            headers: Default::default(),
+            body: br#"{"debug_mode":true}"#.to_vec(),
+        };
+        let (operation, args) = rest_operation(&request, "/v1/settings", "").unwrap();
+        assert_eq!(operation, Operation::PatchSettings);
+        assert_eq!(args, json!({"patch":{"debug_mode":true}}));
+        request.method = "GET".into();
+        let (operation, args) =
+            rest_operation(&request, "/v1/history", "limit=3&cursor=42&q=a+b%2Bc").unwrap();
+        assert_eq!(operation, Operation::SearchHistory);
+        assert_eq!(args, json!({"limit":3,"cursor":42,"q":"a b+c"}));
+        request.method = "DELETE".into();
+        let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
+        assert_eq!(operation, Operation::DeletePrompt);
+        assert_eq!(args, json!({"id":"a+b/c&d"}));
+    }
+
+    #[tokio::test]
+    async fn occupied_port_falls_back_to_another_loopback_port() {
+        let occupied = bind(0).await.unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let fallback = bind(port).await.unwrap().local_addr().unwrap();
+        assert_eq!(fallback.ip(), Ipv4Addr::LOCALHOST);
+        assert_ne!(fallback.port(), port);
+    }
+}
