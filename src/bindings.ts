@@ -5,6 +5,22 @@
 
 
 export const commands = {
+async updateAutomationSetting(setting: AutomationSetting) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_automation_setting", { setting }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateAutomationItem(change: AutomationItemChange) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_automation_item", { change }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeBinding(id: string, binding: string) : Promise<Result<BindingResponse, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_binding", { id, binding }) };
@@ -1123,7 +1139,7 @@ hold_threshold_ms?: number; audio_feedback?: boolean; audio_feedback_volume?: nu
  * upgrading from before this key existed are blanked by the migration so they
  * see the current release's notes — see `apply_settings_migrations`.
  */
-whats_new_last_seen_version?: string; selected_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null; 
+whats_new_last_seen_version?: string; selected_model?: string; stt_http_enabled?: boolean; stt_http_endpoint?: string; stt_http_api_key?: string; stt_http_model?: string; onboarding_completed?: boolean; always_on_microphone?: boolean; selected_microphone?: string | null;
 /**
  * Which input channel to use on the selected microphone device.
  * None means "average all channels" (original behavior).
@@ -1133,7 +1149,7 @@ selected_channel?: number | null; clamshell_microphone?: string | null; selected
  * Every language the person dictates in (codes, e.g. ["en", "zh"]),
  * picked during onboarding. Empty until then.
  */
-spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; app_profiles_enabled?: boolean; app_profiles?: AppProfile[]; edit_mode_prompt?: string; context_aware_post_processing?: boolean; include_recent_history_context?: boolean; mid_recording_partial_send?: boolean; partial_send_pause_ms?: number; privacy_mode_ram_only?: boolean; redact_secrets_before_llm?: boolean; replacement_rules?: ReplacementRule[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; audio_ducking_enabled?: boolean; audio_ducking_level?: number; pause_media_while_recording?: boolean; silence_gate_enabled?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean;
+spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; app_profiles_enabled?: boolean; app_profiles?: AppProfile[]; edit_mode_prompt?: string; context_aware_post_processing?: boolean; include_recent_history_context?: boolean; mid_recording_partial_send?: boolean; partial_send_pause_ms?: number; privacy_mode_ram_only?: boolean; redact_secrets_before_llm?: boolean; replacement_rules?: ReplacementRule[]; voice_snippets?: VoiceSnippet[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; audio_ducking_enabled?: boolean; audio_ducking_level?: number; pause_media_while_recording?: boolean; silence_gate_enabled?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; experimental_enabled?: boolean; lazy_stream_close?: boolean;
 /**
  * Experimental, macOS only: move a Bluetooth headset (AirPods) to this
  * Mac while recording, so its microphone does not return silence while
@@ -1193,6 +1209,9 @@ export type AutoUnavailableReason =
  * None of their languages fit the model.
  */
 { kind: "no_match" }
+export type AutomationItemChange = { upsert_profile: AppProfile } | { delete_profile: string } | { set_profile_enabled: AutomationItemEnabled } | { upsert_replacement: ReplacementRule } | { delete_replacement: string } | { set_replacement_enabled: AutomationItemEnabled } | { upsert_snippet: VoiceSnippet } | { delete_snippet: string } | { set_snippet_enabled: AutomationItemEnabled }
+export type AutomationItemEnabled = { id: string; enabled: boolean }
+export type AutomationSetting = { audio_ducking_enabled: boolean } | { audio_ducking_level: number } | { pause_media_while_recording: boolean } | { silence_gate_enabled: boolean } | { context_aware_post_processing: boolean } | { include_recent_history_context: boolean } | { redact_secrets_before_llm: boolean } | { mid_recording_partial_send: boolean } | { partial_send_pause_ms: number } | { privacy_mode_ram_only: boolean } | { app_profiles_enabled: boolean } | { control_api_enabled: boolean } | { edit_mode_prompt: string }
 export type AvailableAccelerators = { transcribe: string[]; gpu_devices: GpuDeviceOption[] }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 /**
@@ -1556,6 +1575,7 @@ export type TranscriptionOutcome =
 "failed"
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
 export type VadBackend = "silero" | "earshot"
+export type VoiceSnippet = { id: string; trigger: string; expansion: string; enabled?: boolean }
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/

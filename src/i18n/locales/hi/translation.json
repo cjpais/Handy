@@ -1,5 +1,7 @@
 {
   "tray": {
+    "postProcessing": "Post-Processing",
+    "postProcessingEnabled": "Enable Post-Processing",
     "settings": "सेटिंग...",
     "checkUpdates": "अपडेट जांचें...",
     "copyLastTranscript": "पिछला ट्रांसक्रिप्ट कॉपी करें",
@@ -326,6 +328,21 @@
   },
   "settings": {
     "automation": {
+      "snippets": "Voice Snippets",
+      "noSnippets": "No voice snippets configured.",
+      "trigger": "Spoken trigger",
+      "expansion": "Text to insert",
+      "name": "Name",
+      "add": "Add",
+      "save": "Save",
+      "saveFailed": "Could not save automation settings",
+      "postProcessOverride": "Post-processing override",
+      "autoSubmitOverride": "Auto-submit override",
+      "customWords": "Custom words",
+      "inherit": "Use global setting",
+      "on": "On",
+      "off": "Off",
+      "duckingLevelDescription": "Volume of other audio while dictating.",
       "external": "Configurable via MCP / Control API",
       "control": "Control API & MCP",
       "controlEnabled": "Enable Control API",

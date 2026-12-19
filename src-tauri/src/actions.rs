@@ -988,7 +988,11 @@ async fn send_partial_chunks(
         if cancelled() {
             break;
         }
-        let Transcription { text, language } = match result {
+        let Transcription {
+            text,
+            language,
+            matched_whole_snippet,
+        } = match result {
             Ok(result) => result,
             Err(error) => {
                 progress.failed = true;
@@ -1000,10 +1004,11 @@ async fn send_partial_chunks(
                 continue;
             }
         };
-        if text.trim().is_empty() {
+        if text.is_empty() || (!matched_whole_snippet && text.trim().is_empty()) {
             continue;
         }
         settings.privacy_mode_ram_only |= get_settings(&app).privacy_mode_ram_only;
+        let post_process = post_process && !matched_whole_snippet;
         let recent = if post_process {
             recent_context(&settings, &history, &text)
         } else {
@@ -1025,7 +1030,13 @@ async fn send_partial_chunks(
             break;
         };
         let Some(output) = complete_unless_cancelled(
-            crate::transcription_hook::apply(&app, processed.final_text),
+            async {
+                if matched_whole_snippet {
+                    processed.final_text
+                } else {
+                    crate::transcription_hook::apply(&app, processed.final_text).await
+                }
+            },
             cancelled,
         )
         .await
@@ -1061,18 +1072,17 @@ async fn send_partial_chunks(
             if cancelled() {
                 return None;
             }
-            if output.trim().is_empty() {
+            if output.is_empty() || (!matched_whole_snippet && output.trim().is_empty()) {
                 spawn_dictation_history(app, history, file_name, samples, ram_limit, entry);
                 return None;
             }
-            let result = paste_dictation(
-                app.clone(),
-                text,
-                output.trim_end().to_owned(),
-                &settings,
-                &guard,
-                None,
-            );
+            let output = if matched_whole_snippet {
+                settings.append_trailing_space = false;
+                output
+            } else {
+                output.trim_end().to_owned()
+            };
+            let result = paste_dictation(app.clone(), text, output, &settings, &guard, None);
             if result != Ok(utils::PasteOutcome::Inactive) {
                 spawn_dictation_history(app.clone(), history, file_name, samples, ram_limit, entry);
             }
@@ -1138,8 +1148,10 @@ impl ShortcutAction for TranscribeAction {
         // Load ASR model and VAD model in parallel
         let kickoff_started = Instant::now();
         // An empty selection has nothing to load; the check below says so.
-        let selected_model = get_settings(app).selected_model;
-        let load_started = !selected_model.is_empty() && tm.initiate_model_load(true);
+        let base_settings = get_settings(app);
+        let http = base_settings.uses_http_stt();
+        let selected_model = &base_settings.selected_model;
+        let load_started = !http && !selected_model.is_empty() && tm.initiate_model_load(true);
         let rm_clone = Arc::clone(&rm);
         std::thread::spawn(move || {
             if let Err(e) = rm_clone.preload_vad() {
@@ -1150,7 +1162,7 @@ impl ShortcutAction for TranscribeAction {
 
         // Don't open the mic if nothing can transcribe the recording. A load
         // started above reports its own failure; one already running doesn't.
-        if !tm.is_model_loaded() {
+        if !http && !tm.is_model_loaded() {
             if selected_model.is_empty() {
                 warn!("Not starting recording: no model is selected");
                 tm.raise_no_model_selected();
@@ -1158,18 +1170,17 @@ impl ShortcutAction for TranscribeAction {
             }
             if let Err(e) = app
                 .state::<Arc<ModelManager>>()
-                .get_model_path(&selected_model)
+                .get_model_path(selected_model)
             {
                 warn!("Not starting recording: no model can transcribe it ({})", e);
                 if !load_started {
-                    tm.raise_model_load_failed(&selected_model, &e);
+                    tm.raise_model_load_failed(selected_model, &e);
                 }
                 return;
             }
         }
 
         let binding_id = binding_id.to_string();
-        let base_settings = get_settings(app);
         let mut app_context = if edit_start.is_some() {
             crate::app_context::active_edit_context()
         } else {
@@ -1232,10 +1243,8 @@ impl ShortcutAction for TranscribeAction {
         // Use the app-facing model capability as the single pre-recording source
         // for live streaming decisions. Unknown support is represented as false
         // until the model registry is updated by discovery or runtime load.
-        let model_supports_streaming = selected_model_info
-            .as_ref()
-            .map(|m| m.supports_streaming)
-            .unwrap_or(false);
+        let model_supports_streaming =
+            !http && selected_model_info.is_some_and(|m| m.supports_streaming);
         let partial_send = settings.mid_recording_partial_send && edit_start.is_none();
         let vad_policy = if !settings.vad_enabled {
             VadPolicy::Disabled
@@ -1251,7 +1260,8 @@ impl ShortcutAction for TranscribeAction {
             streaming: model_supports_streaming,
             long_form: false,
         };
-        if !partial_send
+        if !http
+            && !partial_send
             && live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None
         {
             tm.start_stream(settings.clone());
@@ -1537,7 +1547,10 @@ impl ShortcutAction for TranscribeAction {
                     let file_name = recording_filename();
                     let transcription_time = Instant::now();
                     let decode_manager = Arc::clone(&tm);
-                    let decode_settings = settings.clone();
+                    let mut decode_settings = settings.clone();
+                    if editing {
+                        decode_settings.voice_snippets.clear();
+                    }
                     let decoded = tokio::task::spawn_blocking(move || {
                         let result = if partial_send {
                             decode_manager.transcribe_batch(samples.clone(), &decode_settings)
@@ -1571,12 +1584,14 @@ impl ShortcutAction for TranscribeAction {
                         Ok(Transcription {
                             text: transcription,
                             language,
+                            matched_whole_snippet,
                         }) => {
                             debug!(
                                 "Transcription completed in {:?}",
                                 transcription_time.elapsed()
                             );
 
+                            let post_process = post_process && !matched_whole_snippet;
                             if post_process || editing {
                                 if use_streaming_overlay {
                                     tm.emit_stream_working(StreamWorkKind::Polishing);
@@ -1641,7 +1656,7 @@ impl ShortcutAction for TranscribeAction {
                             // The dictation hook only changes the pasted output.
                             let Some(final_text) = complete_unless_cancelled(
                                 async {
-                                    if editing {
+                                    if editing || matched_whole_snippet {
                                         processed.final_text
                                     } else {
                                         crate::transcription_hook::apply(&ah, processed.final_text)
@@ -1657,7 +1672,9 @@ impl ShortcutAction for TranscribeAction {
                             };
 
                             if final_text.is_empty()
-                                || (partial_send && final_text.trim().is_empty())
+                                || (partial_send
+                                    && !matched_whole_snippet
+                                    && final_text.trim().is_empty())
                             {
                                 submit_partial(&ah, &settings, &guard, progress.pasted).await;
                                 if !identity.is_active(&rm) {
@@ -1672,6 +1689,9 @@ impl ShortcutAction for TranscribeAction {
                                     stop_time,
                                 );
                             } else {
+                                if matched_whole_snippet {
+                                    settings.append_trailing_space = false;
+                                }
                                 if editing {
                                     settings.append_trailing_space = false;
                                     // An edit replaces text without sending or submitting it.

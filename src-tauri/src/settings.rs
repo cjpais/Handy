@@ -426,6 +426,15 @@ pub struct ReplacementRule {
     pub enabled: bool,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+pub struct VoiceSnippet {
+    pub id: String,
+    pub trigger: String,
+    pub expansion: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -448,7 +457,7 @@ fn default_edit_mode_prompt() -> String {
 /// its `get_default_settings()` value when missing from a stored settings
 /// object, so a partial store can never fail the whole load (#1619).
 /// Field-level defaults below take precedence where present.
-#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+#[derive(Serialize, Deserialize, derive_more::Debug, Clone, Type)]
 #[serde(default)]
 pub struct AppSettings {
     #[serde(default = "default_control_api_enabled")]
@@ -494,6 +503,15 @@ pub struct AppSettings {
     pub whats_new_last_seen_version: String,
     #[serde(default = "default_model")]
     pub selected_model: String,
+    #[serde(default)]
+    pub stt_http_enabled: bool,
+    #[serde(default)]
+    pub stt_http_endpoint: String,
+    #[serde(default)]
+    #[debug(skip)]
+    pub stt_http_api_key: String,
+    #[serde(default)]
+    pub stt_http_model: String,
     #[serde(default)]
     pub onboarding_completed: bool,
     #[serde(default = "default_always_on_microphone")]
@@ -545,6 +563,8 @@ pub struct AppSettings {
 
     #[serde(default)]
     pub replacement_rules: Vec<ReplacementRule>,
+    #[serde(default)]
+    pub voice_snippets: Vec<VoiceSnippet>,
     #[serde(default)]
     pub model_unload_timeout: ModelUnloadTimeout,
     #[serde(default = "default_word_correction_threshold")]
@@ -1156,6 +1176,10 @@ pub fn get_default_settings() -> AppSettings {
         show_whats_new_on_update: default_show_whats_new_on_update(),
         whats_new_last_seen_version: default_whats_new_last_seen_version(),
         selected_model: "".to_string(),
+        stt_http_enabled: false,
+        stt_http_endpoint: String::new(),
+        stt_http_api_key: String::new(),
+        stt_http_model: String::new(),
         onboarding_completed: false,
         always_on_microphone: false,
         spoken_languages: Vec::new(),
@@ -1180,6 +1204,7 @@ pub fn get_default_settings() -> AppSettings {
         redact_secrets_before_llm: true,
 
         replacement_rules: Vec::new(),
+        voice_snippets: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),
         history_limit: default_history_limit(),
@@ -1239,6 +1264,10 @@ impl Default for AppSettings {
 pub const LANGUAGE_DETECTION_WINDOW_SECS: std::ops::RangeInclusive<u32> = 2..=30;
 
 impl AppSettings {
+    pub(crate) fn uses_http_stt(&self) -> bool {
+        self.stt_http_enabled && !self.stt_http_endpoint.trim().is_empty()
+    }
+
     /// Samples (16 kHz) of speech the language detector hears.
     pub fn language_detection_window_samples(&self) -> usize {
         let (min, max) = LANGUAGE_DETECTION_WINDOW_SECS.into_inner();
@@ -2345,6 +2374,23 @@ mod tests {
     }
 
     #[test]
+    fn stt_http_requires_explicit_opt_in_and_an_endpoint() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"selected_model":"local"}"#).unwrap();
+        for mut settings in [get_default_settings(), legacy] {
+            assert!(!settings.stt_http_enabled);
+            assert!(settings.stt_http_endpoint.is_empty());
+            assert!(settings.stt_http_api_key.is_empty());
+            assert!(settings.stt_http_model.is_empty());
+            settings.stt_http_endpoint = "https://example.com/v1".into();
+            assert!(!settings.uses_http_stt());
+            settings.stt_http_enabled = true;
+            assert!(settings.uses_http_stt());
+            settings.stt_http_endpoint = "  ".into();
+            assert!(!settings.uses_http_stt());
+        }
+    }
+
+    #[test]
     fn debug_output_redacts_api_keys() {
         let mut settings = get_default_settings();
         settings
@@ -2358,7 +2404,9 @@ mod tests {
             .post_process_api_keys
             .insert("empty_provider".to_string(), "".to_string());
 
+        settings.stt_http_api_key = "stt-private-key".into();
         let debug_output = format!("{:?}", settings);
+        assert!(!debug_output.contains("stt-private-key"));
 
         assert!(!debug_output.contains("sk-proj-secret-key-12345"));
         assert!(!debug_output.contains("sk-ant-secret-key-67890"));

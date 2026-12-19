@@ -1056,6 +1056,7 @@ impl TranscriptionManager {
             return Ok(Transcription {
                 text: String::new(),
                 language: None,
+                matched_whole_snippet: false,
             });
         }
 
@@ -1066,9 +1067,9 @@ impl TranscriptionManager {
         let language = outcome
             .setup
             .spoken_language(outcome.model_detected_language.as_deref());
-        let final_result = finish_text(outcome, settings);
+        let (final_result, matched_whole_snippet) = finish_text(outcome, settings);
 
-        let translation_note = if settings.translate_to_english {
+        let translation_note = if settings.translate_to_english && !settings.uses_http_stt() {
             " (translated)"
         } else {
             ""
@@ -1096,6 +1097,7 @@ impl TranscriptionManager {
         Ok(Transcription {
             text: final_result,
             language: Some(language),
+            matched_whole_snippet,
         })
     }
 
@@ -1107,13 +1109,21 @@ impl TranscriptionManager {
         let mark = self.engine.cancel_mark();
         self.touch_activity();
         let batch = self.batch_context(&audio, settings)?;
-        self.transcribe_cpp(mark, batch, audio)
+        self.transcribe_with_backend(mark, batch, audio)
     }
 
-    /// Waits out any model load, then reads what a batch transcription of
-    /// `audio` runs with: the loaded model, the settings, and the language
-    /// resolved for it.
+    /// Select the backend once per clip or file. Only local runs wait for
+    /// model loading and resolve language against the loaded model.
     fn batch_context(&self, audio: &[f32], settings: &AppSettings) -> Result<BatchContext> {
+        if settings.uses_http_stt() {
+            let client = crate::stt_http::Client::new(&settings.stt_http_endpoint)?;
+            return Ok(BatchContext {
+                backend: BatchBackend::Http(client),
+                settings: settings.clone(),
+                active_model: settings.stt_http_model.clone(),
+                setup: RunSetup::http(settings),
+            });
+        }
         {
             let mut is_loading = self.is_loading.lock().unwrap();
             while *is_loading {
@@ -1134,7 +1144,7 @@ impl TranscriptionManager {
         let plan = self.language_plan(settings, &active_model, &info);
         let setup = self.setup_for(&info, settings, &plan, audio);
         Ok(BatchContext {
-            info,
+            backend: BatchBackend::Local(ModelTraits::of(&info)),
             settings: settings.clone(),
             active_model,
             setup,
@@ -1204,38 +1214,49 @@ impl TranscriptionManager {
             })
     }
 
-    fn transcribe_cpp(
+    fn transcribe_with_backend(
         &self,
         mark: CancelMark,
         batch: BatchContext,
         audio: Vec<f32>,
     ) -> Result<RunOutcome> {
         let BatchContext {
-            info,
+            backend,
             settings,
             active_model,
             setup,
         } = batch;
+        let traits = match backend {
+            BatchBackend::Http(client) => {
+                let transcript =
+                    client.transcribe(&audio, &settings, setup.applied_language_hint.as_deref())?;
+                return Ok(RunOutcome {
+                    setup,
+                    text: transcript.text,
+                    model_detected_language: transcript.language,
+                });
+            }
+            BatchBackend::Local(traits) => traits,
+        };
         // `mark` covers every chunk, so a cancel between two stops the rest.
         // A failed chunk fails the whole transcription.
-        let (transcripts, setup) =
-            match batch_decode(ModelTraits::of(&info), settings.long_form_chunking) {
-                BatchDecode::Chunked => ChunkedDecode::decode_clip(
-                    self,
-                    mark,
-                    ChunkSetup::Ready(Box::new(setup)),
-                    audio,
-                    &active_model,
-                    settings.vad_backend,
-                )
-                .map_err(engine_error)?,
-                BatchDecode::Whole => {
-                    let transcript = self
-                        .run_batch(mark, audio, &setup.run_options, &active_model)
-                        .map_err(engine_error)?;
-                    (vec![transcript], setup)
-                }
-            };
+        let (transcripts, setup) = match batch_decode(traits, settings.long_form_chunking) {
+            BatchDecode::Chunked => ChunkedDecode::decode_clip(
+                self,
+                mark,
+                ChunkSetup::Ready(Box::new(setup)),
+                audio,
+                &active_model,
+                settings.vad_backend,
+            )
+            .map_err(engine_error)?,
+            BatchDecode::Whole => {
+                let transcript = self
+                    .run_batch(mark, audio, &setup.run_options, &active_model)
+                    .map_err(engine_error)?;
+                (vec![transcript], setup)
+            }
+        };
         let (text, model_detected_language) = join_chunks(transcripts);
         Ok(RunOutcome {
             setup,
@@ -1272,9 +1293,14 @@ impl TranscriptionManager {
     }
 }
 
+enum BatchBackend {
+    Local(ModelTraits),
+    Http(crate::stt_http::Client),
+}
+
 /// What a batch transcription runs with, read once before its first run.
 struct BatchContext {
-    info: LoadedInfo,
+    backend: BatchBackend,
     settings: AppSettings,
     active_model: String,
     setup: RunSetup,
@@ -1283,6 +1309,7 @@ struct BatchContext {
 /// A finished transcription.
 pub struct Transcription {
     pub text: String,
+    pub matched_whole_snippet: bool,
     /// The language it ran in and how that was chosen; `None` when there was
     /// no audio to run.
     pub language: Option<LanguageDecision>,
@@ -1299,7 +1326,7 @@ struct RunOutcome {
 
 /// One transcription's final text: its output language resolved, then
 /// post-processed.
-fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
+fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> (String, bool) {
     let RunOutcome {
         setup,
         text,
@@ -1315,7 +1342,15 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
         &output_language,
         &setup.languages,
     );
-    crate::audio_toolkit::text::apply_replacement_rules(&text, &settings.replacement_rules)
+    let (text, matched_whole) =
+        crate::audio_toolkit::text::apply_voice_snippets(&text, &settings.voice_snippets);
+    if matched_whole {
+        return (text, true);
+    }
+    (
+        crate::audio_toolkit::text::apply_replacement_rules(&text, &settings.replacement_rules),
+        false,
+    )
 }
 
 /// How every run of one transcription (each chunk, or a whole clip) is
@@ -1330,6 +1365,26 @@ struct RunSetup {
 }
 
 impl RunSetup {
+    fn http(settings: &AppSettings) -> Self {
+        let hint = settings.selected_language.trim();
+        let language =
+            (!hint.is_empty() && !hint.eq_ignore_ascii_case("auto")).then(|| hint.to_owned());
+        Self {
+            run_options: RunOptions::default(),
+            language: LanguageDecision {
+                source: if language.is_some() {
+                    LanguageSource::Selected
+                } else {
+                    LanguageSource::Model
+                },
+                language: language.clone(),
+            },
+            languages: Vec::new(),
+            applied_language_hint: language,
+            output_was_translated: false,
+        }
+    }
+
     /// Custom words went to the model as vocabulary; skip fuzzy correction.
     fn custom_words_prompted(&self) -> bool {
         !self.run_options.vocabulary.is_empty()
@@ -2103,6 +2158,30 @@ mod tests {
 
     fn languages(codes: &[&str]) -> Vec<String> {
         codes.iter().map(|code| (*code).to_string()).collect()
+    }
+
+    #[test]
+    fn stt_http_respects_silence_and_only_forwards_explicit_language_hints() {
+        let mut settings = AppSettings {
+            stt_http_enabled: true,
+            stt_http_endpoint: "http://localhost:8000".into(),
+            silence_gate_enabled: true,
+            ..Default::default()
+        };
+        assert!(should_skip_audio(&[0.0; 16000], &settings));
+        let auto = RunSetup::http(&settings);
+        assert!(auto.applied_language_hint.is_none());
+        assert_eq!(
+            auto.spoken_language(Some("ru")).language.as_deref(),
+            Some("ru")
+        );
+        settings.selected_language = "fr".into();
+        let explicit = RunSetup::http(&settings);
+        assert_eq!(explicit.applied_language_hint.as_deref(), Some("fr"));
+        assert_eq!(
+            explicit.spoken_language(None).source,
+            LanguageSource::Selected
+        );
     }
 
     #[test]

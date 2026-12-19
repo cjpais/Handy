@@ -10,7 +10,7 @@ use crate::{
     },
     settings::{
         get_settings, write_settings, AppProfile, AppSettings, LLMPrompt, OverlayStyle,
-        ReplacementRule,
+        ReplacementRule, VoiceSnippet,
     },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -18,15 +18,16 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::Mutex;
+
+static SETTINGS_UPDATES: Mutex<()> = Mutex::new(());
 
 const REDACTED: &str = "[REDACTED]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Operation {
+pub(crate) enum Operation {
     Status,
     GetSettings,
     PatchSettings,
@@ -43,6 +44,13 @@ pub(super) enum Operation {
     ListReplacements,
     UpsertReplacement,
     DeleteReplacement,
+    ListSnippets,
+    UpsertSnippet,
+    DeleteSnippet,
+    SetProfileEnabled,
+    SetReplacementEnabled,
+    SetSnippetEnabled,
+    SwitchPostProcessing,
     UpsertPrompt,
     DeletePrompt,
     SearchHistory,
@@ -63,15 +71,11 @@ impl Operation {
 
 pub(super) struct Control {
     app: AppHandle,
-    settings_updates: Mutex<()>,
 }
 
 impl Control {
     pub fn new(app: AppHandle) -> Self {
-        Self {
-            app,
-            settings_updates: Mutex::new(()),
-        }
+        Self { app }
     }
 
     pub fn enabled(&self) -> bool {
@@ -131,6 +135,7 @@ impl Control {
             }
             ListProfiles => serialize(get_settings(app).app_profiles),
             ListReplacements => serialize(get_settings(app).replacement_rules),
+            ListSnippets => list_snippets(&get_settings(app)),
             SearchHistory => {
                 let args: HistoryQuery = decode(arguments)?;
                 let limit = args.limit.unwrap_or(50);
@@ -198,15 +203,33 @@ impl Control {
                 Ok(json!({"ok": true}))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
-            | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement => {
-                let _guard = self.settings_updates.lock().await;
+            | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement
+            | UpsertSnippet | DeleteSnippet => {
                 let handle = app.clone();
-                tokio::task::spawn_blocking(move || update(&handle, operation, arguments))
+                tokio::task::spawn_blocking(move || update(&handle, operation, arguments, true))
                     .await
                     .map_err(ApiError::internal)?
             }
+            SetProfileEnabled
+            | SetReplacementEnabled
+            | SetSnippetEnabled
+            | SwitchPostProcessing => {
+                unreachable!("desktop-only operations are not routed by the Control API")
+            }
         }
     }
+}
+
+pub(crate) async fn update_desktop(
+    app: AppHandle,
+    operation: Operation,
+    arguments: Value,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || update(&app, operation, arguments, false))
+        .await
+        .map_err(|error| error.to_string())?
+        .map(|_| ())
+        .map_err(|error| error.1)
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
@@ -280,8 +303,22 @@ struct DeleteArgs {
     id: String,
 }
 
-fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Value, ApiError> {
-    if !get_settings(app).control_api_enabled {
+#[derive(Deserialize)]
+struct SetEnabledArgs {
+    id: String,
+    enabled: bool,
+}
+
+fn update(
+    app: &AppHandle,
+    operation: Operation,
+    arguments: Value,
+    remote: bool,
+) -> Result<Value, ApiError> {
+    let _guard = SETTINGS_UPDATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if remote && !get_settings(app).control_api_enabled {
         return Err(ApiError(503, "Control API disabled".into()));
     }
     if operation == Operation::SelectModel {
@@ -314,8 +351,29 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
         Operation::UpsertProfile
         | Operation::DeleteProfile
         | Operation::UpsertReplacement
-        | Operation::DeleteReplacement => {
-            update_profiles_or_replacements(&mut settings, operation, arguments)?
+        | Operation::DeleteReplacement
+        | Operation::UpsertSnippet
+        | Operation::DeleteSnippet
+        | Operation::SetProfileEnabled
+        | Operation::SetReplacementEnabled
+        | Operation::SetSnippetEnabled => {
+            update_automation_item(&mut settings, operation, arguments)?
+        }
+        Operation::SwitchPostProcessing => {
+            if let Some(id) = decode::<Option<String>>(arguments)? {
+                if !settings
+                    .post_process_prompts
+                    .iter()
+                    .any(|prompt| prompt.id == id)
+                {
+                    return Err(ApiError(404, "Prompt not found".into()));
+                }
+                settings.post_process_selected_prompt_id = Some(id);
+                settings.post_process_enabled = true;
+            } else {
+                settings.post_process_enabled = !settings.post_process_enabled;
+            }
+            Value::Null
         }
         _ => unreachable!("only settings operations run here"),
     };
@@ -336,6 +394,11 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
             );
             return Err(ApiError(409, error.to_string()));
         }
+    }
+    if matches!(
+        operation,
+        Operation::PatchSettings | Operation::SwitchPostProcessing
+    ) {
         apply_runtime_settings(app, &previous, &settings);
     }
     settings_changed(
@@ -345,7 +408,11 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
     Ok(result)
 }
 
-fn update_profiles_or_replacements(
+pub(super) fn list_snippets(settings: &AppSettings) -> Result<Value, ApiError> {
+    serialize(&settings.voice_snippets)
+}
+
+pub(super) fn update_automation_item(
     settings: &mut AppSettings,
     operation: Operation,
     arguments: Value,
@@ -372,8 +439,54 @@ fn update_profiles_or_replacements(
                 "Replacement",
             )
         }
-        _ => unreachable!("only profile and replacement operations run here"),
+        Operation::UpsertSnippet => {
+            let snippet: VoiceSnippet = decode(arguments)?;
+            if snippet.trigger.trim().is_empty() {
+                return Err(ApiError::bad("Trigger cannot be empty"));
+            }
+            upsert_by_id(&mut settings.voice_snippets, snippet, |item| &item.id)
+        }
+        Operation::DeleteSnippet => {
+            let DeleteArgs { id } = decode(arguments)?;
+            delete_by_id(
+                &mut settings.voice_snippets,
+                &id,
+                |item| &item.id,
+                "Snippet",
+            )
+        }
+        Operation::SetProfileEnabled => {
+            set_enabled(&mut settings.app_profiles, decode(arguments)?, |item| {
+                (&item.id, &mut item.enabled)
+            })
+        }
+        Operation::SetReplacementEnabled => set_enabled(
+            &mut settings.replacement_rules,
+            decode(arguments)?,
+            |item| (&item.id, &mut item.enabled),
+        ),
+        Operation::SetSnippetEnabled => {
+            set_enabled(&mut settings.voice_snippets, decode(arguments)?, |item| {
+                (&item.id, &mut item.enabled)
+            })
+        }
+        _ => unreachable!("only automation item operations run here"),
     }
+}
+
+fn set_enabled<T>(
+    items: &mut [T],
+    args: SetEnabledArgs,
+    fields: impl Fn(&mut T) -> (&str, &mut bool),
+) -> Result<Value, ApiError> {
+    for item in items {
+        let (id, enabled) = fields(item);
+        if id == args.id {
+            *enabled = args.enabled;
+            return Ok(Value::Null);
+        }
+    }
+    Err(ApiError(404, "Item not found".into()))
 }
 
 fn upsert_by_id<T: Serialize>(
@@ -489,6 +602,9 @@ fn rollback_audio_settings(
 }
 
 fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &AppSettings) {
+    if !previous.control_api_enabled && current.control_api_enabled {
+        super::start(app.clone(), current.control_api_port);
+    }
     let cli = app.state::<crate::cli::CliArgs>();
     let level: tauri_plugin_log::LogLevel = if cli.debug {
         crate::settings::LogLevel::Trace
@@ -536,7 +652,11 @@ fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &App
 }
 
 fn redact(mut settings: AppSettings) -> AppSettings {
-    for key in settings.post_process_api_keys.values_mut() {
+    for key in settings
+        .post_process_api_keys
+        .values_mut()
+        .chain(std::iter::once(&mut settings.stt_http_api_key))
+    {
         if !key.is_empty() {
             *key = REDACTED.into();
         }
@@ -567,6 +687,11 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
     {
         keys.retain(|_, value| value.as_str() != Some(REDACTED));
     }
+    if patch.get("stt_http_api_key").and_then(Value::as_str) == Some(REDACTED) {
+        if let Some(fields) = patch.as_object_mut() {
+            fields.remove("stt_http_api_key");
+        }
+    }
     let supplied_keys = patch
         .get("post_process_api_keys")
         .cloned()
@@ -579,6 +704,14 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
     // Deserialization errors may echo user-supplied values, including credentials.
     let mut updated: AppSettings = serde_json::from_value(target)
         .map_err(|_| ApiError::bad("Patch does not produce valid settings"))?;
+
+    // Only an explicitly replaced credential may follow an endpoint to another origin.
+    if updated.stt_http_endpoint != current.stt_http_endpoint
+        && !same_http_origin(&current.stt_http_endpoint, &updated.stt_http_endpoint)
+        && updated.stt_http_api_key.trim() == current.stt_http_api_key.trim()
+    {
+        updated.stt_http_api_key.clear();
+    }
 
     let mut ids = std::collections::HashSet::new();
     for provider in &updated.post_process_providers {
@@ -777,10 +910,10 @@ mod tests {
                 json!({"id":"a","pattern":"x","replacement":"z","case_sensitive":true}),
             ),
         ] {
-            let original = update_profiles_or_replacements(&mut settings, add, first).unwrap();
+            let original = update_automation_item(&mut settings, add, first).unwrap();
             assert_eq!(original["enabled"], true);
-            update_profiles_or_replacements(&mut settings, add, second).unwrap();
-            let saved = update_profiles_or_replacements(&mut settings, add, updated).unwrap();
+            update_automation_item(&mut settings, add, second).unwrap();
+            let saved = update_automation_item(&mut settings, add, updated).unwrap();
             assert_eq!(saved["id"], "a");
             let items = if add == Operation::UpsertProfile {
                 assert_eq!(saved["auto_submit"], true);
@@ -793,10 +926,10 @@ mod tests {
             assert_eq!(items[0], saved);
             assert_eq!(items[1]["id"], "b");
             let remaining =
-                update_profiles_or_replacements(&mut settings, remove, json!({"id":"a"})).unwrap();
+                update_automation_item(&mut settings, remove, json!({"id":"a"})).unwrap();
             assert_eq!(remaining, json!([items[1]]));
-            let error = update_profiles_or_replacements(&mut settings, remove, json!({"id":"a"}))
-                .unwrap_err();
+            let error =
+                update_automation_item(&mut settings, remove, json!({"id":"a"})).unwrap_err();
             assert_eq!(error.0, 404);
         }
     }
@@ -849,6 +982,40 @@ mod tests {
         provider.base_url = "https://other.example/v1".into();
         let patch = json!({"post_process_providers": providers, "post_process_api_keys":{"openai":"replacement"}});
         assert_eq!(apply_patch(&current, patch).err().unwrap().0, 403);
+    }
+
+    #[test]
+    fn stt_http_redacts_keys_and_scopes_them_to_the_origin() {
+        let mut settings = AppSettings::default();
+        assert_eq!(
+            serialize(redact(settings.clone())).unwrap()["stt_http_api_key"],
+            ""
+        );
+        settings.stt_http_endpoint = "https://original.example/v1".into();
+        settings.stt_http_api_key = "saved".into();
+        assert_eq!(
+            serialize(redact(settings.clone())).unwrap()["stt_http_api_key"],
+            REDACTED
+        );
+        for (url, key, expected) in [
+            ("https://original.example:443/v2", Some(REDACTED), "saved"),
+            ("https://original.example/v1", None, "saved"),
+            ("https://original.example/v1", Some(""), ""),
+            ("http://original.example/v1", None, ""),
+            ("https://other.example", Some(REDACTED), ""),
+            ("https://other.example", Some("saved"), ""),
+            ("https://other.example", Some(" saved "), ""),
+            ("https://other.example", Some("new"), "new"),
+        ] {
+            let mut patch = json!({"stt_http_endpoint":url});
+            if let Some(key) = key {
+                patch["stt_http_api_key"] = json!(key);
+            }
+            assert_eq!(
+                apply_patch(&settings, patch).unwrap().stt_http_api_key,
+                expected
+            );
+        }
     }
 
     #[test]

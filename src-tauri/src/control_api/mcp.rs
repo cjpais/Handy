@@ -48,6 +48,12 @@ fn tools() -> Vec<Tool> {
             "enabled":{"type":"boolean","default":true}
         }), &["id","pattern","replacement"]),
         ("handy_delete_replacement", "Delete a deterministic replacement rule by ID.", DeleteReplacement, json!({"id":{"type":"string"}}), &["id"]),
+        ("handy_list_snippets", "List voice snippets.", ListSnippets, json!({}), &[]),
+        ("handy_upsert_snippet", "Create or replace a voice snippet by ID.", UpsertSnippet, json!({
+            "id":{"type":"string"}, "trigger":{"type":"string"}, "expansion":{"type":"string"},
+            "enabled":{"type":"boolean","default":true}
+        }), &["id","trigger","expansion"]),
+        ("handy_delete_snippet", "Delete a voice snippet by ID.", DeleteSnippet, json!({"id":{"type":"string"}}), &["id"]),
         ("handy_search_history", "List transcription history or search for matching text.", SearchHistory, json!({"cursor":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":100},"q":{"type":"string"}}), &[]),
         ("handy_transcribe_file", "Queue a file for transcription using its absolute path.", TranscribeFile, json!({"path":{"type":"string"}}), &["path"]),
         ("handy_toggle_recording", "Toggle dictation, dictation with post-processing, or voice editing of the selected text.", Toggle, json!({"mode":{"type":"string","enum":["transcribe","post_process","edit_selection"]},"post_process":{"type":"boolean","default":false}}), &[]),
@@ -205,6 +211,9 @@ mod tests {
                 "handy_list_replacements",
                 "handy_upsert_replacement",
                 "handy_delete_replacement",
+                "handy_list_snippets",
+                "handy_upsert_snippet",
+                "handy_delete_snippet",
                 "handy_search_history",
                 "handy_transcribe_file",
                 "handy_toggle_recording",

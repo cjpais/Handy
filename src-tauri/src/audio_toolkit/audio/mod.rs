@@ -11,5 +11,6 @@ pub(crate) use sink::PauseChunks;
 pub use sink::{
     AudioFrameCallback, CaptureSink, CaptureVad, CapturedAudio, LevelCallback, VadPolicy,
 };
+pub(crate) use utils::write_wav;
 pub use utils::{read_wav_samples, save_wav_file, verify_wav_file};
 pub use visualizer::AudioVisualiser;

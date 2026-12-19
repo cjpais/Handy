@@ -70,6 +70,9 @@ struct MenuInputs {
     downloaded_models: Vec<(String, String)>,
     locale: String,
     update_checks_enabled: bool,
+    post_processing_enabled: bool,
+    selected_prompt: Option<String>,
+    prompts: Vec<(String, String)>,
     /// The language submenu, when the selected model has languages to pick.
     language: Option<LanguageMenu>,
 }
@@ -393,6 +396,13 @@ fn compute_desired(app: &AppHandle, icon_state: TrayIconState) -> TrayDesired {
             downloaded_models,
             locale: settings.app_language,
             update_checks_enabled: settings.update_checks_enabled,
+            post_processing_enabled: settings.post_process_enabled,
+            selected_prompt: settings.post_process_selected_prompt_id,
+            prompts: settings
+                .post_process_prompts
+                .into_iter()
+                .map(|prompt| (prompt.id, prompt.name))
+                .collect(),
             language,
         },
     }
@@ -507,6 +517,25 @@ fn language_submenu(
         submenu.append(&others)?;
     }
     Ok(submenu)
+}
+
+pub fn switch_post_processing(app: &AppHandle, prompt: Option<&str>) {
+    let app = app.clone();
+    let prompt = prompt.map(str::to_owned);
+    tauri::async_runtime::spawn(async move {
+        use crate::control_api::operations::{update_desktop, Operation};
+        if let Err(error) = update_desktop(
+            app.clone(),
+            Operation::SwitchPostProcessing,
+            serde_json::json!(prompt),
+        )
+        .await
+        {
+            log::warn!("Could not switch tray post-processing mode: {error}");
+        }
+        // A native check item toggles itself even when the saved selection was already active.
+        rebuild_tray_menu(&app);
+    });
 }
 
 fn post_apply(app: &AppHandle) {
@@ -755,6 +784,29 @@ fn build_menu(app: &AppHandle, inputs: &MenuInputs) -> tauri::Result<(Menu<tauri
         if let Some(language) = &inputs.language {
             menu.insert(&language_submenu(app, &strings, language)?, 5)?;
         }
+        let processing = Submenu::new(app, &strings.post_processing, true)?;
+        processing.append(&CheckMenuItem::with_id(
+            app,
+            "post_processing_toggle",
+            &strings.post_processing_enabled,
+            true,
+            inputs.post_processing_enabled,
+            None::<&str>,
+        )?)?;
+        if !inputs.prompts.is_empty() {
+            processing.append(&separator()?)?;
+        }
+        for (id, name) in &inputs.prompts {
+            processing.append(&CheckMenuItem::with_id(
+                app,
+                format!("post_processing_prompt:{id}"),
+                name,
+                true,
+                inputs.post_processing_enabled && inputs.selected_prompt.as_ref() == Some(id),
+                None::<&str>,
+            )?)?;
+        }
+        menu.insert(&processing, 5 + usize::from(inputs.language.is_some()))?;
         menu
     };
 
@@ -1058,6 +1110,9 @@ mod tests {
             downloaded_models: vec![("small".to_string(), "Small".to_string())],
             locale: "en".to_string(),
             update_checks_enabled: true,
+            post_processing_enabled: false,
+            selected_prompt: None,
+            prompts: Vec::new(),
             language: None,
         }
     }

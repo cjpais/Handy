@@ -1,7 +1,7 @@
 //! Authenticated loopback control for the desktop process.
 mod http;
 mod mcp;
-mod operations;
+pub(crate) mod operations;
 
 use self::http::{ApiError, Request, Response};
 use operations::{Control, Operation};
@@ -12,11 +12,16 @@ use std::{
     io::{self, Read, Write},
     net::Ipv4Addr,
     path::Path,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use tauri::AppHandle;
 use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+
+static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -99,6 +104,9 @@ fn publish_discovery(dir: &Path, authority: &str) -> anyhow::Result<String> {
 
 /// Start the loopback listener after the desktop managers have been registered.
 pub(crate) fn start(app: AppHandle, configured_port: u16) {
+    if LISTENER_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let port = std::env::var("HANDY_CONTROL_PORT")
         .ok()
         .and_then(|value| match value.parse() {
@@ -113,6 +121,7 @@ pub(crate) fn start(app: AppHandle, configured_port: u16) {
         if let Err(error) = serve(app, port).await {
             log::warn!("Control API stopped: {error}");
         }
+        LISTENER_RUNNING.store(false, Ordering::Release);
     });
 }
 
@@ -206,6 +215,8 @@ fn rest_operation(
         ("POST", "/v1/dictionary") => UpdateDictionary,
         ("GET", "/v1/prompts") => GetPrompts,
         ("GET", "/v1/active-app") => GetActiveApp,
+        ("GET", "/v1/snippets") => ListSnippets,
+        ("POST", "/v1/snippets") => UpsertSnippet,
         ("GET", "/v1/profiles") => ListProfiles,
         ("POST", "/v1/profiles") => UpsertProfile,
         ("GET", "/v1/replacements") => ListReplacements,
@@ -219,6 +230,7 @@ fn rest_operation(
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
+                (DeleteSnippet, "/v1/snippets/"),
                 (DeleteProfile, "/v1/profiles/"),
                 (DeleteReplacement, "/v1/replacements/"),
             ]
@@ -255,7 +267,7 @@ fn rest_operation(
             Value::Object(args)
         }
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
-        | ListProfiles | ListReplacements | ReeditLast => json!({}),
+        | ListProfiles | ListReplacements | ListSnippets | ReeditLast => json!({}),
         Toggle if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
@@ -315,6 +327,79 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
         assert_eq!(operation, Operation::DeletePrompt);
         assert_eq!(args, json!({"id":"a+b/c&d"}));
+    }
+
+    #[tokio::test]
+    async fn snippets_round_trip_between_rest_and_mcp() {
+        let mut settings = crate::settings::AppSettings::default();
+        let snippet = json!({"id": "docs/url", "trigger": "docs link", "expansion": "https://example.com/$1\n"});
+        for (method, path, tool, operation, args, expected) in [
+            (
+                "GET",
+                "/v1/snippets",
+                "handy_list_snippets",
+                Operation::ListSnippets,
+                json!({}),
+                json!([]),
+            ),
+            (
+                "POST",
+                "/v1/snippets",
+                "handy_upsert_snippet",
+                Operation::UpsertSnippet,
+                snippet.clone(),
+                json!({"id": "docs/url", "trigger": "docs link", "expansion": "https://example.com/$1\n", "enabled": true}),
+            ),
+            (
+                "GET",
+                "/v1/snippets",
+                "handy_list_snippets",
+                Operation::ListSnippets,
+                json!({}),
+                json!([{"id": "docs/url", "trigger": "docs link", "expansion": "https://example.com/$1\n", "enabled": true}]),
+            ),
+            (
+                "DELETE",
+                "/v1/snippets/docs%2Furl",
+                "handy_delete_snippet",
+                Operation::DeleteSnippet,
+                json!({"id": "docs/url"}),
+                json!([]),
+            ),
+        ] {
+            let request = Request {
+                method: method.into(),
+                target: path.into(),
+                headers: Default::default(),
+                body: if method == "POST" {
+                    serde_json::to_vec(&args).unwrap()
+                } else {
+                    Vec::new()
+                },
+            };
+            let (rest_op, rest_args) = rest_operation(&request, path, "").unwrap();
+            assert_eq!(rest_op, operation);
+            assert_eq!(rest_args, args);
+
+            let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+            let response =
+                mcp::dispatch(&serde_json::to_vec(&body).unwrap(), |mcp_op, mcp_args| {
+                    assert_eq!(mcp_op, rest_op);
+                    assert_eq!(mcp_args, rest_args);
+                    let result = if mcp_op == Operation::ListSnippets {
+                        operations::list_snippets(&settings)
+                    } else {
+                        operations::update_automation_item(&mut settings, mcp_op, mcp_args)
+                    };
+                    std::future::ready(result)
+                })
+                .await
+                .body
+                .unwrap();
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(text).unwrap(), expected);
+        }
+        assert!(settings.voice_snippets.is_empty());
     }
 
     #[test]

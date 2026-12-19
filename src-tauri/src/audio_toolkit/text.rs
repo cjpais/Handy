@@ -108,6 +108,63 @@ static PROTECTED_TEXT: Lazy<Regex> = Lazy::new(|| {
     .expect("valid protected text pattern")
 });
 
+/// Expands spoken triggers once, preferring the longest inline match at each position.
+pub fn apply_voice_snippets(
+    text: &str,
+    snippets: &[crate::settings::VoiceSnippet],
+) -> (String, bool) {
+    let utterance = text.trim();
+    let without_punctuation = utterance
+        .trim_end_matches(['.', '!', '?', '…', '。', '！', '？'])
+        .trim_end();
+    let mut matches = Vec::new();
+    let mut whole_match = None;
+
+    for snippet in snippets.iter().filter(|snippet| snippet.enabled) {
+        let trigger = snippet.trigger.trim();
+        if trigger.is_empty() {
+            continue;
+        }
+        let pattern = format!(r"\b{{start-half}}{}\b{{end-half}}", regex::escape(trigger));
+        let Ok(matcher) = RegexBuilder::new(&pattern).case_insensitive(true).build() else {
+            continue;
+        };
+        let matches_whole = |input: &str| {
+            matcher
+                .find(input)
+                .is_some_and(|found| found.start() == 0 && found.end() == input.len())
+        };
+        if matches_whole(utterance) {
+            return (snippet.expansion.clone(), true);
+        }
+        if whole_match.is_none() && matches_whole(without_punctuation) {
+            whole_match = Some(&snippet.expansion);
+        }
+        matches.extend(
+            matcher
+                .find_iter(text)
+                .map(|found| (found, &snippet.expansion)),
+        );
+    }
+    if let Some(expansion) = whole_match {
+        return (expansion.clone(), true);
+    }
+
+    matches.sort_by_key(|(found, _)| (found.start(), std::cmp::Reverse(found.end())));
+    let mut output = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (found, expansion) in matches {
+        if found.start() < cursor {
+            continue;
+        }
+        output.push_str(&text[cursor..found.start()]);
+        output.push_str(expansion);
+        cursor = found.end();
+    }
+    output.push_str(&text[cursor..]);
+    (output, false)
+}
+
 /// Applies enabled rules in order, skipping matches that intersect protected spans.
 pub fn apply_replacement_rules(text: &str, rules: &[ReplacementRule]) -> String {
     if text.is_empty() {
@@ -1239,6 +1296,65 @@ mod replacement_tests {
         assert_eq!(
             apply_replacement_rules("foo `x` bar", &[crosses, anchored]),
             "foo `x` bar"
+        );
+    }
+}
+
+#[cfg(test)]
+mod voice_snippet_tests {
+    use super::apply_voice_snippets;
+    use crate::settings::VoiceSnippet;
+
+    fn snippet(trigger: &str, expansion: &str) -> VoiceSnippet {
+        VoiceSnippet {
+            id: trigger.into(),
+            trigger: trigger.into(),
+            expansion: expansion.into(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn whole_utterance_ignores_case_and_trailing_punctuation_and_preserves_expansion() {
+        let expansion = " https://example.com/$1\n\n";
+        let snippets = [snippet("моя ссылка", expansion)];
+        assert_eq!(
+            apply_voice_snippets(" Моя ССЫЛКА!? ", &snippets),
+            (expansion.into(), true)
+        );
+    }
+
+    #[test]
+    fn inline_expansion_uses_word_boundaries_and_preserves_sentence_punctuation() {
+        let snippets = [
+            snippet("docs", "text"),
+            snippet("docs link", "https://example.com/$1"),
+        ];
+        assert_eq!(
+            apply_voice_snippets("Open (DOCS LINK), docs_links, and mydocs link.", &snippets),
+            (
+                "Open (https://example.com/$1), docs_links, and mydocs link.".into(),
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn disabled_or_empty_triggers_do_not_expand_and_expansions_do_not_chain() {
+        let mut disabled = snippet("secret", "changed");
+        disabled.enabled = false;
+        let snippets = [
+            disabled,
+            snippet("", "changed"),
+            snippet("say docs", "secret"),
+        ];
+        assert_eq!(
+            apply_voice_snippets("say docs and secret", &snippets),
+            ("secret and secret".into(), false)
+        );
+        assert_eq!(
+            apply_voice_snippets("secret!", &snippets),
+            ("secret!".into(), false)
         );
     }
 }

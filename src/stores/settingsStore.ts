@@ -3,6 +3,7 @@ import { subscribeWithSelector } from "zustand/middleware";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AppSettings as Settings,
+  AutomationSetting,
   AudioDevice,
   PostProcessApiFormat,
   ChineseScript,
@@ -87,9 +88,40 @@ const DEFAULT_AUDIO_DEVICE: AudioDevice = {
   is_default: true,
 };
 
+const updateAutomationSetting = async (setting: AutomationSetting) => {
+  const result = await commands.updateAutomationSetting(setting);
+  if (result.status === "error") throw new Error(result.error);
+};
+
 const settingUpdaters: {
   [K in keyof Settings]?: (value: Settings[K]) => Promise<unknown>;
 } = {
+  audio_ducking_enabled: (value) =>
+    updateAutomationSetting({ audio_ducking_enabled: value ?? false }),
+  audio_ducking_level: (value) =>
+    updateAutomationSetting({ audio_ducking_level: value ?? 0.2 }),
+  pause_media_while_recording: (value) =>
+    updateAutomationSetting({ pause_media_while_recording: value ?? false }),
+  silence_gate_enabled: (value) =>
+    updateAutomationSetting({ silence_gate_enabled: value ?? true }),
+  context_aware_post_processing: (value) =>
+    updateAutomationSetting({ context_aware_post_processing: value ?? false }),
+  include_recent_history_context: (value) =>
+    updateAutomationSetting({ include_recent_history_context: value ?? false }),
+  redact_secrets_before_llm: (value) =>
+    updateAutomationSetting({ redact_secrets_before_llm: value ?? true }),
+  mid_recording_partial_send: (value) =>
+    updateAutomationSetting({ mid_recording_partial_send: value ?? false }),
+  partial_send_pause_ms: (value) =>
+    updateAutomationSetting({ partial_send_pause_ms: value ?? 1200 }),
+  privacy_mode_ram_only: (value) =>
+    updateAutomationSetting({ privacy_mode_ram_only: value ?? false }),
+  app_profiles_enabled: (value) =>
+    updateAutomationSetting({ app_profiles_enabled: value ?? true }),
+  control_api_enabled: (value) =>
+    updateAutomationSetting({ control_api_enabled: value ?? true }),
+  edit_mode_prompt: (value) =>
+    updateAutomationSetting({ edit_mode_prompt: value ?? "" }),
   always_on_microphone: (value) =>
     commands.updateMicrophoneMode(value as boolean),
   audio_feedback: (value) =>

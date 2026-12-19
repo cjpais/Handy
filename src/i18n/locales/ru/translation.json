@@ -1,5 +1,7 @@
 {
   "tray": {
+    "postProcessing": "Постобработка",
+    "postProcessingEnabled": "Включить постобработку",
     "settings": "Настройки...",
     "checkUpdates": "Проверить обновления...",
     "copyLastTranscript": "Скопировать последнюю транскрипцию",
@@ -326,6 +328,21 @@
   },
   "settings": {
     "automation": {
+      "snippets": "Голосовые шаблоны",
+      "noSnippets": "Голосовые шаблоны не настроены.",
+      "trigger": "Голосовая фраза",
+      "expansion": "Текст для вставки",
+      "name": "Название",
+      "add": "Добавить",
+      "save": "Сохранить",
+      "saveFailed": "Не удалось сохранить настройки автоматизации",
+      "postProcessOverride": "Переопределение постобработки",
+      "autoSubmitOverride": "Переопределение автоотправки",
+      "customWords": "Пользовательские слова",
+      "inherit": "Как в общих настройках",
+      "on": "Вкл.",
+      "off": "Выкл.",
+      "duckingLevelDescription": "Громкость других приложений во время диктовки.",
       "external": "Настраивается через MCP / Control API",
       "control": "Control API и MCP",
       "controlEnabled": "Включить Control API",

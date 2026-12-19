@@ -30,6 +30,7 @@ mod secure_input;
 mod settings;
 mod shortcut;
 mod signal_handle;
+mod stt_http;
 mod system_languages;
 mod transcription_coordinator;
 mod transcription_hook;
@@ -352,6 +353,10 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                     tray::update_tray_menu(&app_clone);
                 });
             }
+            "post_processing_toggle" => tray::switch_post_processing(app, None),
+            id if id.starts_with("post_processing_prompt:") => {
+                tray::switch_post_processing(app, id.strip_prefix("post_processing_prompt:"));
+            }
             id if id.starts_with("language_select:") => {
                 let language = id.strip_prefix("language_select:").unwrap().to_string();
                 if let Err(e) =
@@ -375,6 +380,11 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     if !tray::tray_enabled_for(app_handle) {
         tray::set_tray_visibility(app_handle, false);
     }
+
+    let app_for_settings = app_handle.clone();
+    app_handle.listen("settings-changed", move |_| {
+        tray::update_tray_menu(&app_for_settings);
+    });
 
     // Refresh tray menu when model state changes
     let app_handle_for_listener = app_handle.clone();
@@ -576,11 +586,14 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
 
     let tm = app.state::<Arc<TranscriptionManager>>();
 
-    let model_id = args
-        .model
-        .clone()
-        .unwrap_or_else(|| get_settings(app).selected_model);
-    if model_id.is_empty() {
+    let settings = get_settings(app);
+    let http = settings.uses_http_stt();
+    let model_id = if http {
+        settings.stt_http_model
+    } else {
+        args.model.clone().unwrap_or(settings.selected_model)
+    };
+    if !http && model_id.is_empty() {
         eprintln!("error: no model selected (pass --model or pick one in the app)");
         return 2;
     }
@@ -596,12 +609,16 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
 
     // Cold load (timed).
     let load_start = Instant::now();
-    if let Err(e) = tm.load_model_with_device(&model_id, device_index) {
-        eprintln!("error: load_model('{}') failed: {}", model_id, e);
-        return 1;
-    }
+    let bound_backend = if http {
+        Some("http".to_string())
+    } else {
+        if let Err(e) = tm.load_model_with_device(&model_id, device_index) {
+            eprintln!("error: load_model('{}') failed: {}", model_id, e);
+            return 1;
+        }
+        tm.current_backend()
+    };
     let load_ms = load_start.elapsed().as_millis() as u64;
-    let bound_backend = tm.current_backend();
 
     let runs = args.repeat.unwrap_or(1).max(1);
     let mut times_ms: Vec<u64> = Vec::new();
@@ -610,7 +627,7 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         // If the model's unload-timeout is "Immediately", transcribe() unloads
         // the engine after each run; reload (untimed) so repeats keep working
         // and the inference timing below stays clean.
-        if !tm.is_model_loaded() {
+        if !http && !tm.is_model_loaded() {
             if let Err(e) = tm.load_model_with_device(&model_id, device_index) {
                 eprintln!("error: reload before run {} failed: {}", i + 1, e);
                 return 1;
@@ -693,6 +710,8 @@ pub fn run(cli_args: CliArgs) {
 
     let specta_builder = Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            commands::automation::update_automation_setting,
+            commands::automation::update_automation_item,
             shortcut::change_binding,
             shortcut::reset_binding,
             shortcut::change_shortcut_activation_setting,

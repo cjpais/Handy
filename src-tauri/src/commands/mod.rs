@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod automation;
 pub mod history;
 pub mod models;
 pub mod transcription;
@@ -40,7 +41,9 @@ pub fn get_app_dir_path(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 #[specta::specta]
 pub fn get_app_settings(app: AppHandle) -> Result<AppSettings, String> {
-    Ok(get_settings(&app))
+    let mut settings = get_settings(&app);
+    settings.stt_http_api_key.clear();
+    Ok(settings)
 }
 
 #[tauri::command]

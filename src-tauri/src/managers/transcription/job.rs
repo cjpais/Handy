@@ -8,7 +8,7 @@ use transcribe_cpp::Transcript;
 
 use super::{
     agreed_language, engine_error, post_process_transcription_text, real_time_factor,
-    should_skip_audio, BatchContext, Transcription, TranscriptionManager,
+    should_skip_audio, BatchBackend, BatchContext, Transcription, TranscriptionManager,
 };
 use crate::audio_toolkit::chunking::Chunker;
 use crate::engine_supervisor::EngineError;
@@ -53,22 +53,25 @@ impl TranscriptionManager {
             return Ok(Some(Transcription {
                 text: String::new(),
                 language: None,
+                matched_whole_snippet: false,
             }));
         }
 
-        self.touch_activity();
-        self.initiate_model_load(false);
+        if !settings.uses_http_stt() {
+            self.touch_activity();
+            self.initiate_model_load(false);
+        }
         // Read once: the model can't change until the job ends.
         let BatchContext {
             settings,
             active_model,
             setup,
-            ..
+            backend,
         } = self.batch_context(&audio, &settings)?;
 
-        let backend = settings.vad_backend;
+        let vad_backend = settings.vad_backend;
         let app_handle = self.app_handle.clone();
-        let mut chunker = Chunker::new(Box::new(move || create_detector(backend, &app_handle)));
+        let mut chunker = Chunker::new(Box::new(move || create_detector(vad_backend, &app_handle)));
         let mut pieces = audio.chunks(FEED_SAMPLES);
 
         let mut transcripts: Vec<Transcript> = Vec::new();
@@ -89,6 +92,13 @@ impl TranscriptionManager {
                 let transcript = loop {
                     if !control.proceed() {
                         return Ok(None);
+                    }
+                    if let BatchBackend::Http(client) = &backend {
+                        break client.transcribe(
+                            &chunk,
+                            &settings,
+                            setup.applied_language_hint.as_deref(),
+                        )?;
                     }
                     attempts += 1;
                     // A fresh mark per chunk: a dictation's cancel stops only
@@ -144,6 +154,7 @@ impl TranscriptionManager {
         Ok(Some(Transcription {
             text,
             language: Some(language),
+            matched_whole_snippet: false,
         }))
     }
 }
