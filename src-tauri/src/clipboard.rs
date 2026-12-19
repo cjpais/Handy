@@ -258,8 +258,6 @@ fn paste_via_clipboard(
             let guard = guard.clone();
             with_enigo(app_handle, move |enigo| {
                 guard.check()?;
-                // The legacy path cannot detect a mistimed chord, so it keeps the
-                // conservative 100ms modifier hold.
                 match paste_method {
                     PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
                     PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
@@ -1058,8 +1056,21 @@ pub(crate) fn paste_with_settings_locked(
         if let Some(selected) =
             selected_text.filter(|_| sends_keys(settings.paste_method) && !blocked)
         {
-            if crate::macos_ax::replace_selected_text(selected, &text)? {
-                return Ok(());
+            use crate::macos_ax::AxReplaceOutcome;
+            match crate::macos_ax::replace_selected_text(selected, &text)? {
+                AxReplaceOutcome::Replaced => return Ok(()),
+                AxReplaceOutcome::SelectionChanged => return Err(UNVERIFIED_TARGET.into()),
+                AxReplaceOutcome::Unsupported => {
+                    guard.check()?;
+                    if copy_and_restore_selection(&app_handle)
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        != Some(selected)
+                    {
+                        return Err(UNVERIFIED_TARGET.into());
+                    }
+                }
             }
         }
         paste_as_configured(&text, &app_handle, settings, blocked, guard)

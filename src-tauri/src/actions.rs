@@ -197,6 +197,7 @@ struct DictationSession {
     post_process: bool,
     selected_text: Option<String>,
     partial_worker: Option<tauri::async_runtime::JoinHandle<PartialProgress>>,
+    window_context: Option<tokio::sync::watch::Receiver<ActiveAppContext>>,
 }
 
 static DICTATION_SESSION: Mutex<Option<DictationSession>> = Mutex::new(None);
@@ -863,6 +864,55 @@ fn save_recording_wav(path: &std::path::Path, samples: &[f32]) -> bool {
     }
 }
 
+struct DictationHistory {
+    transcription: String,
+    post_process: bool,
+    post_processed_text: Option<String>,
+    post_process_prompt: Option<String>,
+    language: Option<crate::language_detection::LanguageDecision>,
+    save_in_ram: bool,
+}
+
+fn spawn_dictation_history(
+    app: AppHandle,
+    history: Arc<HistoryManager>,
+    file_name: String,
+    samples: Vec<f32>,
+    ram_limit: Option<usize>,
+    entry: DictationHistory,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::settings::with_disk_job_settings(|| {
+            let current = get_settings(&app);
+            let ram_limit = ram_limit.or_else(|| {
+                current
+                    .privacy_mode_ram_only
+                    .then_some(current.history_limit)
+            });
+            if ram_limit.is_some() {
+                if !entry.save_in_ram {
+                    return;
+                }
+            } else if samples.is_empty()
+                || !save_recording_wav(&history.recordings_dir().join(&file_name), &samples)
+            {
+                return;
+            }
+            if let Err(error) = history.save_entry(
+                file_name,
+                entry.transcription,
+                entry.post_process,
+                entry.post_processed_text,
+                entry.post_process_prompt,
+                entry.language,
+                ram_limit,
+            ) {
+                error!("Failed to save dictation history: {error}");
+            }
+        });
+    });
+}
+
 #[derive(Default)]
 struct PartialProgress {
     samples: usize,
@@ -1000,23 +1050,19 @@ async fn send_partial_chunks(
                 .privacy_mode_ram_only
                 .then_some(settings.history_limit);
             let file_name = recording_filename();
-            if (ram_limit.is_some()
-                || save_recording_wav(&history.recordings_dir().join(&file_name), &samples))
-                && !cancelled()
-            {
-                if let Err(error) = history.save_entry(
-                    file_name,
-                    text.clone(),
-                    post_process,
-                    processed.post_processed_text,
-                    processed.post_process_prompt,
-                    language,
-                    ram_limit,
-                ) {
-                    warn!("Could not save pause chunk history: {error}");
-                }
+            let entry = DictationHistory {
+                transcription: text.clone(),
+                post_process,
+                post_processed_text: processed.post_processed_text,
+                post_process_prompt: processed.post_process_prompt,
+                language,
+                save_in_ram: true,
+            };
+            if cancelled() {
+                return None;
             }
-            if output.trim().is_empty() || cancelled() {
+            if output.trim().is_empty() {
+                spawn_dictation_history(app, history, file_name, samples, ram_limit, entry);
                 return None;
             }
             let result = paste_dictation(
@@ -1027,6 +1073,9 @@ async fn send_partial_chunks(
                 &guard,
                 None,
             );
+            if result != Ok(utils::PasteOutcome::Inactive) {
+                spawn_dictation_history(app.clone(), history, file_name, samples, ram_limit, entry);
+            }
             if cancelled() {
                 return None;
             }
@@ -1121,7 +1170,11 @@ impl ShortcutAction for TranscribeAction {
 
         let binding_id = binding_id.to_string();
         let base_settings = get_settings(app);
-        let mut app_context = crate::app_context::active_edit_context();
+        let mut app_context = if edit_start.is_some() {
+            crate::app_context::active_edit_context()
+        } else {
+            crate::app_context::active_app_context_fast()
+        };
         let profile = base_settings
             .app_profiles_enabled
             .then(|| resolve_profile(&base_settings.app_profiles, &app_context))
@@ -1301,15 +1354,26 @@ impl ShortcutAction for TranscribeAction {
         }
 
         if recording_error.is_none() {
+            // Pause-chunk delivery also verifies the original window before typing.
+            let window_context = (edit_start.is_none()
+                && ((post_process && settings.context_aware_post_processing) || partial_send))
+                .then(|| {
+                    let context = app_context.clone();
+                    let (sender, receiver) = tokio::sync::watch::channel(context.clone());
+                    tauri::async_runtime::spawn_blocking(move || {
+                        sender.send_replace(context.with_window_title());
+                    });
+                    receiver
+                });
             let partial_worker = partial_rx.map(|rx| {
-                tauri::async_runtime::spawn(send_partial_chunks(
-                    app.clone(),
-                    settings.clone(),
-                    app_context.clone(),
-                    post_process,
-                    identity,
-                    rx,
-                ))
+                let app = app.clone();
+                let settings = settings.clone();
+                let context = app_context.clone();
+                let window_context = window_context.clone();
+                tauri::async_runtime::spawn(async move {
+                    let context = resolve_window_context(context, window_context).await;
+                    send_partial_chunks(app, settings, context, post_process, identity, rx).await
+                })
             });
             if !publish_session(
                 &DICTATION_SESSION,
@@ -1320,6 +1384,7 @@ impl ShortcutAction for TranscribeAction {
                     post_process,
                     selected_text,
                     partial_worker,
+                    window_context,
                 },
                 || edit_cancelled() || (partial_send && rm.was_cancelled_since(cancel_generation)),
             ) {
@@ -1380,6 +1445,7 @@ impl ShortcutAction for TranscribeAction {
             post_process,
             selected_text,
             partial_worker,
+            window_context,
         }) = DICTATION_SESSION
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1408,10 +1474,6 @@ impl ShortcutAction for TranscribeAction {
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
         let partial_send = partial_worker.is_some();
-        let guard = identity.paste_guard(
-            Arc::clone(&rm),
-            (editing || partial_send).then(|| app_context.clone()),
-        );
         let cancel_generation = identity.cancel_generation;
 
         tauri::async_runtime::spawn(async move {
@@ -1422,7 +1484,21 @@ impl ShortcutAction for TranscribeAction {
             );
 
             let stop_recording_time = Instant::now();
-            let samples = rm.stop_recording(&binding_id, cancel_generation);
+            let recording_manager = Arc::clone(&rm);
+            let stopped = tokio::task::spawn_blocking(move || {
+                let samples = recording_manager.stop_recording(&binding_id, cancel_generation);
+                (samples, recording_manager.last_input_silent())
+            })
+            .await;
+            let (samples, input_silent) = stopped.unwrap_or_else(|error| {
+                warn!("Recording stop worker failed: {error}");
+                (None, false)
+            });
+            let app_context = resolve_window_context(app_context, window_context).await;
+            let guard = identity.paste_guard(
+                Arc::clone(&rm),
+                (editing || partial_send).then(|| app_context.clone()),
+            );
             let progress = if let Some(worker) = partial_worker {
                 worker.await.unwrap_or_default()
             } else {
@@ -1433,9 +1509,6 @@ impl ShortcutAction for TranscribeAction {
             }
             if let Some(samples) = samples {
                 settings.privacy_mode_ram_only |= get_settings(&ah).privacy_mode_ram_only;
-                // Read now: by the time transcribing ends, another take may
-                // have replaced it.
-                let input_silent = rm.last_input_silent();
                 debug!(
                     "Recording stopped and samples retrieved in {:?}, sample count: {}",
                     stop_recording_time.elapsed(),
@@ -1460,33 +1533,33 @@ impl ShortcutAction for TranscribeAction {
                     }
                     finish_dictation_tail(&ah, progress, input_silent, 0, stop_time);
                 } else {
-                    // Save WAV concurrently with transcription
                     let sample_count = samples.len();
-                    let ram_limit = settings
-                        .privacy_mode_ram_only
-                        .then_some(settings.history_limit);
                     let file_name = recording_filename();
-                    let wav_handle = ram_limit.is_none().then(|| {
-                        let wav_path = hm.recordings_dir().join(&file_name);
-                        let samples_for_wav = samples.clone();
-                        tauri::async_runtime::spawn_blocking(move || {
-                            save_recording_wav(&wav_path, &samples_for_wav)
-                        })
-                    });
-
                     let transcription_time = Instant::now();
-                    let transcription_result = if partial_send {
-                        tm.transcribe_batch(samples, &settings)
-                    } else {
-                        tm.transcribe_recording(samples, &settings)
-                    };
-                    let wav_saved = if let Some(handle) = wav_handle {
-                        handle.await.unwrap_or_else(|error| {
-                            warn!("WAV save task failed: {error}");
-                            false
-                        })
-                    } else {
-                        false
+                    let decode_manager = Arc::clone(&tm);
+                    let decode_settings = settings.clone();
+                    let decoded = tokio::task::spawn_blocking(move || {
+                        let result = if partial_send {
+                            decode_manager.transcribe_batch(samples.clone(), &decode_settings)
+                        } else {
+                            decode_manager.transcribe_recording(samples.clone(), &decode_settings)
+                        };
+                        (result, samples)
+                    })
+                    .await;
+                    let (transcription_result, samples) = decoded
+                        .unwrap_or_else(|error| (Err(anyhow::Error::from(error)), Vec::new()));
+                    let schedule_history = {
+                        let app = ah.clone();
+                        let history = Arc::clone(&hm);
+                        let ram_limit = settings
+                            .privacy_mode_ram_only
+                            .then_some(settings.history_limit);
+                        move |entry| {
+                            spawn_dictation_history(
+                                app, history, file_name, samples, ram_limit, entry,
+                            )
+                        }
                     };
 
                     if !identity.is_active(&rm) {
@@ -1538,22 +1611,17 @@ impl ShortcutAction for TranscribeAction {
                                 return;
                             }
 
-                            // Save to history if WAV was saved
-                            if wav_saved || ram_limit.is_some() {
-                                if let Err(err) = hm.save_entry(
-                                    file_name,
-                                    transcription.clone(),
-                                    post_process || editing,
-                                    processed.post_processed_text.clone(),
-                                    processed.post_process_prompt.clone(),
-                                    language,
-                                    ram_limit,
-                                ) {
-                                    error!("Failed to save history entry: {}", err);
-                                }
-                            }
+                            let history_entry = DictationHistory {
+                                transcription: transcription.clone(),
+                                post_process: post_process || editing,
+                                post_processed_text: processed.post_processed_text,
+                                post_process_prompt: processed.post_process_prompt,
+                                language,
+                                save_in_ram: true,
+                            };
 
                             if editing && processed.post_process_failed {
+                                schedule_history(history_entry);
                                 notices::raise(
                                     &ah,
                                     Notice::new(
@@ -1595,6 +1663,7 @@ impl ShortcutAction for TranscribeAction {
                                 if !identity.is_active(&rm) {
                                     return;
                                 }
+                                schedule_history(history_entry);
                                 finish_dictation_tail(
                                     &ah,
                                     progress,
@@ -1629,6 +1698,9 @@ impl ShortcutAction for TranscribeAction {
                                         &guard,
                                         selected_text.as_deref(),
                                     );
+                                    if paste_result != Ok(utils::PasteOutcome::Inactive) {
+                                        schedule_history(history_entry);
+                                    }
                                     if !(guard.is_active)() {
                                         return;
                                     }
@@ -1750,20 +1822,15 @@ impl ShortcutAction for TranscribeAction {
                                 )
                                 .with_detail(err.to_string()),
                             );
-                            // Save entry with empty text so user can retry
-                            if wav_saved {
-                                if let Err(save_err) = hm.save_entry(
-                                    file_name,
-                                    String::new(),
-                                    post_process,
-                                    None,
-                                    None,
-                                    None,
-                                    None,
-                                ) {
-                                    error!("Failed to save failed history entry: {}", save_err);
-                                }
-                            }
+                            // Keep audio for retry when disk history is enabled.
+                            schedule_history(DictationHistory {
+                                transcription: String::new(),
+                                post_process,
+                                post_processed_text: None,
+                                post_process_prompt: None,
+                                language: None,
+                                save_in_ram: false,
+                            });
                             set_tray_state(&ah, TrayIconState::Idle);
                             emit_transcription_complete(
                                 &ah,
@@ -1794,6 +1861,17 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
+async fn resolve_window_context(
+    context: ActiveAppContext,
+    receiver: Option<tokio::sync::watch::Receiver<ActiveAppContext>>,
+) -> ActiveAppContext {
+    if let Some(mut receiver) = receiver {
+        let _ = receiver.changed().await;
+        return receiver.borrow_and_update().clone();
+    }
+    context
+}
+
 async fn submit_partial(
     app: &AppHandle,
     settings: &AppSettings,
@@ -1818,6 +1896,7 @@ struct LastDictation {
     raw_text: String,
     pasted_text: String,
     target: Option<ActiveAppContext>,
+    focused_element: Option<crate::macos_ax::FocusedElementIdentity>,
     timestamp: Instant,
 }
 
@@ -1859,12 +1938,16 @@ fn paste_dictation(
             && settings.paste_method != crate::settings::PasteMethod::None
             && outcome == Ok(utils::PasteOutcome::Pasted)
         {
+            let focused_element = target
+                .as_ref()
+                .and_then(|_| crate::macos_ax::focused_element_identity());
             *last = Some(LastDictation {
                 raw_text,
                 pasted_text,
                 target: target.filter(|target| {
                     target.verifies_edit_target(&crate::app_context::active_edit_context())
                 }),
+                focused_element,
                 timestamp: Instant::now(),
             });
         }
@@ -1955,18 +2038,24 @@ pub(crate) fn reedit_last(app: &AppHandle) {
                     && !rm.was_cancelled_since(cancel_generation)
                     && RECORDING_SESSION.load(Ordering::SeqCst) == recording_session
             };
-            if let Some(target) = last
-                .target
-                .as_ref()
-                .filter(|target| target.verifies_edit_target(&current))
-            {
+            if let (Some(target), Some(focused_element)) = (
+                last.target
+                    .as_ref()
+                    .filter(|target| target.verifies_edit_target(&current)),
+                last.focused_element.as_ref(),
+            ) {
                 let replaced = utils::with_paste_lock(|| {
                     if !is_current()
                         || !target.verifies_edit_target(&crate::app_context::active_edit_context())
                     {
                         return Ok(false);
                     }
-                    if crate::macos_ax::replace_trailing_text_at_caret(&last.pasted_text, &text)? {
+                    if crate::macos_ax::replace_trailing_text_at_caret(
+                        focused_element,
+                        &last.pasted_text,
+                        &text,
+                        is_current,
+                    )? {
                         *slot = Some(LastDictation {
                             pasted_text: text.clone(),
                             timestamp: Instant::now(),
@@ -2324,6 +2413,7 @@ mod tests {
             raw_text: "draft".into(),
             pasted_text: "draft".into(),
             target: None,
+            focused_element: None,
             timestamp: std::time::Instant::now(),
         };
         assert!(last.is_available(last.timestamp + Duration::from_secs(600)));
@@ -2404,6 +2494,7 @@ mod tests {
                 cancel_generation: started_at,
             },
             partial_worker: None,
+            window_context: None,
             app_context: Default::default(),
             settings: AppSettings::default(),
             post_process: false,

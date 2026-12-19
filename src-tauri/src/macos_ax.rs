@@ -1,3 +1,20 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) enum AxReplaceOutcome {
+    Replaced,
+    SelectionChanged,
+    Unsupported,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FocusedElementIdentity {
+    pid: i32,
+    role: String,
+    subrole: Option<String>,
+    identifier: Option<String>,
+    description: Option<String>,
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn verify_trailing_utf16_range(
     value: &str,
@@ -22,7 +39,8 @@ fn verify_trailing_utf16_range(
 
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{
-    read_selected_text, replace_selected_text, replace_trailing_text_at_caret,
+    focused_element_identity, read_selected_text, replace_selected_text,
+    replace_trailing_text_at_caret,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -31,18 +49,28 @@ pub(crate) fn read_selected_text() -> Option<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn replace_selected_text(_: &str, _: &str) -> Result<bool, String> {
-    Ok(false)
+pub(crate) fn replace_selected_text(_: &str, _: &str) -> Result<AxReplaceOutcome, String> {
+    Ok(AxReplaceOutcome::Unsupported)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn replace_trailing_text_at_caret(_: &str, _: &str) -> Result<bool, String> {
+pub(crate) fn focused_element_identity() -> Option<FocusedElementIdentity> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn replace_trailing_text_at_caret(
+    _: &FocusedElementIdentity,
+    _: &str,
+    _: &str,
+    _: impl Fn() -> bool,
+) -> Result<bool, String> {
     Ok(false)
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::verify_trailing_utf16_range;
+    use super::{verify_trailing_utf16_range, AxReplaceOutcome, FocusedElementIdentity};
     use objc2_foundation::NSString;
     use std::{ffi::c_void, ptr, ptr::NonNull};
 
@@ -50,6 +78,8 @@ mod platform {
     const UTF8: u32 = 0x0800_0100;
     const AX_VALUE_CF_RANGE: u32 = 4;
     const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
+    const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+    const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
     const SELECTED_TEXT: &str = "AXSelectedText";
     const SELECTED_RANGE: &str = "AXSelectedTextRange";
     const VALUE: &str = "AXValue";
@@ -64,6 +94,7 @@ mod platform {
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
         fn AXUIElementCreateSystemWide() -> CfRef;
+        fn AXUIElementGetPid(element: CfRef, pid: *mut i32) -> i32;
         fn AXUIElementGetTypeID() -> usize;
         fn AXUIElementSetMessagingTimeout(element: CfRef, timeout: f32) -> i32;
         fn AXUIElementCopyAttributeValue(
@@ -153,7 +184,6 @@ mod platform {
             let system = Self(OwnedCf::from_create_or_copy(unsafe {
                 AXUIElementCreateSystemWide()
             })?);
-            system.set_timeout();
             let element = system.copy("AXFocusedUIElement")?;
             // SAFETY: element is a live CF object.
             if unsafe { CFGetTypeID(element.as_ptr()) != AXUIElementGetTypeID() } {
@@ -211,13 +241,32 @@ mod platform {
             })
         }
 
-        fn is_settable(&self, name: &OwnedCf) -> bool {
+        fn identity(&self) -> Option<FocusedElementIdentity> {
+            let mut pid = 0;
+            // SAFETY: self owns a live AX element and pid is a writable out parameter.
+            if unsafe { AXUIElementGetPid(self.0.as_ptr(), &mut pid) } != 0 {
+                return None;
+            }
+            Some(FocusedElementIdentity {
+                pid,
+                role: self.text("AXRole")?,
+                subrole: self.text("AXSubrole"),
+                identifier: self.text("AXIdentifier"),
+                description: self.text("AXDescription"),
+            })
+        }
+
+        fn is_settable(&self, name: &OwnedCf) -> Result<bool, i32> {
             let mut settable = 0;
             // SAFETY: name is a CFString, and settable is a writable Boolean.
             let error = unsafe {
                 AXUIElementIsAttributeSettable(self.0.as_ptr(), name.as_ptr(), &mut settable)
             };
-            error == 0 && settable != 0
+            match error {
+                0 => Ok(settable != 0),
+                AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NOT_IMPLEMENTED => Ok(false),
+                _ => Err(error),
+            }
         }
 
         fn set(&self, name: &OwnedCf, value: &OwnedCf) -> i32 {
@@ -233,33 +282,6 @@ mod platform {
         })
     }
 
-    struct FocusedElementSnapshot {
-        element: Element,
-        role: Option<String>,
-        subrole: Option<String>,
-        selected_text: Option<String>,
-        value: Option<String>,
-        range: Option<CfRange>,
-    }
-
-    impl FocusedElementSnapshot {
-        fn capture() -> Option<Self> {
-            let element = Element::focused()?;
-            Some(Self {
-                role: element.text("AXRole"),
-                subrole: element.text("AXSubrole"),
-                selected_text: element.text(SELECTED_TEXT),
-                value: element.text(VALUE),
-                range: element.range(),
-                element,
-            })
-        }
-
-        fn can_edit(&self) -> bool {
-            self.role.is_some() && self.subrole.as_deref() != Some("AXSecureTextField")
-        }
-    }
-
     pub(crate) fn read_selected_text() -> Option<String> {
         Element::focused()?.text(SELECTED_TEXT)
     }
@@ -267,30 +289,58 @@ mod platform {
     pub(crate) fn replace_selected_text(
         expected_selected: &str,
         new_text: &str,
-    ) -> Result<bool, String> {
-        let Some(snapshot) = FocusedElementSnapshot::capture() else {
-            return Ok(false);
+    ) -> Result<AxReplaceOutcome, String> {
+        use AxReplaceOutcome::{Replaced, SelectionChanged, Unsupported};
+
+        if expected_selected.is_empty() {
+            return Ok(SelectionChanged);
+        }
+        let Some(element) = Element::focused() else {
+            return Ok(Unsupported);
         };
-        let element = &snapshot.element;
-        if expected_selected.is_empty()
-            || !snapshot.can_edit()
-            || snapshot.selected_text.as_deref() != Some(expected_selected)
+        let selected = element.text(SELECTED_TEXT);
+        if selected
+            .as_deref()
+            .is_some_and(|text| text != expected_selected)
+            || element.text("AXSubrole").as_deref() == Some("AXSecureTextField")
         {
-            return Ok(false);
+            return Ok(SelectionChanged);
+        }
+        let range = element.range();
+        if range.is_some_and(|range| range.length == 0) {
+            return Ok(SelectionChanged);
         }
         let name = OwnedCf::string(SELECTED_TEXT).ok_or("Could not create AX attribute name")?;
         let replacement =
             OwnedCf::string(new_text).ok_or("Could not create AX replacement text")?;
-        if !element.is_settable(&name)
-            || !element.is_focused()
-            || snapshot
-                .range
-                .is_some_and(|range| element.range() != Some(range))
-            || element.text(SELECTED_TEXT).as_deref() != Some(expected_selected)
-        {
-            return Ok(false);
+        let settable = element
+            .is_settable(&name)
+            .map_err(|error| format!("Could not check Accessibility text replacement: {error}"))?;
+        if !element.is_focused() || range.is_some_and(|range| element.range() != Some(range)) {
+            return Ok(SelectionChanged);
         }
-        text_write_result(element.set(&name, &replacement))
+
+        match element.text(SELECTED_TEXT).as_deref() {
+            Some(text) if text != expected_selected => return Ok(SelectionChanged),
+            None if selected.is_some() || settable => return Ok(SelectionChanged),
+            _ => {}
+        }
+        if !settable {
+            return Ok(Unsupported);
+        }
+        match element.set(&name, &replacement) {
+            0 => Ok(Replaced),
+            AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NOT_IMPLEMENTED => Ok(Unsupported),
+            error => Err(format!(
+                "Could not confirm the Accessibility text replacement: {error}"
+            )),
+        }
+    }
+
+    pub(crate) fn focused_element_identity() -> Option<FocusedElementIdentity> {
+        let element = Element::focused()?;
+        let identity = element.identity()?;
+        element.is_focused().then_some(identity)
     }
 
     fn text_write_result(status: i32) -> Result<bool, String> {
@@ -305,20 +355,28 @@ mod platform {
     }
 
     pub(crate) fn replace_trailing_text_at_caret(
+        identity: &FocusedElementIdentity,
         expected: &str,
         new_text: &str,
+        is_current: impl Fn() -> bool,
     ) -> Result<bool, String> {
-        let Some(snapshot) = FocusedElementSnapshot::capture() else {
+        let Some(element) = Element::focused() else {
             return Ok(false);
         };
-        let (Some(value), Some(caret)) = (&snapshot.value, snapshot.range) else {
+        if identity.subrole.as_deref() == Some("AXSecureTextField")
+            || expected.is_empty()
+            || element.identity().as_ref() != Some(identity)
+        {
+            return Ok(false);
+        }
+        let (Some(value), Some(caret)) = (element.text(VALUE), element.range()) else {
             return Ok(false);
         };
-        if !snapshot.can_edit() || caret.length != 0 || expected.is_empty() {
+        if caret.length != 0 {
             return Ok(false);
         }
         let Some((start, length)) =
-            verify_trailing_utf16_range(value, caret.location as usize, expected)
+            verify_trailing_utf16_range(&value, caret.location as usize, expected)
         else {
             return Ok(false);
         };
@@ -335,12 +393,12 @@ mod platform {
         let original = range_value(caret).ok_or("Could not create AX caret range")?;
         let replacement =
             OwnedCf::string(new_text).ok_or("Could not create AX replacement text")?;
-        let element = &snapshot.element;
-        if !element.is_settable(&text_name)
-            || !element.is_settable(&range_name)
+        if element.is_settable(&text_name) != Ok(true)
+            || element.is_settable(&range_name) != Ok(true)
             || !element.is_focused()
-            || element.text(VALUE).as_ref() != Some(value)
+            || element.text(VALUE).as_ref() != Some(&value)
             || element.range() != Some(caret)
+            || !is_current()
         {
             return Ok(false);
         }
@@ -348,22 +406,17 @@ mod platform {
         let range_status = element.set(&range_name, &target);
         let result = if range_status == 0
             && element.is_focused()
-            && element.text(VALUE).as_ref() == Some(value)
+            && element.text(VALUE).as_ref() == Some(&value)
             && element.range() == Some(range)
             && element.text(SELECTED_TEXT).as_deref() == Some(expected)
+            && is_current()
         {
             text_write_result(element.set(&text_name, &replacement))
         } else {
             Ok(false)
         };
 
-        // Restore the caret after a failed write only if our staged selection
-        // and the underlying text are still present.
-        if result != Ok(true)
-            && element.text(VALUE).as_ref() == Some(value)
-            && element.range() == Some(range)
-            && element.set(&range_name, &original) != 0
-        {
+        if range_status == 0 && result != Ok(true) && element.set(&range_name, &original) != 0 {
             return Err("Could not restore the original Accessibility caret".into());
         }
         result

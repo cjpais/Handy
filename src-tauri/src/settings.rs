@@ -5,7 +5,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::fmt;
-use tauri::AppHandle;
+use std::sync::{Arc, PoisonError, RwLock};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
@@ -1275,7 +1276,43 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
     settings
 }
 
+#[derive(Default)]
+struct SettingsCache(RwLock<Option<Arc<AppSettings>>>);
+
+impl SettingsCache {
+    fn get(&self, load: impl FnOnce() -> AppSettings) -> Arc<AppSettings> {
+        if let Some(settings) = self
+            .0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            return Arc::clone(settings);
+        }
+        let mut cached = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(cached.get_or_insert_with(|| Arc::new(load())))
+    }
+
+    fn write(&self, persist: impl FnOnce()) {
+        let mut cached = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        persist();
+        *cached = None;
+    }
+}
+
+fn settings_cache(app: &AppHandle) -> tauri::State<'_, SettingsCache> {
+    if let Some(cache) = app.try_state::<SettingsCache>() {
+        return cache;
+    }
+    app.manage(SettingsCache::default());
+    app.state::<SettingsCache>()
+}
+
 pub fn get_settings(app: &AppHandle) -> AppSettings {
+    (*settings_cache(app).get(|| load_settings(app))).clone()
+}
+
+fn load_settings(app: &AppHandle) -> AppSettings {
     let store = app
         .store(crate::portable::store_path(SETTINGS_STORE_PATH))
         .expect("Failed to initialize store");
@@ -1648,8 +1685,27 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
         .expect("Failed to initialize store");
 
     with_disk_job_settings(|| {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        settings_cache(app).write(|| {
+            store.set("settings", serde_json::to_value(&settings).unwrap());
+        });
     });
+}
+
+#[cfg(test)]
+#[test]
+fn settings_cache_reloads_after_write() {
+    let cache = SettingsCache::default();
+    let mut stored = AppSettings::default();
+    stored.selected_language = "en".into();
+    let before = cache.get(|| stored.clone());
+    assert!(Arc::ptr_eq(&before, &cache.get(|| panic!("cache miss"))));
+
+    cache.write(|| stored.selected_language = "fr".into());
+
+    let after = cache.get(|| stored.clone());
+    assert_eq!(after.selected_language, "fr");
+    assert_eq!(before.selected_language, "en");
+    assert!(Arc::ptr_eq(&after, &cache.get(|| panic!("cache miss"))));
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {

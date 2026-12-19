@@ -23,29 +23,39 @@ impl ActiveAppContext {
 }
 
 pub fn active_app_context() -> ActiveAppContext {
-    frontmost_app(false)
+    active_app_context_fast()
 }
 
-pub fn active_edit_context() -> ActiveAppContext {
-    frontmost_app(true)
-}
-
-fn frontmost_app(
-    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] verify_window: bool,
-) -> ActiveAppContext {
+pub fn active_app_context_fast() -> ActiveAppContext {
     #[cfg(target_os = "macos")]
     if let Some(app) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication() {
-        let pid = app.processIdentifier();
         return ActiveAppContext {
             bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
             app_name: app.localizedName().map(|name| name.to_string()),
-            pid: Some(pid),
-            window_title: verify_window
-                .then(|| macos::focused_window_title(pid))
-                .flatten(),
+            pid: Some(app.processIdentifier()),
+            window_title: None,
         };
     }
     ActiveAppContext::default()
+}
+
+pub fn active_edit_context() -> ActiveAppContext {
+    active_app_context_fast().with_window_title()
+}
+
+impl ActiveAppContext {
+    pub(crate) fn with_window_title(self) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let window_title = self.pid.and_then(macos::focused_window_title);
+            Self {
+                window_title,
+                ..self
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        self
+    }
 }
 
 #[cfg(target_os = "macos")]
