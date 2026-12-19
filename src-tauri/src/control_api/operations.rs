@@ -318,10 +318,17 @@ fn update(app: &AppHandle, operation: Operation, arguments: Value) -> Result<Val
     write_settings(app, settings.clone());
     if operation == Operation::PatchSettings {
         if let Err(error) = apply_audio_settings(app, &previous, &settings) {
-            write_settings(app, previous.clone());
-            if let Err(error) = apply_audio_settings(app, &settings, &previous) {
+            let mut restored = get_settings(app);
+            rollback_audio_settings(&mut restored, &previous, &settings);
+            write_settings(app, restored.clone());
+            if let Err(error) = apply_audio_settings(app, &settings, &restored) {
                 log::warn!("Could not restore audio settings: {error}");
             }
+            apply_runtime_settings(app, &previous, &restored);
+            settings_changed(
+                app,
+                previous.selected_microphone != restored.selected_microphone,
+            );
             return Err(ApiError(409, error.to_string()));
         }
         apply_runtime_settings(app, &previous, &settings);
@@ -452,6 +459,30 @@ fn apply_audio_settings(
     Ok(())
 }
 
+fn rollback_audio_settings(
+    current: &mut AppSettings,
+    previous: &AppSettings,
+    attempted: &AppSettings,
+) {
+    macro_rules! restore {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if attempted.$field != previous.$field && current.$field == attempted.$field {
+                    current.$field = previous.$field.clone();
+                }
+            )+
+        };
+    }
+    restore!(
+        selected_channel,
+        vad_backend,
+        airpods_mode,
+        selected_microphone,
+        clamshell_microphone,
+        always_on_microphone,
+    );
+}
+
 fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &AppSettings) {
     let cli = app.state::<crate::cli::CliArgs>();
     let level: tauri_plugin_log::LogLevel = if cli.debug {
@@ -509,20 +540,100 @@ fn redact(mut settings: AppSettings) -> AppSettings {
 }
 
 fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, ApiError> {
+    if patch.get("external_script_path").is_some()
+        || patch.get("paste_method").and_then(Value::as_str) == Some("external_script")
+    {
+        return Err(ApiError(
+            403,
+            "External scripts must be configured locally in the UI".into(),
+        ));
+    }
+    if patch.get("bindings").is_some()
+        && patch.get("bindings") != Some(&serialize(&current.bindings)?)
+    {
+        return Err(ApiError(
+            403,
+            "Shortcut bindings must be changed locally in the UI".into(),
+        ));
+    }
     if let Some(keys) = patch
         .get_mut("post_process_api_keys")
         .and_then(Value::as_object_mut)
     {
         keys.retain(|_, value| value.as_str() != Some(REDACTED));
     }
+    let supplied_keys = patch
+        .get("post_process_api_keys")
+        .cloned()
+        .unwrap_or_default();
     let mut target = serialize(current)?;
     merge_patch(&mut target, patch);
     if !target.is_object() {
         return Err(ApiError::bad("Settings must be an object"));
     }
     // Deserialization errors may echo user-supplied values, including credentials.
-    serde_json::from_value(target)
-        .map_err(|_| ApiError::bad("Patch does not produce valid settings"))
+    let mut updated: AppSettings = serde_json::from_value(target)
+        .map_err(|_| ApiError::bad("Patch does not produce valid settings"))?;
+
+    let mut ids = std::collections::HashSet::new();
+    for provider in &updated.post_process_providers {
+        if !ids.insert(&provider.id) {
+            return Err(ApiError::bad("Provider IDs must be unique"));
+        }
+        let existing = current
+            .post_process_providers
+            .iter()
+            .find(|p| p.id == provider.id);
+        if let Some(existing) = existing {
+            if (!existing.allow_base_url_edit && existing.base_url != provider.base_url)
+                || existing.allow_base_url_edit != provider.allow_base_url_edit
+            {
+                return Err(ApiError(
+                    403,
+                    "Built-in provider endpoints and provider edit permissions cannot be changed"
+                        .into(),
+                ));
+            }
+        }
+        let changed_origin = existing.is_none_or(|existing| {
+            existing.base_url != provider.base_url
+                && !same_http_origin(&existing.base_url, &provider.base_url)
+        });
+        let supplied_new_key = supplied_keys
+            .get(&provider.id)
+            .and_then(Value::as_str)
+            .is_some_and(|key| {
+                !key.is_empty()
+                    && current
+                        .post_process_api_keys
+                        .get(&provider.id)
+                        .map(String::as_str)
+                        != Some(key)
+            });
+        if changed_origin && !supplied_new_key {
+            updated.post_process_api_keys.remove(&provider.id);
+        }
+    }
+    for removed in current
+        .post_process_providers
+        .iter()
+        .filter(|p| !ids.contains(&p.id))
+    {
+        if !removed.allow_base_url_edit {
+            return Err(ApiError(403, "Built-in providers cannot be removed".into()));
+        }
+        updated.post_process_api_keys.remove(&removed.id);
+    }
+    Ok(updated)
+}
+
+fn same_http_origin(before: &str, after: &str) -> bool {
+    match (reqwest::Url::parse(before), reqwest::Url::parse(after)) {
+        (Ok(before), Ok(after)) if matches!(before.scheme(), "http" | "https") => {
+            before.origin() == after.origin()
+        }
+        _ => false,
+    }
 }
 
 fn merge_patch(target: &mut Value, patch: Value) {
@@ -723,6 +834,92 @@ mod tests {
         assert!(!deleted.post_process_api_keys.contains_key("new"));
         assert!(apply_patch(&settings, json!({"debug_mode":"yes"})).is_err());
         assert!(apply_patch(&settings, json!([])).is_err());
+    }
+
+    #[test]
+    fn settings_reject_builtin_endpoint_changes_even_with_a_new_key() {
+        let current = AppSettings::default();
+        let mut providers = current.post_process_providers.clone();
+        let provider = providers.iter_mut().find(|p| p.id == "openai").unwrap();
+        provider.base_url = "https://other.example/v1".into();
+        let patch = json!({"post_process_providers": providers, "post_process_api_keys":{"openai":"replacement"}});
+        assert_eq!(apply_patch(&current, patch).err().unwrap().0, 403);
+    }
+
+    #[test]
+    fn settings_only_carry_a_custom_key_within_the_same_origin() {
+        let mut current = AppSettings::default();
+        current
+            .post_process_providers
+            .iter_mut()
+            .find(|p| p.id == "custom")
+            .unwrap()
+            .base_url = "https://original.example/v1".into();
+        current
+            .post_process_api_keys
+            .insert("custom".into(), "saved".into());
+        for (base_url, supplied_key, expected) in [
+            ("https://original.example:443/v2", None, Some("saved")),
+            ("http://original.example/v1", None, None),
+            ("https://original.example:8443/v1", None, None),
+            ("https://other.example/v1", Some(REDACTED), None),
+            ("https://other.example/v1", Some("saved"), None),
+            ("https://other.example/v1", Some("new"), Some("new")),
+        ] {
+            let mut providers = current.post_process_providers.clone();
+            providers
+                .iter_mut()
+                .find(|p| p.id == "custom")
+                .unwrap()
+                .base_url = base_url.into();
+            let mut patch = json!({"post_process_providers": providers});
+            if let Some(key) = supplied_key {
+                patch["post_process_api_keys"] = json!({"custom": key});
+            }
+            let updated = apply_patch(&current, patch).unwrap();
+            assert_eq!(
+                updated
+                    .post_process_api_keys
+                    .get("custom")
+                    .map(String::as_str),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn settings_reject_external_script_and_partial_shortcut_mutations() {
+        let current = AppSettings::default();
+        for patch in [
+            json!({"external_script_path":"/tmp/script"}),
+            json!({"external_script_path":null}),
+            json!({"paste_method":"external_script"}),
+            json!({"bindings":{"transcribe":{"current_binding":"Alt+T"}}}),
+            json!({"bindings":null}),
+        ] {
+            assert_eq!(apply_patch(&current, patch).err().unwrap().0, 403);
+        }
+    }
+
+    #[test]
+    fn audio_rollback_preserves_unrelated_and_newer_settings() {
+        let previous = AppSettings::default();
+        let attempted = AppSettings {
+            selected_channel: Some(2),
+            airpods_mode: true,
+            debug_mode: true,
+            ..previous.clone()
+        };
+        let mut latest = AppSettings {
+            selected_channel: Some(3),
+            selected_microphone: Some("New mic".into()),
+            ..attempted.clone()
+        };
+        rollback_audio_settings(&mut latest, &previous, &attempted);
+        assert_eq!(latest.selected_channel, Some(3));
+        assert_eq!(latest.selected_microphone.as_deref(), Some("New mic"));
+        assert!(latest.debug_mode);
+        assert_eq!(latest.airpods_mode, previous.airpods_mode);
     }
 
     #[test]

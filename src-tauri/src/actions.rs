@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -155,6 +155,58 @@ pub(crate) fn clear_dictation_session() {
         .take();
 }
 
+static EDIT_STARTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn edit_selection_is_starting() -> bool {
+    EDIT_STARTING.load(Ordering::Acquire)
+}
+
+struct EditStart<'a> {
+    app: &'a AppHandle,
+    started: bool,
+}
+
+impl<'a> EditStart<'a> {
+    fn begin(app: &'a AppHandle) -> Self {
+        EDIT_STARTING.store(true, Ordering::Release);
+        shortcut::register_cancel_shortcut(app);
+        Self {
+            app,
+            started: false,
+        }
+    }
+}
+
+impl Drop for EditStart<'_> {
+    fn drop(&mut self) {
+        EDIT_STARTING.store(false, Ordering::Release);
+        if !self.started {
+            shortcut::unregister_cancel_shortcut(self.app);
+        }
+    }
+}
+
+fn publish_session(
+    slot: &Mutex<Option<DictationSession>>,
+    session: DictationSession,
+    is_cancelled: impl FnOnce() -> bool,
+) -> bool {
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if is_cancelled() {
+        return false;
+    }
+    *slot = Some(session);
+    true
+}
+
+fn abort_cancelled_start(app: &AppHandle, rm: &AudioRecordingManager, tm: &TranscriptionManager) {
+    rm.abort_recording_start();
+    tm.cancel_stream();
+    clear_dictation_session();
+    set_tray_state(app, TrayIconState::Idle);
+    utils::hide_recording_overlay(app);
+}
+
 fn build_edit_mode_user_message(selected_text: &str, instruction: &str) -> String {
     serde_json::json!({ "selected_text": selected_text, "instruction": instruction }).to_string()
 }
@@ -180,27 +232,18 @@ fn strip_think_block(s: &str) -> &str {
     s
 }
 
-/// Build a static system prompt from a current or legacy template.
-fn build_system_prompt(prompt_template: &str) -> String {
-    // Older defaults wrapped the placeholder in a standalone transcript block.
-    if let Some(instructions) = prompt_template
-        .trim()
-        .strip_prefix("<transcript>\n${output}\n</transcript>\n\n")
-    {
-        return instructions
-            .replacen(
-                "The above is a transcript",
-                "The user message is a transcript",
-                1,
-            )
-            .replace("within the <transcript> tags", "within the transcript")
-            .replace("${output}", "[transcript in the user message]");
+fn build_post_process_messages<'a>(
+    template: &str,
+    transcription: &'a str,
+) -> (String, std::borrow::Cow<'a, str>) {
+    if template.contains("${output}") {
+        (
+            String::new(),
+            template.replace("${output}", transcription).into(),
+        )
+    } else {
+        (template.trim().to_string(), transcription.into())
     }
-
-    prompt_template
-        .replace("${output}", "[transcript in the user message]")
-        .trim()
-        .to_string()
 }
 
 /// Returns `true` when a transcription has no meaningful content to
@@ -283,13 +326,8 @@ async fn post_process_transcription(
     if prompt.prompt.trim().is_empty() {
         return PostProcessOutcome::Failed;
     }
-    run_output_model(
-        settings,
-        build_system_prompt(&prompt.prompt),
-        transcription,
-        false,
-    )
-    .await
+    let (system_prompt, user_message) = build_post_process_messages(&prompt.prompt, transcription);
+    run_output_model(settings, system_prompt, &user_message, false).await
 }
 
 async fn run_output_model(
@@ -320,8 +358,8 @@ async fn run_output_model(
         return PostProcessOutcome::Failed;
     }
 
-    if system_prompt.trim().is_empty() {
-        debug!("Post-processing skipped because the system prompt is empty");
+    if edit_selection && system_prompt.trim().is_empty() {
+        debug!("Edit Mode skipped because its system prompt is empty");
         return PostProcessOutcome::Failed;
     }
 
@@ -351,12 +389,17 @@ async fn run_output_model(
             }
 
             let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-            return match apple_intelligence::process_text_with_system_prompt(
-                &system_prompt,
-                user_message,
-                token_limit,
-            ) {
-                Ok(result) => {
+            let user_message = user_message.to_owned();
+            return match tokio::task::spawn_blocking(move || {
+                apple_intelligence::process_text_with_system_prompt(
+                    &system_prompt,
+                    &user_message,
+                    token_limit,
+                )
+            })
+            .await
+            {
+                Ok(Ok(result)) => {
                     if result.trim().is_empty() {
                         debug!("Apple Intelligence returned an empty response");
                         PostProcessOutcome::Failed
@@ -373,8 +416,12 @@ async fn run_output_model(
                         PostProcessOutcome::Done(result)
                     }
                 }
-                Err(err) => {
+                Ok(Err(err)) => {
                     error!("Apple Intelligence post-processing failed: {}", err);
+                    PostProcessOutcome::Failed
+                }
+                Err(err) => {
+                    error!("Apple Intelligence task failed: {err}");
                     PostProcessOutcome::Failed
                 }
             };
@@ -607,6 +654,11 @@ impl ShortcutAction for TranscribeAction {
         let tm = app.state::<Arc<TranscriptionManager>>();
         let rm = app.state::<Arc<AudioRecordingManager>>();
 
+        let cancel_generation = rm.cancel_generation();
+        let mut edit_start = (binding_id == "edit_selection").then(|| EditStart::begin(app));
+        let edit_cancelled =
+            || binding_id == "edit_selection" && rm.was_cancelled_since(cancel_generation);
+
         // Load ASR model and VAD model in parallel
         let kickoff_started = Instant::now();
         // An empty selection has nothing to load; the check below says so.
@@ -642,7 +694,11 @@ impl ShortcutAction for TranscribeAction {
 
         let binding_id = binding_id.to_string();
         let base_settings = get_settings(app);
-        let app_context = active_app_context();
+        let mut app_context = if edit_start.is_some() {
+            crate::app_context::active_edit_context()
+        } else {
+            active_app_context()
+        };
         let profile = base_settings
             .app_profiles_enabled
             .then(|| resolve_profile(&base_settings.app_profiles, &app_context))
@@ -655,7 +711,16 @@ impl ShortcutAction for TranscribeAction {
             |profile| apply_profile_to_settings(&base_settings, profile),
         );
         let selected_text = if binding_id == "edit_selection" {
-            match utils::capture_selected_text(app) {
+            let selection = utils::capture_selected_text(app);
+            if matches!(&selection, Ok(Some(_)))
+                && !app_context.verifies_edit_target(&crate::app_context::active_edit_context())
+            {
+                app_context = ActiveAppContext::default();
+            }
+            if edit_cancelled() {
+                return;
+            }
+            match selection {
                 Ok(Some(text)) => Some(text),
                 Ok(None) => {
                     warn!("No selected text captured for voice editing; using dictation");
@@ -735,7 +800,16 @@ impl ShortcutAction for TranscribeAction {
 
         let mut recording_error: Option<anyhow::Error> = None;
         let recording_start_time = Instant::now();
-        match rm.try_start_recording(&binding_id, vad_policy) {
+        if edit_cancelled() {
+            abort_cancelled_start(app, &rm, &tm);
+            return;
+        }
+        let recording = rm.try_start_recording(&binding_id, vad_policy);
+        if edit_cancelled() {
+            abort_cancelled_start(app, &rm, &tm);
+            return;
+        }
+        match recording {
             Ok(readiness) => {
                 debug!(
                     "Recording request accepted in {:?}; waiting for first microphone samples",
@@ -792,16 +866,24 @@ impl ShortcutAction for TranscribeAction {
         }
 
         if recording_error.is_none() {
-            *DICTATION_SESSION
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(DictationSession {
-                app_context,
-                settings,
-                post_process,
-                selected_text,
-            });
-            // Dynamically register the cancel shortcut in a separate task to avoid deadlock
-            shortcut::register_cancel_shortcut(app);
+            if !publish_session(
+                &DICTATION_SESSION,
+                DictationSession {
+                    app_context,
+                    settings,
+                    post_process,
+                    selected_text,
+                },
+                edit_cancelled,
+            ) {
+                abort_cancelled_start(app, &rm, &tm);
+                return;
+            }
+            if let Some(edit_start) = &mut edit_start {
+                edit_start.started = true;
+            } else {
+                shortcut::register_cancel_shortcut(app);
+            }
         } else {
             // Starting failed (for example due to blocked microphone permissions).
             // Revert UI state so we don't stay stuck in the recording overlay.
@@ -1084,50 +1166,54 @@ impl ShortcutAction for TranscribeAction {
                                         // UI while this paste ran.
                                         let owns_ui =
                                             || RECORDING_SESSION.load(Ordering::SeqCst) == session;
-                                        let paste_result = if editing && active_app_context() != app_context {
-                                            Err("The active app changed after capturing the selection".into())
-                                        } else {
-                                            utils::paste_with_settings(final_text, ah_clone.clone(), settings)
-                                        };
+                                        let paste_result = utils::paste_with_settings(
+                                            final_text,
+                                            ah_clone.clone(),
+                                            settings,
+                                            editing.then_some(&app_context),
+                                        );
                                         let (outcome, notice) = match paste_result {
-                                                Ok(utils::PasteOutcome::Pasted) => {
-                                                    debug!(
-                                                        "Text pasted successfully in {:?}",
-                                                        paste_time.elapsed()
-                                                    );
-                                                    // Leave a newer session's notice alone.
-                                                    if owns_ui() {
-                                                        notices::clear(
-                                                            &ah_clone,
-                                                            NoticeSource::Dictation,
-                                                        );
-                                                    }
-                                                    let notice = post_process_failed.then(|| {
-                                                        Notice::new(
-                                                            NoticeCode::PostProcessFailed,
-                                                            NoticeSource::Dictation,
-                                                        )
-                                                    });
-                                                    (TranscriptionOutcome::Typed, notice)
-                                                }
-                                                Ok(utils::PasteOutcome::Blocked) => (
-                                                    TranscriptionOutcome::Failed,
-                                                    Some(Notice::new(
-                                                        NoticeCode::PasteBlockedElevated,
+                                            Ok(utils::PasteOutcome::Pasted) => {
+                                                debug!(
+                                                    "Text pasted successfully in {:?}",
+                                                    paste_time.elapsed()
+                                                );
+                                                // Leave a newer session's notice alone.
+                                                if owns_ui() {
+                                                    notices::clear(
+                                                        &ah_clone,
                                                         NoticeSource::Dictation,
-                                                    )),
-                                                ),
-                                                Err(e) => {
-                                                    error!("Failed to paste transcription: {}", e);
-                                                    (
-                                                        TranscriptionOutcome::Failed,
-                                                        Some(Notice::new(
+                                                    );
+                                                }
+                                                let notice = post_process_failed.then(|| {
+                                                    Notice::new(
+                                                        NoticeCode::PostProcessFailed,
+                                                        NoticeSource::Dictation,
+                                                    )
+                                                });
+                                                (TranscriptionOutcome::Typed, notice)
+                                            }
+                                            Ok(utils::PasteOutcome::Blocked) => (
+                                                TranscriptionOutcome::Failed,
+                                                Some(Notice::new(
+                                                    NoticeCode::PasteBlockedElevated,
+                                                    NoticeSource::Dictation,
+                                                )),
+                                            ),
+                                            Err(e) => {
+                                                error!("Failed to paste transcription: {}", e);
+                                                (
+                                                    TranscriptionOutcome::Failed,
+                                                    Some(
+                                                        Notice::new(
                                                             NoticeCode::PasteFailed,
                                                             NoticeSource::Dictation,
-                                                        )),
-                                                    )
-                                                }
-                                            };
+                                                        )
+                                                        .with_detail(e),
+                                                    ),
+                                                )
+                                            }
+                                        };
                                         match (owns_ui(), notice) {
                                             (true, Some(notice)) => {
                                                 notices::raise(&ah_clone, notice)
@@ -1294,9 +1380,9 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
 #[cfg(test)]
 mod tests {
     use super::{
-        build_system_prompt, complete_unless_cancelled, is_blank_transcription,
-        non_blank_post_processed_text, post_process_transcription, should_use_streaming_overlay,
-        strip_invisible_chars, strip_think_block, PostProcessOutcome,
+        complete_unless_cancelled, is_blank_transcription, non_blank_post_processed_text,
+        post_process_transcription, should_use_streaming_overlay, strip_invisible_chars,
+        strip_think_block, PostProcessOutcome,
     };
     use crate::settings::{get_default_settings, AppSettings, OverlayStyle};
     use std::future;
@@ -1417,17 +1503,22 @@ mod tests {
     }
 
     #[test]
-    fn legacy_prompts_reference_the_separate_transcript_message() {
-        assert_eq!(
-            build_system_prompt("Proofread: ${output}\nKeep all names."),
-            "Proofread: [transcript in the user message]\nKeep all names."
-        );
-        assert_eq!(
-            build_system_prompt(
-                "<transcript>\n${output}\n</transcript>\n\nThe above is a transcript."
-            ),
-            "The user message is a transcript."
-        );
+    fn a_cancelled_start_does_not_publish_a_dictation_session() {
+        let slot = std::sync::Mutex::new(None);
+        let generation = std::sync::atomic::AtomicU64::new(1);
+        let started_at = generation.load(Ordering::SeqCst);
+        let session = || super::DictationSession {
+            app_context: Default::default(),
+            settings: AppSettings::default(),
+            post_process: false,
+            selected_text: Some("selected".into()),
+        };
+        let cancelled = || generation.load(Ordering::SeqCst) != started_at;
+        generation.fetch_add(1, Ordering::SeqCst);
+        assert!(!super::publish_session(&slot, session(), cancelled));
+        assert!(slot.lock().unwrap().is_none());
+        assert!(super::publish_session(&slot, session(), || false));
+        assert!(slot.lock().unwrap().is_some());
     }
 
     #[test]
@@ -1447,10 +1538,11 @@ mod tests {
     }
 
     #[test]
-    fn a_post_processing_reply_is_done() {
+    fn legacy_prompt_interpolates_into_the_user_message() {
         let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
         let mut settings = post_process_settings(&url);
-        settings.post_process_prompts[0].prompt = "Proofread: ${output}".to_string();
+        settings.post_process_prompts[0].prompt =
+            "<transcript>${output}</transcript>\nProofread this.".to_string();
         assert_eq!(
             run_post_process(&settings, "raw dictation"),
             PostProcessOutcome::Done("polished".to_string())
@@ -1458,7 +1550,23 @@ mod tests {
         assert_eq!(
             request.join().unwrap()["messages"],
             serde_json::json!([
-                {"role": "system", "content": "Proofread: [transcript in the user message]"},
+                {"role": "user", "content": "<transcript>raw dictation</transcript>\nProofread this."},
+            ])
+        );
+    }
+
+    #[test]
+    fn default_prompt_uses_static_system_instructions() {
+        let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
+        let settings = post_process_settings(&url);
+        assert_eq!(
+            run_post_process(&settings, "raw dictation"),
+            PostProcessOutcome::Done("polished".into()),
+        );
+        assert_eq!(
+            request.join().unwrap()["messages"],
+            serde_json::json!([
+                {"role": "system", "content": settings.post_process_prompts[0].prompt.trim()},
                 {"role": "user", "content": "raw dictation"},
             ])
         );

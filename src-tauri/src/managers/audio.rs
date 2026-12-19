@@ -462,12 +462,92 @@ impl Drop for RecordingOutput {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct MediaToggle {
+    _session: mpsc::Sender<()>,
+}
+
+#[cfg(target_os = "macos")]
+impl MediaToggle {
+    fn begin(_app: &tauri::AppHandle) -> Self {
+        static MEDIA_CONTROL: Mutex<()> = Mutex::new(());
+        let (session, finished) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("recording-media".into())
+            .spawn(move || {
+                // Serialize pause/resume across back-to-back recordings.
+                let _control = MEDIA_CONTROL
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut paused = Vec::new();
+                for player in ["com.apple.Music", "com.spotify.client"] {
+                    if !matches!(finished.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                        break;
+                    }
+                    if let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(
+                        &objc2_foundation::NSString::from_str(player),
+                    ).firstObject() {
+                        if Self::command(player, "playing", "pause") {
+                            paused.push((player, app));
+                        }
+                    }
+                }
+                // Dropping the sender signals that recording has ended.
+                let _ = finished.recv();
+                for (player, app) in paused {
+                    if !app.isTerminated() {
+                        Self::command(player, "paused", "play");
+                    }
+                }
+            });
+        if let Err(error) = worker {
+            warn!("Could not start recording media worker: {error}");
+        }
+        Self { _session: session }
+    }
+
+    fn command(player: &str, state: &str, command: &str) -> bool {
+        let script = format!(
+            r#"with timeout of 2 seconds
+                if application id "{player}" is running then
+                    tell application id "{player}"
+                        if player state is {state} then
+                            {command}
+                            return true
+                        end if
+                    end tell
+                end if
+            end timeout
+            return false"#
+        );
+        match std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .output()
+        {
+            Ok(output) if output.status.success() => output.stdout == b"true\n",
+            Ok(output) => {
+                debug!(
+                    "Could not {command} {player}: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+                false
+            }
+            Err(error) => {
+                debug!("Could not {command} {player}: {error}");
+                false
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 struct MediaToggle {
     app: tauri::AppHandle,
     active: Arc<AtomicBool>,
     sent: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl MediaToggle {
     fn begin(app: &tauri::AppHandle) -> Self {
         let active = Arc::new(AtomicBool::new(true));
@@ -502,6 +582,7 @@ impl MediaToggle {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Drop for MediaToggle {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
@@ -1561,6 +1642,18 @@ impl AudioRecordingManager {
         // across a slow CoreAudio open/close → main-thread deadlock / UI
         // freeze).
         self.recording_active.load(Ordering::SeqCst)
+    }
+
+    /// Discard a cancelled startup and close an on-demand stream immediately.
+    pub fn abort_recording_start(&self) {
+        self.cancel_recording();
+        let state = self.state.lock().unwrap();
+        if matches!(*state, RecordingState::Idle)
+            && matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand)
+        {
+            self.close_generation.fetch_add(1, Ordering::SeqCst);
+            self.stop_microphone_stream();
+        }
     }
 
     /// Cancel any ongoing recording without returning audio samples

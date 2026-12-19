@@ -9,7 +9,7 @@ static PROTECTED_TEXT: Lazy<Regex> = Lazy::new(|| {
     // Consume protected spans as units so a URL inside code, for example,
     // cannot split the code into separate matches.
     Regex::new(
-        r#"(?is:`{3}.*?(?:`{3}|\z))|`[^`\r\n]*`|(?i:https?://)[^\s<>`"'\[\]]+|(?:^|[\s("'=:\[{])(/[^/\s`"'<>|\[\]{}(),;]+(?:/[^\s`"'<>|\[\]{}(),;]*)?)"#,
+        r#"(?is:`{3}.*?(?:`{3}|\z))|``(?:[^`\r\n]|`[^`\r\n])*``|`[^`\r\n]*`|(?i:https?://)[^\s<>`"'\[\]]+|(?:^|[\s("'=:\[{])((?:[A-Za-z]:[\\/]|\.{1,2}/|/)[^/\s`"'<>|\[\]{}(),;]+(?:/[^\s`"'<>|\[\]{}(),;]*)?)"#,
     )
     .expect("valid protected text pattern")
 });
@@ -1123,6 +1123,16 @@ mod replacement_tests {
         assert_eq!(
             apply_replacement_rules("cat ```\ncat", &[rule("cat", "dog")]),
             "dog ```\ncat"
+        );
+    }
+
+    #[test]
+    fn replacement_rules_protect_double_backticks_and_additional_paths() {
+        let rules = [rule("cat", "dog")];
+        let protected = r#"``cat `cat` name`` C:\cat\cat D:/cat/cat ./cat ../cat/cat"#;
+        assert_eq!(
+            apply_replacement_rules(&format!("cat {protected} cat"), &rules),
+            format!("dog {protected} dog"),
         );
     }
 

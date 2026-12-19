@@ -991,8 +991,18 @@ pub(crate) fn paste_with_settings(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
+    edit_target: Option<&crate::app_context::ActiveAppContext>,
 ) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if edit_target.is_some_and(|target| {
+        !target.verifies_edit_target(&crate::app_context::active_edit_context())
+    }) {
+        write_text_to_clipboard(&app_handle, &text).map_err(|error| {
+            format!("Could not verify the Edit Mode target or copy the edited text: {error}")
+        })?;
+        return Err("Could not verify the Edit Mode target. Edited text was copied to the clipboard for manual paste.".into());
+    }
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
     // not say so, so ask before pasting instead of trusting the result. The

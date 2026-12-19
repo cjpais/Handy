@@ -6,7 +6,7 @@ use super::{
 use serde_json::{json, Value};
 use std::future::Future;
 
-pub(super) const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+pub(super) const VERSIONS: &[&str] = &["2025-06-18", "2025-11-25"];
 
 struct Tool {
     name: &'static str,
@@ -145,6 +145,14 @@ mod tests {
 
     async fn no_tool(_: Operation, _: Value) -> Result<Value, ApiError> {
         panic!("unexpected tool dispatch");
+    }
+
+    #[tokio::test]
+    async fn batch_capable_protocol_version_is_not_negotiated() {
+        let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#;
+        let response = dispatch(request, no_tool).await.body.unwrap();
+        assert_eq!(response["result"]["protocolVersion"], "2025-06-18");
+        assert!(!VERSIONS.contains(&"2025-03-26"));
     }
 
     #[tokio::test]

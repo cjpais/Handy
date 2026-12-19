@@ -79,6 +79,8 @@ interface SettingsStore {
 // Note: Default settings are now fetched from Rust via commands.getDefaultSettings()
 // This ensures platform-specific defaults (like overlay_position, shortcuts, paste_method) work correctly
 
+let initialization: Promise<void> | undefined;
+
 const DEFAULT_AUDIO_DEVICE: AudioDevice = {
   index: "default",
   name: "Default",
@@ -681,40 +683,41 @@ export const useSettingsStore = create<SettingsStore>()(
     },
 
     // Initialize everything
-    initialize: async () => {
-      const {
-        refreshSettings,
-        checkCustomSounds,
-        loadDefaultSettings,
-        loadUpdateChecksLocked,
-      } = get();
+    initialize: () =>
+      (initialization ??= (async () => {
+        const {
+          refreshSettings,
+          checkCustomSounds,
+          loadDefaultSettings,
+          loadUpdateChecksLocked,
+        } = get();
 
-      // Subscribe before the initial fetch so changes from the control API
-      // also reach the settings window while it is opening.
-      await Promise.all([
-        listen("model-state-changed", () => {
-          void get().refreshSettings();
-        }),
-        listen<{ setting?: string }>("settings-changed", (event) => {
-          void get().refreshSettings();
-          if (event.payload.setting === "selected_microphone") {
-            void get().refreshAudioDevices();
-          }
-        }),
-      ]).catch((error) =>
-        console.error("Failed to listen for settings changes:", error),
-      );
+        // Subscribe before the initial fetch so changes from the control API
+        // also reach the settings window while it is opening.
+        await Promise.all([
+          listen("model-state-changed", () => {
+            void get().refreshSettings();
+          }),
+          listen<{ setting?: string }>("settings-changed", (event) => {
+            void get().refreshSettings();
+            if (event.payload.setting === "selected_microphone") {
+              void get().refreshAudioDevices();
+            }
+          }),
+        ]).catch((error) =>
+          console.error("Failed to listen for settings changes:", error),
+        );
 
-      // Note: Audio devices are NOT refreshed here. The frontend (App.tsx)
-      // is responsible for calling refreshAudioDevices/refreshOutputDevices
-      // after onboarding completes. This avoids triggering permission dialogs
-      // on macOS before the user is ready.
-      await Promise.all([
-        loadDefaultSettings(),
-        refreshSettings(),
-        checkCustomSounds(),
-        loadUpdateChecksLocked(),
-      ]);
-    },
+        // Note: Audio devices are NOT refreshed here. The frontend (App.tsx)
+        // is responsible for calling refreshAudioDevices/refreshOutputDevices
+        // after onboarding completes. This avoids triggering permission dialogs
+        // on macOS before the user is ready.
+        await Promise.all([
+          loadDefaultSettings(),
+          refreshSettings(),
+          checkCustomSounds(),
+          loadUpdateChecksLocked(),
+        ]);
+      })()),
   })),
 );

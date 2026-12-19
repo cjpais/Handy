@@ -58,10 +58,12 @@ pub fn handle_shortcut_event(
         return;
     };
 
-    // Cancel binding: only fires when recording and key is pressed
+    // Cancel is available during recording and Edit Mode startup.
     if binding_id == "cancel" {
         let audio_manager = app.state::<Arc<AudioRecordingManager>>();
-        if audio_manager.is_recording() && is_pressed {
+        if is_pressed
+            && (audio_manager.is_recording() || crate::actions::edit_selection_is_starting())
+        {
             action.start(app, binding_id, hotkey_string);
         }
         return;

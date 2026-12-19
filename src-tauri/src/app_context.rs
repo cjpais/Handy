@@ -5,17 +5,121 @@ use std::collections::HashSet;
 pub struct ActiveAppContext {
     pub bundle_id: Option<String>,
     pub app_name: Option<String>,
+    pid: Option<i32>,
+    window_title: Option<String>,
+}
+
+impl ActiveAppContext {
+    pub fn verifies_edit_target(&self, current: &Self) -> bool {
+        self == current
+            && self.bundle_id.as_ref().is_some_and(|id| !id.is_empty())
+            && self.app_name.as_ref().is_some_and(|name| !name.is_empty())
+            && self.pid.is_some()
+            && self
+                .window_title
+                .as_ref()
+                .is_some_and(|title| !title.is_empty())
+    }
 }
 
 pub fn active_app_context() -> ActiveAppContext {
+    frontmost_app(false)
+}
+
+pub fn active_edit_context() -> ActiveAppContext {
+    frontmost_app(true)
+}
+
+fn frontmost_app(
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] verify_window: bool,
+) -> ActiveAppContext {
     #[cfg(target_os = "macos")]
     if let Some(app) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication() {
+        let pid = app.processIdentifier();
         return ActiveAppContext {
             bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
             app_name: app.localizedName().map(|name| name.to_string()),
+            pid: Some(pid),
+            window_title: verify_window
+                .then(|| macos::focused_window_title(pid))
+                .flatten(),
         };
     }
     ActiveAppContext::default()
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use objc2_foundation::NSString;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
+        fn AXUIElementGetTypeID() -> usize;
+        fn AXUIElementSetMessagingTimeout(element: *const c_void, timeout: f32) -> i32;
+        fn AXUIElementCopyAttributeValue(
+            element: *const c_void,
+            attribute: *const NSString,
+            value: *mut *const c_void,
+        ) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(value: *const c_void);
+        fn CFGetTypeID(value: *const c_void) -> usize;
+        fn CFStringGetTypeID() -> usize;
+    }
+
+    struct OwnedCf(*const c_void);
+
+    impl Drop for OwnedCf {
+        fn drop(&mut self) {
+            // SAFETY: Each instance owns a non-null Create/Copy reference.
+            unsafe { CFRelease(self.0) };
+        }
+    }
+
+    impl OwnedCf {
+        fn copy_attribute(&self, name: &str) -> Option<Self> {
+            let attribute = NSString::from_str(name);
+            let mut value = ptr::null();
+            // SAFETY: The callers check that self is an AXUIElement. NSString
+            // bridges to CFString and value is a writable out parameter.
+            let error = unsafe { AXUIElementCopyAttributeValue(self.0, &*attribute, &mut value) };
+            if error == 0 && !value.is_null() {
+                Some(Self(value))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub(super) fn focused_window_title(pid: i32) -> Option<String> {
+        // SAFETY: AX creates an application element for the supplied PID.
+        let app = unsafe { AXUIElementCreateApplication(pid) };
+        if app.is_null() {
+            return None;
+        }
+        let app = OwnedCf(app);
+        // SAFETY: app is an owned AXUIElement.
+        unsafe { AXUIElementSetMessagingTimeout(app.0, 0.15) };
+        let window = app.copy_attribute("AXFocusedWindow")?;
+        // SAFETY: window owns a live CF value. Check its type before use.
+        if unsafe { CFGetTypeID(window.0) != AXUIElementGetTypeID() } {
+            return None;
+        }
+        // SAFETY: window was checked to be an AXUIElement.
+        unsafe { AXUIElementSetMessagingTimeout(window.0, 0.15) };
+        let title = window.copy_attribute("AXTitle")?;
+        // SAFETY: title owns a live CF value. CFString bridges to NSString.
+        if unsafe { CFGetTypeID(title.0) != CFStringGetTypeID() } {
+            return None;
+        }
+        Some(unsafe { &*title.0.cast::<NSString>() }.to_string())
+    }
 }
 
 pub fn resolve_profile<'a>(
@@ -88,6 +192,54 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
+    fn edit_context() -> ActiveAppContext {
+        ActiveAppContext {
+            bundle_id: Some("com.example.editor".into()),
+            app_name: Some("Editor".into()),
+            pid: Some(123),
+            window_title: Some("Draft".into()),
+        }
+    }
+
+    #[test]
+    fn edit_target_requires_a_verifiable_context_on_both_sides() {
+        let empty = ActiveAppContext::default();
+        assert!(!empty.verifies_edit_target(&empty));
+        assert!(!empty.verifies_edit_target(&edit_context()));
+        assert!(!edit_context().verifies_edit_target(&empty));
+        let missing_window = ActiveAppContext {
+            window_title: None,
+            ..edit_context()
+        };
+        assert!(!missing_window.verifies_edit_target(&missing_window));
+    }
+
+    #[test]
+    fn edit_target_rejects_app_process_or_window_mismatches() {
+        let before = edit_context();
+        assert!(before.verifies_edit_target(&edit_context()));
+        for after in [
+            ActiveAppContext {
+                bundle_id: Some("com.example.other".into()),
+                ..edit_context()
+            },
+            ActiveAppContext {
+                app_name: Some("Other".into()),
+                ..edit_context()
+            },
+            ActiveAppContext {
+                pid: Some(321),
+                ..edit_context()
+            },
+            ActiveAppContext {
+                window_title: Some("Other draft".into()),
+                ..edit_context()
+            },
+        ] {
+            assert!(!before.verifies_edit_target(&after));
+        }
+    }
+
     #[test]
     fn enabled_exact_bundle_beats_substring_and_name_matches() {
         let mut profiles = [
@@ -101,6 +253,7 @@ mod tests {
         let mut ctx = ActiveAppContext {
             bundle_id: Some("com.microsoft.VSCode".into()),
             app_name: Some("Visual Studio Code".into()),
+            ..ActiveAppContext::default()
         };
         assert_eq!(resolve_profile(&profiles, &ctx).unwrap().id, "exact");
         profiles[3].enabled = false;

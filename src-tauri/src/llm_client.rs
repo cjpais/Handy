@@ -145,6 +145,7 @@ const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 struct AnthropicMessagesRequest {
     model: String,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
     system: String,
     messages: Vec<ChatMessage>,
 }
@@ -457,16 +458,17 @@ pub async fn send_chat_completion_with_schema(
 
     let client = create_client(provider, &api_key)?;
 
-    let messages = vec![
-        ChatMessage {
+    let mut messages = Vec::with_capacity(2);
+    if !system_prompt.is_empty() {
+        messages.push(ChatMessage {
             role: "system".to_string(),
             content: system_prompt,
-        },
-        ChatMessage {
-            role: "user".to_string(),
-            content: user_content,
-        },
-    ];
+        });
+    }
+    messages.push(ChatMessage {
+        role: "user".to_string(),
+        content: user_content,
+    });
 
     // Build response_format if schema is provided
     let response_format = json_schema.map(|schema| ResponseFormat {
