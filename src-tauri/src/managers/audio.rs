@@ -102,7 +102,7 @@ fn set_mute(mute: bool) {
 
     #[cfg(target_os = "macos")]
     {
-        if !macos_output_mute::set(mute) {
+        if !macos_output::set(mute) {
             use std::process::Command;
             debug!("Output device has no mute switch CoreAudio can set; using osascript");
             let script = format!(
@@ -118,7 +118,7 @@ fn set_mute(mute: bool) {
 /// switch AppleScript's `output muted` uses, but takes well under a
 /// millisecond instead of about 140 ms per osascript run.
 #[cfg(target_os = "macos")]
-mod macos_output_mute {
+mod macos_output {
     use std::ffi::c_void;
 
     #[repr(C)]
@@ -144,6 +144,16 @@ mod macos_output_mute {
         element: 0,
     };
 
+    const OUTPUT_VOLUME: PropertyAddress = PropertyAddress {
+        selector: fourcc(b"volm"),
+        ..OUTPUT_MUTE
+    };
+
+    const VIRTUAL_MAIN_VOLUME: PropertyAddress = PropertyAddress {
+        selector: fourcc(b"vmvc"),
+        ..OUTPUT_VOLUME
+    };
+
     #[link(name = "CoreAudio", kind = "framework")]
     unsafe extern "C" {
         fn AudioObjectGetPropertyData(
@@ -164,10 +174,10 @@ mod macos_output_mute {
         ) -> i32;
     }
 
-    fn read_u32(object: u32, address: &PropertyAddress) -> Option<u32> {
+    fn read_scalar(object: u32, address: &PropertyAddress) -> Option<u32> {
         let mut value = 0_u32;
-        let mut size = std::mem::size_of::<u32>() as u32;
-        // SAFETY: value is a u32 and size says so. CoreAudio writes at most size bytes.
+        let mut size = 4;
+        // SAFETY: all queried properties and the output buffer are four bytes.
         let status = unsafe {
             AudioObjectGetPropertyData(
                 object,
@@ -182,11 +192,11 @@ mod macos_output_mute {
     }
 
     fn default_output_device() -> Option<u32> {
-        read_u32(SYSTEM_OBJECT, &DEFAULT_OUTPUT_DEVICE).filter(|&id| id != 0)
+        read_scalar(SYSTEM_OBJECT, &DEFAULT_OUTPUT_DEVICE).filter(|&id| id != 0)
     }
 
     pub fn get() -> Option<bool> {
-        read_u32(default_output_device()?, &OUTPUT_MUTE).map(|v| v != 0)
+        read_scalar(default_output_device()?, &OUTPUT_MUTE).map(|v| v != 0)
     }
 
     /// Returns false when the device has no mute switch CoreAudio can set.
@@ -194,12 +204,15 @@ mod macos_output_mute {
         let Some(device) = default_output_device() else {
             return false;
         };
-        let value = u32::from(mute);
-        // SAFETY: value is a u32 and the size passed says so.
+        write_scalar(device, &OUTPUT_MUTE, u32::from(mute))
+    }
+
+    fn write_scalar(device: u32, address: &PropertyAddress, value: u32) -> bool {
+        // SAFETY: all written properties and the input buffer are four bytes.
         let status = unsafe {
             AudioObjectSetPropertyData(
                 device,
-                &OUTPUT_MUTE,
+                address,
                 0,
                 std::ptr::null(),
                 std::mem::size_of::<u32>() as u32,
@@ -207,6 +220,85 @@ mod macos_output_mute {
             )
         };
         status == 0
+    }
+
+    pub(super) enum SavedVolume {
+        Scalar {
+            device: u32,
+            virtual_main: bool,
+            value: u32,
+        },
+        AppleScript {
+            device: u32,
+            percent: u8,
+        },
+    }
+
+    fn set_volume_percent(percent: u8) -> bool {
+        std::process::Command::new("osascript")
+            .args(["-e", &format!("set volume output volume {percent}")])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    impl SavedVolume {
+        pub fn duck(multiplier: f32) -> Option<Self> {
+            let device = default_output_device()?;
+            for (virtual_main, address) in [(false, &OUTPUT_VOLUME), (true, &VIRTUAL_MAIN_VOLUME)] {
+                if let Some(value) = read_scalar(device, address) {
+                    let target = (f32::from_bits(value) * multiplier).to_bits();
+                    if write_scalar(device, address, target) {
+                        return Some(Self::Scalar {
+                            device,
+                            virtual_main,
+                            value,
+                        });
+                    }
+                }
+            }
+
+            let output = std::process::Command::new("osascript")
+                .args(["-e", "output volume of (get volume settings)"])
+                .output()
+                .ok()
+                .filter(|output| output.status.success())?;
+            let percent = std::str::from_utf8(&output.stdout)
+                .ok()?
+                .trim()
+                .parse::<u8>()
+                .ok()?;
+            let target = (f32::from(percent) * multiplier).round() as u8;
+            if default_output_device() == Some(device) && set_volume_percent(target) {
+                Some(Self::AppleScript { device, percent })
+            } else {
+                None
+            }
+        }
+    }
+
+    impl Drop for SavedVolume {
+        fn drop(&mut self) {
+            let restored = match *self {
+                Self::Scalar {
+                    device,
+                    virtual_main,
+                    value,
+                } => {
+                    let address = if virtual_main {
+                        &VIRTUAL_MAIN_VOLUME
+                    } else {
+                        &OUTPUT_VOLUME
+                    };
+                    write_scalar(device, address, value)
+                }
+                Self::AppleScript { device, percent } => {
+                    default_output_device() == Some(device) && set_volume_percent(percent)
+                }
+            };
+            if !restored {
+                log::warn!("Could not restore recording output volume");
+            }
+        }
     }
 }
 
@@ -301,7 +393,7 @@ fn get_mute() -> Option<bool> {
 fn get_mute() -> Option<bool> {
     use std::process::Command;
 
-    if let Some(muted) = macos_output_mute::get() {
+    if let Some(muted) = macos_output::get() {
         return Some(muted);
     }
     let out = Command::new("osascript")
@@ -351,14 +443,76 @@ pub enum MicrophoneMode {
     OnDemand,
 }
 
-/// Tracks our forced "mute while recording" so we can restore the user's audio
-/// exactly as it was. `did_mute` is true while our mute is active; `prev_muted`
-/// is the system mute state captured just before we muted, used to decide
-/// whether to unmute on stop (so a system that was already muted stays muted).
-#[derive(Debug, Default, Clone, Copy)]
-struct MuteState {
-    did_mute: bool,
-    prev_muted: Option<bool>,
+/// The output changes associated with the current recording.
+#[derive(Default)]
+struct RecordingOutput {
+    /// Outer Option tracks whether the app applied mute. Inner Option holds the
+    /// previous mute state when it was readable.
+    mute: Option<Option<bool>>,
+    #[cfg(target_os = "macos")]
+    volume: Option<macos_output::SavedVolume>,
+    media: Option<MediaToggle>,
+}
+
+impl Drop for RecordingOutput {
+    fn drop(&mut self) {
+        if let Some(previous) = self.mute.take() {
+            restore_mute(previous);
+        }
+    }
+}
+
+struct MediaToggle {
+    app: tauri::AppHandle,
+    active: Arc<AtomicBool>,
+    sent: Arc<AtomicBool>,
+}
+
+impl MediaToggle {
+    fn begin(app: &tauri::AppHandle) -> Self {
+        let active = Arc::new(AtomicBool::new(true));
+        let sent = Arc::new(AtomicBool::new(false));
+        let active_on_main = Arc::clone(&active);
+        let sent_on_main = Arc::clone(&sent);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if active_on_main.load(Ordering::Acquire) {
+                sent_on_main.store(Self::send(&handle), Ordering::Release);
+            }
+        });
+        Self {
+            app: app.clone(),
+            active,
+            sent,
+        }
+    }
+
+    fn send(app: &tauri::AppHandle) -> bool {
+        use enigo::{Direction, Key, Keyboard};
+        app.try_state::<crate::input::EnigoState>()
+            .and_then(|state| {
+                state
+                    .0
+                    .lock()
+                    .ok()?
+                    .key(Key::MediaPlayPause, Direction::Click)
+                    .ok()
+            })
+            .is_some()
+    }
+}
+
+impl Drop for MediaToggle {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        let sent = Arc::clone(&self.sent);
+        let handle = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if sent.load(Ordering::Acquire) {
+                Self::send(&handle);
+            }
+        });
+    }
 }
 
 /// The persisted microphone preference currently in effect. Clamshell and
@@ -593,7 +747,7 @@ pub struct AudioRecordingManager {
     on_audio: AudioFrameCallback,
     is_open: Arc<Mutex<bool>>,
     is_recording: Arc<Mutex<bool>>,
-    mute_state: Arc<Mutex<MuteState>>,
+    recording_output: Arc<Mutex<RecordingOutput>>,
     close_generation: Arc<AtomicU64>,
     cancel_generation: Arc<AtomicU64>,
     /// Lock-free mirror of "is the state in {Recording, Stopping}",
@@ -650,7 +804,7 @@ impl AudioRecordingManager {
             on_audio,
             is_open: Arc::new(Mutex::new(false)),
             is_recording: Arc::new(Mutex::new(false)),
-            mute_state: Arc::new(Mutex::new(MuteState::default())),
+            recording_output: Arc::new(Mutex::new(RecordingOutput::default())),
             close_generation: Arc::new(AtomicU64::new(0)),
             cancel_generation: Arc::new(AtomicU64::new(0)),
             recording_active: Arc::new(AtomicBool::new(false)),
@@ -859,44 +1013,48 @@ impl AudioRecordingManager {
 
     /* ---------- microphone life-cycle -------------------------------------- */
 
-    /// Applies mute if mute_while_recording is enabled and stream is open.
-    /// Snapshots the system's prior mute state first so `remove_mute` can
-    /// restore it instead of unconditionally unmuting.
-    pub fn apply_mute(&self) {
-        let settings = get_settings(&self.app_handle);
-        if !settings.mute_while_recording {
+    /// Mute after the start chime, provided the same recording is still active.
+    pub fn apply_mute(&self, generation: u64) {
+        if !get_settings(&self.app_handle).mute_while_recording {
             return;
         }
-
-        // Lock order: is_open before mute_state (matches stop_microphone_stream).
         let is_open = self.is_open.lock().unwrap();
-        let mut mute_guard = self.mute_state.lock().unwrap();
-        // Already muted this session — don't re-snapshot, or a duplicate/late
-        // apply would overwrite prev_muted with our own forced-muted state and
-        // strand audio muted on stop.
-        if mute_guard.did_mute {
-            return;
-        }
-        if *is_open {
-            mute_guard.prev_muted = get_mute();
+        let mut output = self.recording_output.lock().unwrap();
+        if *is_open && self.is_recording_readiness_current(generation) && output.mute.is_none() {
+            output.mute = Some(get_mute());
             set_mute(true);
-            mute_guard.did_mute = true;
-            debug!("Mute applied (prev_muted={:?})", mute_guard.prev_muted);
         }
     }
 
-    /// Removes mute if it was applied, restoring the system's prior mute state
-    /// (a system already muted before recording stays muted).
-    pub fn remove_mute(&self) {
-        let mut mute_guard = self.mute_state.lock().unwrap();
-        if mute_guard.did_mute {
-            restore_mute(mute_guard.prev_muted);
-            mute_guard.did_mute = false;
-            debug!(
-                "Mute removed (restored prev_muted={:?})",
-                mute_guard.prev_muted
-            );
+    fn prepare_recording_output(&self, generation: u64, settings: &AppSettings) {
+        if settings.pause_media_while_recording {
+            self.recording_output.lock().unwrap().media =
+                Some(MediaToggle::begin(&self.app_handle));
         }
+        #[cfg(target_os = "macos")]
+        if settings.audio_ducking_enabled && !settings.mute_while_recording {
+            let output = Arc::clone(&self.recording_output);
+            let capture_generation = Arc::clone(&self.capture_generation);
+            let multiplier = settings.audio_ducking_level;
+            std::thread::spawn(move || {
+                let mut output = output.lock().unwrap();
+                if capture_generation.load(Ordering::Acquire) == generation {
+                    output.volume = macos_output::SavedVolume::duck(multiplier);
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = generation;
+    }
+
+    pub fn finish_recording_output_on_exit(&self) {
+        let _state = self.state.lock().unwrap();
+        self.invalidate_recording_readiness();
+        self.restore_recording_output();
+    }
+
+    pub fn restore_recording_output(&self) {
+        *self.recording_output.lock().unwrap() = RecordingOutput::default();
     }
 
     pub fn start_microphone_stream(&self) -> Result<(), anyhow::Error> {
@@ -925,13 +1083,7 @@ impl AudioRecordingManager {
 
             // Torn down inline rather than via stop_microphone_stream(), which
             // takes the `is_open` lock we are already holding.
-            {
-                let mut mute_guard = self.mute_state.lock().unwrap();
-                if mute_guard.did_mute {
-                    restore_mute(mute_guard.prev_muted);
-                    mute_guard.did_mute = false;
-                }
-            }
+            self.restore_recording_output();
             let failed = self.recorder.lock().unwrap().take();
             if let Some(microphone) = failed {
                 self.close_microphone(microphone);
@@ -944,17 +1096,7 @@ impl AudioRecordingManager {
 
         let start_time = Instant::now();
 
-        // Don't mute immediately - caller will handle muting after audio feedback.
-        // The previous stream restored audio on close, so did_mute should already
-        // be false here; if it somehow isn't, restore rather than just clearing the
-        // flag, which would strand system audio muted.
-        {
-            let mut mute_guard = self.mute_state.lock().unwrap();
-            if mute_guard.did_mute {
-                restore_mute(mute_guard.prev_muted);
-                mute_guard.did_mute = false;
-            }
-        }
+        self.restore_recording_output();
 
         // Get the selected device from settings, considering clamshell mode.
         // No pre-flight enumeration here: when nothing is configured the
@@ -1026,13 +1168,7 @@ impl AudioRecordingManager {
             return;
         }
 
-        {
-            let mut mute_guard = self.mute_state.lock().unwrap();
-            if mute_guard.did_mute {
-                restore_mute(mute_guard.prev_muted);
-            }
-            mute_guard.did_mute = false;
-        }
+        self.restore_recording_output();
 
         let microphone = self.recorder.lock().unwrap().take();
         if let Some(microphone) = microphone {
@@ -1187,6 +1323,7 @@ impl AudioRecordingManager {
                             binding_id: binding_id.to_string(),
                         },
                     );
+                    self.prepare_recording_output(generation, &get_settings(&self.app_handle));
                     debug!("Recording requested for binding {binding_id}");
                     return Ok(RecordingReadiness {
                         receiver,
@@ -1351,6 +1488,7 @@ impl AudioRecordingManager {
             RecordingState::Recording {
                 binding_id: ref active,
             } if active == binding_id => {
+                self.restore_recording_output();
                 self.set_state(&mut state, RecordingState::Stopping);
                 drop(state);
 
@@ -1430,6 +1568,7 @@ impl AudioRecordingManager {
         self.invalidate_recording_readiness();
         self.cancel_generation.fetch_add(1, Ordering::AcqRel);
         let mut state = self.state.lock().unwrap();
+        self.restore_recording_output();
 
         match *state {
             RecordingState::Recording { .. } => {
@@ -1467,7 +1606,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn coreaudio_mute_reads_the_same_switch_as_applescript() {
-        let Some(coreaudio) = macos_output_mute::get() else {
+        let Some(coreaudio) = macos_output::get() else {
             return; // no output device with a mute switch, e.g. on CI
         };
         let out = std::process::Command::new("osascript")

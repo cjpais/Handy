@@ -538,6 +538,47 @@ mod tests {
     }
 
     #[test]
+    fn recording_quality_settings_patch_and_reset_to_defaults() {
+        let current = AppSettings::default();
+        let changed = apply_patch(
+            &current,
+            json!({
+                "audio_ducking_enabled": true,
+                "audio_ducking_level": 1.5,
+                "pause_media_while_recording": true,
+                "silence_gate_enabled": false,
+                "clipboard_handling": "copy_on_failure"
+            }),
+        )
+        .unwrap();
+        assert!(changed.audio_ducking_enabled);
+        assert_eq!(changed.audio_ducking_level, 1.0);
+        assert!(changed.pause_media_while_recording);
+        assert!(!changed.silence_gate_enabled);
+        assert_eq!(
+            changed.clipboard_handling,
+            crate::settings::ClipboardHandling::CopyOnFailure
+        );
+
+        let clamped = apply_patch(&changed, json!({"audio_ducking_level": -0.1})).unwrap();
+        assert_eq!(clamped.audio_ducking_level, 0.0);
+        let reset = apply_patch(
+            &clamped,
+            json!({
+                "audio_ducking_enabled": null,
+                "audio_ducking_level": null,
+                "pause_media_while_recording": null,
+                "silence_gate_enabled": null
+            }),
+        )
+        .unwrap();
+        assert!(!reset.audio_ducking_enabled);
+        assert_eq!(reset.audio_ducking_level, 0.2);
+        assert!(!reset.pause_media_while_recording);
+        assert!(reset.silence_gate_enabled);
+    }
+
+    #[test]
     fn dictionary_preserves_order_and_removal_wins() {
         let mut words = vec!["first".into(), "first".into(), "remove".into()];
         update_dictionary(

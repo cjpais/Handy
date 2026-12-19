@@ -552,7 +552,8 @@
         "description": "Ändra inte urklipp bevarar ditt nuvarande urklippsinnehåll efter transkription. Kopiera till urklipp lämnar transkriptionsresultatet i ditt urklipp efter att ha klistrat in.",
         "options": {
           "dontModify": "Ändra inte urklipp",
-          "copyToClipboard": "Kopiera till urklipp"
+          "copyToClipboard": "Kopiera till urklipp",
+          "copyOnFailure": "Kopiera om inklistringen misslyckas"
         }
       },
       "autoSubmit": {

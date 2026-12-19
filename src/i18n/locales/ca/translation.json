@@ -552,7 +552,8 @@
         "description": "«No modifiqueu el porta-retalls» conserva el contingut actual del porta-retalls després de la transcripció. «Copieu al porta-retalls» hi deixa el resultat de la transcripció després d'enganxar-lo.",
         "options": {
           "dontModify": "No modifiqueu el porta-retalls",
-          "copyToClipboard": "Copia al porta-retalls"
+          "copyToClipboard": "Copia al porta-retalls",
+          "copyOnFailure": "Copia si falla l’enganxada"
         }
       },
       "autoSubmit": {

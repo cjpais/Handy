@@ -3,6 +3,103 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use strsim::levenshtein;
 
+/// Collapse runs of at least three identical punctuated phrases.
+pub fn collapse_repeated_sentences(text: &str) -> String {
+    const ASCII_END: &[char] = &['.', '!', '?', ',', ';'];
+    const CJK_END: &[char] = &['。', '！', '？', '，', '；'];
+
+    let is_end = |ch| ASCII_END.contains(&ch) || CJK_END.contains(&ch);
+    let ends = text.char_indices().filter_map(|(i, ch)| {
+        let end = i + ch.len_utf8();
+        let next = text[end..].chars().next();
+        (CJK_END.contains(&ch) || (ASCII_END.contains(&ch) && next.is_none_or(char::is_whitespace)))
+            .then_some(end)
+    });
+
+    let mut cleaned = String::with_capacity(text.len());
+    let mut previous = "";
+    let mut first = "";
+    let mut run = "";
+    let mut count = 0;
+    let mut start = 0;
+    let flush = |output: &mut String, first: &str, run: &str, count| {
+        if count >= 3 {
+            // Preserve the run's initial spacing and final punctuation.
+            output.push_str(&first[..first.len() - first.trim_start().len()]);
+            output.push_str(run.trim_start());
+        } else {
+            output.push_str(first);
+            if count == 2 {
+                output.push_str(run);
+            }
+        }
+    };
+    for end in ends.chain(std::iter::once(text.len())) {
+        let phrase = &text[start..end];
+        start = end;
+        let key = phrase.trim().trim_end_matches(is_end);
+        let previous_end = run.trim().chars().next_back();
+        let current_end = phrase.trim().chars().next_back();
+        let compatible_end = previous_end == current_end
+            || previous_end.is_some_and(|ch| [',', ';', '，', '；'].contains(&ch))
+            || current_end.is_some_and(|ch| !is_end(ch));
+        if key == previous && compatible_end && key.chars().any(char::is_alphanumeric) {
+            count += 1;
+        } else {
+            flush(&mut cleaned, first, run, count);
+            first = phrase;
+            previous = key;
+            count = 1;
+        }
+        run = phrase;
+    }
+    flush(&mut cleaned, first, run, count);
+    cleaned
+}
+
+#[cfg(test)]
+mod repeated_sentence_tests {
+    use super::collapse_repeated_sentences;
+
+    #[test]
+    fn collapses_three_or_more_consecutive_copies() {
+        for (input, expected) in [
+            (
+                "Thanks for watching. Thanks for watching. Thanks for watching.",
+                "Thanks for watching.",
+            ),
+            ("Go now, go now, go now.", "Go now, go now, go now."),
+            ("go now, go now, go now.", "go now."),
+            (
+                "Before. Wait! Wait! Wait! Wait! After.",
+                "Before. Wait! After.",
+            ),
+            ("謝謝。謝謝。謝謝。下一句。", "謝謝。下一句。"),
+            ("  Done.\nDone.\tDone.  ", "  Done.  "),
+            ("Again? Again? Again? Yes! Yes! Yes!", "Again? Yes!"),
+        ] {
+            assert_eq!(collapse_repeated_sentences(input), expected);
+        }
+    }
+
+    #[test]
+    fn preserves_short_runs_and_unrelated_text() {
+        for input in [
+            "",
+            " \n",
+            "No. No.",
+            "No. Yes. No.",
+            "No? No! No.",
+            "go go go",
+            "?! ?! ?!",
+            "The value was 3.14. See example.org.",
+            "  Words.\nOther words!  ",
+        ] {
+            assert_eq!(collapse_repeated_sentences(input), input);
+        }
+    }
+}
+
 /// Builds an n-gram string by cleaning and concatenating words
 ///
 /// Strips punctuation from each word, lowercases, and joins without spaces.

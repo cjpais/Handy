@@ -552,7 +552,8 @@
         "description": "No modificar portapapeles conserva el contenido actual de tu portapapeles después de la transcripción. Copiar al portapapeles deja el resultado de la transcripción en tu portapapeles después de pegar.",
         "options": {
           "dontModify": "No modificar portapapeles",
-          "copyToClipboard": "Copiar al portapapeles"
+          "copyToClipboard": "Copiar al portapapeles",
+          "copyOnFailure": "Copiar si falla el pegado"
         }
       },
       "autoSubmit": {

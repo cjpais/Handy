@@ -101,11 +101,8 @@ struct MacPending {
     provider: Option<Retained<HandyPasteProvider>>,
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
-    /// ClipboardHandling::CopyToClipboard — instead of restoring, settle by
-    /// re-writing the transcript as plain text (without the concealment
-    /// markers), so clipboard managers record it and it outlives the promise.
-    preserve_transcript: bool,
-    /// The transcript, for the `preserve_transcript` re-write at settle time.
+    clipboard_handling: ClipboardHandling,
+    /// Plain text to leave on the pasteboard when the configured policy calls for it.
     transcript: String,
     settled: bool,
 }
@@ -132,9 +129,13 @@ fn settle(
     }
     p.settled = true;
 
-    let (receipt_seen, ownership_lost) = match p.state.lock() {
-        Ok(st) => (st.any_receipt_after_injection(), st.ownership_lost),
-        Err(_) => (false, true),
+    let (receipt_seen, ownership_lost, injection_failed) = match p.state.lock() {
+        Ok(st) => (
+            st.any_receipt_after_injection(),
+            st.ownership_lost,
+            st.injection_failed,
+        ),
+        Err(_) => (false, true, false),
     };
 
     // Auto-submit only once the target demonstrably read the transcript;
@@ -158,7 +159,7 @@ fn settle(
         !ownership_lost && NSPasteboard::generalPasteboard().changeCount() == p.change_count;
     if !still_ours {
         info!("[reliable-paste] clipboard changed externally; leaving it untouched");
-    } else if p.preserve_transcript {
+    } else if super::keep_transcript(p.clipboard_handling, receipt_seen && !injection_failed) {
         // The user asked for the transcript to stay on the clipboard: replace
         // the concealed promise with plain text so clipboard managers record
         // it and it survives this app exiting.
@@ -323,7 +324,7 @@ pub(super) fn run(
         provider: Some(provider),
         auto_submit,
         auto_submit_key,
-        preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
+        clipboard_handling,
         transcript: text.to_string(),
         settled: false,
     }));

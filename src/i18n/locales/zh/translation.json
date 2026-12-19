@@ -552,7 +552,8 @@
         "description": "不修改剪贴板将在转录后保留当前剪贴板内容。复制到剪贴板将在粘贴后将转录结果留在剪贴板中。",
         "options": {
           "dontModify": "不修改剪贴板",
-          "copyToClipboard": "复制到剪贴板"
+          "copyToClipboard": "复制到剪贴板",
+          "copyOnFailure": "粘贴失败时复制"
         }
       },
       "autoSubmit": {

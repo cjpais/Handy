@@ -157,10 +157,27 @@ fn strip_think_block(s: &str) -> &str {
     s
 }
 
-/// Build a system prompt from the user's prompt template.
-/// Removes `${output}` placeholder since the transcription is sent as the user message.
+/// Build a static system prompt from a current or legacy template.
 fn build_system_prompt(prompt_template: &str) -> String {
-    prompt_template.replace("${output}", "").trim().to_string()
+    // Older defaults wrapped the placeholder in a standalone transcript block.
+    if let Some(instructions) = prompt_template
+        .trim()
+        .strip_prefix("<transcript>\n${output}\n</transcript>\n\n")
+    {
+        return instructions
+            .replacen(
+                "The above is a transcript",
+                "The user message is a transcript",
+                1,
+            )
+            .replace("within the <transcript> tags", "within the transcript")
+            .replace("${output}", "[transcript in the user message]");
+    }
+
+    prompt_template
+        .replace("${output}", "[transcript in the user message]")
+        .trim()
+        .to_string()
 }
 
 /// Returns `true` when a transcription has no meaningful content to
@@ -293,11 +310,11 @@ async fn post_process_transcription(
     // field the endpoint understands and retries without it if rejected.
     let disable_reasoning = matches!(provider.id.as_str(), "custom" | "openrouter");
 
-    if provider.supports_structured_output {
+    let system_prompt = build_system_prompt(&prompt);
+    if provider.supports_structured_output
+        && provider.api_format != crate::settings::PostProcessApiFormat::Anthropic
+    {
         debug!("Using structured outputs for provider '{}'", provider.id);
-
-        let system_prompt = build_system_prompt(&prompt);
-        let user_content = transcription.to_string();
 
         // Handle Apple Intelligence separately since it uses native Swift APIs
         if provider.id == APPLE_INTELLIGENCE_PROVIDER_ID {
@@ -313,7 +330,7 @@ async fn post_process_transcription(
                 let token_limit = model.trim().parse::<i32>().unwrap_or(0);
                 return match apple_intelligence::process_text_with_system_prompt(
                     &system_prompt,
-                    &user_content,
+                    transcription,
                     token_limit,
                 ) {
                     Ok(result) => {
@@ -360,8 +377,8 @@ async fn post_process_transcription(
             &provider,
             api_key.clone(),
             &model,
-            user_content,
-            Some(system_prompt),
+            transcription.to_string(),
+            system_prompt.clone(),
             Some(json_schema),
             disable_reasoning,
         )
@@ -402,23 +419,19 @@ async fn post_process_transcription(
             }
             Err(e) => {
                 warn!(
-                    "Structured output failed for provider '{}': {}. Falling back to legacy mode.",
+                    "Structured output failed for provider '{}': {}. Retrying without a response schema.",
                     provider.id, e
                 );
-                // Fall through to legacy mode below
             }
         }
     }
-
-    // Legacy mode: Replace ${output} variable in the prompt with the actual text
-    let processed_prompt = prompt.replace("${output}", transcription);
-    debug!("Processed prompt length: {} chars", processed_prompt.len());
 
     match crate::llm_client::send_chat_completion(
         &provider,
         api_key,
         &model,
-        processed_prompt,
+        transcription.to_string(),
+        system_prompt,
         disable_reasoning,
     )
     .await
@@ -592,7 +605,7 @@ impl ShortcutAction for TranscribeAction {
             long_form: false,
         };
         if live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None {
-            tm.start_stream();
+            tm.start_stream(settings.silence_gate_enabled);
         }
         let plan_elapsed = plan_started.elapsed();
 
@@ -664,7 +677,7 @@ impl ShortcutAction for TranscribeAction {
                         play_feedback_sound_blocking(&app_clone, SoundType::Start);
                     }
                     if rm_clone.is_recording_readiness_current(generation) {
-                        rm_clone.apply_mute();
+                        rm_clone.apply_mute(generation);
                     }
                 });
             }
@@ -730,7 +743,7 @@ impl ShortcutAction for TranscribeAction {
         }
 
         // Unmute before playing audio feedback so the stop sound is audible
-        rm.remove_mute();
+        rm.restore_recording_output();
 
         // Play audio feedback for recording stop
         play_feedback_sound(app, SoundType::Stop);
@@ -1113,13 +1126,13 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_unless_cancelled, is_blank_transcription, non_blank_post_processed_text,
-        post_process_transcription, should_use_streaming_overlay, strip_invisible_chars,
-        strip_think_block, PostProcessOutcome,
+        build_system_prompt, complete_unless_cancelled, is_blank_transcription,
+        non_blank_post_processed_text, post_process_transcription, should_use_streaming_overlay,
+        strip_invisible_chars, strip_think_block, PostProcessOutcome,
     };
     use crate::settings::{get_default_settings, AppSettings, OverlayStyle};
     use std::future;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -1146,25 +1159,55 @@ mod tests {
     }
 
     /// Answers one chat completion request with `body`, and returns its URL.
-    fn serve_once(body: &'static str) -> String {
+    fn serve_once(body: &'static str) -> (String, thread::JoinHandle<serde_json::Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 8192];
-            let _ = stream.read(&mut request);
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                assert!(reader.read_line(&mut header).unwrap() > 0);
+                if header == "\r\n" {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
             let response = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
             stream.write_all(response.as_bytes()).unwrap();
+            serde_json::from_slice(&request).unwrap()
         });
-        format!("http://{address}")
+        (format!("http://{address}"), worker)
     }
 
     fn run_post_process(settings: &AppSettings, transcription: &str) -> PostProcessOutcome {
         tauri::async_runtime::block_on(post_process_transcription(settings, transcription))
+    }
+
+    #[test]
+    fn legacy_prompts_reference_the_separate_transcript_message() {
+        assert_eq!(
+            build_system_prompt("Proofread: ${output}\nKeep all names."),
+            "Proofread: [transcript in the user message]\nKeep all names."
+        );
+        assert_eq!(
+            build_system_prompt(
+                "<transcript>\n${output}\n</transcript>\n\nThe above is a transcript."
+            ),
+            "The user message is a transcript."
+        );
     }
 
     #[test]
@@ -1185,20 +1228,30 @@ mod tests {
 
     #[test]
     fn a_post_processing_reply_is_done() {
-        let url = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
+        let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"polished"}}]}"#);
+        let mut settings = post_process_settings(&url);
+        settings.post_process_prompts[0].prompt = "Proofread: ${output}".to_string();
         assert_eq!(
-            run_post_process(&post_process_settings(&url), "hello"),
+            run_post_process(&settings, "raw dictation"),
             PostProcessOutcome::Done("polished".to_string())
+        );
+        assert_eq!(
+            request.join().unwrap()["messages"],
+            serde_json::json!([
+                {"role": "system", "content": "Proofread: [transcript in the user message]"},
+                {"role": "user", "content": "raw dictation"},
+            ])
         );
     }
 
     #[test]
     fn a_post_processing_reply_with_no_content_failed() {
-        let url = serve_once(r#"{"choices":[]}"#);
+        let (url, request) = serve_once(r#"{"choices":[]}"#);
         assert_eq!(
             run_post_process(&post_process_settings(&url), "hello"),
             PostProcessOutcome::Failed
         );
+        request.join().unwrap();
     }
 
     #[test]

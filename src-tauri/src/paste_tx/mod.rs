@@ -211,6 +211,15 @@ pub(crate) fn try_reliable_paste(
     )
 }
 
+fn keep_transcript(handling: crate::settings::ClipboardHandling, paste_succeeded: bool) -> bool {
+    use crate::settings::ClipboardHandling;
+    match handling {
+        ClipboardHandling::DontModify => false,
+        ClipboardHandling::CopyToClipboard => true,
+        ClipboardHandling::CopyOnFailure => !paste_succeeded,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

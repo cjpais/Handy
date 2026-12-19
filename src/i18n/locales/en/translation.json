@@ -552,7 +552,8 @@
         "description": "Don't Modify Clipboard preserves your current clipboard contents after transcription. Copy to Clipboard leaves the transcription result in your clipboard after pasting.",
         "options": {
           "dontModify": "Don't Modify Clipboard",
-          "copyToClipboard": "Copy to Clipboard"
+          "copyToClipboard": "Copy to Clipboard",
+          "copyOnFailure": "Copy on Paste Failure"
         }
       },
       "autoSubmit": {

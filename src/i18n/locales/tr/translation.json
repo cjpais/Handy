@@ -552,7 +552,8 @@
         "description": "Panoyu Değiştirme, transkripsiyon sonrası mevcut pano içeriğini korur. Panoya Kopyala ise yapıştırma işleminden sonra transkripsiyon sonucunu panoda bırakır.",
         "options": {
           "dontModify": "Panoyu Değiştirme",
-          "copyToClipboard": "Panoya Kopyala"
+          "copyToClipboard": "Panoya Kopyala",
+          "copyOnFailure": "Yapıştırma başarısız olursa kopyala"
         }
       },
       "autoSubmit": {

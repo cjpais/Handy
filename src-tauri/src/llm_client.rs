@@ -145,6 +145,7 @@ const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 struct AnthropicMessagesRequest {
     model: String,
     max_tokens: u32,
+    system: String,
     messages: Vec<ChatMessage>,
 }
 
@@ -407,19 +408,16 @@ pub async fn send_chat_completion(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    prompt: String,
+    user_content: String,
+    system_prompt: String,
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
-    if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
-    }
-
     send_chat_completion_with_schema(
         provider,
         api_key,
         model,
-        prompt,
-        None,
+        user_content,
+        system_prompt,
         None,
         disable_reasoning,
     )
@@ -428,7 +426,7 @@ pub async fn send_chat_completion(
 
 /// Send a chat completion request with structured output support.
 /// When json_schema is provided, uses structured outputs mode.
-/// system_prompt is used as the system message when provided.
+/// The instruction prefix is sent separately from the user content.
 ///
 /// When disable_reasoning is set, the request carries the reasoning-disable
 /// fields the endpoint is expected to understand. Not every OpenAI-compatible
@@ -441,10 +439,14 @@ pub async fn send_chat_completion_with_schema(
     api_key: String,
     model: &str,
     user_content: String,
-    system_prompt: Option<String>,
+    system_prompt: String,
     json_schema: Option<Value>,
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
+    if provider.api_format == PostProcessApiFormat::Anthropic {
+        return send_anthropic_message(provider, api_key, model, user_content, system_prompt).await;
+    }
+
     let base_url = provider.base_url.trim_end_matches('/');
     let url = format!("{}/chat/completions", base_url);
 
@@ -455,22 +457,16 @@ pub async fn send_chat_completion_with_schema(
 
     let client = create_client(provider, &api_key)?;
 
-    // Build messages vector
-    let mut messages = Vec::new();
-
-    // Add system prompt if provided
-    if let Some(system) = system_prompt {
-        messages.push(ChatMessage {
+    let messages = vec![
+        ChatMessage {
             role: "system".to_string(),
-            content: system,
-        });
-    }
-
-    // Add user message
-    messages.push(ChatMessage {
-        role: "user".to_string(),
-        content: user_content,
-    });
+            content: system_prompt,
+        },
+        ChatMessage {
+            role: "user".to_string(),
+            content: user_content,
+        },
+    ];
 
     // Build response_format if schema is provided
     let response_format = json_schema.map(|schema| ResponseFormat {
@@ -579,7 +575,7 @@ pub async fn send_chat_completion_with_schema(
     Ok(choice.message.content)
 }
 
-/// Send a single-prompt request to an Anthropic Messages API (`/messages`).
+/// Send a system instruction and user message to an Anthropic Messages API (`/messages`).
 /// Used by every provider with the Anthropic format (the built-in Anthropic
 /// provider and a custom provider set to it). None of them use structured
 /// output, and thinking is off unless requested, so no reasoning fields are
@@ -588,7 +584,8 @@ async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
-    prompt: String,
+    user_content: String,
+    system_prompt: String,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -600,9 +597,10 @@ async fn send_anthropic_message(
     let request_body = AnthropicMessagesRequest {
         model: model.to_string(),
         max_tokens: ANTHROPIC_MAX_TOKENS,
+        system: system_prompt,
         messages: vec![ChatMessage {
             role: "user".to_string(),
-            content: prompt,
+            content: user_content,
         }],
     };
 
@@ -972,6 +970,7 @@ mod tests {
         let request = AnthropicMessagesRequest {
             model: "claude-haiku".to_string(),
             max_tokens: ANTHROPIC_MAX_TOKENS,
+            system: "Clean the transcript".to_string(),
             messages: vec![ChatMessage {
                 role: "user".to_string(),
                 content: "hi".to_string(),
@@ -979,7 +978,11 @@ mod tests {
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["max_tokens"], ANTHROPIC_MAX_TOKENS);
-        assert_eq!(json["messages"][0]["role"], "user");
+        assert_eq!(json["system"], "Clean the transcript");
+        assert_eq!(
+            json["messages"],
+            serde_json::json!([{"role": "user", "content": "hi"}])
+        );
         assert!(json.get("stream").is_none());
         assert!(json.get("reasoning_effort").is_none());
     }
@@ -1008,6 +1011,7 @@ mod tests {
             "key".to_string(),
             "claude-haiku",
             "raw text".to_string(),
+            "Clean the transcript".to_string(),
             true,
         )
         .await;
@@ -1026,6 +1030,7 @@ mod tests {
             "key".to_string(),
             "test-model",
             "raw text".to_string(),
+            "Clean the transcript".to_string(),
             false,
         )
         .await;
@@ -1044,6 +1049,7 @@ mod tests {
             "key".to_string(),
             "claude-haiku",
             "raw text".to_string(),
+            "Clean the transcript".to_string(),
             true,
         )
         .await;

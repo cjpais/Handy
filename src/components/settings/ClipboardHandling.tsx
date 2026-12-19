@@ -24,6 +24,10 @@ export const ClipboardHandlingSetting: React.FC<ClipboardHandlingProps> =
         value: "copy_to_clipboard",
         label: t("settings.advanced.clipboardHandling.options.copyToClipboard"),
       },
+      {
+        value: "copy_on_failure",
+        label: t("settings.advanced.clipboardHandling.options.copyOnFailure"),
+      },
     ];
 
     const selectedHandling = (getSetting("clipboard_handling") ||

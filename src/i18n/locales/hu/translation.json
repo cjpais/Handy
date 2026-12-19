@@ -552,7 +552,8 @@
         "description": "A Vágólap változatlanul hagyása az átírás után is megőrzi a vágólap jelenlegi tartalmát. A Másolás a vágólapra beillesztés után a vágólapon hagyja az átírás eredményét.",
         "options": {
           "dontModify": "Vágólap változatlanul hagyása",
-          "copyToClipboard": "Másolás a vágólapra"
+          "copyToClipboard": "Másolás a vágólapra",
+          "copyOnFailure": "Másolás sikertelen beillesztés esetén"
         }
       },
       "autoSubmit": {

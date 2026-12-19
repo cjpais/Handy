@@ -1,4 +1,6 @@
 use crate::audio_toolkit::chunking;
+use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
+use crate::audio_toolkit::text::collapse_repeated_sentences;
 use crate::audio_toolkit::{
     apply_custom_words, detect_output_language, normalize_transcription_output,
     remove_filler_words, OutputLanguageEvidence,
@@ -819,7 +821,7 @@ impl TranscriptionManager {
     /// worker idles until finalize/cancel and reports `None` so the caller
     /// falls back to batch transcription. Frames sent before the decode begins
     /// queue on the channel and are not lost.
-    pub fn start_stream(&self) {
+    pub fn start_stream(&self, silence_gate_enabled: bool) {
         if self.router.is_open() || self.active_stream_worker.load(Ordering::Acquire) != 0 {
             warn!("start_stream called while a stream worker is already active");
             return;
@@ -837,7 +839,9 @@ impl TranscriptionManager {
         self.stream_active.store(false, Ordering::Release);
 
         let manager = self.clone();
-        thread::spawn(move || manager.run_stream_worker(rx, cancelled, worker_id));
+        thread::spawn(move || {
+            manager.run_stream_worker(rx, cancelled, worker_id, silence_gate_enabled)
+        });
     }
 
     fn run_stream_worker(
@@ -845,6 +849,7 @@ impl TranscriptionManager {
         rx: mpsc::Receiver<StreamCmd>,
         cancelled: Arc<AtomicBool>,
         worker_id: u64,
+        mut awaiting_sound: bool,
     ) {
         let _worker = StreamWorkerGuard {
             worker_id,
@@ -898,6 +903,9 @@ impl TranscriptionManager {
         };
         self.touch_activity();
 
+        // Hold leading quiet frames until there is possible speech. In a
+        // silent recording the gate cancels the worker without feeding ASR.
+        let mut quiet_frames = Vec::new();
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 StreamCmd::Feed(pcm) => {
@@ -905,11 +913,27 @@ impl TranscriptionManager {
                     if cancelled.load(Ordering::Acquire) {
                         continue;
                     }
+                    if awaiting_sound {
+                        if is_effectively_silent(&pcm) {
+                            quiet_frames.push(pcm);
+                            continue;
+                        }
+                        awaiting_sound = false;
+                        for frame in quiet_frames.drain(..) {
+                            session.feed(frame);
+                        }
+                    }
                     self.touch_activity();
                     session.feed(pcm);
                 }
                 StreamCmd::Finalize { reply, samples } => {
-                    let _ = reply.send(session.finish(samples));
+                    if awaiting_sound {
+                        // Settings may have changed since capture started. Let
+                        // the final batch path make the decision on the full clip.
+                        let _ = reply.send(Ok(None));
+                    } else {
+                        let _ = reply.send(session.finish(samples));
+                    }
                     return;
                 }
                 // Dropping the session resets the worker's stream.
@@ -986,7 +1010,12 @@ impl TranscriptionManager {
     /// batch run of the whole recording when there is no live result.
     pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
         let started = Instant::now();
-        let live = self.finalize_live(samples.len())?;
+        let live = if should_skip_audio(&samples, &get_settings(&self.app_handle)) {
+            self.cancel_stream();
+            None
+        } else {
+            self.finalize_live(samples.len())?
+        };
         self.complete(started, samples, live)
     }
 
@@ -1007,9 +1036,10 @@ impl TranscriptionManager {
 
         let audio_len = audio.len();
         debug!("Audio vector length: {}", audio_len);
-        if audio.is_empty() {
-            debug!("Empty audio vector");
-            self.maybe_unload_immediately("empty audio");
+        let settings = get_settings(&self.app_handle);
+        if should_skip_audio(&audio, &settings) {
+            debug!("Skipping transcription of empty or quiet audio");
+            self.maybe_unload_immediately("empty or quiet audio");
             return Ok(Transcription {
                 text: String::new(),
                 language: None,
@@ -1020,7 +1050,6 @@ impl TranscriptionManager {
             Some(outcome) => outcome,
             None => self.decode_batch(audio)?,
         };
-        let settings = get_settings(&self.app_handle);
         let language = outcome
             .setup
             .spoken_language(outcome.model_detected_language.as_deref());
@@ -1686,6 +1715,63 @@ fn transcribe_cpp_run_plan(
     }
 }
 
+fn should_skip_audio(samples: &[f32], settings: &AppSettings) -> bool {
+    samples.is_empty() || (settings.silence_gate_enabled && is_effectively_silent(samples))
+}
+
+/// Detect effectively silent 16 kHz mono PCM while preserving short sounds in
+/// otherwise quiet recordings. Non-finite samples bypass the gate.
+pub fn is_effectively_silent(samples: &[f32]) -> bool {
+    const WINDOW: usize = WHISPER_SAMPLE_RATE as usize * 30 / 1000;
+    const RMS_FLOOR: f64 = 0.002;
+    const WINDOW_RMS_FLOOR: f64 = 0.008;
+    const PEAK_FLOOR: f32 = 0.012;
+
+    let mut total_energy = 0.0;
+    for window in samples.chunks(WINDOW) {
+        let mut energy = 0.0;
+        for &sample in window {
+            if !sample.is_finite() || sample.abs() >= PEAK_FLOOR {
+                return false;
+            }
+            energy += f64::from(sample).powi(2);
+        }
+        if energy >= WINDOW_RMS_FLOOR.powi(2) * window.len() as f64 {
+            return false;
+        }
+        total_energy += energy;
+    }
+    samples.is_empty() || total_energy < RMS_FLOOR.powi(2) * samples.len() as f64
+}
+
+#[cfg(test)]
+mod silence_gate_tests {
+    use super::is_effectively_silent;
+
+    #[test]
+    fn rejects_empty_digital_silence_and_low_level_noise() {
+        assert!(is_effectively_silent(&[]));
+        assert!(is_effectively_silent(&[0.0; 16_000]));
+        let noise: Vec<_> = (0..16_001)
+            .map(|i| if i % 2 == 0 { 0.001 } else { -0.001 })
+            .collect();
+        assert!(is_effectively_silent(&noise));
+    }
+
+    #[test]
+    fn preserves_sustained_quiet_audio_and_brief_peaks() {
+        assert!(!is_effectively_silent(&[0.0021; 480]));
+        let mut audio = vec![0.0; 16_001];
+        audio[480..960].fill(0.009);
+        assert!(!is_effectively_silent(&audio));
+        audio[480..960].fill(0.0);
+        audio[16_000] = -0.013;
+        assert!(!is_effectively_silent(&audio));
+        assert!(!is_effectively_silent(&[f32::NAN]));
+        assert!(!is_effectively_silent(&[f32::INFINITY]));
+    }
+}
+
 fn post_process_transcription_text(
     raw: String,
     settings: &AppSettings,
@@ -1694,6 +1780,7 @@ fn post_process_transcription_text(
     supported_languages: &[String],
 ) -> String {
     fail_open_text_transform(raw, |raw| {
+        let raw = collapse_repeated_sentences(&raw);
         // Last-resort language evidence: confidence-gated detection from the
         // transcribed text itself, constrained to the model's languages. Only
         // consulted when it can change the outcome (built-in gated fillers).

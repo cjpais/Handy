@@ -552,7 +552,8 @@
         "description": "Không sửa đổi Clipboard giữ nguyên nội dung clipboard hiện tại sau khi chuyển đổi. Sao chép vào Clipboard để lại kết quả chuyển đổi trong clipboard sau khi dán.",
         "options": {
           "dontModify": "Không sửa đổi Clipboard",
-          "copyToClipboard": "Sao chép vào Clipboard"
+          "copyToClipboard": "Sao chép vào Clipboard",
+          "copyOnFailure": "Sao chép nếu dán thất bại"
         }
       },
       "autoSubmit": {

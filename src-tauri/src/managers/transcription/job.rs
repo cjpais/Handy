@@ -7,8 +7,8 @@ use std::time::Instant;
 use transcribe_cpp::Transcript;
 
 use super::{
-    agreed_language, engine_error, post_process_transcription_text, real_time_factor, BatchContext,
-    Transcription, TranscriptionManager,
+    agreed_language, engine_error, post_process_transcription_text, real_time_factor,
+    should_skip_audio, BatchContext, Transcription, TranscriptionManager,
 };
 use crate::audio_toolkit::chunking::Chunker;
 use crate::engine_supervisor::EngineError;
@@ -42,7 +42,13 @@ impl TranscriptionManager {
     ) -> Result<Option<Transcription>> {
         let started = Instant::now();
         let total = audio.len();
-        if total == 0 {
+        if should_skip_audio(&audio, &crate::settings::get_settings(&self.app_handle)) {
+            if total > 0 {
+                if !control.proceed() {
+                    return Ok(None);
+                }
+                control.progress(total, total);
+            }
             return Ok(Some(Transcription {
                 text: String::new(),
                 language: None,

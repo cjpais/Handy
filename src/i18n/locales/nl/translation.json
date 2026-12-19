@@ -552,7 +552,8 @@
         "description": "'Klembord niet aanpassen' behoudt je huidige klembordinhoud na een transcriptie. 'Kopiëren naar klembord' laat de getranscribeerde tekst achter op je klembord.",
         "options": {
           "dontModify": "Klembord niet aanpassen",
-          "copyToClipboard": "Kopiëren naar klembord"
+          "copyToClipboard": "Kopiëren naar klembord",
+          "copyOnFailure": "Kopiëren als plakken mislukt"
         }
       },
       "autoSubmit": {

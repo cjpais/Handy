@@ -552,7 +552,8 @@
         "description": "Nie modyfikuj schowka zachowuje jego zawartość. Kopiuj do schowka pozostawia wynik transkrypcji w schowku.",
         "options": {
           "dontModify": "Nie modyfikuj schowka",
-          "copyToClipboard": "Kopiuj do schowka"
+          "copyToClipboard": "Kopiuj do schowka",
+          "copyOnFailure": "Kopiuj w razie nieudanego wklejenia"
         }
       },
       "autoSubmit": {

@@ -552,7 +552,8 @@
         "description": "Não Modificar Área de Transferência preserva o conteúdo atual da área de transferência após a transcrição. Copiar para Área de Transferência deixa o resultado da transcrição na área de transferência após colar.",
         "options": {
           "dontModify": "Não Modificar Área de Transferência",
-          "copyToClipboard": "Copiar para Área de Transferência"
+          "copyToClipboard": "Copiar para Área de Transferência",
+          "copyOnFailure": "Copiar se a colagem falhar"
         }
       },
       "autoSubmit": {

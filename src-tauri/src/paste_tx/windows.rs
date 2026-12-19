@@ -73,9 +73,7 @@ pub(super) struct WinTxShared {
     app_handle: tauri::AppHandle,
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
-    /// ClipboardHandling::CopyToClipboard — settle by leaving the transcript
-    /// on the clipboard as plain text instead of restoring the snapshot.
-    preserve_transcript: bool,
+    clipboard_handling: ClipboardHandling,
 }
 
 /// The transaction currently holding the clipboard, if any. A new
@@ -221,13 +219,13 @@ fn flush_pending() {
     let Some(previous) = previous else {
         return;
     };
-    let receipt = {
+    let (receipt, injection_failed) = {
         let mut st = match previous.state.lock() {
             Ok(st) => st,
             Err(_) => return,
         };
         st.cancelled = true;
-        st.any_receipt_after_injection()
+        (st.any_receipt_after_injection(), st.injection_failed)
     };
     if previous.auto_submit && receipt {
         send_auto_submit(&previous);
@@ -235,16 +233,15 @@ fn flush_pending() {
     let sequence = *previous.sequence.lock().unwrap();
     let still_ours = unsafe { GetClipboardSequenceNumber() } == sequence;
     if still_ours {
-        unsafe { settle_clipboard(&previous) };
+        unsafe { settle_clipboard(&previous, receipt && !injection_failed) };
     }
 }
 
-/// Settle-time clipboard handling once we know we still own the clipboard:
-/// restore the snapshot, or — for ClipboardHandling::CopyToClipboard — replace
-/// the concealed promise with plain transcript text, so clipboard history and
-/// managers record it and it survives this transaction's window going away.
-unsafe fn settle_clipboard(shared: &WinTxShared) {
-    if !shared.preserve_transcript {
+/// Apply the configured policy while the transaction still owns the clipboard.
+/// When keeping the transcript, publish plain text so it survives the
+/// transaction window closing.
+unsafe fn settle_clipboard(shared: &WinTxShared, paste_succeeded: bool) {
+    if !super::keep_transcript(shared.clipboard_handling, paste_succeeded) {
         restore_snapshot(shared);
         return;
     }
@@ -463,7 +460,7 @@ fn on_timer(_hwnd: HWND, shared: &WinTxShared) {
     let sequence = *shared.sequence.lock().unwrap();
     let still_ours = !ownership_lost && unsafe { GetClipboardSequenceNumber() } == sequence;
     if still_ours {
-        unsafe { settle_clipboard(shared) };
+        unsafe { settle_clipboard(shared, receipt && !injection_failed) };
     } else {
         info!("[reliable-paste] clipboard changed externally; leaving it untouched");
     }
@@ -589,7 +586,7 @@ pub(super) fn run(
         app_handle: app_handle.clone(),
         auto_submit,
         auto_submit_key,
-        preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
+        clipboard_handling,
     });
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();

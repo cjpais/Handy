@@ -63,10 +63,13 @@ fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), Str
 fn finish_clipboard_paste(
     paste_result: Result<(), String>,
     paste_delay_after_ms: u64,
+    handling: ClipboardHandling,
     restore_clipboard: impl FnOnce(),
 ) -> Result<(), String> {
     std::thread::sleep(Duration::from_millis(paste_delay_after_ms));
-    restore_clipboard();
+    if paste_result.is_ok() || handling != ClipboardHandling::CopyOnFailure {
+        restore_clipboard();
+    }
     paste_result
 }
 
@@ -77,6 +80,7 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    handling: ClipboardHandling,
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
@@ -143,8 +147,7 @@ fn paste_via_clipboard(
         Ok(())
     })();
 
-    finish_clipboard_paste(paste_result, paste_delay_after_ms, || {
-        // Restore original clipboard content even when key injection failed.
+    let result = finish_clipboard_paste(paste_result, paste_delay_after_ms, handling, || {
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
         // the case that used to silently wipe screenshots.
@@ -157,11 +160,13 @@ fn paste_via_clipboard(
             // Nothing was there to begin with — don't leave the transcription behind.
             let _ = clipboard.clear();
         }
-        #[cfg(target_os = "linux")]
-        if let Some(saved) = saved_primary {
-            crate::primary_selection::restore(saved);
-        }
-    })
+    });
+    #[cfg(target_os = "linux")]
+    if let Some(saved) = saved_primary {
+        crate::primary_selection::restore(saved);
+    }
+
+    result
 }
 
 /// Sends the paste key combination with the first Linux-native tool that works.
@@ -908,7 +913,7 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
     // paste still runs as usual; only what Handy reports changes.
     let blocked =
         sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
-    let result = paste_as_configured(text, app_handle, settings);
+    let result = paste_as_configured(text, app_handle, settings, blocked);
     if !blocked {
         return result.map(|()| PasteOutcome::Pasted);
     }
@@ -922,6 +927,7 @@ fn paste_as_configured(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
+    blocked: bool,
 ) -> Result<(), String> {
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
@@ -939,67 +945,90 @@ fn paste_as_configured(
         paste_method, paste_delay_ms, paste_delay_after_ms
     );
 
-    // Perform the paste operation
-    match paste_method {
-        PasteMethod::None => {
-            info!("PasteMethod::None selected - skipping paste action");
-        }
-        PasteMethod::Direct => {
-            paste_direct(
-                &text,
-                &app_handle,
-                #[cfg(target_os = "linux")]
-                settings.typing_tool,
-            )?;
-        }
-        PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
-            // Debug-gated receipt-sequenced paste (#502): restore the clipboard
-            // after the target actually reads the transcript, not on a timer.
-            // On success it fully handles the paste (including auto-submit and
-            // clipboard handling) asynchronously; on failure fall through to
-            // the legacy path untouched.
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if settings.reliable_paste {
-                // Runs entirely on the main thread, as it requires.
-                let (text, app) = (text.clone(), app_handle.clone());
-                let (auto_submit, auto_submit_key, clipboard_handling) = (
-                    settings.auto_submit,
-                    settings.auto_submit_key,
-                    settings.clipboard_handling,
-                );
-                let reliable_result = with_enigo(&app_handle, move |enigo| {
-                    crate::paste_tx::try_reliable_paste(
-                        &text,
-                        &app,
-                        &paste_method,
-                        enigo,
-                        auto_submit,
-                        auto_submit_key,
-                        clipboard_handling,
-                    )
-                });
-                match reliable_result {
-                    Ok(()) => return Ok(()),
-                    Err(e) => {
-                        log::warn!("Reliable paste unavailable ({e}); falling back to legacy paste")
+    let handling = settings.clipboard_handling;
+    if blocked && handling == ClipboardHandling::CopyOnFailure {
+        return write_text_to_clipboard(&app_handle, &text);
+    }
+
+    let paste_result = (|| -> Result<bool, String> {
+        match paste_method {
+            PasteMethod::None => {
+                info!("PasteMethod::None selected - skipping paste action");
+            }
+            PasteMethod::Direct => {
+                paste_direct(
+                    &text,
+                    &app_handle,
+                    #[cfg(target_os = "linux")]
+                    settings.typing_tool,
+                )?;
+            }
+            PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
+                // Debug-gated receipt-sequenced paste (#502): restore the clipboard
+                // after the target actually reads the transcript, not on a timer.
+                // On success it fully handles the paste (including auto-submit and
+                // clipboard handling) asynchronously; on failure fall through to
+                // the legacy path untouched.
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                if settings.reliable_paste {
+                    // Runs entirely on the main thread, as it requires.
+                    let (text, app) = (text.clone(), app_handle.clone());
+                    let (auto_submit, auto_submit_key, clipboard_handling) = (
+                        settings.auto_submit,
+                        settings.auto_submit_key,
+                        settings.clipboard_handling,
+                    );
+                    let reliable_result = with_enigo(&app_handle, move |enigo| {
+                        crate::paste_tx::try_reliable_paste(
+                            &text,
+                            &app,
+                            &paste_method,
+                            enigo,
+                            auto_submit,
+                            auto_submit_key,
+                            clipboard_handling,
+                        )
+                    });
+                    match reliable_result {
+                        Ok(()) => return Ok(true),
+                        Err(e) => {
+                            log::warn!(
+                                "Reliable paste unavailable ({e}); falling back to legacy paste"
+                            )
+                        }
                     }
                 }
+                paste_via_clipboard(
+                    &text,
+                    &app_handle,
+                    &paste_method,
+                    paste_delay_ms,
+                    paste_delay_after_ms,
+                    handling,
+                )?
             }
-            paste_via_clipboard(
-                &text,
-                &app_handle,
-                &paste_method,
-                paste_delay_ms,
-                paste_delay_after_ms,
-            )?
+            PasteMethod::ExternalScript => {
+                let script_path = settings
+                    .external_script_path
+                    .as_ref()
+                    .filter(|p| !p.is_empty())
+                    .ok_or("External script path is not configured")?;
+                paste_via_external_script(&text, script_path)?;
+            }
         }
-        PasteMethod::ExternalScript => {
-            let script_path = settings
-                .external_script_path
-                .as_ref()
-                .filter(|p| !p.is_empty())
-                .ok_or("External script path is not configured")?;
-            paste_via_external_script(&text, script_path)?;
+
+        Ok(false)
+    })();
+    match paste_result {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => {
+            if handling == ClipboardHandling::CopyOnFailure {
+                if let Err(copy_error) = write_text_to_clipboard(&app_handle, &text) {
+                    return Err(format!("{error}; clipboard fallback failed: {copy_error}"));
+                }
+            }
+            return Err(error);
         }
     }
 
@@ -1143,12 +1172,37 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
     #[test]
     fn clipboard_is_restored_before_key_injection_error_is_returned() {
         let restored = Cell::new(false);
-        let result = finish_clipboard_paste(Err("input failed".into()), 0, || {
-            restored.set(true);
-        });
+        let result = finish_clipboard_paste(
+            Err("input failed".into()),
+            0,
+            ClipboardHandling::DontModify,
+            || {
+                restored.set(true);
+            },
+        );
 
         assert_eq!(result.unwrap_err(), "input failed");
         assert!(restored.get());
+    }
+
+    #[test]
+    fn copy_on_failure_restores_only_after_success() {
+        for result in [Ok(()), Err("input failed".into())] {
+            let clipboard = Cell::new("dictation");
+            let outcome =
+                finish_clipboard_paste(result.clone(), 0, ClipboardHandling::CopyOnFailure, || {
+                    clipboard.set("previous clipboard");
+                });
+            assert_eq!(outcome, result);
+            assert_eq!(
+                clipboard.get(),
+                if result.is_ok() {
+                    "previous clipboard"
+                } else {
+                    "dictation"
+                }
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -552,7 +552,8 @@
         "description": "'Neměnit schránku' zachová po přepisu aktuální obsah schránky. 'Kopírovat do schránky' ponechá po vložení výsledek přepisu ve schránce.",
         "options": {
           "dontModify": "Neměnit schránku",
-          "copyToClipboard": "Kopírovat do schránky"
+          "copyToClipboard": "Kopírovat do schránky",
+          "copyOnFailure": "Kopírovat při selhání vložení"
         }
       },
       "autoSubmit": {
