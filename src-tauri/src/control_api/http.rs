@@ -61,6 +61,7 @@ impl Response {
             413 => "Content Too Large",
             431 => "Request Header Fields Too Large",
             503 => "Service Unavailable",
+            504 => "Gateway Timeout",
             _ => "Internal Server Error",
         };
         let extra = match self.status {
@@ -100,22 +101,26 @@ impl Request {
             mut request,
             offset,
             length,
-        } = loop {
-            let count = stream
-                .read(&mut buffer)
-                .await
-                .map_err(|_| ApiError::bad("Read failed"))?;
-            if count == 0 {
-                return Err(ApiError::bad("Incomplete HTTP headers"));
+        } = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let count = stream
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|_| ApiError::bad("Read failed"))?;
+                if count == 0 {
+                    return Err(ApiError::bad("Incomplete HTTP headers"));
+                }
+                data.extend_from_slice(&buffer[..count]);
+                if let Some(parsed) = parse_head(&data)? {
+                    return Ok(parsed);
+                }
+                if data.len() >= MAX_HEADERS {
+                    return Err(ApiError(431, "Headers too large".into()));
+                }
             }
-            data.extend_from_slice(&buffer[..count]);
-            if let Some(parsed) = parse_head(&data)? {
-                break parsed;
-            }
-            if data.len() >= MAX_HEADERS {
-                return Err(ApiError(431, "Headers too large".into()));
-            }
-        };
+        })
+        .await
+        .map_err(|_| ApiError(408, "Request headers timed out".into()))??;
 
         if !authorized(
             request.headers.get("authorization").map(String::as_str),
@@ -123,7 +128,9 @@ impl Request {
         ) {
             return Err(ApiError(401, "Bearer token required".into()));
         }
-        let port = authority.trim_start_matches("127.0.0.1:");
+        let port = authority
+            .strip_prefix("127.0.0.1:")
+            .ok_or_else(|| ApiError(500, "Invalid listener authority".into()))?;
         let local_host = format!("localhost:{port}");
         let host = request.headers.get("host").map(String::as_str);
         if !matches!(host, Some(host) if host == authority || host.eq_ignore_ascii_case(&local_host))

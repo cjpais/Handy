@@ -877,7 +877,7 @@ fn spawn_dictation_history(
     app: AppHandle,
     history: Arc<HistoryManager>,
     file_name: String,
-    samples: Vec<f32>,
+    samples: Arc<Vec<f32>>,
     ram_limit: Option<usize>,
     entry: DictationHistory,
 ) {
@@ -964,6 +964,7 @@ async fn send_partial_chunks(
         }
         progress.samples += samples.len();
         settings.privacy_mode_ram_only |= get_settings(&app).privacy_mode_ram_only;
+        let samples = Arc::new(samples);
         let decode = {
             let tm = Arc::clone(&tm);
             let settings = settings.clone();
@@ -972,7 +973,7 @@ async fn send_partial_chunks(
                 if !identity.is_active(&rm) {
                     return None;
                 }
-                let result = tm.transcribe_batch(samples.clone(), &settings);
+                let result = tm.transcribe_batch(Arc::clone(&samples), &settings);
                 Some((result, samples))
             })
         };
@@ -1550,17 +1551,19 @@ impl ShortcutAction for TranscribeAction {
                     if editing {
                         decode_settings.voice_snippets.clear();
                     }
+                    let samples = Arc::new(samples);
                     let decoded = tokio::task::spawn_blocking(move || {
                         let result = if partial_send {
-                            decode_manager.transcribe_batch(samples.clone(), &decode_settings)
+                            decode_manager.transcribe_batch(Arc::clone(&samples), &decode_settings)
                         } else {
-                            decode_manager.transcribe_recording(samples.clone(), &decode_settings)
+                            decode_manager
+                                .transcribe_recording(Arc::clone(&samples), &decode_settings)
                         };
                         (result, samples)
                     })
                     .await;
                     let (transcription_result, samples) = decoded
-                        .unwrap_or_else(|error| (Err(anyhow::Error::from(error)), Vec::new()));
+                        .unwrap_or_else(|error| (Err(anyhow::Error::from(error)), Arc::default()));
                     let schedule_history = {
                         let app = ah.clone();
                         let history = Arc::clone(&hm);

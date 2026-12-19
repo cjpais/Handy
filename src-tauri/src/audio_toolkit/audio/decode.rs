@@ -5,7 +5,7 @@ use anyhow::{anyhow, Context, Result};
 use log::{debug, warn};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::path::Path;
 use std::sync::LazyLock;
 use symphonia::core::audio::SampleBuffer;
@@ -33,10 +33,32 @@ fn codecs() -> &'static CodecRegistry {
     &CODECS
 }
 
+const MAX_AUDIO_FILE_BYTES: u64 = 512 * 1024 * 1024;
+
+fn open_audio_file(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .with_context(|| format!("Failed to open {}", path.display()))?;
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file(), "Audio input must be a regular file");
+    anyhow::ensure!(
+        metadata.len() <= MAX_AUDIO_FILE_BYTES,
+        "Audio input exceeds the 512 MiB limit"
+    );
+    Ok(file)
+}
+
 /// The whole of `path`'s first audio track, downmixed to mono and resampled
 /// to 16 kHz.
 pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
-    let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
+    let file = open_audio_file(path)?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
@@ -247,6 +269,35 @@ impl Stage {
 mod tests {
     use super::*;
     use hound::{SampleFormat, WavSpec, WavWriter};
+
+    #[test]
+    fn opens_only_regular_files_within_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        let file = File::create(&path).unwrap();
+        assert!(open_audio_file(&path).is_ok());
+        file.set_len(MAX_AUDIO_FILE_BYTES + 1).unwrap();
+        assert!(open_audio_file(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("512 MiB"));
+        assert!(open_audio_file(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_fifo_without_waiting_for_a_writer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fifo");
+        let raw_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: raw_path is a live nul-terminated path in the temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(raw_path.as_ptr(), 0o600) }, 0);
+        assert!(open_audio_file(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("regular file"));
+    }
 
     #[test]
     fn stereo_44k_file_becomes_16k_mono() {

@@ -175,6 +175,27 @@ function App() {
     }
   };
 
+  const needsPermissions = async (
+    currentPlatform: ReturnType<typeof platform>,
+  ): Promise<boolean> => {
+    try {
+      if (currentPlatform === "macos") {
+        const [hasAccessibility, hasMicrophone] = await Promise.all([
+          checkAccessibilityPermission(),
+          checkMicrophonePermission(),
+        ]);
+        return !hasAccessibility || !hasMicrophone;
+      }
+      if (currentPlatform === "windows") {
+        const status = await commands.getWindowsMicrophonePermissionStatus();
+        return status.supported && status.overall_access === "denied";
+      }
+    } catch (error) {
+      console.warn(`Failed to check ${currentPlatform} permissions:`, error);
+    }
+    return false;
+  };
+
   const checkOnboardingStatus = async () => {
     try {
       const settingsResult = await commands.getAppSettings();
@@ -184,45 +205,16 @@ function App() {
       const currentPlatform = platform();
 
       if (hasCompletedOnboarding) {
-        // Returning user - check if they need to grant permissions first
-        const retiredModelId = await getMigrationModelId(
-          settingsResult.data.selected_model ?? "",
-        );
+        const [retiredModelId, showPermissions] = await Promise.all([
+          getMigrationModelId(settingsResult.data.selected_model ?? ""),
+          needsPermissions(currentPlatform),
+        ]);
         setMigrationModelId(retiredModelId);
 
-        if (currentPlatform === "macos") {
-          try {
-            const [hasAccessibility, hasMicrophone] = await Promise.all([
-              checkAccessibilityPermission(),
-              checkMicrophonePermission(),
-            ]);
-            if (!hasAccessibility || !hasMicrophone) {
-              await revealMainWindowForPermissions();
-              setOnboardingStep("permissions");
-              return;
-            }
-          } catch (e) {
-            console.warn("Failed to check macOS permissions:", e);
-            // If we can't check, proceed to main app and let them fix it there
-          }
-        }
-
-        if (currentPlatform === "windows") {
-          try {
-            const microphoneStatus =
-              await commands.getWindowsMicrophonePermissionStatus();
-            if (
-              microphoneStatus.supported &&
-              microphoneStatus.overall_access === "denied"
-            ) {
-              await revealMainWindowForPermissions();
-              setOnboardingStep("permissions");
-              return;
-            }
-          } catch (e) {
-            console.warn("Failed to check Windows microphone permissions:", e);
-            // If we can't check, proceed to main app and let them fix it there
-          }
+        if (showPermissions) {
+          await revealMainWindowForPermissions();
+          setOnboardingStep("permissions");
+          return;
         }
 
         await finishReturningUser(retiredModelId);

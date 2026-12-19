@@ -653,16 +653,32 @@ const UNIVERSAL_FILLER_WORDS: &[&str] = &[
 /// Filler words that are only safe to remove with evidence for the output
 /// language, because the same token is a real word elsewhere (e.g. Portuguese
 /// "um" = "a/an", German "um" = "at/around", Spanish "ha" = "has").
-fn gated_filler_words_for_language(lang: &str) -> &'static [&'static str] {
-    let base_lang = lang.split(&['-', '_'][..]).next().unwrap_or(lang);
+fn gated_filler_patterns_for_language(lang: &str) -> &'static [Regex] {
+    static ENGLISH: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["um", "ah", "eh"]));
+    static GERMAN: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["äh", "ähm"]));
+    static FRENCH: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["euh"]));
 
-    match base_lang {
-        "en" => &["um", "ah", "eh"],
-        "de" => &["äh", "ähm"],
-        "fr" => &["euh"],
+    match lang.split(['-', '_']).next().unwrap_or(lang) {
+        "en" => &ENGLISH,
+        "de" => &GERMAN,
+        "fr" => &FRENCH,
         _ => &[],
     }
 }
+
+fn filler_pattern(word: &str) -> Result<Regex, regex::Error> {
+    Regex::new(&format!(r"(?i)\b{}\b[,.]?", regex::escape(word)))
+}
+
+fn compile_builtin_fillers(words: &[&str]) -> Vec<Regex> {
+    words
+        .iter()
+        .map(|word| filler_pattern(word).expect("valid built-in filler pattern"))
+        .collect()
+}
+
+static UNIVERSAL_FILLER_PATTERNS: Lazy<Vec<Regex>> =
+    Lazy::new(|| compile_builtin_fillers(UNIVERSAL_FILLER_WORDS));
 
 static MULTI_SPACE_PATTERN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s{2,}").unwrap());
 
@@ -751,7 +767,7 @@ fn remove_filler_matches(text: &str, pattern: &Regex) -> String {
 /// Removes filler words from transcription output when enabled.
 ///
 /// Built-in removal is two-tiered: [`UNIVERSAL_FILLER_WORDS`] apply regardless
-/// of language evidence, while [`gated_filler_words_for_language`] tokens are
+/// of language evidence, while [`gated_filler_patterns_for_language`] tokens are
 /// only removed when the output language is known. A custom list is an
 /// explicit user override and replaces both tiers without requiring language
 /// evidence. `Some(empty vec)` disables removal, preserving the legacy
@@ -777,31 +793,25 @@ pub fn remove_filler_words(
         return text.to_string();
     }
 
-    // Build filler patterns from custom list or the built-in tiers
-    let patterns: Vec<Regex> = match custom_filler_words {
-        Some(words) => words
+    let initial = text.to_owned();
+    if let Some(words) = custom_filler_words {
+        return words
             .iter()
-            .filter_map(|word| Regex::new(&format!(r"(?i)\b{}\b[,.]?", regex::escape(word))).ok())
-            .collect(),
-        None => UNIVERSAL_FILLER_WORDS
-            .iter()
-            .chain(
-                language
-                    .language()
-                    .map(gated_filler_words_for_language)
-                    .unwrap_or_default(),
-            )
-            .map(|word| Regex::new(&format!(r"(?i)\b{}\b[,.]?", regex::escape(word))).unwrap())
-            .collect(),
-    };
-
-    // Remove filler words
-    let mut filtered = text.to_string();
-    for pattern in &patterns {
-        filtered = remove_filler_matches(&filtered, pattern);
+            .filter_map(|word| filler_pattern(word).ok())
+            .fold(initial, |text, pattern| {
+                remove_filler_matches(&text, &pattern)
+            });
     }
-
-    filtered
+    let gated = language
+        .language()
+        .map(gated_filler_patterns_for_language)
+        .unwrap_or_default();
+    UNIVERSAL_FILLER_PATTERNS
+        .iter()
+        .chain(gated)
+        .fold(initial, |text, pattern| {
+            remove_filler_matches(&text, pattern)
+        })
 }
 
 /// Applies non-filler transcription cleanup.
@@ -880,6 +890,21 @@ mod tests {
         let custom_words = vec![];
         let result = apply_custom_words(text, &custom_words, 0.5);
         assert_eq!(result, "hello world");
+    }
+
+    #[test]
+    fn language_variants_reuse_cached_filler_patterns() {
+        let english = gated_filler_patterns_for_language("en");
+        assert!(!english.is_empty());
+        assert!(std::ptr::eq(
+            english,
+            gated_filler_patterns_for_language("en-US")
+        ));
+        assert!(std::ptr::eq(
+            english,
+            gated_filler_patterns_for_language("en_GB")
+        ));
+        assert!(gated_filler_patterns_for_language("pt").is_empty());
     }
 
     #[test]

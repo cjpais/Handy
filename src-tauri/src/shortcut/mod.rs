@@ -1178,7 +1178,12 @@ pub fn change_post_process_base_url_setting(
         ));
     }
 
+    let changed_origin = provider.base_url != base_url
+        && !crate::llm_client::same_http_origin(&provider.base_url, &base_url);
     provider.base_url = base_url;
+    if changed_origin {
+        settings.post_process_api_keys.remove("custom");
+    }
     settings::write_settings(&app, settings);
     Ok(())
 }

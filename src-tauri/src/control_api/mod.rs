@@ -24,6 +24,7 @@ use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
 static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const ROUTE_TIMEOUT: Duration = Duration::from_secs(30);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
@@ -155,7 +156,9 @@ async fn serve(app: AppHandle, port: u16) -> anyhow::Result<()> {
             let _permit = permit;
             let response =
                 match timeout(IO_TIMEOUT, Request::read(&mut socket, &token, &authority)).await {
-                    Ok(Ok(request)) => route(&control, request).await,
+                    Ok(Ok(request)) => timeout(ROUTE_TIMEOUT, route(&control, request))
+                        .await
+                        .unwrap_or_else(|_| ApiError(504, "Operation timed out".into()).into()),
                     Ok(Err(error)) => error.into(),
                     Err(_) => ApiError(408, "Request timed out".into()).into(),
                 };

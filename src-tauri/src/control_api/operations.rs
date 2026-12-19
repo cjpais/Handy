@@ -7,6 +7,7 @@ use crate::{
         history::HistoryManager,
         model::{ModelManager, ModelSource},
         transcription::TranscriptionManager,
+        transcription_jobs::TranscriptionJobManager,
     },
     settings::{
         get_settings, write_settings, AppProfile, AppSettings, LLMPrompt, OverlayStyle,
@@ -17,10 +18,11 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    path::Path,
+    path::PathBuf,
     sync::{atomic::Ordering, Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Semaphore;
 
 static SETTINGS_UPDATES: Mutex<()> = Mutex::new(());
 
@@ -71,11 +73,15 @@ impl Operation {
 
 pub(super) struct Control {
     app: AppHandle,
+    file_imports: Arc<Semaphore>,
 }
 
 impl Control {
     pub fn new(app: AppHandle) -> Self {
-        Self { app }
+        Self {
+            app,
+            file_imports: Arc::new(Semaphore::new(2)),
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -175,14 +181,25 @@ impl Control {
             }
             TranscribeFile => {
                 let FileArgs { path } = decode(arguments)?;
-                if !Path::new(&path).is_absolute() {
+                let path = PathBuf::from(path);
+                if !path.is_absolute() {
                     return Err(ApiError::bad("path must be absolute"));
                 }
-                serialize(
-                    commands::history::transcribe_file(app.state(), path)
-                        .await
-                        .map_err(ApiError::bad)?,
-                )
+                let permit = self
+                    .file_imports
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| ApiError(503, "Too many file imports in progress".into()))?;
+                let jobs = app.state::<Arc<TranscriptionJobManager>>().inner().clone();
+                let entry = tokio::task::spawn_blocking(move || {
+                    // Keep the slot until decoding finishes, even if the HTTP request times out.
+                    let _permit = permit;
+                    jobs.transcribe_file(path)
+                })
+                .await
+                .map_err(ApiError::internal)?
+                .map_err(|error| ApiError::bad(error.to_string()))?;
+                serialize(entry)
             }
             Toggle => {
                 let binding = decode::<ToggleArgs>(arguments)?.binding();
@@ -715,7 +732,10 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
 
     // Only an explicitly replaced credential may follow an endpoint to another origin.
     if updated.stt_http_endpoint != current.stt_http_endpoint
-        && !same_http_origin(&current.stt_http_endpoint, &updated.stt_http_endpoint)
+        && !crate::llm_client::same_http_origin(
+            &current.stt_http_endpoint,
+            &updated.stt_http_endpoint,
+        )
         && updated.stt_http_api_key.trim() == current.stt_http_api_key.trim()
     {
         updated.stt_http_api_key.clear();
@@ -738,19 +758,22 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
             .iter()
             .find(|p| p.id == provider.id);
         if let Some(existing) = existing {
-            if (!existing.allow_base_url_edit && existing.base_url != provider.base_url)
+            if (!existing.allow_base_url_edit
+                && (existing.base_url != provider.base_url
+                    || existing.api_format != provider.api_format
+                    || existing.models_endpoint != provider.models_endpoint))
                 || existing.allow_base_url_edit != provider.allow_base_url_edit
             {
                 return Err(ApiError(
                     403,
-                    "Built-in provider endpoints and provider edit permissions cannot be changed"
+                    "Built-in provider endpoints, formats, and provider edit permissions cannot be changed"
                         .into(),
                 ));
             }
         }
         let changed_origin = existing.is_none_or(|existing| {
             existing.base_url != provider.base_url
-                && !same_http_origin(&existing.base_url, &provider.base_url)
+                && !crate::llm_client::same_http_origin(&existing.base_url, &provider.base_url)
         });
         let supplied_new_key = supplied_keys
             .get(&provider.id)
@@ -778,15 +801,6 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
         updated.post_process_api_keys.remove(&removed.id);
     }
     Ok(updated)
-}
-
-fn same_http_origin(before: &str, after: &str) -> bool {
-    match (reqwest::Url::parse(before), reqwest::Url::parse(after)) {
-        (Ok(before), Ok(after)) if matches!(before.scheme(), "http" | "https") => {
-            before.origin() == after.origin()
-        }
-        _ => false,
-    }
 }
 
 fn merge_patch(target: &mut Value, patch: Value) {
@@ -997,6 +1011,37 @@ mod tests {
         provider.base_url = "https://other.example/v1".into();
         let patch = json!({"post_process_providers": providers, "post_process_api_keys":{"openai":"replacement"}});
         assert_eq!(apply_patch(&current, patch).err().unwrap().0, 403);
+    }
+
+    #[test]
+    fn settings_reject_builtin_api_format_and_models_endpoint_changes() {
+        use crate::settings::PostProcessApiFormat;
+        let current = AppSettings::default();
+        let index = current
+            .post_process_providers
+            .iter()
+            .position(|p| p.id == "openai")
+            .unwrap();
+
+        let mut providers = current.post_process_providers.clone();
+        providers[index].api_format = PostProcessApiFormat::Anthropic;
+        assert_eq!(
+            apply_patch(&current, json!({"post_process_providers": providers}))
+                .err()
+                .unwrap()
+                .0,
+            403
+        );
+
+        let mut providers = current.post_process_providers.clone();
+        providers[index].models_endpoint = Some("/other-models".into());
+        assert_eq!(
+            apply_patch(&current, json!({"post_process_providers": providers}))
+                .err()
+                .unwrap()
+                .0,
+            403
+        );
     }
 
     #[test]

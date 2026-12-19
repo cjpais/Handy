@@ -218,6 +218,7 @@ fn paste_via_clipboard(
     #[cfg(target_os = "linux")]
     let saved_primary = if *paste_method == PasteMethod::ShiftInsert {
         let saved = crate::primary_selection::read();
+        guard.check()?;
         match crate::primary_selection::write(text) {
             Ok(()) => Some(saved),
             Err(e) => {
@@ -229,8 +230,10 @@ fn paste_via_clipboard(
         None
     };
 
-    // Write text to clipboard first
-    if let Err(e) = write_text_to_clipboard(app_handle, text) {
+    if let Err(e) = guard
+        .check()
+        .and_then(|()| write_text_to_clipboard(app_handle, text))
+    {
         #[cfg(target_os = "linux")]
         if let Some(saved) = saved_primary {
             crate::primary_selection::restore(saved);

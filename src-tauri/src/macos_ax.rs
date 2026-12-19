@@ -80,6 +80,8 @@ mod platform {
     const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
     const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
     const AX_ERROR_NOT_IMPLEMENTED: i32 = -25208;
+    const AX_ERROR_NO_VALUE: i32 = -25212;
+    const SECURE_TEXT_FIELD: &str = "AXSecureTextField";
     const SELECTED_TEXT: &str = "AXSelectedText";
     const SELECTED_RANGE: &str = "AXSelectedTextRange";
     const VALUE: &str = "AXValue";
@@ -200,15 +202,32 @@ mod platform {
         }
 
         fn copy(&self, name: &str) -> Option<OwnedCf> {
-            let name = OwnedCf::string(name)?;
+            self.copy_checked(name).ok().flatten()
+        }
+
+        fn copy_checked(&self, name: &str) -> Result<Option<OwnedCf>, ()> {
+            let name = OwnedCf::string(name).ok_or(())?;
             let mut value = ptr::null();
             // SAFETY: self and name have the required types and value is a writable out pointer.
             let error = unsafe {
                 AXUIElementCopyAttributeValue(self.0.as_ptr(), name.as_ptr().cast(), &mut value)
             };
-            (error == 0)
-                .then(|| OwnedCf::from_create_or_copy(value))
-                .flatten()
+            match error {
+                0 => OwnedCf::from_create_or_copy(value).map(Some).ok_or(()),
+                AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NO_VALUE => Ok(None),
+                _ => Err(()),
+            }
+        }
+
+        fn subrole(&self) -> Result<Option<String>, ()> {
+            self.copy_checked("AXSubrole")?
+                .map(|value| value.read_string().ok_or(()))
+                .transpose()
+        }
+
+        fn allows_text_replacement(&self) -> bool {
+            self.subrole()
+                .is_ok_and(|role| role.as_deref() != Some(SECURE_TEXT_FIELD))
         }
 
         fn text(&self, name: &str) -> Option<String> {
@@ -250,7 +269,7 @@ mod platform {
             Some(FocusedElementIdentity {
                 pid,
                 role: self.text("AXRole")?,
-                subrole: self.text("AXSubrole"),
+                subrole: self.subrole().ok()?,
                 identifier: self.text("AXIdentifier"),
                 description: self.text("AXDescription"),
             })
@@ -298,11 +317,13 @@ mod platform {
         let Some(element) = Element::focused() else {
             return Ok(Unsupported);
         };
+        if !element.allows_text_replacement() {
+            return Ok(SelectionChanged);
+        }
         let selected = element.text(SELECTED_TEXT);
         if selected
             .as_deref()
             .is_some_and(|text| text != expected_selected)
-            || element.text("AXSubrole").as_deref() == Some("AXSecureTextField")
         {
             return Ok(SelectionChanged);
         }
@@ -316,7 +337,10 @@ mod platform {
         let settable = element
             .is_settable(&name)
             .map_err(|error| format!("Could not check Accessibility text replacement: {error}"))?;
-        if !element.is_focused() || range.is_some_and(|range| element.range() != Some(range)) {
+        if !element.is_focused()
+            || !element.allows_text_replacement()
+            || range.is_some_and(|range| element.range() != Some(range))
+        {
             return Ok(SelectionChanged);
         }
 
@@ -363,7 +387,7 @@ mod platform {
         let Some(element) = Element::focused() else {
             return Ok(false);
         };
-        if identity.subrole.as_deref() == Some("AXSecureTextField")
+        if identity.subrole.as_deref() == Some(SECURE_TEXT_FIELD)
             || expected.is_empty()
             || element.identity().as_ref() != Some(identity)
         {
@@ -408,6 +432,7 @@ mod platform {
             && element.is_focused()
             && element.text(VALUE).as_ref() == Some(&value)
             && element.range() == Some(range)
+            && element.allows_text_replacement()
             && element.text(SELECTED_TEXT).as_deref() == Some(expected)
             && is_current()
         {
@@ -416,7 +441,7 @@ mod platform {
             Ok(false)
         };
 
-        if range_status == 0 && result != Ok(true) && element.set(&range_name, &original) != 0 {
+        if range_status == 0 && result == Ok(false) && element.set(&range_name, &original) != 0 {
             return Err("Could not restore the original Accessibility caret".into());
         }
         result

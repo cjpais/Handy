@@ -253,7 +253,63 @@ pub(crate) fn is_loopback(url: &str) -> bool {
             .trim_start_matches('[')
             .trim_end_matches(']')
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
+}
+
+pub(crate) fn require_secure_api_key_transport(
+    url: &reqwest::Url,
+    api_key: &str,
+) -> Result<(), String> {
+    if !api_key.is_empty() && url.scheme() == "http" && !is_loopback(url.as_str()) {
+        return Err(
+            "Refusing to send an API key over cleartext HTTP to a non-loopback host".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn same_http_origin(before: &str, after: &str) -> bool {
+    match (reqwest::Url::parse(before), reqwest::Url::parse(after)) {
+        (Ok(before), Ok(after)) if matches!(before.scheme(), "http" | "https") => {
+            before.origin() == after.origin()
+        }
+        _ => false,
+    }
+}
+
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+pub(crate) async fn read_bounded_response<E>(
+    mut response: reqwest::Response,
+    transport_error: impl Fn(reqwest::Error) -> E,
+    size_error: impl FnOnce() -> E,
+) -> Result<Vec<u8>, E> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(size_error());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(&transport_error)? {
+        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
+            return Err(size_error());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+async fn read_json_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, String> {
+    let body = read_bounded_response(
+        response,
+        |e| report_reqwest_error("Failed to read API response", &e),
+        || "API response exceeds the 2 MiB limit".into(),
+    )
+    .await?;
+    serde_json::from_slice(&body).map_err(|_| "Failed to parse API response".into())
 }
 
 /// Process-wide clients, one that follows the system proxy and one that
@@ -271,7 +327,9 @@ fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .pool_idle_timeout(Duration::from_secs(30))
         .tcp_keepalive(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(10));
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none());
     if direct {
         builder = builder.no_proxy();
     }
@@ -283,6 +341,8 @@ fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
 
 /// Create an HTTP client with provider-specific headers
 fn create_client(provider: &PostProcessProvider, api_key: &str) -> Result<ProviderClient, String> {
+    let url = reqwest::Url::parse(&provider.base_url).map_err(|_| "Invalid provider base URL")?;
+    require_secure_api_key_transport(&url, api_key)?;
     Ok(ProviderClient {
         client: shared_client(&provider.base_url)?,
         headers: build_headers(provider, api_key)?,
@@ -515,13 +575,11 @@ pub async fn send_chat_completion_with_schema(
         && matches!(status.as_u16(), 400 | 422)
         && !request_body.reasoning.is_empty()
     {
-        let error_text = response.text().await.unwrap_or_else(|e| {
-            report_reqwest_error("Failed to read reasoning rejection response", &e)
-        });
         info!(
-            "Endpoint rejected request with reasoning disabled (status {}): {}. Retrying without reasoning fields",
-            status, error_text
+            "Endpoint rejected request with reasoning disabled (status {}). Retrying without reasoning fields",
+            status.as_u16()
         );
+        drop(response);
 
         request_body.reasoning = ReasoningParams::default();
         response = client
@@ -548,20 +606,13 @@ pub async fn send_chat_completion_with_schema(
     }
 
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
         return Err(format!(
-            "API request failed with status {}: {}",
-            status, error_text
+            "API request failed with HTTP status {}",
+            status.as_u16()
         ));
     }
 
-    let completion: ChatCompletionResponse = response
-        .json()
-        .await
-        .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    let completion: ChatCompletionResponse = read_json_response(response).await?;
 
     let Some(choice) = completion.choices.into_iter().next() else {
         return Ok(None);
@@ -621,20 +672,13 @@ async fn send_anthropic_message(
     );
 
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
         return Err(format!(
-            "API request failed with status {}: {}",
-            status, error_text
+            "API request failed with HTTP status {}",
+            status.as_u16()
         ));
     }
 
-    let message: AnthropicMessagesResponse = response
-        .json()
-        .await
-        .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    let message: AnthropicMessagesResponse = read_json_response(response).await?;
 
     // A response cut off at the token budget is incomplete; pasting it would
     // silently drop the end of the dictation.
@@ -676,20 +720,13 @@ pub async fn fetch_models(
         sanitized_url(response.url())
     );
     if !status.is_success() {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|e| report_reqwest_error("Failed to read model list error", &e));
         return Err(format!(
-            "Model list request failed ({}): {}",
-            status, error_text
+            "API request failed with HTTP status {}",
+            status.as_u16()
         ));
     }
 
-    let parsed: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| report_reqwest_error("Failed to parse model list response", &e))?;
+    let parsed: serde_json::Value = read_json_response(response).await?;
 
     let mut models = Vec::new();
 
@@ -826,16 +863,93 @@ mod tests {
             "http://127.0.0.1:8080/v1",
             "http://127.1.2.3/v1",
             "http://[::1]:8080/v1",
+            "http://[::ffff:127.0.0.1]:8080/v1",
         ] {
             assert!(is_loopback(url), "{url} should be loopback");
         }
         for url in [
             "https://api.openai.com/v1",
             "http://192.168.1.5:8080/v1",
+            "http://[::ffff:192.168.1.5]:8080/v1",
             "http://localhost.example.com/v1",
             "not a URL",
         ] {
             assert!(!is_loopback(url), "{url} should not be loopback");
+        }
+    }
+
+    #[test]
+    fn api_keys_require_https_or_loopback() {
+        for url in [
+            "http://localhost/v1",
+            "http://127.0.0.1/v1",
+            "http://[::1]/v1",
+            "http://[::ffff:127.0.0.1]/v1",
+            "https://example.test/v1",
+        ] {
+            assert!(create_client(&anthropic_format_provider(url), "test-key").is_ok());
+        }
+        let provider = anthropic_format_provider("http://example.test/v1");
+        assert!(create_client(&provider, "test-key")
+            .err()
+            .unwrap()
+            .contains("cleartext HTTP"));
+        assert!(create_client(&provider, "").is_ok());
+    }
+
+    #[tokio::test]
+    async fn model_requests_do_not_follow_redirects_or_echo_error_bodies() {
+        let target = serve_one_response("200 OK", r#"["redirected"]"#).await;
+        for status in [
+            "301 Moved Permanently",
+            "302 Found",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
+            let headers = format!("{status}\r\nLocation: {target}/models");
+            let url = serve_one_response(&headers, "test-key").await;
+            let error = fetch_models(&anthropic_format_provider(&url), "test-key".into())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error,
+                format!("API request failed with HTTP status {}", &status[..3])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_reader_enforces_limit_for_chunked_responses() {
+        for size in [MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES + 1] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 2048]).await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await
+                    .unwrap();
+                let block = "a".repeat(1024);
+                for _ in 0..(MAX_RESPONSE_BYTES / block.len()) {
+                    socket
+                        .write_all(format!("400\r\n{block}\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                if size > MAX_RESPONSE_BYTES {
+                    socket.write_all(b"1\r\na\r\n").await.unwrap();
+                }
+                let _ = socket.write_all(b"0\r\n\r\n").await;
+            });
+            let response = shared_client(&url).unwrap().get(&url).send().await.unwrap();
+            let result = read_bounded_response(response, |_| "transport", || "too large").await;
+            if size == MAX_RESPONSE_BYTES {
+                assert_eq!(result.unwrap().len(), MAX_RESPONSE_BYTES);
+            } else {
+                assert_eq!(result.unwrap_err(), "too large");
+            }
+            server.await.unwrap();
         }
     }
 

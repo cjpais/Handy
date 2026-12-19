@@ -1008,17 +1008,17 @@ impl TranscriptionManager {
     /// Decode a clip without touching the live stream.
     pub(crate) fn transcribe_batch(
         &self,
-        audio: Vec<f32>,
+        audio: impl Into<Arc<Vec<f32>>>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
-        self.complete(Instant::now(), audio, None, settings)
+        self.complete(Instant::now(), audio.into(), None, settings)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
     /// batch run of the whole recording when there is no live result.
     pub fn transcribe_recording(
         &self,
-        samples: Vec<f32>,
+        samples: Arc<Vec<f32>>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
         let started = Instant::now();
@@ -1038,7 +1038,7 @@ impl TranscriptionManager {
     fn complete(
         &self,
         started: Instant,
-        audio: Vec<f32>,
+        audio: Arc<Vec<f32>>,
         live: Option<RunOutcome>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
@@ -1103,7 +1103,7 @@ impl TranscriptionManager {
 
     /// Decode a whole clip with the loaded model, loading it first if a load
     /// is under way.
-    fn decode_batch(&self, audio: Vec<f32>, settings: &AppSettings) -> Result<RunOutcome> {
+    fn decode_batch(&self, audio: Arc<Vec<f32>>, settings: &AppSettings) -> Result<RunOutcome> {
         // A cancel from here on (during the model-load wait or chunk planning
         // included) stops every run of this transcription.
         let mark = self.engine.cancel_mark();
@@ -1218,7 +1218,7 @@ impl TranscriptionManager {
         &self,
         mark: CancelMark,
         batch: BatchContext,
-        audio: Vec<f32>,
+        audio: Arc<Vec<f32>>,
     ) -> Result<RunOutcome> {
         let BatchContext {
             backend,
@@ -1241,16 +1241,18 @@ impl TranscriptionManager {
         // `mark` covers every chunk, so a cancel between two stops the rest.
         // A failed chunk fails the whole transcription.
         let (transcripts, setup) = match batch_decode(traits, settings.long_form_chunking) {
-            BatchDecode::Chunked => ChunkedDecode::decode_clip(
-                self,
-                mark,
-                ChunkSetup::Ready(Box::new(setup)),
-                audio,
-                &active_model,
-                settings.vad_backend,
-            )
-            .map_err(engine_error)?,
-            BatchDecode::Whole => {
+            BatchDecode::Chunked if audio.len() > chunking::MAX_CHUNK_SAMPLES => {
+                ChunkedDecode::decode_clip(
+                    self,
+                    mark,
+                    ChunkSetup::Ready(Box::new(setup)),
+                    Arc::unwrap_or_clone(audio),
+                    &active_model,
+                    settings.vad_backend,
+                )
+                .map_err(engine_error)?
+            }
+            BatchDecode::Whole | BatchDecode::Chunked => {
                 let transcript = self
                     .run_batch(mark, audio, &setup.run_options, &active_model)
                     .map_err(engine_error)?;
@@ -1271,7 +1273,7 @@ impl TranscriptionManager {
     fn run_batch(
         &self,
         mark: CancelMark,
-        pcm: Vec<f32>,
+        pcm: impl Into<Arc<Vec<f32>>>,
         run_options: &RunOptions,
         active_model: &str,
     ) -> Result<Transcript, EngineError> {

@@ -1,6 +1,7 @@
 //! Opt-in, OpenAI-compatible batch transcription. Never include the URL,
 //! headers, response body or raw transport errors in notices or logs.
 use crate::audio_toolkit::audio::write_wav;
+use crate::llm_client::{read_bounded_response, require_secure_api_key_transport};
 use crate::settings::AppSettings;
 use anyhow::{anyhow, bail, Context, Result};
 use reqwest::{multipart, Url};
@@ -56,6 +57,8 @@ impl Client {
         settings: &AppSettings,
         language: Option<&str>,
     ) -> Result<Transcript> {
+        let key = settings.stt_http_api_key.trim();
+        require_secure_api_key_transport(&self.url, key).map_err(anyhow::Error::msg)?;
         let mut wav = Cursor::new(Vec::with_capacity(44 + samples.len() * 2));
         write_wav(&mut wav, samples).context("Could not encode HTTP STT audio")?;
         let file = multipart::Part::bytes(wav.into_inner())
@@ -73,7 +76,6 @@ impl Client {
         }
 
         let mut request = self.http.post(self.url.clone()).multipart(form);
-        let key = settings.stt_http_api_key.trim();
         if !key.is_empty() {
             request = request.bearer_auth(key);
         }
@@ -87,7 +89,10 @@ impl Client {
                 text: String,
                 language: Option<String>,
             }
-            let body = response.bytes().await.map_err(transport_error)?;
+            let body = read_bounded_response(response, transport_error, || {
+                anyhow!("HTTP STT response exceeds the 2 MiB limit")
+            })
+            .await?;
             let result: Response = serde_json::from_slice(&body)
                 .map_err(|_| anyhow!("HTTP STT expected a JSON object with a text string"))?;
             Ok(Transcript {
@@ -181,6 +186,17 @@ mod tests {
             request
         });
         (client, worker)
+    }
+
+    #[test]
+    fn rejects_cleartext_api_key_to_remote_endpoint() {
+        let client = Client::new("http://example.test").unwrap();
+        let settings = AppSettings {
+            stt_http_api_key: "test-key".into(),
+            ..Default::default()
+        };
+        let error = client.transcribe(&[], &settings, None).unwrap_err();
+        assert!(error.to_string().contains("cleartext HTTP"));
     }
 
     #[test]

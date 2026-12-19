@@ -182,7 +182,7 @@ enum Command {
     Load(LoadSpec, Reply<Result<LoadedInfo, EngineError>>),
     Unload(Reply<()>),
     Transcribe {
-        pcm: Vec<f32>,
+        pcm: Arc<Vec<f32>>,
         run: RunOptions,
         epoch: u64,
         reply: Reply<Result<Transcript, EngineError>>,
@@ -420,12 +420,12 @@ impl EngineSupervisor {
     pub fn transcribe_since(
         &self,
         mark: CancelMark,
-        pcm: Vec<f32>,
+        pcm: impl Into<Arc<Vec<f32>>>,
         run: RunOptions,
     ) -> Result<Transcript, EngineError> {
         let epoch = mark.0;
         self.ask(|reply| Command::Transcribe {
-            pcm,
+            pcm: pcm.into(),
             run,
             epoch,
             reply,
