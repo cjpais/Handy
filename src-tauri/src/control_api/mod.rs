@@ -215,6 +215,7 @@ fn rest_operation(
         ("POST", "/v1/transcribe/file") => TranscribeFile,
         ("POST", "/v1/control/toggle") => Toggle,
         ("POST", "/v1/control/cancel") => Cancel,
+        ("POST", "/v1/control/reedit-last") => ReeditLast,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
@@ -254,7 +255,7 @@ fn rest_operation(
             Value::Object(args)
         }
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
-        | ListProfiles | ListReplacements => json!({}),
+        | ListProfiles | ListReplacements | ReeditLast => json!({}),
         Toggle if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
@@ -373,6 +374,13 @@ mod tests {
                 "/v1/control/toggle",
                 "",
                 Operation::Toggle,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/control/reedit-last",
+                "",
+                Operation::ReeditLast,
                 json!({}),
             ),
             (

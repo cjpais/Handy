@@ -1074,7 +1074,7 @@ impl TranscriptionManager {
 
         if final_result.is_empty() {
             info!("Transcription result is empty");
-        } else {
+        } else if !settings.privacy_mode_ram_only && !settings.redact_secrets_before_llm {
             info!(
                 "Transcription result: {}",
                 crate::utils::redact_text(&final_result)

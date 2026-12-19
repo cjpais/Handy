@@ -951,6 +951,8 @@
     "noModelSelected": "Завантажте або виберіть модель у розділі Налаштування > Моделі.",
     "noModelSelectedTitle": "Модель не вибрано",
     "modelDownloadFailed": "Помилка завантаження",
+    "reeditCopiedTitle": "Відредагований текст скопійовано",
+    "reeditUnavailableTitle": "Немає недавнього диктування",
     "pasteFailedTitle": "Не вдалося вставити текст",
     "pasteFailed": "Не вдалося вставити текст до активної програми.",
     "pasteBlockedElevatedTitle": "Вставлення заблоковано",

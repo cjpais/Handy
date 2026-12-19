@@ -951,6 +951,8 @@
     "noModelSelected": "הורידו או בחרו מודל בהגדרות > מודלים.",
     "noModelSelectedTitle": "לא נבחר מודל",
     "modelDownloadFailed": "ההורדה נכשלה",
+    "reeditCopiedTitle": "הטקסט הערוך הועתק",
+    "reeditUnavailableTitle": "אין הכתבה אחרונה",
     "pasteFailedTitle": "ההדבקה נכשלה",
     "pasteFailed": "לא ניתן היה להדביק את הטקסט ביישום הפעיל.",
     "pasteBlockedElevatedTitle": "לא ניתן להדביק ביישומי מנהל",

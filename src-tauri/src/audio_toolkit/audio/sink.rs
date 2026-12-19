@@ -67,6 +67,45 @@ pub type LevelCallback = Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>;
 /// order. Used to feed live streaming transcription as audio arrives.
 pub type AudioFrameCallback = Arc<dyn Fn(&[f32]) + Send + Sync + 'static>;
 
+/// Tracks raw VAD decisions at the recorder's sample rate.
+struct PauseChunkTracker {
+    pause_samples: usize,
+    voiced_samples: usize,
+    silence_samples: usize,
+}
+
+impl PauseChunkTracker {
+    fn new(pause_ms: u64) -> Self {
+        Self {
+            pause_samples: pause_ms.clamp(400, 5000) as usize
+                * constants::WHISPER_SAMPLE_RATE as usize
+                / 1000,
+            voiced_samples: 0,
+            silence_samples: 0,
+        }
+    }
+
+    fn observe(&mut self, voiced: bool, samples: usize) -> bool {
+        const MIN_VOICE_SAMPLES: usize = constants::WHISPER_SAMPLE_RATE as usize * 400 / 1000;
+        if voiced {
+            self.voiced_samples = self.voiced_samples.saturating_add(samples);
+            self.silence_samples = 0;
+        } else {
+            self.silence_samples = self.silence_samples.saturating_add(samples);
+        }
+        if self.silence_samples >= self.pause_samples {
+            let flush = self.voiced_samples >= MIN_VOICE_SAMPLES;
+            self.voiced_samples = 0;
+            self.silence_samples = 0;
+            flush
+        } else {
+            false
+        }
+    }
+}
+
+pub(crate) type PauseChunks = (u64, tokio::sync::mpsc::UnboundedSender<Vec<f32>>);
+
 /// What a finished recording hands back.
 pub struct CapturedAudio {
     /// 16 kHz mono samples that passed the VAD policy.
@@ -92,6 +131,10 @@ pub struct CaptureSink {
     ready: Option<mpsc::Sender<()>>,
     samples: Vec<f32>,
     heard_sound: bool,
+    pause_chunks: Option<(
+        PauseChunkTracker,
+        tokio::sync::mpsc::UnboundedSender<Vec<f32>>,
+    )>,
 }
 
 /// Spectrum window at 16 kHz: 32 ms, near the overlay's ~30 Hz refresh.
@@ -128,7 +171,18 @@ impl CaptureSink {
             ready: Some(ready),
             samples: Vec::new(),
             heard_sound: false,
+            pause_chunks: None,
         }
+    }
+
+    pub(crate) fn with_pause_chunks(mut self, chunks: Option<PauseChunks>) -> Self {
+        if let Some((pause_ms, sender)) = chunks {
+            if self.policy == VadPolicy::Disabled {
+                self.vad.detector.reset();
+            }
+            self.pause_chunks = Some((PauseChunkTracker::new(pause_ms), sender));
+        }
+        self
     }
 
     /// The detector, from a sink that never recorded (its start failed).
@@ -184,24 +238,82 @@ impl Sink for CaptureSink {
             (self.on_levels)(levels);
         }
 
-        if self.policy == VadPolicy::Disabled {
+        let filter_audio = self.policy != VadPolicy::Disabled;
+        if !filter_audio {
             Self::emit(&mut self.samples, &self.on_audio, real);
-            return;
+            if self.pause_chunks.is_none() {
+                return;
+            }
         }
 
         // The detector needs whole frames, so the final chunk goes in with its
         // zero padding; at most one frame of silence reaches the recording.
-        match self
-            .vad
-            .detector
-            .push_frame(chunk.samples)
-            .unwrap_or(VadFrame::Speech(chunk.samples))
-        {
-            VadFrame::Speech(frame) => Self::emit(&mut self.samples, &self.on_audio, frame),
-            VadFrame::Noise => {}
+        let speech = match self.vad.detector.push_frame(chunk.samples) {
+            Ok(VadFrame::Speech(frame)) => {
+                if filter_audio {
+                    Self::emit(&mut self.samples, &self.on_audio, frame);
+                }
+                true
+            }
+            Ok(VadFrame::Noise) => false,
+            Err(_) => {
+                if filter_audio {
+                    Self::emit(&mut self.samples, &self.on_audio, chunk.samples);
+                }
+                true
+            }
+        };
+        if let Some((tracker, sender)) = &mut self.pause_chunks {
+            let voiced = self.vad.detector.last_frame_voiced().unwrap_or(speech);
+            if tracker.observe(voiced, real.len()) && !self.samples.is_empty() {
+                let _ = sender.send(std::mem::take(&mut self.samples));
+                // Pre-roll frames before this boundary belong to the drained take.
+                self.vad.detector.reset();
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+
+    fn samples(ms: usize) -> usize {
+        ms * constants::WHISPER_SAMPLE_RATE as usize / 1000
+    }
+
+    #[test]
+    fn short_blips_do_not_accumulate_across_long_pauses() {
+        let mut tracker = PauseChunkTracker::new(1200);
+        for _ in 0..3 {
+            assert!(!tracker.observe(true, samples(200)));
+            assert!(!tracker.observe(false, samples(1200)));
+        }
+    }
+
+    #[test]
+    fn uses_consecutive_silence_and_flushes_once_per_utterance() {
+        let mut tracker = PauseChunkTracker::new(1200);
+        assert!(!tracker.observe(true, samples(200)));
+        assert!(!tracker.observe(false, samples(800)));
+        assert!(!tracker.observe(true, samples(200)));
+        assert!(!tracker.observe(false, samples(1199)));
+        assert!(tracker.observe(false, samples(1)));
+        assert!(!tracker.observe(false, samples(2400)));
+        assert!(!tracker.observe(true, samples(400)));
+        assert!(tracker.observe(false, samples(1200)));
+    }
+
+    #[test]
+    fn clamps_pause_duration() {
+        for (pause, expected) in [(0, 400), (u64::MAX, 5000)] {
+            let mut tracker = PauseChunkTracker::new(pause);
+            tracker.observe(true, samples(400));
+            assert!(!tracker.observe(false, samples(expected - 1)));
+            assert!(tracker.observe(false, samples(1)));
+        }
+    }
+}

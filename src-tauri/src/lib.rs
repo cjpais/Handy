@@ -922,6 +922,8 @@ pub fn run(cli_args: CliArgs) {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
             } else if args.iter().any(|a| a == "--toggle-edit-selection") {
                 signal_handle::send_transcription_input(app, "edit_selection", "CLI");
+            } else if args.iter().any(|a| a == "--reedit-last") {
+                crate::actions::reedit_last(app);
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -1161,6 +1163,8 @@ pub fn run(cli_args: CliArgs) {
                 );
             } else if cli_args.toggle_edit_selection {
                 signal_handle::send_transcription_input(&app_handle, "edit_selection", "CLI");
+            } else if cli_args.reedit_last {
+                crate::actions::reedit_last(&app_handle);
             }
 
             Ok(())

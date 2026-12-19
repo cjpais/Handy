@@ -459,7 +459,9 @@ pub fn init_shortcuts(app: &AppHandle) -> Result<(), String> {
 
 /// Register a shortcut
 pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if binding.id == "edit_selection" && binding.current_binding.trim().is_empty() {
+    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
+        && binding.current_binding.trim().is_empty()
+    {
         return Ok(());
     }
     let state = app
@@ -470,7 +472,9 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
 
 /// Unregister a shortcut
 pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if binding.id == "edit_selection" && binding.current_binding.trim().is_empty() {
+    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
+        && binding.current_binding.trim().is_empty()
+    {
         return Ok(());
     }
     let state = app

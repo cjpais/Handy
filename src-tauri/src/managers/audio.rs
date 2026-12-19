@@ -1353,10 +1353,11 @@ impl AudioRecordingManager {
         );
     }
 
-    pub fn try_start_recording(
+    pub(crate) fn try_start_recording(
         &self,
         binding_id: &str,
         vad_policy: VadPolicy,
+        pause_chunks: Option<crate::audio_toolkit::audio::PauseChunks>,
     ) -> Result<RecordingReadiness, anyhow::Error> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, RecordingState::Idle) {
@@ -1387,7 +1388,8 @@ impl AudioRecordingManager {
                 Arc::clone(&self.on_levels),
                 Arc::clone(&self.on_audio),
                 ready_tx,
-            );
+            )
+            .with_pause_chunks(pause_chunks.clone());
 
             let recorder = self.recorder.lock().unwrap();
             let Some(microphone) = recorder.as_ref() else {

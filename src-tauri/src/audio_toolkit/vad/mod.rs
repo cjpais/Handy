@@ -53,6 +53,11 @@ pub trait VoiceActivityDetector: Send + Sync {
     }
 
     fn reset(&mut self) {}
+
+    /// Raw decision for the frame most recently passed to the detector.
+    fn last_frame_voiced(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// A detector's own speech probabilities, before any threshold or smoothing:

@@ -1019,6 +1019,46 @@ pub(crate) fn paste_with_settings(
     Ok(PasteOutcome::Blocked)
 }
 
+/// Replace a verified dictation or copy the new text for manual insertion.
+pub(crate) fn replace_last_dictation(
+    app: AppHandle,
+    text: String,
+    settings: AppSettings,
+    target: &crate::app_context::ActiveAppContext,
+    char_count: usize,
+    allow_replacement: bool,
+) -> Result<bool, String> {
+    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let replaced = if allow_replacement && sends_keys(settings.paste_method) {
+        let target = target.clone();
+        with_enigo(&app, move |enigo| {
+            if !target.verifies_edit_target(&crate::app_context::active_edit_context())
+                || crate::utils::foreground_window_is_elevated()
+            {
+                return Ok(false);
+            }
+            for _ in 0..char_count {
+                enigo
+                    .key(Key::Backspace, Direction::Click)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(true)
+        })?
+    } else {
+        false
+    };
+    if replaced && target.verifies_edit_target(&crate::app_context::active_edit_context()) {
+        paste_as_configured(text, app, settings, false)?;
+        return Ok(true);
+    }
+    write_text_to_clipboard(&app, &text)?;
+    Ok(false)
+}
+
+pub(crate) fn can_replace_dictation(settings: &AppSettings) -> bool {
+    sends_keys(settings.paste_method) && !settings.auto_submit
+}
+
 fn paste_as_configured(
     text: String,
     app_handle: AppHandle,

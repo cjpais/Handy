@@ -207,6 +207,10 @@ export const HistorySettings: React.FC = () => {
     const unlisten = events.historyUpdatePayload.listen((event) => {
       const payload: HistoryUpdatePayload = event.payload;
       if (payload.action === "added") {
+        if (payload.entry.id < 0) {
+          void loadPage();
+          return;
+        }
         setEntries((prev) => [
           payload.entry,
           ...prev.filter((entry) => entry.id !== payload.entry.id),
@@ -223,7 +227,7 @@ export const HistorySettings: React.FC = () => {
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, []);
+  }, [loadPage]);
 
   const toggleSaved = async (id: number) => {
     // Optimistic update
@@ -517,14 +521,14 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
             >
               <X width={16} height={16} />
             </IconButton>
-          ) : (
+          ) : entry.file_name ? (
             <IconButton
               onClick={() => retryTranscription(entry.id)}
               title={t("settings.history.retranscribe")}
             >
               <RotateCcw width={16} height={16} />
             </IconButton>
-          )}
+          ) : null}
           <IconButton
             onClick={handleDeleteEntry}
             title={t("settings.history.delete")}
@@ -580,7 +584,9 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
         )}
       </div>
 
-      <AudioPlayer onLoadRequest={handleLoadAudio} className="w-full" />
+      {entry.file_name && (
+        <AudioPlayer onLoadRequest={handleLoadAudio} className="w-full" />
+      )}
     </div>
   );
 };

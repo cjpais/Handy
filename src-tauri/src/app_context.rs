@@ -1,12 +1,12 @@
 use crate::settings::{AppProfile, AppSettings};
 use std::collections::HashSet;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActiveAppContext {
     pub bundle_id: Option<String>,
     pub app_name: Option<String>,
     pid: Option<i32>,
-    window_title: Option<String>,
+    pub(crate) window_title: Option<String>,
 }
 
 impl ActiveAppContext {
@@ -184,7 +184,7 @@ pub fn apply_profile_to_settings(base: &AppSettings, profile: &AppProfile) -> Ap
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::{json, Value};
 
@@ -192,7 +192,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    fn edit_context() -> ActiveAppContext {
+    pub(crate) fn edit_context() -> ActiveAppContext {
         ActiveAppContext {
             bundle_id: Some("com.example.editor".into()),
             app_name: Some("Editor".into()),

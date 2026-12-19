@@ -49,12 +49,13 @@ pub(super) enum Operation {
     TranscribeFile,
     Toggle,
     Cancel,
+    ReeditLast,
 }
 
 impl Operation {
     pub fn success_status(self) -> u16 {
         match self {
-            Self::DownloadModel | Self::TranscribeFile | Self::Toggle => 202,
+            Self::DownloadModel | Self::TranscribeFile | Self::Toggle | Self::ReeditLast => 202,
             _ => 200,
         }
     }
@@ -181,6 +182,10 @@ impl Control {
             Toggle => {
                 let binding = decode::<ToggleArgs>(arguments)?.binding();
                 crate::signal_handle::send_transcription_input(app, binding, "Control API");
+                Ok(json!({"queued": true}))
+            }
+            ReeditLast => {
+                crate::actions::reedit_last(app);
                 Ok(json!({"queued": true}))
             }
             Cancel => {

@@ -176,3 +176,27 @@ fn finish_returns_the_detector_for_the_next_recording() {
     assert_eq!(captured.vad.frame_samples(), FRAME);
     assert_eq!(captured.vad.hangover_for(VadPolicy::Streaming), 20);
 }
+
+#[test]
+fn pause_chunk_drain_preserves_order_and_returns_only_the_tail() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut sink = harness(VadPolicy::Offline)
+        .sink
+        .with_pause_chunks(Some((400, tx)));
+    for sample in [1.0, 2.0] {
+        for _ in 0..1600 {
+            sink.process_chunk(chunk(&[sample; FRAME], FRAME));
+        }
+        for _ in 0..1600 {
+            sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+        }
+    }
+    sink.process_chunk(chunk(&[3.0; FRAME], FRAME));
+    assert_eq!(rx.try_recv().unwrap(), vec![1.0; 6400]);
+    assert_eq!(rx.try_recv().unwrap(), vec![2.0; 6400]);
+    assert_eq!(sink.finish().samples, vec![3.0; FRAME]);
+    assert_eq!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+    );
+}

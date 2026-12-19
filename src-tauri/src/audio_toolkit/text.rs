@@ -5,6 +5,85 @@ use strsim::levenshtein;
 
 use crate::settings::ReplacementRule;
 
+static SECRETS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"Bearer [A-Za-z0-9._-]{20,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+        r"|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}",
+        r"|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
+    ))
+    .expect("valid secret patterns")
+});
+
+/// Replace sensitive tokens with unique, text-safe placeholders.
+pub fn redact_secrets(text: &str) -> (String, Vec<(String, String)>) {
+    let mut prefix = "HANDY_REDACTED_SECRET_".to_owned();
+    while text.contains(&prefix) {
+        prefix.push('_');
+    }
+    let mut placeholders = Vec::new();
+    let redacted = SECRETS.replace_all(text, |matched: &regex::Captures<'_>| {
+        let placeholder = format!("{}{}_END", prefix, placeholders.len());
+        placeholders.push((placeholder.clone(), matched[0].to_owned()));
+        placeholder
+    });
+    (redacted.into_owned(), placeholders)
+}
+
+/// Restore exact placeholders that survived post-processing.
+pub fn restore_secrets(text: &str, placeholders: &[(String, String)]) -> String {
+    placeholders
+        .iter()
+        .fold(text.to_owned(), |text, (placeholder, secret)| {
+            text.replace(placeholder, secret)
+        })
+}
+
+pub(crate) fn hide_secrets(text: &str) -> String {
+    SECRETS.replace_all(text, "[redacted]").into_owned()
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn detects_all_supported_formats_and_restores_reordered_tokens() {
+        let secrets = [
+            "sk-example01234567890ABCDE_-",
+            "ghp_example01234567890ABCDE",
+            "gho_example01234567890ABCDE",
+            "github_pat_example_01234567890ABCDE",
+            "AKIA0123456789ABCDEF",
+            "Bearer abcdefghijklmnop.12345-",
+            "eyJexample.eyJanother.signature",
+        ];
+        let original = secrets.join(", ");
+        let (redacted, placeholders) = redact_secrets(&original);
+        assert_eq!(placeholders.len(), secrets.len());
+        assert!(secrets.iter().all(|secret| !redacted.contains(secret)));
+        assert_eq!(restore_secrets(&redacted, &placeholders), original);
+        let reversed = placeholders
+            .iter()
+            .rev()
+            .map(|pair| pair.0.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            restore_secrets(&reversed.join(" "), &placeholders),
+            secrets.into_iter().rev().collect::<Vec<_>>().join(" ")
+        );
+    }
+
+    #[test]
+    fn keeps_short_tokens_and_placeholder_like_input() {
+        let plain = "sk-short and HANDY_REDACTED_SECRET_0_END";
+        assert_eq!(redact_secrets(plain), (plain.to_owned(), vec![]));
+        let text = format!("{plain}, AKIA0123456789ABCDEF");
+        let (redacted, placeholders) = redact_secrets(&text);
+        assert!(redacted.starts_with(plain));
+        assert_eq!(restore_secrets(&redacted, &placeholders), text);
+    }
+}
+
 static PROTECTED_TEXT: Lazy<Regex> = Lazy::new(|| {
     // Consume protected spans as units so a URL inside code, for example,
     // cannot split the code into separate matches.

@@ -5,8 +5,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use rusqlite_migration::{MigrationDefinitionError, Migrations, M};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use tauri::AppHandle;
 use tauri_specta::Event;
 
@@ -87,6 +89,33 @@ pub struct HistoryManager {
     app_handle: AppHandle,
     recordings_dir: PathBuf,
     db_path: PathBuf,
+    ram: Mutex<RamHistory>,
+}
+
+#[derive(Default)]
+struct RamHistory {
+    entries: VecDeque<HistoryEntry>,
+    last_id: i64,
+}
+
+impl RamHistory {
+    fn insert(&mut self, mut entry: HistoryEntry, limit: usize) -> Option<HistoryEntry> {
+        self.entries.truncate(limit.saturating_sub(1));
+        if limit == 0 {
+            return None;
+        }
+        self.last_id -= 1;
+        entry.id = self.last_id;
+        entry.file_name.clear();
+        self.entries.push_front(entry.clone());
+        Some(entry)
+    }
+
+    fn page(&self, cursor: Option<i64>) -> impl Iterator<Item = &HistoryEntry> {
+        self.entries
+            .iter()
+            .filter(move |entry| cursor.is_none_or(|id| id < 0 && entry.id > id))
+    }
 }
 
 /// A transcription's language as its two columns.
@@ -114,6 +143,7 @@ impl HistoryManager {
             app_handle: app_handle.clone(),
             recordings_dir,
             db_path,
+            ram: Mutex::default(),
         };
 
         // Initialize database and run migrations synchronously
@@ -279,8 +309,7 @@ impl HistoryManager {
         &self.recordings_dir
     }
 
-    /// Save a new history entry to the database.
-    /// The WAV file should already have been written to the recordings directory.
+    /// Save a new dictation. Disk-backed entries require an existing WAV file.
     pub fn save_entry(
         &self,
         file_name: String,
@@ -289,9 +318,10 @@ impl HistoryManager {
         post_processed_text: Option<String>,
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
-    ) -> Result<HistoryEntry> {
+        ram_limit: Option<usize>,
+    ) -> Result<()> {
         let (language, language_source) = split_language(language);
-        let entry = self.insert_entry(HistoryEntry {
+        let mut entry = HistoryEntry {
             id: 0,
             file_name,
             timestamp: Utc::now().timestamp(),
@@ -304,11 +334,22 @@ impl HistoryManager {
             source_name: None,
             language,
             language_source,
-        })?;
+        };
+        if let Some(limit) = ram_limit {
+            entry.title = self.format_timestamp_title(entry.timestamp);
+            let saved = self
+                .ram
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(entry, limit);
+            if let Some(entry) = saved {
+                self.announce_added(entry);
+            }
+            return Ok(());
+        }
 
-        self.cleanup_old_entries()?;
-
-        Ok(entry)
+        self.insert_entry(entry)?;
+        self.cleanup_old_entries()
     }
 
     /// Save the entry for a file whose audio is already at `file_name`.
@@ -368,16 +409,14 @@ impl HistoryManager {
 
         debug!("Saved history entry with id {}", entry.id);
 
-        // Emit typed event for real-time frontend updates
-        if let Err(e) = (HistoryUpdatePayload::Added {
-            entry: entry.clone(),
-        })
-        .emit(&self.app_handle)
-        {
-            error!("Failed to emit history-updated event: {}", e);
-        }
-
+        self.announce_added(entry.clone());
         Ok(entry)
+    }
+
+    fn announce_added(&self, entry: HistoryEntry) {
+        if let Err(error) = (HistoryUpdatePayload::Added { entry }).emit(&self.app_handle) {
+            error!("Failed to emit history-updated event: {error}");
+        }
     }
 
     /// Update an existing history entry with new transcription results (used by retry).
@@ -559,105 +598,107 @@ impl HistoryManager {
         cursor: Option<i64>,
         limit: Option<usize>,
     ) -> Result<PaginatedHistory> {
-        let conn = self.get_connection()?;
-        let limit = limit.map(|l| l.min(100));
-
-        let mut entries: Vec<HistoryEntry> = match (cursor, limit) {
-            (Some(cursor_id), Some(lim)) => {
-                let fetch_count = (lim + 1) as i64;
-                let mut stmt = conn.prepare(&format!(
-                    "SELECT {ENTRY_COLUMNS}
-                     FROM transcription_history
-                     WHERE id < ?1
-                     ORDER BY id DESC
-                     LIMIT ?2"
-                ))?;
-                let result = stmt
-                    .query_map(params![cursor_id, fetch_count], Self::map_history_entry)?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                result
-            }
-            (None, Some(lim)) => {
-                let fetch_count = (lim + 1) as i64;
-                let mut stmt = conn.prepare(&format!(
-                    "SELECT {ENTRY_COLUMNS}
-                     FROM transcription_history
-                     ORDER BY id DESC
-                     LIMIT ?1"
-                ))?;
-                let result = stmt
-                    .query_map(params![fetch_count], Self::map_history_entry)?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                result
-            }
-            (_, None) => {
-                let mut stmt = conn.prepare(&format!(
-                    "SELECT {ENTRY_COLUMNS}
-                     FROM transcription_history
-                     ORDER BY id DESC"
-                ))?;
-                let result = stmt
-                    .query_map([], Self::map_history_entry)?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                result
-            }
-        };
-
-        let has_more = limit.is_some_and(|lim| entries.len() > lim);
-        if has_more {
-            entries.pop();
-        }
-
-        Ok(PaginatedHistory { entries, has_more })
+        self.history_page(cursor, limit.map(|limit| limit.min(100)), None)
     }
 
-    /// Search in descending cursor order and count only matching entries toward the page.
+    /// Search in cursor order and count only matching entries toward the page.
     pub(crate) fn search_history(
         &self,
         cursor: Option<i64>,
         limit: usize,
         query: Option<&str>,
     ) -> Result<PaginatedHistory> {
-        let conn = self.get_connection()?;
-        let filter = if cursor.is_some() {
-            "WHERE id < ?1"
-        } else {
-            ""
-        };
-        let mut statement = conn.prepare(&format!(
-            "SELECT {ENTRY_COLUMNS} FROM transcription_history {filter} ORDER BY id DESC"
-        ))?;
-        let mut rows = match cursor {
-            Some(id) => statement.query([id])?,
-            None => statement.query([])?,
-        };
+        self.history_page(cursor, Some(limit), query)
+    }
+
+    fn history_page(
+        &self,
+        cursor: Option<i64>,
+        limit: Option<usize>,
+        query: Option<&str>,
+    ) -> Result<PaginatedHistory> {
         let query = query
             .filter(|query| !query.is_empty())
             .map(str::to_lowercase);
-        let mut entries = Vec::new();
-        while let Some(row) = rows.next()? {
-            let entry = Self::map_history_entry(row)?;
-            if query.as_ref().is_some_and(|query| {
-                !entry.transcription_text.to_lowercase().contains(query)
-                    && !entry
+        let matches = |entry: &HistoryEntry| {
+            query.as_ref().is_none_or(|query| {
+                entry.transcription_text.to_lowercase().contains(query)
+                    || entry
                         .post_processed_text
                         .as_ref()
                         .is_some_and(|text| text.to_lowercase().contains(query))
-            }) {
-                continue;
+            })
+        };
+        // RAM entries have their own descending IDs. A positive cursor has
+        // already moved past the RAM section into the persistent history.
+        let mut entries = self
+            .ram
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .page(cursor)
+            .filter(|entry| matches(entry))
+            .take(limit.map_or(usize::MAX, |limit| limit.saturating_add(1)))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        if !limit.is_some_and(|limit| entries.len() > limit) {
+            let conn = self.get_connection()?;
+            let mut statement = conn.prepare(&format!(
+                "SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id < ?1 ORDER BY id DESC"
+            ))?;
+            let mut rows = statement.query([cursor.filter(|id| *id > 0).unwrap_or(i64::MAX)])?;
+            while let Some(row) = rows.next()? {
+                let entry = Self::map_history_entry(row)?;
+                if matches(&entry) {
+                    entries.push(entry);
+                    if limit.is_some_and(|limit| entries.len() > limit) {
+                        break;
+                    }
+                }
             }
-            if entries.len() == limit {
-                return Ok(PaginatedHistory {
-                    entries,
-                    has_more: true,
-                });
-            }
-            entries.push(entry);
         }
-        Ok(PaginatedHistory {
-            entries,
-            has_more: false,
-        })
+        let has_more = limit.is_some_and(|limit| entries.len() > limit);
+        if has_more {
+            entries.pop();
+        }
+        Ok(PaginatedHistory { entries, has_more })
+    }
+
+    pub(crate) fn recent_dictation_texts(
+        &self,
+        ram_only: bool,
+        current: &str,
+    ) -> Result<Vec<String>> {
+        let cutoff = Utc::now().timestamp() - 300;
+        let ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut candidates = ram
+            .entries
+            .iter()
+            .filter(|entry| entry.timestamp >= cutoff)
+            .map(|entry| (entry.timestamp, entry.transcription_text.clone()))
+            .collect::<Vec<_>>();
+        drop(ram);
+        if !ram_only {
+            let conn = self.get_connection()?;
+            let mut stmt = conn.prepare(
+                "SELECT MAX(timestamp), TRIM(transcription_text) AS text FROM transcription_history
+                 WHERE timestamp >= ?1 AND source_name IS NULL AND TRIM(transcription_text) NOT IN ('', ?2)
+                 GROUP BY text ORDER BY MAX(timestamp) DESC, MAX(id) DESC LIMIT 16",
+            )?;
+            for row in stmt.query_map(params![cutoff, current.trim()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })? {
+                candidates.push(row?);
+            }
+        }
+        candidates.sort_by_key(|(timestamp, _)| std::cmp::Reverse(*timestamp));
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current.trim().to_owned());
+        Ok(candidates
+            .into_iter()
+            .map(|(_, text)| text.trim().to_owned())
+            .filter(|text| !text.is_empty() && seen.insert(text.clone()))
+            .collect())
     }
 
     #[cfg(test)]
@@ -677,7 +718,22 @@ impl HistoryManager {
     /// left out: a long file's transcript is never the "last transcript".
     pub fn get_latest_completed_entry(&self) -> Result<Option<HistoryEntry>> {
         let conn = self.get_connection()?;
-        Self::get_latest_completed_entry_with_conn(&conn)
+        let disk = Self::get_latest_completed_entry_with_conn(&conn)?;
+        let ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);
+        let latest = ram
+            .entries
+            .iter()
+            .find(|entry| !entry.transcription_text.trim().is_empty());
+        Ok(match latest {
+            Some(entry)
+                if disk
+                    .as_ref()
+                    .is_none_or(|disk| entry.timestamp >= disk.timestamp) =>
+            {
+                Some(entry.clone())
+            }
+            _ => disk,
+        })
     }
 
     fn get_latest_completed_entry_with_conn(conn: &Connection) -> Result<Option<HistoryEntry>> {
@@ -694,6 +750,18 @@ impl HistoryManager {
     }
 
     pub async fn toggle_saved_status(&self, id: i64) -> Result<()> {
+        if id < 0 {
+            let mut ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = ram
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| anyhow!("History entry has expired"))?;
+            entry.saved = !entry.saved;
+            drop(ram);
+            let _ = (HistoryUpdatePayload::Toggled { id }).emit(&self.app_handle);
+            return Ok(());
+        }
         let conn = self.get_connection()?;
 
         // Get current saved status
@@ -725,6 +793,16 @@ impl HistoryManager {
     }
 
     pub async fn get_entry_by_id(&self, id: i64) -> Result<Option<HistoryEntry>> {
+        if id < 0 {
+            return Ok(self
+                .ram
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .cloned());
+        }
         let conn = self.get_connection()?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {ENTRY_COLUMNS}
@@ -738,6 +816,15 @@ impl HistoryManager {
     }
 
     pub async fn delete_entry(&self, id: i64) -> Result<()> {
+        if id < 0 {
+            self.ram
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entries
+                .retain(|entry| entry.id != id);
+            let _ = (HistoryUpdatePayload::Deleted { id }).emit(&self.app_handle);
+            return Ok(());
+        }
         let conn = self.get_connection()?;
 
         // Get the entry to find the file name
@@ -835,6 +922,43 @@ mod tests {
     fn user_version(conn: &Connection) -> i32 {
         conn.pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("read user_version")
+    }
+
+    #[test]
+    fn ram_history_keeps_text_only_with_stable_cursors_and_bounded_retention() {
+        let conn = setup_conn();
+        insert_entry(&conn, 10, "existing disk entry", None);
+        let entry = HistoryManager::get_latest_completed_entry_with_conn(&conn)
+            .unwrap()
+            .unwrap();
+        let mut ram = RamHistory::default();
+        let mut add = |text: &str, limit| {
+            let mut entry = entry.clone();
+            entry.transcription_text = text.to_owned();
+            ram.insert(entry, limit)
+        };
+        let first = add("private one", 2).unwrap();
+        let second = add("private two", 2).unwrap();
+        let third = add("private three", 2).unwrap();
+        assert!(third.id < second.id && second.id < first.id && first.id < 0);
+        assert!(third.file_name.is_empty());
+        assert_eq!(
+            ram.page(None).map(|entry| entry.id).collect::<Vec<_>>(),
+            [third.id, second.id]
+        );
+        assert_eq!(
+            ram.page(Some(third.id))
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [second.id]
+        );
+        assert_eq!(ram.page(Some(entry.id)).count(), 0);
+        let disk = HistoryManager::get_latest_completed_entry_with_conn(&conn)
+            .unwrap()
+            .unwrap();
+        assert_eq!(disk.transcription_text, "existing disk entry");
+        assert!(ram.insert(entry, 0).is_none());
+        assert!(ram.entries.is_empty());
     }
 
     #[test]

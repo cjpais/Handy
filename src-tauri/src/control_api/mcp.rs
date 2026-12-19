@@ -51,6 +51,7 @@ fn tools() -> Vec<Tool> {
         ("handy_search_history", "List transcription history or search for matching text.", SearchHistory, json!({"cursor":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":100},"q":{"type":"string"}}), &[]),
         ("handy_transcribe_file", "Queue a file for transcription using its absolute path.", TranscribeFile, json!({"path":{"type":"string"}}), &["path"]),
         ("handy_toggle_recording", "Toggle dictation, dictation with post-processing, or voice editing of the selected text.", Toggle, json!({"mode":{"type":"string","enum":["transcribe","post_process","edit_selection"]},"post_process":{"type":"boolean","default":false}}), &[]),
+        ("handy_reedit_last", "Run post-processing again on the last pasted dictation.", ReeditLast, json!({}), &[]),
         ("handy_cancel", "Cancel the current dictation operation.", Cancel, json!({}), &[]),
     ]
     .into_iter()
@@ -207,6 +208,7 @@ mod tests {
                 "handy_search_history",
                 "handy_transcribe_file",
                 "handy_toggle_recording",
+                "handy_reedit_last",
                 "handy_cancel",
             ]
         );

@@ -26,6 +26,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub toggle_edit_selection: bool,
 
+    /// Run post-processing again on the last pasted dictation
+    #[arg(long)]
+    pub reedit_last: bool,
+
     /// Cancel the current operation (sent to the running instance; does
     /// nothing if Handy isn't running yet)
     #[arg(long)]

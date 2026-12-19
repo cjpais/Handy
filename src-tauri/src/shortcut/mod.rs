@@ -172,7 +172,8 @@ pub fn change_binding(
     binding: String,
 ) -> Result<BindingResponse, String> {
     // Edit mode is opt-in and can be reset to an unassigned shortcut.
-    let unassigned = id == "edit_selection" && binding.trim().is_empty();
+    let unassigned =
+        matches!(id.as_ref(), "edit_selection" | "reedit_last") && binding.trim().is_empty();
     if !unassigned && binding.trim().is_empty() {
         return Err("Binding cannot be empty".to_string());
     }
@@ -521,7 +522,9 @@ fn register_all_shortcuts_for_implementation(
             .cloned()
             .unwrap_or_else(|| default_binding.clone());
 
-        if id == "edit_selection" && binding.current_binding.trim().is_empty() {
+        if matches!(id.as_ref(), "edit_selection" | "reedit_last")
+            && binding.current_binding.trim().is_empty()
+        {
             continue;
         }
 
