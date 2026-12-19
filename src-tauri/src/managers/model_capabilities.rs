@@ -22,6 +22,8 @@ use std::path::Path;
 
 use super::gguf_meta::{self, GgufError, GgufMetadata};
 
+pub const QWEN3_ASR_ARCH: &str = "qwen3_asr";
+
 /// Architecture strings transcribe-cpp can load — the `.name` of each arch under
 /// its `src/arch/`, which is exactly the value stored in `general.architecture`.
 /// Keep this in sync with transcribe-cpp; an arch absent here still parses, it's
@@ -29,7 +31,7 @@ use super::gguf_meta::{self, GgufError, GgufMetadata};
 pub const KNOWN_ARCHES: &[&str] = &[
     "whisper",
     "parakeet",
-    "qwen3_asr",
+    QWEN3_ASR_ARCH,
     "voxtral",
     "voxtral_realtime",
     "cohere",

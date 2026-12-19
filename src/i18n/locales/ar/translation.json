@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "إعدادات {{model}}"
+      "title": "إعدادات {{model}}",
+      "contextPrompt": {
+        "title": "مطالبة السياق",
+        "description": "أخبر Qwen3-ASR بالأسماء أو المواضيع التي قد ترد في الحديث. اترك الحقل فارغًا لعدم إرسال أي مطالبة.",
+        "placeholder": "مثلًا، نقاش حول Git وطلبات HTTP."
+      }
     },
     "general": {
       "title": "عام",

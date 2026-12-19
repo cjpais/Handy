@@ -1,5 +1,5 @@
 use super::model_capabilities::{
-    CapabilityProbe, CapabilityProber, Compatibility, GgufHeaderProber,
+    CapabilityProbe, CapabilityProber, Compatibility, GgufHeaderProber, QWEN3_ASR_ARCH,
 };
 use crate::settings::{get_settings, write_settings};
 use anyhow::Result;
@@ -61,6 +61,7 @@ pub struct ModelInfo {
     pub is_custom: bool,            // Whether this is a user-provided custom model
     pub supports_streaming: bool, // Whether this model supports live streaming preview (transcribe-cpp)
     pub supports_language_detection: bool, // Whether the model can auto-detect language (gates the "Auto" option)
+    pub supports_qwen_context_prompt: bool,
 }
 
 const CHINESE_LANGUAGE_CODE: &str = "zh";
@@ -230,6 +231,7 @@ impl ModelDescriptor {
             is_custom: false,
             supports_streaming: self.caps.supports_streaming.unwrap_or(false),
             supports_language_detection: self.caps.supports_language_detect.unwrap_or(false),
+            supports_qwen_context_prompt: self.caps.architecture.as_deref() == Some(QWEN3_ASR_ARCH),
         }
     }
 }
@@ -507,6 +509,7 @@ fn probed_display_name(probe: &CapabilityProbe) -> Option<String> {
 struct LocalCaps {
     supports_streaming: bool,
     supports_translation: bool,
+    supports_qwen_context_prompt: bool,
     supports_language_selection: bool,
     supports_language_detection: bool,
     supported_languages: Vec<String>,
@@ -517,6 +520,7 @@ fn local_caps(probe: &CapabilityProbe) -> LocalCaps {
     LocalCaps {
         supports_streaming: probe.supports_streaming.unwrap_or(false),
         supports_translation: probe.supports_translation.unwrap_or(false),
+        supports_qwen_context_prompt: probe.architecture.as_deref() == Some(QWEN3_ASR_ARCH),
         // Only offer a language picker when there's more than one to choose.
         supports_language_selection: languages.len() > 1,
         supports_language_detection: probe.supports_language_detect.unwrap_or(false),
@@ -932,6 +936,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 
@@ -963,6 +968,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 
@@ -993,6 +999,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 
@@ -1023,6 +1030,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 
@@ -1054,6 +1062,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 
@@ -1221,6 +1230,7 @@ impl ModelManager {
         supports_streaming: bool,
         supports_translation: bool,
         supports_language_detection: bool,
+        supports_qwen_context_prompt: bool,
         supported_languages: Vec<String>,
     ) {
         let supported_languages = canonicalize_supported_languages(supported_languages);
@@ -1229,6 +1239,7 @@ impl ModelManager {
             model.supports_streaming = supports_streaming;
             model.supports_translation = supports_translation;
             model.supports_language_detection = supports_language_detection;
+            model.supports_qwen_context_prompt = supports_qwen_context_prompt;
             // An empty set means the model is language-agnostic — but it is also
             // what a failed capability read leaves behind, so keep the probed /
             // catalog list rather than blanking a known one to nothing.
@@ -1661,6 +1672,7 @@ impl ModelManager {
                     is_custom: true,
                     supports_streaming: caps.supports_streaming,
                     supports_language_detection: caps.supports_language_detection,
+                    supports_qwen_context_prompt: caps.supports_qwen_context_prompt,
                 },
             );
         }
@@ -1802,6 +1814,7 @@ impl ModelManager {
                             is_custom: false,
                             supports_streaming: caps.supports_streaming,
                             supports_language_detection: caps.supports_language_detection,
+                            supports_qwen_context_prompt: caps.supports_qwen_context_prompt,
                         },
                     );
                 }
@@ -2741,6 +2754,25 @@ mod tests {
     }
 
     #[test]
+    fn qwen_context_prompt_is_available_only_for_qwen_asr() {
+        for (repo, expected) in [
+            ("handy-computer/Qwen3-ASR-1.7B-gguf/", true),
+            ("handy-computer/Qwen3-ASR-0.6B-gguf/", true),
+            ("handy-computer/whisper-large-v3-gguf/", false),
+        ] {
+            let desc = catalog_model(repo);
+            for file in &desc.files {
+                let info = desc.to_model_info_for_file(file, &DiskStatus::default());
+                assert_eq!(info.supports_qwen_context_prompt, expected, "{repo}");
+            }
+            assert_eq!(
+                local_caps(&desc.caps).supports_qwen_context_prompt,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn test_every_retired_model_has_a_downloadable_replacement() {
         // A missing replacement would silently hide a row in the migration UI.
         let mut registry = HashMap::new();
@@ -3083,6 +3115,7 @@ mod tests {
                 // Legacy entry: preserve the historical "Auto offered" behavior.
                 // (Catalog GGUFs and on-disk probes derive this from metadata.)
                 supports_language_detection: true,
+                supports_qwen_context_prompt: false,
             },
         );
 

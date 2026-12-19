@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Impostazioni di {{model}}"
+      "title": "Impostazioni di {{model}}",
+      "contextPrompt": {
+        "title": "Prompt di contesto",
+        "description": "Indica a Qwen3-ASR i nomi o gli argomenti che potrebbero essere menzionati. Lascia il campo vuoto per non inviare alcun prompt.",
+        "placeholder": "Ad esempio, una discussione su Git e sulle richieste HTTP."
+      }
     },
     "general": {
       "title": "Generale",

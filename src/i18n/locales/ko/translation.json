@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} 설정"
+      "title": "{{model}} 설정",
+      "contextPrompt": {
+        "title": "맥락 프롬프트",
+        "description": "대화에 나올 만한 이름이나 주제를 Qwen3-ASR에 알려 주세요. 비워 두면 프롬프트를 보내지 않습니다.",
+        "placeholder": "예를 들어 Git과 HTTP 요청에 관한 대화."
+      }
     },
     "general": {
       "title": "일반",

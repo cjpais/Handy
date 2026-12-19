@@ -468,6 +468,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub custom_words: Vec<String>,
     #[serde(default)]
+    pub qwen_context_prompt: String,
+    #[serde(default)]
     pub model_unload_timeout: ModelUnloadTimeout,
     #[serde(default = "default_word_correction_threshold")]
     pub word_correction_threshold: f64,
@@ -1035,6 +1037,7 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         custom_words: Vec::new(),
+        qwen_context_prompt: String::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),
         history_limit: default_history_limit(),
@@ -1119,11 +1122,10 @@ impl AppSettings {
 }
 
 /// Startup entry point. Same load-or-create/salvage/migrate behavior as
-/// `get_settings`; kept as a named alias for call-site clarity, plus a
-/// one-time debug dump of the loaded settings.
+/// `get_settings`; kept as a named alias for call-site clarity.
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
     let settings = get_settings(app);
-    debug!("Loaded settings: {:?}", settings);
+    debug!("Loaded settings for model '{}'", settings.selected_model);
     settings
 }
 
@@ -1540,6 +1542,20 @@ mod tests {
 
     fn default_settings_json() -> serde_json::Value {
         serde_json::to_value(get_default_settings()).unwrap()
+    }
+
+    #[test]
+    fn qwen_context_prompt_defaults_to_blank_and_round_trips_multiline_text() {
+        for prompt in [None, Some("香港粵語\nGit 與 HTTP GET"), Some("")] {
+            let mut stored = serde_json::json!({ "custom_words": ["Git"] });
+            if let Some(text) = prompt {
+                stored["qwen_context_prompt"] = text.into();
+            }
+            let settings: AppSettings = serde_json::from_value(stored).unwrap();
+            let saved = serde_json::to_value(settings).unwrap();
+            assert_eq!(saved["qwen_context_prompt"], prompt.unwrap_or_default());
+            assert_eq!(saved["custom_words"], serde_json::json!(["Git"]));
+        }
     }
 
     /// Every field must survive a partial store: a missing key must never fail
