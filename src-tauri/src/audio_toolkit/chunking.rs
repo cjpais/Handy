@@ -231,7 +231,7 @@ impl Chunker {
             return Vec::new();
         }
         // Plan over whole frames only; a partial one waits for the rest.
-        let scored = match self.score(false) {
+        let scored = match self.score(false, None) {
             Ok(scored) => scored,
             Err(e) => {
                 self.stop_cutting(e);
@@ -261,29 +261,39 @@ impl Chunker {
     /// more is pushed after.
     pub fn finish(&mut self) -> Vec<Vec<f32>> {
         let mut chunks = Vec::new();
-        if !self.uncut && self.len - self.start > MAX_CHUNK_SAMPLES {
-            match self.score(true) {
-                Ok(_) => {
-                    let segments = speech_segments(&self.probs, self.frame_samples, self.len);
-                    let cuts =
-                        plan_cuts(&cut_candidates(&segments, self.len), self.len, self.start);
-                    for cut in cuts {
-                        chunks.push(self.take_until(cut));
-                    }
-                }
-                Err(e) => self.stop_cutting(e),
-            }
+        for cut in self.final_cuts(None) {
+            chunks.push(self.take_until(cut));
         }
         if self.len > self.start {
-            chunks.push(self.take_until(self.len));
+            chunks.push(std::mem::take(&mut self.pending));
+            self.start = self.len;
         }
         chunks
+    }
+
+    /// Plan a complete recording without moving samples out of the WAV writer's buffer.
+    pub(crate) fn clip_cuts(audio: &[f32], make_scorer: MakeScorer) -> Vec<usize> {
+        let mut planner = Self::new(make_scorer);
+        planner.len = audio.len();
+        planner.final_cuts(Some(audio))
+    }
+
+    fn final_cuts(&mut self, clip: Option<&[f32]>) -> Vec<usize> {
+        if self.uncut || self.len - self.start <= MAX_CHUNK_SAMPLES {
+            return Vec::new();
+        }
+        if let Err(e) = self.score(true, clip) {
+            self.stop_cutting(e);
+            return Vec::new();
+        }
+        let segments = speech_segments(&self.probs, self.frame_samples, self.len);
+        plan_cuts(&cut_candidates(&segments, self.len), self.len, self.start)
     }
 
     /// Scores every frame not yet scored, making the scorer first if this is
     /// the first time: whole frames only, or with `pad_last` the partial last
     /// frame too, zero padded. Returns how many samples are scored.
-    fn score(&mut self, pad_last: bool) -> Result<usize> {
+    fn score(&mut self, pad_last: bool, clip: Option<&[f32]>) -> Result<usize> {
         if self.scorer.is_none() {
             // Nothing is cut before the first score, so a fresh scorer starts
             // at the first sample, as it must.
@@ -298,13 +308,14 @@ impl Chunker {
         let scored = self.probs.len() * frame;
         // Cuts only fall in scored audio, so its unscored rest is pending.
         let from = scored - self.start;
+        let pending = clip.unwrap_or(&self.pending);
         let whole = (self.len - scored) / frame * frame;
         if whole > 0 {
             self.probs
-                .extend(scorer.score(&self.pending[from..from + whole])?);
+                .extend(scorer.score(&pending[from..from + whole])?);
         }
         if pad_last && self.len > scored + whole {
-            let mut tail = self.pending[from + whole..].to_vec();
+            let mut tail = pending[from + whole..].to_vec();
             tail.resize(frame, 0.0);
             self.probs.extend(scorer.score(&tail)?);
             return Ok(self.len);
@@ -549,6 +560,17 @@ mod tests {
         offline.extend(once.finish());
         // The pauses' midpoints, then the 41.5 s left split evenly.
         assert_eq!(cuts(&offline), vec![29.5, 58.5, 79.3]);
+        let (planner, _) = chunker();
+        let boundaries = Chunker::clip_cuts(&pcm, planner.make_scorer);
+        let mut start = 0;
+        for (chunk, end) in offline
+            .iter()
+            .zip(boundaries.into_iter().chain([pcm.len()]))
+        {
+            assert_eq!(chunk, &pcm[start..end]);
+            start = end;
+        }
+        assert_eq!(start, pcm.len());
 
         // Pieces that split frames, as the recorder's do.
         let (mut chunker, counts) = chunker();

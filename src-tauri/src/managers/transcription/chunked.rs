@@ -1,5 +1,4 @@
-//! Long-form chunked decoding, shared by a live recording and a batch clip:
-//! both cut the same audio at the same pauses and decode it the same way.
+//! Decode live audio as soon as the chunker's cuts become final.
 
 use std::time::Instant;
 
@@ -77,20 +76,6 @@ impl<'a> ChunkedDecode<'a> {
         }
     }
 
-    /// A whole clip's chunks, decoded in order, and the setup they ran with.
-    pub(super) fn decode_clip(
-        tm: &'a TranscriptionManager,
-        mark: CancelMark,
-        setup: ChunkSetup,
-        audio: Vec<f32>,
-        model_id: &str,
-        backend: VadBackend,
-    ) -> Result<(Vec<Transcript>, RunSetup), EngineError> {
-        let mut decode = Self::new(tm, mark, setup, model_id, backend);
-        decode.push(audio);
-        decode.finish()
-    }
-
     /// Samples pushed so far.
     pub(super) fn samples(&self) -> usize {
         self.chunker.samples()
@@ -152,7 +137,7 @@ impl<'a> ChunkedDecode<'a> {
             let started = Instant::now();
             match self
                 .tm
-                .run_batch(self.mark, chunk, &run_options, &self.model_id)
+                .run_batch(self.mark, chunk.into(), &run_options, &self.model_id)
             {
                 Ok(transcript) => {
                     self.transcripts.push(transcript);

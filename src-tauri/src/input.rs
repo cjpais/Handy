@@ -1,5 +1,6 @@
 use enigo::{Enigo, Key, Keyboard, Mouse, Settings};
 use std::sync::Mutex;
+use std::time::Instant;
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
@@ -176,7 +177,7 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
 /// handling the key need the modifier to still be down — the hold insures
 /// against those. Callers that can detect a failed chord (e.g. the
 /// receipt-sequenced paste path) may use a much shorter hold.
-pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<Instant, String> {
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
@@ -193,19 +194,20 @@ pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> 
         .key(v_key_code, enigo::Direction::Click)
         .map_err(|e| format!("Failed to click V key: {}", e))?;
 
+    let dispatched = Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(hold_ms));
 
     enigo
         .key(modifier_key, enigo::Direction::Release)
         .map_err(|e| format!("Failed to release modifier key: {}", e))?;
 
-    Ok(())
+    Ok(dispatched)
 }
 
 /// Sends a Ctrl+Shift+V paste command.
 /// This is commonly used in terminal applications on Linux to paste without formatting.
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
-pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<Instant, String> {
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
@@ -225,6 +227,7 @@ pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), St
         .key(v_key_code, enigo::Direction::Click)
         .map_err(|e| format!("Failed to click V key: {}", e))?;
 
+    let dispatched = Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(hold_ms));
 
     enigo
@@ -234,13 +237,13 @@ pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), St
         .key(modifier_key, enigo::Direction::Release)
         .map_err(|e| format!("Failed to release modifier key: {}", e))?;
 
-    Ok(())
+    Ok(dispatched)
 }
 
 /// Sends a Shift+Insert paste command (Windows and Linux only).
 /// This is more universal for terminal applications and legacy software.
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
-pub fn send_paste_shift_insert(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+pub fn send_paste_shift_insert(enigo: &mut Enigo, hold_ms: u64) -> Result<Instant, String> {
     #[cfg(target_os = "windows")]
     let insert_key_code = Key::Other(0x2D); // VK_INSERT
                                             // On Linux `Key::Other` is a keysym, and 0x76 is XK_v: that pressed Shift+V
@@ -258,13 +261,14 @@ pub fn send_paste_shift_insert(enigo: &mut Enigo, hold_ms: u64) -> Result<(), St
         .key(insert_key_code, enigo::Direction::Click)
         .map_err(|e| format!("Failed to click Insert key: {}", e))?;
 
+    let dispatched = Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(hold_ms));
 
     enigo
         .key(Key::Shift, enigo::Direction::Release)
         .map_err(|e| format!("Failed to release Shift key: {}", e))?;
 
-    Ok(())
+    Ok(dispatched)
 }
 
 /// Pastes text directly using the enigo text method.

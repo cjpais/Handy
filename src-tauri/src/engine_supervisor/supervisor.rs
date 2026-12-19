@@ -15,14 +15,15 @@
 //! or the host must not use the GPU at all.
 
 use super::protocol::{
-    encode_message, read_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
+    encode_header, read_message, write_frame, DeviceInfo, DeviceSelector, LoadedInfo, Request,
+    Response,
 };
 use super::worker::LOG_LINE_PREFIX;
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV, WORKER_FLAG};
 use log::{debug, error, info, warn, Level};
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand, ExitStatus, Stdio};
@@ -178,11 +179,33 @@ pub struct Finalized {
 type Reply<T> = mpsc::Sender<T>;
 type OnProgress = Box<dyn FnMut(StreamProgress) + Send>;
 
+/// A batch or a chunk of it, shared across WAV persistence and inference retries.
+#[derive(Clone)]
+pub(crate) struct Pcm {
+    pub samples: Arc<Vec<f32>>,
+    pub range: std::ops::Range<usize>,
+}
+
+impl Pcm {
+    fn samples(&self) -> &[f32] {
+        &self.samples[self.range.clone()]
+    }
+}
+
+impl From<Vec<f32>> for Pcm {
+    fn from(samples: Vec<f32>) -> Self {
+        Self {
+            range: 0..samples.len(),
+            samples: Arc::new(samples),
+        }
+    }
+}
+
 enum Command {
     Load(LoadSpec, Reply<Result<LoadedInfo, EngineError>>),
     Unload(Reply<()>),
     Transcribe {
-        pcm: Vec<f32>,
+        pcm: Pcm,
         run: RunOptions,
         epoch: u64,
         reply: Reply<Result<Transcript, EngineError>>,
@@ -421,6 +444,15 @@ impl EngineSupervisor {
         &self,
         mark: CancelMark,
         pcm: Vec<f32>,
+        run: RunOptions,
+    ) -> Result<Transcript, EngineError> {
+        self.transcribe_pcm(mark, pcm.into(), run)
+    }
+
+    pub(crate) fn transcribe_pcm(
+        &self,
+        mark: CancelMark,
+        pcm: Pcm,
         run: RunOptions,
     ) -> Result<Transcript, EngineError> {
         let epoch = mark.0;
@@ -670,7 +702,7 @@ impl Owner {
                     epoch,
                     reply,
                 } => {
-                    let _ = reply.send(self.transcribe(&pcm, &run, epoch));
+                    let _ = reply.send(self.transcribe(pcm, &run, epoch));
                 }
                 Command::StreamBegin {
                     active,
@@ -680,7 +712,7 @@ impl Owner {
                 } => {
                     let _ = reply.send(self.stream_begin(active, &run, &stream));
                 }
-                Command::Feed { id, pcm } => self.feed(id, &pcm),
+                Command::Feed { id, pcm } => self.feed(id, pcm),
                 Command::Finalize {
                     id,
                     want_language,
@@ -860,7 +892,7 @@ impl Owner {
     fn call_work(
         &mut self,
         request: &Request,
-        pcm: Option<&[f32]>,
+        pcm: Option<Payload>,
         deadline: Duration,
         epoch: u64,
     ) -> Result<Response, Failure> {
@@ -912,7 +944,7 @@ impl Owner {
     /// error on CPU, and never for an explicitly chosen device.
     fn transcribe(
         &mut self,
-        pcm: &[f32],
+        pcm: Pcm,
         run: &RunOptions,
         epoch: u64,
     ) -> Result<Transcript, EngineError> {
@@ -929,8 +961,8 @@ impl Owner {
             // A respawn here runs under the load deadline; the run's own
             // deadline starts only once the model is loaded.
             self.ensure_worker()?;
-            let deadline = self.deadlines().run(pcm.len());
-            match self.call_work(&request, Some(pcm), deadline, epoch) {
+            let deadline = self.deadlines().run(pcm.range.len());
+            match self.call_work(&request, Some(Payload::Batch(pcm.clone())), deadline, epoch) {
                 Ok(Response::Transcript(transcript)) => {
                     self.run_succeeded();
                     return Ok(transcript);
@@ -993,7 +1025,7 @@ impl Owner {
     /// lost stream just drops the rest of its frames and finalizes to
     /// `None`, and the caller falls back to batch. Feeds are cancellable like
     /// any other dictation work.
-    fn feed(&mut self, id: u64, pcm: &[f32]) {
+    fn feed(&mut self, id: u64, pcm: Vec<f32>) {
         let Some(stream) = self.stream.as_ref().filter(|s| s.id == id) else {
             return;
         };
@@ -1009,7 +1041,7 @@ impl Owner {
             .deadlines()
             .audio(pcm.len() + ms_to_samples(stream.pending_ms));
         let started = Instant::now();
-        match self.call_work(&Request::Feed, Some(pcm), deadline, epoch) {
+        match self.call_work(&Request::Feed, Some(Payload::Feed(pcm)), deadline, epoch) {
             Ok(Response::Fed { update, text }) => {
                 let Some(stream) = self.stream.as_mut() else {
                     return;
@@ -1128,11 +1160,11 @@ fn pending_ms(update: &StreamUpdate) -> i64 {
 struct Control {
     pid: u32,
     child: Mutex<Child>,
-    stdin: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    stdin: Mutex<Option<mpsc::Sender<Frame>>>,
 }
 
 impl Control {
-    fn send(&self, frame: Vec<u8>) -> bool {
+    fn send(&self, frame: Frame) -> bool {
         lock(&self.stdin)
             .as_ref()
             .is_some_and(|stdin| stdin.send(frame).is_ok())
@@ -1277,7 +1309,7 @@ impl Worker {
     fn call(
         &mut self,
         request: &Request,
-        pcm: Option<&[f32]>,
+        pcm: Option<Payload>,
         deadline: Duration,
     ) -> Result<Response, Failure> {
         if !self.control.send(encode_request(request, pcm)?) {
@@ -1444,20 +1476,37 @@ fn worker_exe() -> io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-fn encode_request(request: &Request, pcm: Option<&[f32]>) -> Result<Vec<u8>, Failure> {
-    encode_message(request, pcm)
-        .map_err(|e| Failure::Remote(format!("failed to encode request: {e}")))
+enum Payload {
+    Feed(Vec<f32>),
+    Batch(Pcm),
 }
 
-fn write_frames(mut stdin: ChildStdin, frames: mpsc::Receiver<Vec<u8>>) {
+impl Payload {
+    fn samples(&self) -> &[f32] {
+        match self {
+            Self::Feed(audio) => audio,
+            Self::Batch(pcm) => pcm.samples(),
+        }
+    }
+}
+
+struct Frame {
+    header: Vec<u8>,
+    pcm: Option<Payload>,
+}
+
+fn encode_request(request: &Request, pcm: Option<Payload>) -> Result<Frame, Failure> {
+    let header = encode_header(request, pcm.as_ref().map_or(0, |p| p.samples().len()))
+        .map_err(|e| Failure::Remote(format!("failed to encode request: {e}")))?;
+    Ok(Frame { header, pcm })
+}
+
+fn write_frames(mut stdin: ChildStdin, frames: mpsc::Receiver<Frame>) {
     // Ends when the handle closes stdin (dropping it here sends EOF) or the
     // worker is gone.
     for frame in frames {
-        if stdin
-            .write_all(&frame)
-            .and_then(|()| stdin.flush())
-            .is_err()
-        {
+        let samples = frame.pcm.as_ref().map_or(&[][..], Payload::samples);
+        if write_frame(&mut stdin, &frame.header, samples).is_err() {
             break;
         }
     }
@@ -1513,6 +1562,28 @@ fn forward_worker_log(line: &str) {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn worker_receives_only_the_selected_audio_range_on_retry() {
+        let pcm = Pcm {
+            samples: Arc::new(vec![-1.0, 0.25, 0.5, 1.0]),
+            range: 1..3,
+        };
+        let request = Request::Run {
+            options: RunOptions::default(),
+        };
+        for attempt in [pcm.clone(), pcm] {
+            let frame = encode_request(&request, Some(Payload::Batch(attempt))).unwrap();
+            let mut wire = Vec::new();
+            write_frame(&mut wire, &frame.header, frame.pcm.unwrap().samples()).unwrap();
+            let (Request::Run { .. }, received) =
+                read_message(&mut wire.as_slice()).unwrap().unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(received, [0.25, 0.5]);
+        }
+    }
 
     #[test]
     fn deadlines_scale_with_the_audio_above_a_floor() {
@@ -2079,7 +2150,7 @@ mod tests {
         };
         assert!(worker
             .control
-            .send(encode_message(&run, Some(&test_pcm())).unwrap()));
+            .send(encode_request(&run, Some(Payload::Batch(test_pcm().into()))).unwrap()));
         thread::sleep(Duration::from_secs(1));
         worker.control.close_stdin();
         let t = Instant::now();

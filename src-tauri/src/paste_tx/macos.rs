@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log::{error, info};
+use log::{debug, error, info};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
@@ -132,9 +132,13 @@ fn settle(
     }
     p.settled = true;
 
-    let (receipt_seen, ownership_lost) = match p.state.lock() {
-        Ok(st) => (st.any_receipt_after_injection(), st.ownership_lost),
-        Err(_) => (false, true),
+    let (receipt_seen, ownership_lost, injected_at) = match p.state.lock() {
+        Ok(st) => (
+            st.any_receipt_after_injection(),
+            st.ownership_lost,
+            st.injected_at,
+        ),
+        Err(_) => (false, true, None),
     };
 
     // Auto-submit only once the target demonstrably read the transcript;
@@ -179,6 +183,12 @@ fn settle(
     // Release the owner; any outstanding promise dies with the pasteboard
     // contents we just replaced (or with the external change).
     p.provider = None;
+    if let Some(injected_at) = injected_at {
+        debug!(
+            "[reliable-paste] settlement finished {:?} after dispatch started",
+            injected_at.elapsed()
+        );
+    }
 }
 
 /// If a previous transaction is still holding the clipboard, settle it now so
@@ -261,19 +271,25 @@ pub(super) fn run(
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
     clipboard_handling: ClipboardHandling,
-) -> Result<(), String> {
+) -> Result<Option<Instant>, String> {
+    let started = Instant::now();
     // Settle any previous transaction first so the snapshot below captures the
     // user's original clipboard, not the previous transcript.
     flush_pending(app_handle, enigo);
 
-    let clipboard = app_handle.clipboard();
-    let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
-    // Only probe for an image when there is no text; reading an image decodes
-    // the full bitmap (mirrors the legacy path).
-    let saved_image = if saved_text.is_none() {
-        clipboard.read_image().ok().map(|image| image.to_owned())
+    let preserve_transcript = clipboard_handling == ClipboardHandling::CopyToClipboard;
+    let (saved_text, saved_image) = if preserve_transcript {
+        (None, None)
     } else {
-        None
+        let clipboard = app_handle.clipboard();
+        let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
+        // Reading an image decodes the full bitmap.
+        let saved_image = if saved_text.is_none() {
+            clipboard.read_image().ok().map(|image| image.to_owned())
+        } else {
+            None
+        };
+        (saved_text, saved_image)
     };
 
     let state = Arc::new(Mutex::new(TxState::new()));
@@ -298,12 +314,18 @@ pub(super) fn run(
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.
+    let dispatch_started = Instant::now();
+    debug!(
+        "[reliable-paste] starting dispatch after {:?}",
+        dispatch_started.duration_since(started)
+    );
     if let Ok(mut st) = state.lock() {
         st.injected_at = Some(Instant::now());
     }
-    match send_chord(enigo, paste_method) {
-        Ok(()) => {
+    let dispatched = match send_chord(enigo, paste_method) {
+        Ok(at) => {
             info!("[reliable-paste] paste chord sent ({paste_method:?})");
+            Some(at)
         }
         Err(e) => {
             // Keep the transaction alive: the waiter restores the clipboard
@@ -312,8 +334,9 @@ pub(super) fn run(
                 st.injection_failed = true;
             }
             error!("[reliable-paste] failed to send paste chord: {e}");
+            None
         }
-    }
+    };
 
     let pending = Arc::new(Mutex::new(MacPending {
         state,
@@ -323,7 +346,7 @@ pub(super) fn run(
         provider: Some(provider),
         auto_submit,
         auto_submit_key,
-        preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
+        preserve_transcript,
         transcript: text.to_string(),
         settled: false,
     }));
@@ -332,5 +355,5 @@ pub(super) fn run(
     }
     spawn_waiter(pending, app_handle.clone());
 
-    Ok(())
+    Ok(dispatched)
 }

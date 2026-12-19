@@ -11,6 +11,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::language_detection::{LanguageDecision, LanguageSource};
+use crate::settings::RecordingRetentionPeriod;
 
 /// Database migrations for transcription history.
 /// Each migration is applied in order. The library tracks which migrations
@@ -87,6 +88,11 @@ pub struct HistoryManager {
     app_handle: AppHandle,
     recordings_dir: PathBuf,
     db_path: PathBuf,
+}
+
+enum RetentionCutoff {
+    Count(usize),
+    Timestamp(i64),
 }
 
 /// A transcription's language as its two columns.
@@ -182,6 +188,14 @@ impl HistoryManager {
                 info!("Added the {column} column to transcription history");
             }
         }
+
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS history_retention_idx
+                ON transcription_history (timestamp DESC, id DESC)
+                WHERE saved = 0 AND source_name IS NULL;
+             CREATE INDEX IF NOT EXISTS history_file_name_idx
+                ON transcription_history (file_name);",
+        )?;
 
         Ok(())
     }
@@ -281,6 +295,8 @@ impl HistoryManager {
 
     /// Save a new history entry to the database.
     /// The WAV file should already have been written to the recordings directory.
+    /// `timestamp` is the capture time in UTC epoch seconds.
+    #[allow(clippy::too_many_arguments)]
     pub fn save_entry(
         &self,
         file_name: String,
@@ -289,12 +305,14 @@ impl HistoryManager {
         post_processed_text: Option<String>,
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
+        timestamp: i64,
     ) -> Result<HistoryEntry> {
+        let mut conn = self.get_connection()?;
         let (language, language_source) = split_language(language);
-        let entry = self.insert_entry(HistoryEntry {
+        let entry = HistoryEntry {
             id: 0,
             file_name,
-            timestamp: Utc::now().timestamp(),
+            timestamp,
             saved: false,
             title: String::new(),
             transcription_text,
@@ -304,9 +322,12 @@ impl HistoryManager {
             source_name: None,
             language,
             language_source,
-        })?;
+        };
+        let entry = self.insert_entry(&conn, entry)?;
 
-        self.cleanup_old_entries()?;
+        if let Some(cutoff) = self.retention_cutoff() {
+            self.cleanup_with_conn(&mut conn, cutoff)?;
+        }
 
         Ok(entry)
     }
@@ -315,7 +336,8 @@ impl HistoryManager {
     /// Retention never removes it (only deleting it does); never
     /// post-processed.
     pub fn save_file_entry(&self, file_name: String, source_name: String) -> Result<HistoryEntry> {
-        self.insert_entry(HistoryEntry {
+        let conn = self.get_connection()?;
+        let entry = HistoryEntry {
             id: 0,
             file_name,
             timestamp: Utc::now().timestamp(),
@@ -328,14 +350,14 @@ impl HistoryManager {
             source_name: Some(source_name),
             language: None,
             language_source: None,
-        })
+        };
+        self.insert_entry(&conn, entry)
     }
 
     /// Insert `entry`, filling in its id and title, and announce it.
-    fn insert_entry(&self, mut entry: HistoryEntry) -> Result<HistoryEntry> {
+    fn insert_entry(&self, conn: &Connection, mut entry: HistoryEntry) -> Result<HistoryEntry> {
         entry.title = self.format_timestamp_title(entry.timestamp);
 
-        let conn = self.get_connection()?;
         conn.execute(
             "INSERT INTO transcription_history (
                 file_name,
@@ -433,125 +455,86 @@ impl HistoryManager {
     }
 
     pub fn cleanup_old_entries(&self) -> Result<()> {
-        let retention_period = crate::settings::get_recording_retention_period(&self.app_handle);
-
-        match retention_period {
-            crate::settings::RecordingRetentionPeriod::Never => {
-                // Don't delete anything
-                Ok(())
-            }
-            crate::settings::RecordingRetentionPeriod::PreserveLimit => {
-                // Use the old count-based logic with history_limit
-                let limit = crate::settings::get_history_limit(&self.app_handle);
-                self.cleanup_by_count(limit)
-            }
-            _ => {
-                // Use time-based logic
-                self.cleanup_by_time(retention_period)
-            }
+        if let Some(cutoff) = self.retention_cutoff() {
+            self.cleanup_with_conn(&mut self.get_connection()?, cutoff)?;
         }
-    }
-
-    fn delete_entries_and_files(&self, entries: &[(i64, String)]) -> Result<usize> {
-        if entries.is_empty() {
-            return Ok(0);
-        }
-
-        let conn = self.get_connection()?;
-        let mut deleted_count = 0;
-
-        for (id, file_name) in entries {
-            // Delete database entry
-            conn.execute(
-                "DELETE FROM transcription_history WHERE id = ?1",
-                params![id],
-            )?;
-
-            // Delete WAV file
-            let file_path = self.recordings_dir.join(file_name);
-            if file_path.exists() {
-                if let Err(e) = fs::remove_file(&file_path) {
-                    error!("Failed to delete WAV file {}: {}", file_name, e);
-                } else {
-                    debug!("Deleted old WAV file: {}", file_name);
-                    deleted_count += 1;
-                }
-            }
-        }
-
-        Ok(deleted_count)
-    }
-
-    fn cleanup_by_count(&self, limit: usize) -> Result<()> {
-        let conn = self.get_connection()?;
-
-        // Unsaved dictations, newest first. Transcribed files are only ever
-        // deleted explicitly, and don't count toward the limit.
-        let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND source_name IS NULL ORDER BY timestamp DESC"
-        )?;
-
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>("id")?, row.get::<_, String>("file_name")?))
-        })?;
-
-        let mut entries: Vec<(i64, String)> = Vec::new();
-        for row in rows {
-            entries.push(row?);
-        }
-
-        if entries.len() > limit {
-            let entries_to_delete = &entries[limit..];
-            let deleted_count = self.delete_entries_and_files(entries_to_delete)?;
-
-            if deleted_count > 0 {
-                debug!("Cleaned up {} old history entries by count", deleted_count);
-            }
-        }
-
         Ok(())
     }
 
-    fn cleanup_by_time(
-        &self,
-        retention_period: crate::settings::RecordingRetentionPeriod,
-    ) -> Result<()> {
-        let conn = self.get_connection()?;
-
-        // Calculate cutoff timestamp (current time minus retention period)
-        let now = Utc::now().timestamp();
-        let cutoff_timestamp = match retention_period {
-            crate::settings::RecordingRetentionPeriod::Days3 => now - (3 * 24 * 60 * 60), // 3 days in seconds
-            crate::settings::RecordingRetentionPeriod::Weeks2 => now - (2 * 7 * 24 * 60 * 60), // 2 weeks in seconds
-            crate::settings::RecordingRetentionPeriod::Months3 => now - (3 * 30 * 24 * 60 * 60), // 3 months in seconds (approximate)
-            _ => unreachable!("Should not reach here"),
+    fn retention_cutoff(&self) -> Option<RetentionCutoff> {
+        let days = match crate::settings::get_recording_retention_period(&self.app_handle) {
+            RecordingRetentionPeriod::Never => return None,
+            RecordingRetentionPeriod::PreserveLimit => {
+                let limit = crate::settings::get_history_limit(&self.app_handle);
+                return Some(RetentionCutoff::Count(limit));
+            }
+            RecordingRetentionPeriod::Days3 => 3,
+            RecordingRetentionPeriod::Weeks2 => 14,
+            RecordingRetentionPeriod::Months3 => 90,
         };
 
-        // Unsaved dictations older than the cutoff; transcribed files are only
-        // ever deleted explicitly.
-        let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND source_name IS NULL AND timestamp < ?1",
-        )?;
+        Some(RetentionCutoff::Timestamp(
+            Utc::now().timestamp() - days * 24 * 60 * 60,
+        ))
+    }
 
-        let rows = stmt.query_map(params![cutoff_timestamp], |row| {
-            Ok((row.get::<_, i64>("id")?, row.get::<_, String>("file_name")?))
-        })?;
-
-        let mut entries_to_delete: Vec<(i64, String)> = Vec::new();
-        for row in rows {
-            entries_to_delete.push(row?);
+    fn cleanup_with_conn(&self, conn: &mut Connection, cutoff: RetentionCutoff) -> Result<()> {
+        let files = Self::delete_expired_entries(conn, cutoff)?;
+        for file_name in files {
+            match fs::remove_file(self.recordings_dir.join(&file_name)) {
+                Ok(()) => debug!("Deleted old WAV file: {}", file_name),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => error!("Failed to delete WAV file {}: {}", file_name, e),
+            }
         }
-
-        let deleted_count = self.delete_entries_and_files(&entries_to_delete)?;
-
-        if deleted_count > 0 {
-            debug!(
-                "Cleaned up {} old history entries based on retention period",
-                deleted_count
-            );
-        }
-
         Ok(())
+    }
+
+    fn delete_expired_entries(
+        conn: &mut Connection,
+        cutoff: RetentionCutoff,
+    ) -> Result<Vec<String>> {
+        let (sql, value) = match cutoff {
+            RetentionCutoff::Count(limit) => (
+                "DELETE FROM transcription_history
+                 WHERE id IN (
+                     SELECT id FROM transcription_history
+                     WHERE saved = 0 AND source_name IS NULL
+                     ORDER BY timestamp DESC, id DESC
+                     LIMIT -1 OFFSET ?1
+                 )
+                 RETURNING file_name",
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ),
+            RetentionCutoff::Timestamp(timestamp) => (
+                "DELETE FROM transcription_history
+                 WHERE saved = 0 AND source_name IS NULL AND timestamp < ?1
+                 RETURNING file_name",
+                timestamp,
+            ),
+        };
+
+        let tx = conn.transaction()?;
+        let files = {
+            let mut delete = tx.prepare(sql)?;
+            let candidates = delete
+                .query_map([value], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            // Older recordings could share a filename. Preserve any WAV that
+            // a surviving row still uses.
+            let mut referenced =
+                tx.prepare("SELECT 1 FROM transcription_history WHERE file_name = ?1 LIMIT 1")?;
+            let mut files = Vec::new();
+            for file_name in candidates {
+                if !referenced.exists([&file_name])? {
+                    files.push(file_name);
+                }
+            }
+            files
+        };
+        tx.commit()?;
+        Ok(files)
     }
 
     pub async fn get_history_entries(
@@ -616,7 +599,7 @@ impl HistoryManager {
         let mut stmt = conn.prepare(&format!(
             "SELECT {ENTRY_COLUMNS}
              FROM transcription_history
-             ORDER BY timestamp DESC
+             ORDER BY timestamp DESC, id DESC
              LIMIT 1"
         ))?;
 
@@ -636,7 +619,7 @@ impl HistoryManager {
             "SELECT {ENTRY_COLUMNS}
              FROM transcription_history
              WHERE transcription_text != '' AND source_name IS NULL
-             ORDER BY timestamp DESC
+             ORDER BY timestamp DESC, id DESC
              LIMIT 1"
         ))?;
 
@@ -736,24 +719,8 @@ mod tests {
     use rusqlite::{params, Connection};
 
     fn setup_conn() -> Connection {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute_batch(
-            "CREATE TABLE transcription_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_name TEXT NOT NULL,
-                timestamp INTEGER NOT NULL,
-                saved BOOLEAN NOT NULL DEFAULT 0,
-                title TEXT NOT NULL,
-                transcription_text TEXT NOT NULL,
-                post_processed_text TEXT,
-                post_process_prompt TEXT,
-                post_process_requested BOOLEAN NOT NULL DEFAULT 0,
-                source_name TEXT,
-                language TEXT,
-                language_source TEXT
-            );",
-        )
-        .expect("create transcription_history table");
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
         conn
     }
 
@@ -800,6 +767,87 @@ mod tests {
         // Opening it again changes nothing.
         HistoryManager::apply_migrations(&mut conn).expect("migrate again");
         assert_eq!(user_version(&conn), MIGRATIONS.len() as i32);
+    }
+
+    #[test]
+    fn count_retention_keeps_newest_unsaved_dictation_with_stable_ties() {
+        let mut conn = setup_conn();
+        conn.execute_batch(
+            "INSERT INTO transcription_history
+                 (file_name, timestamp, title, transcription_text, saved, source_name)
+             VALUES
+                 ('previous.wav', 20, '', 'previous', 0, NULL),
+                 ('latest.wav', 20, '', 'latest', 0, NULL),
+                 ('delayed.wav', 10, '', 'delayed insert', 0, NULL),
+                 ('saved.wav', 30, '', 'saved', 1, NULL),
+                 ('imported.wav', 40, '', 'imported', 0, 'source.wav');",
+        )
+        .unwrap();
+
+        let mut files =
+            HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Count(1)).unwrap();
+        files.sort();
+        assert_eq!(files, ["delayed.wav", "previous.wav"]);
+
+        let files =
+            HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Count(0)).unwrap();
+        assert_eq!(files, ["latest.wav"]);
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcription_history", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 2);
+    }
+
+    #[test]
+    fn time_retention_keeps_cutoff_entries_and_shared_audio() {
+        let mut conn = setup_conn();
+        conn.execute_batch(
+            "INSERT INTO transcription_history
+                 (file_name, timestamp, title, transcription_text, saved, source_name)
+             VALUES
+                 ('shared.wav', 9, '', 'expired', 0, NULL),
+                 ('shared.wav', 9, '', 'saved', 1, NULL),
+                 ('expired.wav', 9, '', 'expired', 0, NULL),
+                 ('cutoff.wav', 10, '', 'at cutoff', 0, NULL),
+                 ('imported.wav', 9, '', 'imported', 0, 'source.wav');",
+        )
+        .unwrap();
+
+        let files =
+            HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Timestamp(10))
+                .unwrap();
+        assert_eq!(files, ["expired.wav"]);
+
+        let remaining_ids = conn
+            .prepare("SELECT id FROM transcription_history ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(remaining_ids, [2, 4, 5]);
+    }
+
+    #[test]
+    fn retention_rolls_back_if_a_deleted_filename_cannot_be_read() {
+        let mut conn = setup_conn();
+        conn.execute_batch(
+            "INSERT INTO transcription_history (file_name, timestamp, title, transcription_text)
+             VALUES ('valid.wav', 1, '', ''), (X'FF', 2, '', '');",
+        )
+        .unwrap();
+
+        assert!(
+            HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Count(0)).is_err()
+        );
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcription_history", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 2);
     }
 
     #[test]
@@ -867,6 +915,7 @@ mod tests {
     #[test]
     fn get_latest_completed_entry_skips_empty_entries() {
         let conn = setup_conn();
+        insert_entry(&conn, 100, "previous", None);
         insert_entry(&conn, 100, "completed", None);
         insert_entry(&conn, 200, "", None);
 

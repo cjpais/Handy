@@ -167,28 +167,41 @@ pub struct LoadedInfo {
     pub supports_vocabulary: bool,
 }
 
-/// Encode one frame. Refuses a section the reader would refuse, so an
+/// Encode the header. Refuses a section the reader would refuse, so an
 /// oversized request fails cleanly here instead of killing the worker (which
 /// would read as a crash and be blamed on the GPU).
-pub fn encode_message<T: Serialize>(message: &T, pcm: Option<&[f32]>) -> io::Result<Vec<u8>> {
+pub fn encode_header<T: Serialize>(message: &T, samples: usize) -> io::Result<Vec<u8>> {
     let json = serde_json::to_vec(message).map_err(io::Error::other)?;
     check_section_len(json.len())?;
-    let pcm = pcm.unwrap_or(&[]);
-    if check_section_len(pcm.len() * 4).is_err() {
+    if samples > MAX_SECTION_BYTES / 4 {
         return Err(io::Error::other(format!(
             "audio too long for one transcription: {} minutes (limit {} minutes)",
-            pcm.len() * 4 / PCM_BYTES_PER_MINUTE,
+            samples / (PCM_BYTES_PER_MINUTE / 4),
             MAX_SECTION_BYTES / PCM_BYTES_PER_MINUTE,
         )));
     }
-    let mut frame = Vec::with_capacity(8 + json.len() + pcm.len() * 4);
+    let mut frame = Vec::with_capacity(8 + json.len());
     frame.extend_from_slice(&(json.len() as u32).to_le_bytes());
     frame.extend_from_slice(&json);
-    frame.extend_from_slice(&((pcm.len() * 4) as u32).to_le_bytes());
-    for sample in pcm {
-        frame.extend_from_slice(&sample.to_le_bytes());
-    }
+    frame.extend_from_slice(&((samples * 4) as u32).to_le_bytes());
     Ok(frame)
+}
+
+const BLOCK_SAMPLES: usize = 4096;
+
+/// Bound conversion scratch independently of recording length.
+pub fn write_frame(w: &mut impl Write, header: &[u8], pcm: &[f32]) -> io::Result<()> {
+    w.write_all(header)?;
+    if !pcm.is_empty() {
+        let mut block = [[0u8; 4]; BLOCK_SAMPLES];
+        for samples in pcm.chunks(BLOCK_SAMPLES) {
+            for (bytes, sample) in block.iter_mut().zip(samples) {
+                *bytes = sample.to_le_bytes();
+            }
+            w.write_all(block[..samples.len()].as_flattened())?;
+        }
+    }
+    w.flush()
 }
 
 pub fn write_message<T: Serialize>(
@@ -196,8 +209,8 @@ pub fn write_message<T: Serialize>(
     message: &T,
     pcm: Option<&[f32]>,
 ) -> io::Result<()> {
-    w.write_all(&encode_message(message, pcm)?)?;
-    w.flush()
+    let pcm = pcm.unwrap_or_default();
+    write_frame(w, &encode_header(message, pcm.len())?, pcm)
 }
 
 /// Read one frame. `Ok(None)` only on a clean EOF before the first byte of a
@@ -218,25 +231,26 @@ pub fn read_message<T: for<'de> Deserialize<'de>>(
     }
     let json = read_section_body(r, len)?;
     let message = serde_json::from_slice(&json).map_err(io::Error::other)?;
-    let pcm_bytes = read_section(r)?;
-    if pcm_bytes.len() % 4 != 0 {
+    r.read_exact(&mut len)?;
+    let bytes = u32::from_le_bytes(len) as usize;
+    check_section_len(bytes)?;
+    if !bytes.is_multiple_of(4) {
         return Err(io::Error::other(
             "PCM section is not a whole number of f32s",
         ));
     }
-    let pcm = pcm_bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
+    let mut remaining = bytes / 4;
+    let mut pcm = Vec::with_capacity(remaining);
+    if remaining > 0 {
+        let mut block = [[0u8; 4]; BLOCK_SAMPLES];
+        while remaining > 0 {
+            let n = remaining.min(BLOCK_SAMPLES);
+            r.read_exact(block[..n].as_flattened_mut())?;
+            pcm.extend(block[..n].iter().copied().map(f32::from_le_bytes));
+            remaining -= n;
+        }
+    }
     Ok(Some((message, pcm)))
-}
-
-fn read_section(r: &mut impl Read) -> io::Result<Vec<u8>> {
-    let mut len = [0u8; 4];
-    r.read_exact(&mut len)?;
-    read_section_body(r, len)
 }
 
 fn read_section_body(r: &mut impl Read, len: [u8; 4]) -> io::Result<Vec<u8>> {
@@ -274,6 +288,25 @@ mod tests {
         let (req, got): (Request, Vec<f32>) = read_message(&mut buf.as_slice()).unwrap().unwrap();
         assert!(matches!(req, Request::Run { .. }));
         assert_eq!(got, pcm);
+    }
+
+    #[test]
+    fn multi_block_audio_keeps_frame_boundaries_and_little_endian_bytes() {
+        let pcm: Vec<_> = (0..BLOCK_SAMPLES * 2 + 3).map(|i| -(i as f32)).collect();
+        let mut wire = Vec::new();
+        write_message(&mut wire, &Request::Feed, Some(&pcm)).unwrap();
+        assert!(wire.ends_with(&pcm.last().unwrap().to_le_bytes()));
+        write_message(&mut wire, &Request::StreamReset, None).unwrap();
+        let mut input = wire.as_slice();
+        let (Request::Feed, got) = read_message(&mut input).unwrap().unwrap() else {
+            panic!()
+        };
+        assert_eq!(got, pcm);
+        let (Request::StreamReset, empty) = read_message(&mut input).unwrap().unwrap() else {
+            panic!()
+        };
+        assert!(empty.is_empty() && input.is_empty());
+        assert!(encode_header(&Request::Feed, MAX_SECTION_BYTES / 4 + 1).is_err());
     }
 
     #[test]

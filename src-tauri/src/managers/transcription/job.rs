@@ -78,6 +78,7 @@ impl TranscriptionManager {
             };
             for chunk in chunks {
                 let len = chunk.len();
+                let chunk = crate::engine_supervisor::Pcm::from(chunk);
                 let mut attempts = 0;
                 let transcript = loop {
                     if !control.proceed() {

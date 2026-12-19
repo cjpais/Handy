@@ -172,7 +172,7 @@ const CHORD_HOLD_MS: u64 = 100;
 pub(crate) fn send_chord(
     enigo: &mut enigo::Enigo,
     paste_method: &crate::settings::PasteMethod,
-) -> Result<(), String> {
+) -> Result<Instant, String> {
     use crate::settings::PasteMethod;
     match paste_method {
         PasteMethod::CtrlV => crate::input::send_paste_ctrl_v(enigo, CHORD_HOLD_MS),
@@ -199,7 +199,7 @@ pub(crate) fn try_reliable_paste(
     auto_submit: bool,
     auto_submit_key: crate::settings::AutoSubmitKey,
     clipboard_handling: crate::settings::ClipboardHandling,
-) -> Result<(), String> {
+) -> Result<Option<Instant>, String> {
     platform::run(
         text,
         app_handle,
@@ -258,6 +258,27 @@ mod tests {
         assert!(matches!(
             evaluate(&s, Instant::now()),
             WaitDecision::KeepWaiting
+        ));
+    }
+
+    #[test]
+    fn later_receipt_restarts_the_quiet_period() {
+        let published = Instant::now();
+        let mut s = TxState::new();
+        s.published_at = published;
+        let injected = published + Duration::from_millis(20);
+        s.injected_at = Some(injected);
+        s.receipts.push(injected);
+        let last = injected + Duration::from_millis(10);
+        s.receipts.push(last);
+
+        assert!(matches!(
+            evaluate(&s, injected + QUIET_PERIOD),
+            WaitDecision::KeepWaiting
+        ));
+        assert!(matches!(
+            evaluate(&s, last + QUIET_PERIOD),
+            WaitDecision::Finish
         ));
     }
 
