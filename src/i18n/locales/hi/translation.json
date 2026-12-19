@@ -13,6 +13,7 @@
     "otherLanguages": "अन्य भाषाएँ"
   },
   "sidebar": {
+    "automation": "Automation",
     "general": "सामान्य",
     "models": "मॉडल",
     "advanced": "ऐडवांस",
@@ -324,6 +325,42 @@
     "lockedWhileTranscribing": "इतिहास में ट्रांसक्रिप्शन पूरा होने के बाद आप मॉडल बदल सकते हैं।"
   },
   "settings": {
+    "automation": {
+      "external": "Configurable via MCP / Control API",
+      "control": "Control API & MCP",
+      "controlEnabled": "Enable Control API",
+      "port": "Configured port",
+      "discovery": "Find control_api.json in Handy’s app data directory.",
+      "audio": "Audio & Reliability",
+      "ducking": "Lower other audio while recording",
+      "duckingLevel": "Volume during recording",
+      "pauseMedia": "Pause media while recording",
+      "silenceGate": "Skip silent recordings",
+      "processing": "Post-Processing & Privacy",
+      "contextAware": "Use app context in post-processing",
+      "recentHistory": "Include recent dictations in context",
+      "redactSecrets": "Redact secrets before sending to the model",
+      "ramOnly": "Keep recordings and transcripts in memory only",
+      "partialSend": "Send partial text during recording",
+      "partialPause": "Pause before sending partial text (ms)",
+      "editPrompt": "Edit mode prompt",
+      "profiles": "App Profiles",
+      "profilesEnabled": "Apply app profiles",
+      "noProfiles": "No app profiles configured.",
+      "bundleIds": "Bundle IDs",
+      "appNames": "App name patterns",
+      "languageOverride": "Language override",
+      "promptOverride": "Prompt override",
+      "unset": "Unspecified",
+      "enabled": "Enabled",
+      "rules": "Replacement Rules",
+      "noRules": "No replacement rules configured.",
+      "pattern": "Pattern",
+      "replacement": "Replacement",
+      "emptyReplacement": "Empty text",
+      "regex": "Regular expression",
+      "caseSensitive": "Case sensitive"
+    },
     "modelSettings": {
       "title": "{{model}} सेटिंग"
     },
@@ -337,6 +374,14 @@
         "notFound": "शॉर्टकट नहीं मिला",
         "pressKeys": "बटन दबाएं...",
         "bindings": {
+          "edit_selection": {
+            "name": "Edit Selection",
+            "description": "Edit the selected text using a spoken instruction."
+          },
+          "reedit_last": {
+            "name": "Re-Edit Last Dictation",
+            "description": "Run post-processing again on the last pasted dictation."
+          },
           "transcribe": {
             "name": "ट्रांसक्राइब शॉर्टकट",
             "description": "आपकी आवाज़ रिकॉर्ड और ट्रांसक्राइब करने के लिए कीबोर्ड शॉर्टकट."

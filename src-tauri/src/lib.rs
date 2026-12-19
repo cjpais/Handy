@@ -17,6 +17,7 @@ mod input;
 mod language_detection;
 mod languages;
 mod llm_client;
+mod macos_ax;
 mod managers;
 mod memory;
 mod notices;

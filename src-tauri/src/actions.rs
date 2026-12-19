@@ -1025,7 +1025,7 @@ async fn send_partial_chunks(
                 output.trim_end().to_owned(),
                 &settings,
                 &guard,
-                true,
+                None,
             );
             if cancelled() {
                 return None;
@@ -1134,7 +1134,9 @@ impl ShortcutAction for TranscribeAction {
             |profile| apply_profile_to_settings(&base_settings, profile),
         );
         let selected_text = if binding_id == "edit_selection" {
-            let selection = utils::capture_selected_text(app);
+            let selection = crate::macos_ax::read_selected_text()
+                .filter(|text| !text.trim().is_empty())
+                .map_or_else(|| utils::capture_selected_text(app), |text| Ok(Some(text)));
             if matches!(&selection, Ok(Some(_)))
                 && !app_context.verifies_edit_target(&crate::app_context::active_edit_context())
             {
@@ -1625,7 +1627,7 @@ impl ShortcutAction for TranscribeAction {
                                         final_text,
                                         &settings,
                                         &guard,
-                                        !editing,
+                                        selected_text.as_deref(),
                                     );
                                     if !(guard.is_active)() {
                                         return;
@@ -1814,6 +1816,8 @@ fn manual_paste_notice() -> Notice {
 #[derive(Clone)]
 struct LastDictation {
     raw_text: String,
+    pasted_text: String,
+    target: Option<ActiveAppContext>,
     timestamp: Instant,
 }
 
@@ -1832,22 +1836,40 @@ fn paste_dictation(
     text: String,
     settings: &AppSettings,
     guard: &utils::PasteGuard,
-    remember: bool,
+    selected_text: Option<&str>,
 ) -> Result<utils::PasteOutcome, String> {
     let mut last = LAST_DICTATION
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let outcome = utils::paste_with_settings(text, app, settings, guard);
-    if remember
-        && settings.paste_method != crate::settings::PasteMethod::None
-        && outcome == Ok(utils::PasteOutcome::Pasted)
-    {
-        *last = Some(LastDictation {
-            raw_text,
-            timestamp: Instant::now(),
+    utils::with_paste_lock(|| {
+        let remember = selected_text.is_none();
+        let target = (remember
+            && cfg!(target_os = "macos")
+            && crate::clipboard::sends_keys(settings.paste_method))
+        .then(crate::app_context::active_edit_context);
+        let pasted_text = target.as_ref().map_or_else(String::new, |_| {
+            if settings.append_trailing_space {
+                format!("{text} ")
+            } else {
+                text.clone()
+            }
         });
-    }
-    outcome
+        let outcome = utils::paste_with_settings_locked(text, app, settings, guard, selected_text);
+        if remember
+            && settings.paste_method != crate::settings::PasteMethod::None
+            && outcome == Ok(utils::PasteOutcome::Pasted)
+        {
+            *last = Some(LastDictation {
+                raw_text,
+                pasted_text,
+                target: target.filter(|target| {
+                    target.verifies_edit_target(&crate::app_context::active_edit_context())
+                }),
+                timestamp: Instant::now(),
+            });
+        }
+        outcome
+    })
 }
 
 pub(crate) fn reedit_last(app: &AppHandle) {
@@ -1917,20 +1939,53 @@ pub(crate) fn reedit_last(app: &AppHandle) {
         }
         let text = processed.final_text;
         tauri::async_runtime::spawn_blocking(move || {
-            let slot = LAST_DICTATION
+            let mut slot = LAST_DICTATION
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let rm = app.state::<Arc<AudioRecordingManager>>();
-            let copied = utils::copy_dictation_for_manual_paste(&app, &text, || {
-                slot.as_ref()
-                    .is_some_and(|current| current.timestamp == last.timestamp)
+            let is_latest = slot
+                .as_ref()
+                .is_some_and(|current| current.timestamp == last.timestamp);
+            let is_current = || {
+                is_latest
                     && last.is_available(Instant::now())
                     && !RECORDING_STARTING.load(Ordering::SeqCst)
                     && !rm.is_recording()
                     && !crate::tray::dictation_in_progress(&app)
                     && !rm.was_cancelled_since(cancel_generation)
                     && RECORDING_SESSION.load(Ordering::SeqCst) == recording_session
-            });
+            };
+            if let Some(target) = last
+                .target
+                .as_ref()
+                .filter(|target| target.verifies_edit_target(&current))
+            {
+                let replaced = utils::with_paste_lock(|| {
+                    if !is_current()
+                        || !target.verifies_edit_target(&crate::app_context::active_edit_context())
+                    {
+                        return Ok(false);
+                    }
+                    if crate::macos_ax::replace_trailing_text_at_caret(&last.pasted_text, &text)? {
+                        *slot = Some(LastDictation {
+                            pasted_text: text.clone(),
+                            timestamp: Instant::now(),
+                            ..last.clone()
+                        });
+                        return Ok(true);
+                    }
+                    Ok::<_, String>(false)
+                });
+                match replaced {
+                    Ok(true) => {
+                        notices::clear(&app, NoticeSource::Dictation);
+                        return;
+                    }
+                    Ok(false) => {}
+                    Err(error) => debug!("Accessibility re-edit could not be confirmed: {error}"),
+                }
+            }
+            let copied = utils::copy_dictation_for_manual_paste(&app, &text, is_current);
             match copied {
                 Ok(true) => notices::raise_without_overlay(&app, manual_paste_notice()),
                 Ok(false) => {}
@@ -2267,6 +2322,8 @@ mod tests {
     fn last_dictation_expires() {
         let last = super::LastDictation {
             raw_text: "draft".into(),
+            pasted_text: "draft".into(),
+            target: None,
             timestamp: std::time::Instant::now(),
         };
         assert!(last.is_available(last.timestamp + Duration::from_secs(600)));

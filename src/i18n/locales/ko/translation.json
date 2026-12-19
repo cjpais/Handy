@@ -13,6 +13,7 @@
     "otherLanguages": "기타 언어"
   },
   "sidebar": {
+    "automation": "Automation",
     "general": "일반",
     "models": "모델",
     "advanced": "고급",
@@ -324,6 +325,42 @@
     "lockedWhileTranscribing": "히스토리의 받아쓰기가 끝나면 모델을 변경할 수 있습니다."
   },
   "settings": {
+    "automation": {
+      "external": "Configurable via MCP / Control API",
+      "control": "Control API & MCP",
+      "controlEnabled": "Enable Control API",
+      "port": "Configured port",
+      "discovery": "Find control_api.json in Handy’s app data directory.",
+      "audio": "Audio & Reliability",
+      "ducking": "Lower other audio while recording",
+      "duckingLevel": "Volume during recording",
+      "pauseMedia": "Pause media while recording",
+      "silenceGate": "Skip silent recordings",
+      "processing": "Post-Processing & Privacy",
+      "contextAware": "Use app context in post-processing",
+      "recentHistory": "Include recent dictations in context",
+      "redactSecrets": "Redact secrets before sending to the model",
+      "ramOnly": "Keep recordings and transcripts in memory only",
+      "partialSend": "Send partial text during recording",
+      "partialPause": "Pause before sending partial text (ms)",
+      "editPrompt": "Edit mode prompt",
+      "profiles": "App Profiles",
+      "profilesEnabled": "Apply app profiles",
+      "noProfiles": "No app profiles configured.",
+      "bundleIds": "Bundle IDs",
+      "appNames": "App name patterns",
+      "languageOverride": "Language override",
+      "promptOverride": "Prompt override",
+      "unset": "Unspecified",
+      "enabled": "Enabled",
+      "rules": "Replacement Rules",
+      "noRules": "No replacement rules configured.",
+      "pattern": "Pattern",
+      "replacement": "Replacement",
+      "emptyReplacement": "Empty text",
+      "regex": "Regular expression",
+      "caseSensitive": "Case sensitive"
+    },
     "modelSettings": {
       "title": "{{model}} 설정"
     },
@@ -337,6 +374,14 @@
         "notFound": "단축키를 찾을 수 없음",
         "pressKeys": "키를 눌러주세요...",
         "bindings": {
+          "edit_selection": {
+            "name": "Edit Selection",
+            "description": "Edit the selected text using a spoken instruction."
+          },
+          "reedit_last": {
+            "name": "Re-Edit Last Dictation",
+            "description": "Run post-processing again on the last pasted dictation."
+          },
           "transcribe": {
             "name": "음성 텍스트 변환 단축키",
             "description": "음성을 녹음하고 테스트로 변환하는 키보드 단축키입니다."

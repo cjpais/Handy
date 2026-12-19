@@ -1032,7 +1032,7 @@ pub enum PasteOutcome {
 }
 
 /// Whether `paste_method` works by sending keystrokes to the focused window.
-fn sends_keys(paste_method: PasteMethod) -> bool {
+pub(crate) fn sends_keys(paste_method: PasteMethod) -> bool {
     match paste_method {
         PasteMethod::Direct
         | PasteMethod::CtrlV
@@ -1044,36 +1044,43 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 
 /// Pastes `text` into the focused app. Call from a worker thread, never the main
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
-pub(crate) fn paste_with_settings(
+/// The caller holds the paste lock across dispatch and target bookkeeping.
+pub(crate) fn paste_with_settings_locked(
     text: String,
     app_handle: AppHandle,
     settings: &AppSettings,
     guard: &PasteGuard,
+    selected_text: Option<&str>,
 ) -> Result<PasteOutcome, String> {
-    with_paste_lock(|| {
-        let blocked =
-            sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
-        let result = guard
-            .check()
-            .and_then(|()| paste_as_configured(&text, &app_handle, settings, blocked, guard));
-        match result {
-            Err(error) if error == INACTIVE_PASTE => Ok(PasteOutcome::Inactive),
-            Err(error) if error == UNVERIFIED_TARGET => {
-                if !(guard.is_active)() {
-                    return Ok(PasteOutcome::Inactive);
-                }
-                write_text_to_clipboard(&app_handle, &text)?;
-                Ok(PasteOutcome::CopiedForManualPaste)
+    let blocked =
+        sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
+    let result = guard.check().and_then(|()| {
+        if let Some(selected) =
+            selected_text.filter(|_| sends_keys(settings.paste_method) && !blocked)
+        {
+            if crate::macos_ax::replace_selected_text(selected, &text)? {
+                return Ok(());
             }
-            result if blocked => {
-                if let Err(error) = result {
-                    log::warn!("Paste into an elevated window failed: {error}");
-                }
-                Ok(PasteOutcome::Blocked)
-            }
-            result => result.map(|()| PasteOutcome::Pasted),
         }
-    })
+        paste_as_configured(&text, &app_handle, settings, blocked, guard)
+    });
+    match result {
+        Err(error) if error == INACTIVE_PASTE => Ok(PasteOutcome::Inactive),
+        Err(error) if error == UNVERIFIED_TARGET => {
+            if !(guard.is_active)() {
+                return Ok(PasteOutcome::Inactive);
+            }
+            write_text_to_clipboard(&app_handle, &text)?;
+            Ok(PasteOutcome::CopiedForManualPaste)
+        }
+        result if blocked => {
+            if let Err(error) = result {
+                log::warn!("Paste into an elevated window failed: {error}");
+            }
+            Ok(PasteOutcome::Blocked)
+        }
+        result => result.map(|()| PasteOutcome::Pasted),
+    }
 }
 
 pub(crate) fn copy_dictation_for_manual_paste(

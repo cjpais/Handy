@@ -24,6 +24,7 @@
     "check:catalog": "bun scripts/sync-catalog.ts --check",
     "build:cjk-font": "bun scripts/build-cjk-font.ts",
     "check:cjk-font": "bun scripts/build-cjk-font.ts --check",
+    "install:local": "bash scripts/install-local.sh",
     "postinstall": "bun scripts/check-nix-deps.ts"
   },
   "dependencies": {
