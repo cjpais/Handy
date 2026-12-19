@@ -1077,7 +1077,6 @@ async fn send_partial_chunks(
                 return None;
             }
             let output = if matched_whole_snippet {
-                settings.append_trailing_space = false;
                 output
             } else {
                 output.trim_end().to_owned()

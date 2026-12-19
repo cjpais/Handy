@@ -692,6 +692,14 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
             fields.remove("stt_http_api_key");
         }
     }
+    // The desktop automation command uses this same patch path.
+    if let Some(pause) = patch.get_mut("partial_send_pause_ms") {
+        if let Some(value) = pause.as_i64() {
+            *pause = json!(value.clamp(400, 5000));
+        } else if let Some(value) = pause.as_u64() {
+            *pause = json!(value.clamp(400, 5000));
+        }
+    }
     let supplied_keys = patch
         .get("post_process_api_keys")
         .cloned()
@@ -711,6 +719,13 @@ fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, A
         && updated.stt_http_api_key.trim() == current.stt_http_api_key.trim()
     {
         updated.stt_http_api_key.clear();
+    }
+
+    let mut prompt_ids = std::collections::HashSet::new();
+    for prompt in &updated.post_process_prompts {
+        if !prompt_ids.insert(&prompt.id) {
+            return Err(ApiError::bad("Prompt IDs must be unique"));
+        }
     }
 
     let mut ids = std::collections::HashSet::new();

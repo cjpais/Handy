@@ -11,6 +11,7 @@ use super::{
     should_skip_audio, BatchBackend, BatchContext, Transcription, TranscriptionManager,
 };
 use crate::audio_toolkit::chunking::Chunker;
+use crate::audio_toolkit::text::{apply_replacement_rules, apply_voice_snippets};
 use crate::engine_supervisor::EngineError;
 use crate::managers::audio::create_detector;
 
@@ -147,14 +148,17 @@ impl TranscriptionManager {
             elapsed_secs,
             real_time_factor(audio_secs, elapsed_secs)
         );
-        let text = crate::audio_toolkit::text::apply_replacement_rules(
-            &paragraphs.join("\n\n"),
-            &settings.replacement_rules,
-        );
+        let (text, matched_whole_snippet) =
+            apply_voice_snippets(&paragraphs.join("\n\n"), &settings.voice_snippets);
+        let text = if matched_whole_snippet {
+            text
+        } else {
+            apply_replacement_rules(&text, &settings.replacement_rules)
+        };
         Ok(Some(Transcription {
             text,
             language: Some(language),
-            matched_whole_snippet: false,
+            matched_whole_snippet,
         }))
     }
 }

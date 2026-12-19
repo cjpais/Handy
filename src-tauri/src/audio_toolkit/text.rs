@@ -108,6 +108,12 @@ static PROTECTED_TEXT: Lazy<Regex> = Lazy::new(|| {
     .expect("valid protected text pattern")
 });
 
+fn find_protected_spans(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
+    PROTECTED_TEXT
+        .captures_iter(text)
+        .map(|capture| capture.get(1).unwrap_or_else(|| capture.get(0).unwrap()))
+}
+
 /// Expands spoken triggers once, preferring the longest inline match at each position.
 pub fn apply_voice_snippets(
     text: &str,
@@ -117,6 +123,7 @@ pub fn apply_voice_snippets(
     let without_punctuation = utterance
         .trim_end_matches(['.', '!', '?', '…', '。', '！', '？'])
         .trim_end();
+    let protected: Vec<_> = find_protected_spans(text).collect();
     let mut matches = Vec::new();
     let mut whole_match = None;
 
@@ -143,6 +150,12 @@ pub fn apply_voice_snippets(
         matches.extend(
             matcher
                 .find_iter(text)
+                .filter(|found| {
+                    let next = protected.partition_point(|span| span.end() <= found.start());
+                    protected
+                        .get(next)
+                        .is_none_or(|span| found.end() <= span.start())
+                })
                 .map(|found| (found, &snippet.expansion)),
         );
     }
@@ -202,10 +215,7 @@ pub fn apply_replacement_rules(text: &str, rules: &[ReplacementRule]) -> String 
             }
         };
 
-        let mut protected = PROTECTED_TEXT
-            .captures_iter(&text)
-            .map(|capture| capture.get(1).unwrap_or_else(|| capture.get(0).unwrap()))
-            .peekable();
+        let mut protected = find_protected_spans(&text).peekable();
         let mut output = String::with_capacity(text.len());
         let mut cursor = 0;
         for capture in matcher.captures_iter(&text) {
@@ -231,6 +241,7 @@ pub fn apply_replacement_rules(text: &str, rules: &[ReplacementRule]) -> String 
             cursor = matched.end();
         }
         output.push_str(&text[cursor..]);
+        drop(protected);
         text = output;
     }
     text
@@ -1304,6 +1315,18 @@ mod replacement_tests {
 mod voice_snippet_tests {
     use super::apply_voice_snippets;
     use crate::settings::VoiceSnippet;
+
+    #[test]
+    fn inline_snippets_preserve_protected_spans() {
+        let protected = "https://example.com/docs ./docs/readme `docs` ```\n docs\n```";
+        assert_eq!(
+            apply_voice_snippets(
+                &format!("docs {protected} docs"),
+                &[snippet("docs", "expanded")]
+            ),
+            (format!("expanded {protected} expanded"), false),
+        );
+    }
 
     fn snippet(trigger: &str, expansion: &str) -> VoiceSnippet {
         VoiceSnippet {

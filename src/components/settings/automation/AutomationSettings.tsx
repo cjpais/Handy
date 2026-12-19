@@ -151,11 +151,7 @@ function AutomationItems({ settings }: { settings: AppSettings }) {
         )}
         {[...snippets, undefined].map((item) => (
           <ItemEditor
-            key={
-              item
-                ? JSON.stringify([item.id, item.trigger, item.expansion])
-                : "new"
-            }
+            key={item?.id ?? "new"}
             title={item?.trigger}
             enabled={item?.enabled}
             onEnable={
@@ -193,7 +189,7 @@ function AutomationItems({ settings }: { settings: AppSettings }) {
         )}
         {[...profiles, undefined].map((item) => (
           <ItemEditor
-            key={item ? JSON.stringify({ ...item, enabled: undefined }) : "new"}
+            key={item?.id ?? "new"}
             title={item?.name}
             enabled={item?.enabled}
             onEnable={
@@ -282,7 +278,7 @@ function AutomationItems({ settings }: { settings: AppSettings }) {
         )}
         {[...rules, undefined].map((item) => (
           <ItemEditor
-            key={item ? JSON.stringify({ ...item, enabled: undefined }) : "new"}
+            key={item?.id ?? "new"}
             title={item?.pattern}
             enabled={item?.enabled}
             onEnable={
@@ -465,10 +461,12 @@ export function AutomationSettings() {
           key={settings.partial_send_pause_ms}
           onSubmit={(event) => {
             event.preventDefault();
-            void updateSetting(
-              "partial_send_pause_ms",
-              Number(field(new FormData(event.currentTarget), "pause")),
+            const pause = Number(
+              field(new FormData(event.currentTarget), "pause"),
             );
+            if (Number.isInteger(pause) && pause >= 400 && pause <= 5000) {
+              void updateSetting("partial_send_pause_ms", pause);
+            }
           }}
         >
           <SettingContainer
@@ -481,12 +479,15 @@ export function AutomationSettings() {
                 aria-label={t(key("partialPause"))}
                 name="pause"
                 type="number"
-                min={1}
-                max={4294967295}
+                min={400}
+                max={5000}
                 required
                 className="w-24"
                 variant="compact"
-                defaultValue={settings.partial_send_pause_ms ?? 1200}
+                defaultValue={Math.min(
+                  5000,
+                  Math.max(400, settings.partial_send_pause_ms ?? 1200),
+                )}
               />
               <Button
                 size="sm"
