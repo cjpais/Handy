@@ -1,8 +1,8 @@
 //! glibc allocator tuning (Linux only).
 //!
 //! Each dictation allocates multi-megabyte transient buffers — the captured
-//! 16 kHz PCM (~64 KB per second, held twice: once for transcription, once
-//! for the history WAV) plus the transcription engine's per-run mel/FFT
+//! 16 kHz PCM (~64 KB per second, shared by transcription and history)
+//! plus the transcription engine's per-run mel/FFT
 //! scratch (~80 KB per second of audio) — all freed within seconds.
 //!
 //! glibc's malloc serves allocations above its "mmap threshold" with a

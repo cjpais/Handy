@@ -18,7 +18,7 @@ use std::sync::{mpsc::Sender, Arc, Mutex, Once};
 use std::thread;
 use std::time::Instant;
 
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use tauri::Manager;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
@@ -241,27 +241,33 @@ fn flush_pending() {
 /// When keeping the transcript, publish plain text so it survives the
 /// transaction window closing.
 unsafe fn settle_clipboard(shared: &WinTxShared, paste_succeeded: bool) {
-    if !super::keep_transcript(shared.clipboard_handling, paste_succeeded) {
-        restore_snapshot(shared);
-        return;
-    }
+    let keep_transcript = super::keep_transcript(shared.clipboard_handling, paste_succeeded);
     if OpenClipboard(None).is_err() {
-        warn!("[reliable-paste] could not open clipboard to leave transcript");
+        warn!("[reliable-paste] could not open clipboard to settle");
         return;
     }
     let _ = EmptyClipboard();
-    render_text(shared);
+    if keep_transcript {
+        render_text(shared);
+    } else {
+        restore_snapshot(shared);
+    }
     let _ = CloseClipboard();
-    info!("[reliable-paste] left transcript on clipboard as plain text");
+    if keep_transcript {
+        info!("[reliable-paste] left transcript on clipboard as plain text");
+    } else {
+        info!("[reliable-paste] restored previous clipboard");
+    }
+    if let Some(injected_at) = shared.state.lock().ok().and_then(|st| st.injected_at) {
+        debug!(
+            "[reliable-paste] settlement finished {:?} after dispatch started",
+            injected_at.elapsed()
+        );
+    }
 }
 
-/// Restores the snapshotted clipboard contents. Safe to call from any thread.
+/// Restores the saved formats while the clipboard is open and empty.
 unsafe fn restore_snapshot(shared: &WinTxShared) {
-    if OpenClipboard(None).is_err() {
-        warn!("[reliable-paste] could not open clipboard to restore");
-        return;
-    }
-    let _ = EmptyClipboard();
     if let Ok(formats) = shared.snapshot.lock() {
         for saved in formats.iter() {
             if saved.data.is_empty() {
@@ -288,12 +294,9 @@ unsafe fn restore_snapshot(shared: &WinTxShared) {
             let _ = SetClipboardData(CF_BITMAP.0 as u32, Some(HANDLE(raw as *mut _)));
         }
     }
-    let _ = CloseClipboard();
-    info!("[reliable-paste] restored previous clipboard");
 }
 
-unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), String> {
-    OpenClipboard(Some(hwnd)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
+unsafe fn snapshot_clipboard(shared: &WinTxShared) {
     let mut formats = Vec::new();
     let mut format = 0u32;
     loop {
@@ -341,32 +344,46 @@ unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), Str
             formats.push(SavedFormat { format, data });
         }
     }
-    let _ = CloseClipboard();
     if let Ok(mut slot) = shared.snapshot.lock() {
         *slot = formats;
     }
-    Ok(())
 }
 
 /// Publishes the transcript as a delayed-render promise plus clipboard
 /// history / cloud / monitoring opt-out markers (the same formats Chrome uses
 /// for Incognito copies). Returns the new clipboard sequence number.
-unsafe fn publish(hwnd: HWND) -> Result<u32, String> {
+unsafe fn snapshot_and_publish(hwnd: HWND, shared: &WinTxShared) -> Result<u32, String> {
     OpenClipboard(Some(hwnd)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
-    let published = publish_formats();
+    // Keep the clipboard open from snapshot through publication so a competing
+    // copy cannot slip in between and have its contents replaced by a stale
+    // snapshot at settlement time.
+    snapshot_clipboard(shared);
+    let published = match EmptyClipboard() {
+        Ok(()) => publish_formats().inspect_err(|_| {
+            // Publication may have added some formats already. Restore within
+            // this same open so fallback sees the original clipboard.
+            if EmptyClipboard().is_ok() {
+                restore_snapshot(shared);
+            }
+        }),
+        Err(e) => Err(format!("EmptyClipboard failed: {e}")),
+    };
     let closed = CloseClipboard();
     published?;
-    closed.map_err(|e| format!("CloseClipboard failed: {e}"))?;
+    if let Err(e) = closed {
+        // The clipboard was already modified. Try to roll back before telling
+        // the caller it can fall back to the legacy path.
+        if EmptyClipboard().is_ok() {
+            restore_snapshot(shared);
+        }
+        let _ = CloseClipboard();
+        return Err(format!("CloseClipboard failed: {e}"));
+    }
     Ok(GetClipboardSequenceNumber())
 }
 
-/// Everything `publish` does while the clipboard is open, split out so
-/// `publish` closes the clipboard on every path — bailing out while holding it
-/// open (and possibly already emptied) would strand the clipboard and leave
-/// the legacy fallback snapshotting nothing.
+/// Writes the promise and its markers while the clipboard is open and empty.
 unsafe fn publish_formats() -> Result<(), String> {
-    EmptyClipboard().map_err(|e| format!("EmptyClipboard failed: {e}"))?;
-
     for (name, value) in [
         ("ExcludeClipboardContentFromMonitorProcessing", 1u32),
         ("CanIncludeInClipboardHistory", 0u32),
@@ -529,20 +546,7 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
             Arc::into_raw(shared.clone()) as *const _ as isize,
         );
 
-        let published = match snapshot_clipboard(hwnd, &shared) {
-            Ok(()) => match publish(hwnd) {
-                Ok(sequence) => Ok(sequence),
-                Err(e) => {
-                    // publish may have emptied the clipboard before failing;
-                    // put the snapshot back so the legacy fallback's own
-                    // snapshot captures the user's clipboard, not an empty one.
-                    restore_snapshot(&shared);
-                    Err(e)
-                }
-            },
-            Err(e) => Err(e),
-        };
-        let sequence = match published {
+        let sequence = match snapshot_and_publish(hwnd, &shared) {
             Ok(sequence) => sequence,
             Err(e) => {
                 destroy_window_and_shared(hwnd);
@@ -576,7 +580,8 @@ pub(super) fn run(
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
     clipboard_handling: ClipboardHandling,
-) -> Result<(), String> {
+) -> Result<Option<Instant>, String> {
+    let started = Instant::now();
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new()),
         text: text.to_string(),
@@ -604,18 +609,25 @@ pub(super) fn run(
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.
+    let dispatch_started = Instant::now();
+    debug!(
+        "[reliable-paste] starting dispatch after {:?}",
+        dispatch_started.duration_since(started)
+    );
     shared.state.lock().unwrap().injected_at = Some(Instant::now());
-    match send_chord(enigo, paste_method) {
-        Ok(()) => {
+    let dispatched = match send_chord(enigo, paste_method) {
+        Ok(at) => {
             info!("[reliable-paste] paste chord sent ({paste_method:?})");
+            Some(at)
         }
         Err(e) => {
             // Keep the transaction alive: the worker restores the clipboard
             // after the short failed-injection timeout.
             shared.state.lock().unwrap().injection_failed = true;
             error!("[reliable-paste] failed to send paste chord: {e}");
+            None
         }
-    }
+    };
 
-    Ok(())
+    Ok(dispatched)
 }

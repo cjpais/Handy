@@ -6,6 +6,7 @@ use crate::audio_toolkit::{
     remove_filler_words, OutputLanguageEvidence,
 };
 use crate::chinese_script::{chinese_variety_for_text, convert_chinese_script};
+use crate::engine_supervisor::Pcm;
 use crate::engine_supervisor::{
     CancelMark, DeviceInfo, DeviceSelector, EngineError, EngineSupervisor, LoadSpec, LoadedInfo,
     Unloading,
@@ -22,7 +23,6 @@ use crate::settings::{
     get_settings, AppSettings, ChineseScript, ModelUnloadTimeout, TranscribeAcceleratorSetting,
 };
 use anyhow::Result;
-use chunked::{ChunkSetup, ChunkedDecode};
 use live::LiveSession;
 use log::{debug, error, info, warn};
 use policy::{batch_decode, live_decode, BatchDecode, ModelTraits};
@@ -110,8 +110,7 @@ enum StreamCmd {
     /// Flush the live decode and reply with what it decoded, or `None` if
     /// there is no usable live result (caller should fall back to batch
     /// transcription). `Err(Cancelled)` if the finalize itself was cancelled.
-    /// `samples` is the whole recording's length, for a chunked decode that
-    /// checks it saw it all.
+    /// `samples` is the whole recording's length, checked before trusting live text.
     Finalize {
         reply: mpsc::Sender<StreamFinalizeReply>,
         samples: usize,
@@ -120,6 +119,64 @@ enum StreamCmd {
 }
 
 type StreamFinalizeReply = Result<Option<RunOutcome>, EngineError>;
+
+/// Batch at most 250 ms of already queued capture audio. Keep the first
+/// command that does not fit so audio and the finalize barrier stay in FIFO order.
+const MAX_FEED_SAMPLES: usize = crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE as usize / 4;
+
+fn drain_ready_frames(
+    rx: &mpsc::Receiver<StreamCmd>,
+    pcm: &mut Vec<f32>,
+    next: &mut Option<StreamCmd>,
+) -> usize {
+    let mut frames = 0;
+    while pcm.len() < MAX_FEED_SAMPLES {
+        match rx.try_recv() {
+            Ok(StreamCmd::Feed(frame)) if frame.len() <= MAX_FEED_SAMPLES - pcm.len() => {
+                pcm.extend(frame);
+                frames += 1;
+            }
+            Ok(cmd) => {
+                *next = Some(cmd);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    frames
+}
+
+#[cfg(test)]
+mod stream_queue_tests {
+    use super::*;
+
+    #[test]
+    fn draining_preserves_audio_before_finalize() {
+        let (tx, rx) = mpsc::channel();
+        let (reply, _) = mpsc::channel();
+        tx.send(StreamCmd::Feed(vec![2.0])).unwrap();
+        tx.send(StreamCmd::Feed(vec![3.0; MAX_FEED_SAMPLES]))
+            .unwrap();
+        tx.send(StreamCmd::Finalize {
+            reply,
+            samples: MAX_FEED_SAMPLES + 2,
+        })
+        .unwrap();
+
+        let mut pcm = vec![1.0];
+        let mut next = None;
+        assert_eq!(drain_ready_frames(&rx, &mut pcm, &mut next), 1);
+        assert_eq!(pcm, vec![1.0, 2.0]);
+        let Some(StreamCmd::Feed(mut pcm)) = next.take() else {
+            panic!("oversized next frame must be retained");
+        };
+        assert_eq!(pcm, vec![3.0; MAX_FEED_SAMPLES]);
+        assert_eq!(drain_ready_frames(&rx, &mut pcm, &mut next), 0);
+        pcm.clear();
+        assert_eq!(drain_ready_frames(&rx, &mut pcm, &mut next), 0);
+        assert!(matches!(next, Some(StreamCmd::Finalize { .. })));
+    }
+}
 
 /// Routes real-time audio frames to the active streaming worker. Shared between
 /// the [`TranscriptionManager`] (opens/closes the route) and the audio recorder's
@@ -182,7 +239,7 @@ impl StreamRouter {
     /// Forward a 16 kHz frame to the active streaming worker. Cheap no-op (a
     /// single relaxed atomic load) when no stream is pending.
     pub fn feed(&self, frame: &[f32]) {
-        if !self.open.load(Ordering::Relaxed) {
+        if !self.open.load(Ordering::Relaxed) || frame.is_empty() {
             return;
         }
         if let Some(route) = self.route.lock().unwrap().as_ref() {
@@ -274,12 +331,68 @@ pub struct TranscriptionManager {
     /// yet. This prevents a second worker from starting after finalize/cancel
     /// closes the router but before the first worker has fully exited.
     active_stream_worker: Arc<AtomicU64>,
+    dictation_model_users: Arc<Mutex<usize>>,
     /// True while a background job is queued or running. It holds the model,
     /// so one transcript is never written by two models.
     job_active: Arc<AtomicBool>,
     /// Handy's spoken-language detector, loaded in this process on first
     /// use and unloaded with the model.
     language_detector: Arc<LanguageDetector>,
+}
+
+/// Holds the model past microphone stop while dictation finishes decoding.
+pub struct DictationModelGuard {
+    users: Arc<Mutex<usize>>,
+    last_activity: Arc<AtomicU64>,
+}
+
+impl Drop for DictationModelGuard {
+    fn drop(&mut self) {
+        let mut users = self.users.lock().unwrap_or_else(|error| error.into_inner());
+        *users -= 1;
+        self.last_activity
+            .store(TranscriptionManager::now_ms(), Ordering::Relaxed);
+    }
+}
+
+fn idle_timeout_elapsed(timeout: ModelUnloadTimeout, idle_ms: u64) -> bool {
+    timeout != ModelUnloadTimeout::Immediately
+        && timeout
+            .to_seconds()
+            .is_some_and(|seconds| idle_ms >= seconds * 1000)
+}
+
+#[cfg(test)]
+mod residency_tests {
+    use super::*;
+
+    #[test]
+    fn idle_expiry_honors_the_configured_timeout() {
+        assert!(!idle_timeout_elapsed(ModelUnloadTimeout::Never, u64::MAX));
+        assert!(!idle_timeout_elapsed(
+            ModelUnloadTimeout::Immediately,
+            u64::MAX
+        ));
+        assert!(!idle_timeout_elapsed(ModelUnloadTimeout::Sec15, 14_999));
+        assert!(idle_timeout_elapsed(ModelUnloadTimeout::Sec15, 15_000));
+    }
+
+    #[test]
+    fn overlapping_dictations_hold_residency_until_the_last_guard_drops() {
+        let users = Arc::new(Mutex::new(2));
+        let last_activity = Arc::new(AtomicU64::new(0));
+        let guard = || DictationModelGuard {
+            users: Arc::clone(&users),
+            last_activity: Arc::clone(&last_activity),
+        };
+        let first = guard();
+        let second = guard();
+        drop(first);
+        assert_eq!(*users.lock().unwrap(), 1);
+        drop(second);
+        assert_eq!(*users.lock().unwrap(), 0);
+        assert!(last_activity.load(Ordering::Relaxed) > 0);
+    }
 }
 
 impl TranscriptionManager {
@@ -299,6 +412,7 @@ impl TranscriptionManager {
             stream_active: Arc::new(AtomicBool::new(false)),
             next_stream_worker_id: Arc::new(AtomicU64::new(1)),
             active_stream_worker: Arc::new(AtomicU64::new(0)),
+            dictation_model_users: Arc::new(Mutex::new(0)),
             job_active: Arc::new(AtomicBool::new(false)),
             language_detector: Arc::new(LanguageDetector::default()),
         };
@@ -318,56 +432,36 @@ impl TranscriptionManager {
                         break;
                     }
 
-                    let settings = get_settings(&app_handle_cloned);
-                    let timeout = settings.model_unload_timeout;
-
-                    // Skip Immediately — that variant is handled by
-                    // maybe_unload_immediately() after each transcription.
-                    // Treating it as 0s here would unload the model mid-recording.
-                    if timeout == ModelUnloadTimeout::Immediately {
-                        continue;
-                    }
-
-                    // While recording or transcribing a file, keep the idle
-                    // timer fresh so the model is never unloaded mid-session.
-                    let is_recording = app_handle_cloned
-                        .try_state::<Arc<AudioRecordingManager>>()
-                        .is_some_and(|a| a.is_recording());
-                    if is_recording || manager_cloned.job_active() {
-                        manager_cloned.touch_activity();
-                        continue;
-                    }
-
-                    if let Some(limit_seconds) = timeout.to_seconds() {
-                        let last = manager_cloned.last_activity.load(Ordering::Relaxed);
-                        let now_ms = TranscriptionManager::now_ms();
-                        let idle_ms = now_ms.saturating_sub(last);
-                        let limit_ms = limit_seconds * 1000;
-
-                        if idle_ms > limit_ms {
-                            // idle -> unload
-                            if manager_cloned.is_model_loaded() {
-                                let unload_start = std::time::Instant::now();
-                                info!(
-                                    "Model idle for {}s (limit: {}s), unloading",
-                                    idle_ms / 1000,
-                                    limit_seconds
-                                );
-                                match manager_cloned.unload_model() {
-                                    Ok(()) => {
-                                        let unload_duration = unload_start.elapsed();
-                                        info!(
-                                            "Model unloaded due to inactivity (took {}ms)",
-                                            unload_duration.as_millis()
-                                        );
-                                    }
-                                    Err(e) => {
-                                        error!("Failed to unload idle model: {}", e);
-                                    }
-                                }
-                            }
+                    let timeout = get_settings(&app_handle_cloned).model_unload_timeout;
+                    let unloading = {
+                        // Serialize the expiry decision with model kickoff and the
+                        // handoff from recording to release-time decoding.
+                        let loading = manager_cloned.is_loading.lock().unwrap();
+                        let dictations = manager_cloned.dictation_model_users.lock().unwrap();
+                        let is_recording = app_handle_cloned
+                            .try_state::<Arc<AudioRecordingManager>>()
+                            .is_some_and(|a| a.is_recording());
+                        if *loading
+                            || *dictations > 0
+                            || is_recording
+                            || manager_cloned.job_active()
+                        {
+                            manager_cloned.touch_activity();
+                            continue;
                         }
-                    }
+                        let last = manager_cloned.last_activity.load(Ordering::Relaxed);
+                        let idle_ms = Self::now_ms().saturating_sub(last);
+                        if !idle_timeout_elapsed(timeout, idle_ms)
+                            || !manager_cloned.is_model_loaded()
+                        {
+                            continue;
+                        }
+                        info!("Model idle for {}ms, unloading", idle_ms);
+                        manager_cloned.begin_unload()
+                    };
+                    let unload_start = Instant::now();
+                    unloading.wait();
+                    debug!("Idle model unload finished in {:?}", unload_start.elapsed());
                 }
                 debug!("Idle watcher thread shutting down gracefully");
             });
@@ -498,6 +592,16 @@ impl TranscriptionManager {
     /// Reset the idle timer to now.
     fn touch_activity(&self) {
         self.last_activity.store(Self::now_ms(), Ordering::Relaxed);
+    }
+
+    /// Keeps the idle watcher from unloading the model during release-time
+    /// decoding. Explicit and immediate unload requests still take effect.
+    pub fn hold_model_for_dictation(&self) -> DictationModelGuard {
+        *self.dictation_model_users.lock().unwrap() += 1;
+        DictationModelGuard {
+            users: Arc::clone(&self.dictation_model_users),
+            last_activity: Arc::clone(&self.last_activity),
+        }
     }
 
     /// Unloads the model immediately if the setting is enabled and the model
@@ -699,34 +803,58 @@ impl TranscriptionManager {
     /// loading, and returns whether it did. Only a dictation sets
     /// `raise_notice`: file jobs and Settings report their own failures.
     pub fn initiate_model_load(&self, raise_notice: bool) -> bool {
+        let started = Instant::now();
         let mut is_loading = self.is_loading.lock().unwrap();
+        self.touch_activity();
         if *is_loading {
+            debug!(
+                "Transcription model already loading (kickoff {:?})",
+                started.elapsed()
+            );
             return false;
         }
 
-        let reload_pending = self.reload_model_on_next_use.load(Ordering::Acquire);
-        if !reload_pending && self.is_model_loaded() {
+        let model_id = get_settings(&self.app_handle).selected_model;
+        if model_id.is_empty() {
+            return false;
+        }
+        let reload_pending = self.reload_model_on_next_use.swap(false, Ordering::AcqRel);
+        let loaded = self.is_model_loaded();
+        if !reload_pending
+            && loaded
+            && self.get_current_model().as_deref() == Some(model_id.as_str())
+        {
+            debug!(
+                "Reusing warm transcription model (kickoff {:?})",
+                started.elapsed()
+            );
             return false;
         }
 
         *is_loading = true;
-        let self_clone = self.clone();
+        let loading_guard = LoadingGuard {
+            is_loading: Arc::clone(&self.is_loading),
+            loading_condvar: Arc::clone(&self.loading_condvar),
+        };
+        drop(is_loading);
+        let manager = self.clone();
         thread::spawn(move || {
-            if reload_pending {
-                self_clone
-                    .reload_model_on_next_use
-                    .store(false, Ordering::Release);
-            }
-            let settings = get_settings(&self_clone.app_handle);
-            if let Err(e) = self_clone.load_model(&settings.selected_model) {
-                error!("Failed to load model {}: {}", settings.selected_model, e);
+            let _loading_guard = loading_guard;
+            let queue_time = started.elapsed();
+            let result = manager.load_model(&model_id);
+            debug!(
+                "Transcription model {} load: queue={:?} total={:?} success={}",
+                if loaded { "replacement" } else { "cold" },
+                queue_time,
+                started.elapsed(),
+                result.is_ok()
+            );
+            if let Err(e) = result {
+                error!("Failed to load model {}: {}", model_id, e);
                 if raise_notice {
-                    self_clone.raise_model_load_failed(&settings.selected_model, &e);
+                    manager.raise_model_load_failed(&model_id, &e);
                 }
             }
-            let mut is_loading = self_clone.is_loading.lock().unwrap();
-            *is_loading = false;
-            self_clone.loading_condvar.notify_all();
         });
         true
     }
@@ -899,16 +1027,19 @@ impl TranscriptionManager {
         };
         self.touch_activity();
 
-        // Hold leading quiet frames until there is possible speech. In a
-        // silent recording the gate cancels the worker without feeding ASR.
+        // Gate on individual capture frames before batching them. Quiet
+        // frames are replayed in order if a later frame opens the gate.
         let mut quiet_frames = Vec::new();
-        while let Ok(cmd) = rx.recv() {
+        let mut next = None;
+        let mut frames = 0;
+        let mut batches = 0;
+        while let Some(cmd) = next.take().or_else(|| rx.recv().ok()) {
             match cmd {
-                StreamCmd::Feed(pcm) => {
-                    // Audio queued ahead of a cancel is dropped, not decoded.
+                StreamCmd::Feed(mut pcm) => {
                     if cancelled.load(Ordering::Acquire) {
-                        continue;
+                        return;
                     }
+                    frames += 1;
                     if awaiting_sound {
                         if is_effectively_silent(&pcm) {
                             quiet_frames.push(pcm);
@@ -916,23 +1047,32 @@ impl TranscriptionManager {
                         }
                         awaiting_sound = false;
                         for frame in quiet_frames.drain(..) {
+                            if cancelled.load(Ordering::Acquire) {
+                                return;
+                            }
+                            batches += 1;
                             session.feed(frame);
                         }
                     }
+                    frames += drain_ready_frames(&rx, &mut pcm, &mut next);
+                    if cancelled.load(Ordering::Acquire) {
+                        return;
+                    }
+                    batches += 1;
                     self.touch_activity();
                     session.feed(pcm);
                 }
                 StreamCmd::Finalize { reply, samples } => {
+                    debug!("Live capture queue: {frames} frames in {batches} batches");
                     if awaiting_sound {
-                        // Settings may have changed since capture started. Let
-                        // the final batch path make the decision on the full clip.
+                        // Release the live engine before batch can start.
+                        drop(session);
                         let _ = reply.send(Ok(None));
                     } else {
                         let _ = reply.send(session.finish(samples));
                     }
                     return;
                 }
-                // Dropping the session resets the worker's stream.
                 StreamCmd::Cancel => return,
             }
         }
@@ -943,7 +1083,7 @@ impl TranscriptionManager {
 
     /// Flush the live decode (a stream, or chunks decoded while recording)
     /// and return what it produced. `recorded_samples` is the length of the
-    /// whole recording: a chunked decode that saw less reports no result.
+    /// whole recording, used to check that the live decode covered it.
     ///
     /// `Ok(None)` means no usable live result exists and the caller should
     /// fall back to batch transcription. `Err` means the transcription was
@@ -952,21 +1092,34 @@ impl TranscriptionManager {
     /// finalize itself by the audio it still has to decode.
     fn finalize_live(&self, recorded_samples: usize) -> Result<Option<RunOutcome>> {
         let Some(route) = self.router.take() else {
+            debug!("Live finalize unavailable: no route");
             return Ok(None);
         };
+        let started = Instant::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         let finalize = StreamCmd::Finalize {
             reply: reply_tx,
             samples: recorded_samples,
         };
-        if route.tx.send(finalize).is_err() {
-            return Ok(None);
-        }
-        match reply_rx.recv() {
-            Ok(Ok(outcome)) => Ok(outcome),
-            Ok(Err(e)) => Err(e.into()),
-            Err(_) => Ok(None),
-        }
+        let result = if route.tx.send(finalize).is_ok() {
+            match reply_rx.recv() {
+                Ok(Ok(outcome)) => Ok(outcome),
+                Ok(Err(e)) => Err(e.into()),
+                Err(_) => Ok(None),
+            }
+        } else {
+            Ok(None)
+        };
+        debug!(
+            "Live finalize: {} in {:?} for {recorded_samples} samples",
+            match &result {
+                Ok(Some(_)) => "decoded",
+                Ok(None) => "batch fallback",
+                Err(_) => "cancelled",
+            },
+            started.elapsed()
+        );
+        result
     }
 
     /// Abandon any live decode without producing text (e.g. on cancel). A
@@ -1028,8 +1181,14 @@ impl TranscriptionManager {
         } else {
             self.finalize_live(samples.len())?
         };
+        let stage = if live.is_some() {
+            "decode_live"
+        } else {
+            "decode_batch"
+        };
         let result = self.complete(started, samples, live, settings)?;
         self.maybe_unload_immediately("transcription");
+        crate::dictation_perf::record(stage, started.elapsed());
         Ok(result)
     }
 
@@ -1240,25 +1399,30 @@ impl TranscriptionManager {
         };
         // `mark` covers every chunk, so a cancel between two stops the rest.
         // A failed chunk fails the whole transcription.
-        let (transcripts, setup) = match batch_decode(traits, settings.long_form_chunking) {
+        let cuts = match batch_decode(traits, settings.long_form_chunking) {
             BatchDecode::Chunked if audio.len() > chunking::MAX_CHUNK_SAMPLES => {
-                ChunkedDecode::decode_clip(
-                    self,
-                    mark,
-                    ChunkSetup::Ready(Box::new(setup)),
-                    Arc::unwrap_or_clone(audio),
-                    &active_model,
-                    settings.vad_backend,
+                let app = self.app_handle.clone();
+                let backend = settings.vad_backend;
+                chunking::Chunker::clip_cuts(
+                    &audio,
+                    Box::new(move || crate::managers::audio::create_detector(backend, &app)),
                 )
-                .map_err(engine_error)?
             }
-            BatchDecode::Whole | BatchDecode::Chunked => {
-                let transcript = self
-                    .run_batch(mark, audio, &setup.run_options, &active_model)
-                    .map_err(engine_error)?;
-                (vec![transcript], setup)
-            }
+            BatchDecode::Whole | BatchDecode::Chunked => Vec::new(),
         };
+        let mut transcripts = Vec::with_capacity(cuts.len() + 1);
+        let mut start = 0;
+        for end in cuts.into_iter().chain([audio.len()]) {
+            let pcm = Pcm {
+                samples: Arc::clone(&audio),
+                range: start..end,
+            };
+            transcripts.push(
+                self.run_batch(mark, pcm, &setup.run_options, &active_model)
+                    .map_err(engine_error)?,
+            );
+            start = end;
+        }
         let (text, model_detected_language) = join_chunks(transcripts);
         Ok(RunOutcome {
             setup,
@@ -1273,13 +1437,13 @@ impl TranscriptionManager {
     fn run_batch(
         &self,
         mark: CancelMark,
-        pcm: impl Into<Arc<Vec<f32>>>,
+        pcm: Pcm,
         run_options: &RunOptions,
         active_model: &str,
     ) -> Result<Transcript, EngineError> {
         self.touch_activity();
         self.engine
-            .transcribe_since(mark, pcm, run_options.clone())
+            .transcribe_pcm(mark, pcm, run_options.clone())
             .inspect_err(|e| {
                 if !matches!(e, EngineError::Cancelled) {
                     self.forget_model_if_engine_dropped(active_model, &e.to_string());

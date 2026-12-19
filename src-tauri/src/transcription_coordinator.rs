@@ -201,6 +201,7 @@ enum Effect {
     Stop {
         binding_id: String,
         hotkey_string: String,
+        stopped_at: Instant,
     },
 }
 
@@ -401,7 +402,11 @@ impl CoordinatorState {
                     // hold mode (the setting changed mid-recording) — otherwise
                     // nothing but Escape could stop it.
                     if self.is_locked() || input.mode == ShortcutActivation::Toggle {
-                        return Some(self.begin_processing(input.binding_id, input.hotkey_string));
+                        return Some(self.begin_processing(
+                            input.binding_id,
+                            input.hotkey_string,
+                            now,
+                        ));
                     }
                     // The key is still held (its release will end this
                     // recording), so a repeated press means nothing.
@@ -491,7 +496,7 @@ impl CoordinatorState {
             // stopping is the safe reading (it is what push-to-talk always did).
             .unwrap_or(Duration::MAX);
         if held >= threshold {
-            return Some(self.begin_processing(binding_id, hotkey_string));
+            return Some(self.begin_processing(binding_id, hotkey_string, released_at));
         }
         if let Some(hold) = &mut self.hold {
             debug!("Tap ({held:?}) for '{binding_id}': recording locked on until the next press");
@@ -557,12 +562,18 @@ impl CoordinatorState {
         }
     }
 
-    fn begin_processing(&mut self, binding_id: String, hotkey_string: String) -> Effect {
+    fn begin_processing(
+        &mut self,
+        binding_id: String,
+        hotkey_string: String,
+        stopped_at: Instant,
+    ) -> Effect {
         self.stage = Stage::Processing;
         self.hold = None;
         Effect::Stop {
             binding_id,
             hotkey_string,
+            stopped_at,
         }
     }
 }
@@ -751,8 +762,9 @@ fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect) {
         Effect::Stop {
             binding_id,
             hotkey_string,
+            stopped_at,
         } => {
-            stop(app, &binding_id, &hotkey_string);
+            stop(app, &binding_id, &hotkey_string, stopped_at);
             emit_recording_phase(app, RecordingPhase::Stopped);
         }
     }
@@ -775,12 +787,12 @@ fn start(app: &AppHandle, binding_id: &str, hotkey_string: &str) -> bool {
     recording
 }
 
-fn stop(app: &AppHandle, binding_id: &str, hotkey_string: &str) {
+fn stop(app: &AppHandle, binding_id: &str, hotkey_string: &str, stopped_at: Instant) {
     let Some(action) = ACTION_MAP.get(binding_id) else {
         warn!("No action in ACTION_MAP for '{binding_id}'");
         return;
     };
-    action.stop(app, binding_id, hotkey_string);
+    action.stop(app, binding_id, hotkey_string, stopped_at);
 }
 
 #[cfg(test)]
@@ -1320,8 +1332,8 @@ mod tests {
         ));
         assert!(state.on_input(input(mode, false), t0 + ms(800)).is_none());
         assert!(
-            matches!(state.on_grace_expired(), Some(Effect::Stop { .. })),
-            "an 800ms hold must stop when its release grace elapses"
+            matches!(state.on_grace_expired(), Some(Effect::Stop { stopped_at, .. }) if stopped_at == t0 + ms(800)),
+            "the stop timestamp must be the key-up, before release grace"
         );
         assert_eq!(state.stage, Stage::Processing);
     }
@@ -1348,7 +1360,7 @@ mod tests {
         // Seconds later the user presses again to finish.
         assert!(matches!(
             state.on_input(input(mode, true), t0 + ms(5000)),
-            Some(Effect::Stop { .. })
+            Some(Effect::Stop { stopped_at, .. }) if stopped_at == t0 + ms(5000)
         ));
         assert_eq!(state.stage, Stage::Processing);
         // The release of that stopping press lands in the busy window and is

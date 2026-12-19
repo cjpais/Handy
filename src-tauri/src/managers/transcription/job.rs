@@ -89,6 +89,7 @@ impl TranscriptionManager {
             };
             for chunk in chunks {
                 let len = chunk.len();
+                let chunk = crate::engine_supervisor::Pcm::from(chunk);
                 let mut attempts = 0;
                 let transcript = loop {
                     if !control.proceed() {
@@ -96,7 +97,7 @@ impl TranscriptionManager {
                     }
                     if let BatchBackend::Http(client) = &backend {
                         break client.transcribe(
-                            &chunk,
+                            chunk.samples(),
                             &settings,
                             setup.applied_language_hint.as_deref(),
                         )?;

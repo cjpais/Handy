@@ -3,6 +3,8 @@ use crate::app_context::{apply_profile_to_settings, resolve_profile, ActiveAppCo
 use crate::apple_intelligence;
 use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
 use crate::audio_toolkit::VadPolicy;
+use crate::dictation_history::{DictationHistory, Writer};
+use crate::dictation_perf::record;
 use crate::managers::audio::{recording_notice_code, AudioRecordingManager};
 use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
@@ -150,6 +152,7 @@ impl RecordingIdentity {
         target: Option<ActiveAppContext>,
     ) -> utils::PasteGuard {
         utils::PasteGuard {
+            released: None,
             target,
             is_active: Arc::new(move || self.is_active(&rm)),
         }
@@ -182,7 +185,7 @@ impl Drop for FinishGuard {
 // Shortcut Action Trait
 pub trait ShortcutAction: Send + Sync {
     fn start(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str);
-    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str);
+    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str, stopped_at: Instant);
 }
 
 // Transcribe Action
@@ -845,74 +848,6 @@ async fn process_output(
     }
 }
 
-fn recording_filename() -> String {
-    format!(
-        "handy-{}.wav",
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    )
-}
-
-fn save_recording_wav(path: &std::path::Path, samples: &[f32]) -> bool {
-    match crate::audio_toolkit::save_wav_file(path, samples)
-        .and_then(|()| crate::audio_toolkit::verify_wav_file(path, samples.len()))
-    {
-        Ok(()) => true,
-        Err(error) => {
-            warn!("Could not save recording WAV: {error}");
-            false
-        }
-    }
-}
-
-struct DictationHistory {
-    transcription: String,
-    post_process: bool,
-    post_processed_text: Option<String>,
-    post_process_prompt: Option<String>,
-    language: Option<crate::language_detection::LanguageDecision>,
-    save_in_ram: bool,
-}
-
-fn spawn_dictation_history(
-    app: AppHandle,
-    history: Arc<HistoryManager>,
-    file_name: String,
-    samples: Arc<Vec<f32>>,
-    ram_limit: Option<usize>,
-    entry: DictationHistory,
-) {
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::settings::with_disk_job_settings(|| {
-            let current = get_settings(&app);
-            let ram_limit = ram_limit.or_else(|| {
-                current
-                    .privacy_mode_ram_only
-                    .then_some(current.history_limit)
-            });
-            if ram_limit.is_some() {
-                if !entry.save_in_ram {
-                    return;
-                }
-            } else if samples.is_empty()
-                || !save_recording_wav(&history.recordings_dir().join(&file_name), &samples)
-            {
-                return;
-            }
-            if let Err(error) = history.save_entry(
-                file_name,
-                entry.transcription,
-                entry.post_process,
-                entry.post_processed_text,
-                entry.post_process_prompt,
-                entry.language,
-                ram_limit,
-            ) {
-                error!("Failed to save dictation history: {error}");
-            }
-        });
-    });
-}
-
 #[derive(Default)]
 struct PartialProgress {
     samples: usize,
@@ -1058,10 +993,9 @@ async fn send_partial_chunks(
                 return None;
             }
             settings.privacy_mode_ram_only |= get_settings(&app).privacy_mode_ram_only;
-            let ram_limit = settings
-                .privacy_mode_ram_only
-                .then_some(settings.history_limit);
-            let file_name = recording_filename();
+            let pending = app
+                .state::<Writer>()
+                .begin(&app, history, samples, &settings);
             let entry = DictationHistory {
                 transcription: text.clone(),
                 post_process,
@@ -1074,7 +1008,7 @@ async fn send_partial_chunks(
                 return None;
             }
             if output.is_empty() || (!matched_whole_snippet && output.trim().is_empty()) {
-                spawn_dictation_history(app, history, file_name, samples, ram_limit, entry);
+                pending.commit(entry);
                 return None;
             }
             let output = if matched_whole_snippet {
@@ -1084,7 +1018,7 @@ async fn send_partial_chunks(
             };
             let result = paste_dictation(app.clone(), text, output, &settings, &guard, None);
             if result != Ok(utils::PasteOutcome::Inactive) {
-                spawn_dictation_history(app.clone(), history, file_name, samples, ram_limit, entry);
+                pending.commit(entry);
             }
             if cancelled() {
                 return None;
@@ -1145,19 +1079,12 @@ impl ShortcutAction for TranscribeAction {
         let edit_cancelled =
             || binding_id == "edit_selection" && rm.was_cancelled_since(cancel_generation);
 
-        // Load ASR model and VAD model in parallel
         let kickoff_started = Instant::now();
         // An empty selection has nothing to load; the check below says so.
         let base_settings = get_settings(app);
         let http = base_settings.uses_http_stt();
         let selected_model = &base_settings.selected_model;
         let load_started = !http && !selected_model.is_empty() && tm.initiate_model_load(true);
-        let rm_clone = Arc::clone(&rm);
-        std::thread::spawn(move || {
-            if let Err(e) = rm_clone.preload_vad() {
-                debug!("VAD pre-load failed: {}", e);
-            }
-        });
         let kickoff_elapsed = kickoff_started.elapsed();
 
         // Don't open the mic if nothing can transcribe the recording. A load
@@ -1426,7 +1353,7 @@ impl ShortcutAction for TranscribeAction {
         );
     }
 
-    fn stop(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
+    fn stop(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str, stop_time: Instant) {
         // Prevent a slow microphone from emitting a ready event or start chime
         // after the user has already requested stop.
         app.state::<Arc<AudioRecordingManager>>()
@@ -1435,13 +1362,13 @@ impl ShortcutAction for TranscribeAction {
         // Unregister the cancel shortcut when transcription stops
         shortcut::unregister_cancel_shortcut(app);
 
-        let stop_time = Instant::now();
         debug!("TranscribeAction::stop called for binding: {}", binding_id);
 
         let ah = app.clone();
         let rm = Arc::clone(&app.state::<Arc<AudioRecordingManager>>());
         let tm = Arc::clone(&app.state::<Arc<TranscriptionManager>>());
         let hm = Arc::clone(&app.state::<Arc<HistoryManager>>());
+        let model_guard = tm.hold_model_for_dictation();
 
         set_tray_state(app, TrayIconState::Transcribing);
         // Stop should give immediate visual feedback. Live streaming can keep
@@ -1504,11 +1431,13 @@ impl ShortcutAction for TranscribeAction {
                 warn!("Recording stop worker failed: {error}");
                 (None, false)
             });
+            record("release_to_audio", stop_time.elapsed());
             let app_context = resolve_window_context(app_context, window_context).await;
-            let guard = identity.paste_guard(
+            let mut guard = identity.paste_guard(
                 Arc::clone(&rm),
                 (editing || partial_send).then(|| app_context.clone()),
             );
+            guard.released = Some(stop_time);
             let progress = if let Some(worker) = partial_worker {
                 worker.await.unwrap_or_default()
             } else {
@@ -1544,7 +1473,6 @@ impl ShortcutAction for TranscribeAction {
                     finish_dictation_tail(&ah, progress, input_silent, 0, stop_time);
                 } else {
                     let sample_count = samples.len();
-                    let file_name = recording_filename();
                     let transcription_time = Instant::now();
                     let decode_manager = Arc::clone(&tm);
                     let mut decode_settings = settings.clone();
@@ -1552,30 +1480,34 @@ impl ShortcutAction for TranscribeAction {
                         decode_settings.voice_snippets.clear();
                     }
                     let samples = Arc::new(samples);
-                    let decoded = tokio::task::spawn_blocking(move || {
-                        let result = if partial_send {
-                            decode_manager.transcribe_batch(Arc::clone(&samples), &decode_settings)
+                    let pending = ah.state::<Writer>().begin(
+                        &ah,
+                        Arc::clone(&hm),
+                        Arc::clone(&samples),
+                        &settings,
+                    );
+                    let transcription_result = tokio::task::spawn_blocking(move || {
+                        let _model_guard = model_guard;
+                        if partial_send {
+                            decode_manager.transcribe_batch(samples, &decode_settings)
                         } else {
-                            decode_manager
-                                .transcribe_recording(Arc::clone(&samples), &decode_settings)
-                        };
-                        (result, samples)
-                    })
-                    .await;
-                    let (transcription_result, samples) = decoded
-                        .unwrap_or_else(|error| (Err(anyhow::Error::from(error)), Arc::default()));
-                    let schedule_history = {
-                        let app = ah.clone();
-                        let history = Arc::clone(&hm);
-                        let ram_limit = settings
-                            .privacy_mode_ram_only
-                            .then_some(settings.history_limit);
-                        move |entry| {
-                            spawn_dictation_history(
-                                app, history, file_name, samples, ram_limit, entry,
-                            )
+                            decode_manager.transcribe_recording(samples, &decode_settings)
                         }
-                    };
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()));
+                    record("decode", transcription_time.elapsed());
+                    debug!(
+                        "dictation session={} pcm_bytes={}",
+                        identity.session,
+                        sample_count * std::mem::size_of::<f32>()
+                    );
+                    #[cfg(unix)]
+                    debug!(
+                        "dictation parent_peak_rss_bytes={:?}",
+                        crate::dictation_perf::peak_rss_bytes()
+                    );
+                    let schedule_history = move |entry| pending.commit(entry);
 
                     if !identity.is_active(&rm) {
                         debug!("Transcription operation cancelled before output handling");
@@ -1601,6 +1533,7 @@ impl ShortcutAction for TranscribeAction {
                                     show_processing_overlay(&ah);
                                 }
                             }
+                            let output_started = Instant::now();
                             let recent = if post_process && !editing {
                                 recent_context(&settings, &hm, &transcription)
                             } else {
@@ -1628,6 +1561,14 @@ impl ShortcutAction for TranscribeAction {
                                 return;
                             }
 
+                            record(
+                                if post_process || editing {
+                                    "post_process"
+                                } else {
+                                    "output"
+                                },
+                                output_started.elapsed(),
+                            );
                             let history_entry = DictationHistory {
                                 transcription: transcription.clone(),
                                 post_process: post_process || editing,
@@ -1704,6 +1645,7 @@ impl ShortcutAction for TranscribeAction {
                                     settings.auto_submit = false;
                                 }
                                 let ah_clone = ah.clone();
+                                record("release_to_text", stop_time.elapsed());
                                 let paste_time = Instant::now();
                                 let post_process_failed = processed.post_process_failed;
                                 // Off the main thread: paste sleeps between steps, and a
@@ -1737,6 +1679,8 @@ impl ShortcutAction for TranscribeAction {
                                     }
                                     let (outcome, notice) = match paste_result {
                                         Ok(utils::PasteOutcome::Pasted) => {
+                                            record("paste_complete", paste_time.elapsed());
+                                            record("release_to_complete", stop_time.elapsed());
                                             debug!(
                                                 "Text pasted successfully in {:?}",
                                                 paste_time.elapsed()
@@ -2119,7 +2063,7 @@ impl ShortcutAction for ReeditLastAction {
         reedit_last(app);
     }
 
-    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {}
+    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str, _: Instant) {}
 }
 
 struct CancelAction;
@@ -2129,7 +2073,7 @@ impl ShortcutAction for CancelAction {
         utils::cancel_current_operation(app);
     }
 
-    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
+    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str, _: Instant) {
         // Nothing to do on stop for cancel
     }
 }
@@ -2147,7 +2091,7 @@ impl ShortcutAction for TestAction {
         );
     }
 
-    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str) {
+    fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str, _: Instant) {
         log::info!(
             "Shortcut ID '{}': Stopped - {} (App: {})", // Changed "Released" to "Stopped" for consistency
             binding_id,

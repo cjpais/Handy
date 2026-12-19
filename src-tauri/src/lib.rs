@@ -11,6 +11,8 @@ pub mod cli;
 mod clipboard;
 mod commands;
 mod control_api;
+mod dictation_history;
+mod dictation_perf;
 pub mod engine_supervisor;
 mod helpers;
 mod input;
@@ -223,6 +225,12 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     app_handle.manage(model_manager.clone());
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
+    app_handle.manage(dictation_history::Writer::new().expect("Failed to start history writer"));
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = recording_manager.preload_vad() {
+            log::debug!("VAD pre-load failed: {e}");
+        }
+    });
     app_handle.manage(tray::TrayState::new());
     app_handle.manage(TranscriptionJobManager::new(app_handle));
 
@@ -310,7 +318,10 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                 }
             }
             "copy_last_transcript" => {
-                tray::copy_last_transcript(app);
+                let handle = app.clone();
+                app.state::<dictation_history::Writer>().enqueue(move || {
+                    tray::copy_last_transcript(&handle);
+                });
             }
             "unload_model" => {
                 let transcription_manager = app.state::<Arc<TranscriptionManager>>();
@@ -1233,6 +1244,11 @@ pub fn run(cli_args: CliArgs) {
         tauri::RunEvent::ExitRequested { .. } => {
             if let Some(audio) = app.try_state::<Arc<AudioRecordingManager>>() {
                 audio.finish_recording_output_on_exit();
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Some(writer) = app.try_state::<dictation_history::Writer>() {
+                writer.flush();
             }
         }
         #[cfg(target_os = "macos")]

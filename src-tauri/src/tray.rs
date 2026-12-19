@@ -918,18 +918,23 @@ pub fn copy_last_transcript(app: &AppHandle) {
         }
     };
 
-    let text = last_transcript_text(&entry);
-    if text.trim().is_empty() {
-        warn!("Last completed transcription is empty; skipping tray copy.");
-        return;
+    // Only the database read belongs on the history queue. The event loop
+    // owns the clipboard and may already be shutting down.
+    let handle = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || {
+        let text = last_transcript_text(&entry);
+        if text.trim().is_empty() {
+            warn!("Last completed transcription is empty; skipping tray copy.");
+            return;
+        }
+        if let Err(err) = handle.clipboard().write_text(text) {
+            error!("Failed to copy last transcript to clipboard: {}", err);
+        } else {
+            info!("Copied last transcript to clipboard via tray.");
+        }
+    }) {
+        warn!("Could not schedule tray copy: {err}");
     }
-
-    if let Err(err) = app.clipboard().write_text(text) {
-        error!("Failed to copy last transcript to clipboard: {}", err);
-        return;
-    }
-
-    info!("Copied last transcript to clipboard via tray.");
 }
 
 #[cfg(test)]
