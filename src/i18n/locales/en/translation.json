@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Start Hidden",
-        "description": "Launch to system tray without opening the window."
+        "description": "Launch without opening the window.",
+        "needsTray": "Needs the tray icon. Without it, closing the window quits Handy."
       },
       "autostart": {
         "label": "Launch on Startup",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Show Tray Icon",
-        "description": "Display the Handy icon in the system tray."
+        "description": "Display the Handy icon in the system tray. When it's off, closing the window quits Handy.",
+        "descriptionMacos": "Display the Handy icon in the menu bar. When it's off, Handy stays in the Dock."
       },
       "overlay": {
         "style": {

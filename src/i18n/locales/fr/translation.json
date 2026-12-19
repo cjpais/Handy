@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Démarrer masqué",
-        "description": "Lancer dans la barre système sans ouvrir la fenêtre."
+        "description": "Démarrer sans ouvrir la fenêtre.",
+        "needsTray": "Nécessite l'icône de la zone de notification. Sans elle, fermer la fenêtre quitte Handy."
       },
       "autostart": {
         "label": "Lancer au démarrage",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Afficher l'icône de la barre",
-        "description": "Afficher l'icône de Handy dans la barre système."
+        "description": "Afficher l'icône de Handy dans la zone de notification. Si elle est désactivée, fermer la fenêtre quitte Handy.",
+        "descriptionMacos": "Afficher l'icône de Handy dans la barre des menus. Si elle est désactivée, Handy reste dans le Dock."
       },
       "overlay": {
         "style": {

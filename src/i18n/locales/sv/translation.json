@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Starta dold",
-        "description": "Starta i systemfältet utan att öppna fönstret."
+        "description": "Starta utan att öppna fönstret.",
+        "needsTray": "Kräver ikonen i systemfältet. Utan den avslutas Handy när fönstret stängs."
       },
       "autostart": {
         "label": "Starta vid uppstart",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Visa ikon i systemfältet",
-        "description": "Visa Handy-ikonen i systemfältet."
+        "description": "Visa Handy-ikonen i systemfältet. När den är av avslutas Handy när fönstret stängs.",
+        "descriptionMacos": "Visa Handy-ikonen i menyraden. När den är av stannar Handy i Dock."
       },
       "overlay": {
         "style": {

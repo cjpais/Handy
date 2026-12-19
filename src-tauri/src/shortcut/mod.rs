@@ -1491,8 +1491,8 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
     settings.show_tray_icon = enabled;
     settings::write_settings(&app, settings);
 
-    // Apply change immediately
-    tray::set_tray_visibility(&app, enabled);
+    // `--no-tray` keeps the icon hidden for this run.
+    tray::set_tray_visibility(&app, tray::tray_enabled_for(&app));
 
     Ok(())
 }

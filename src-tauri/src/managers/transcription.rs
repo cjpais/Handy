@@ -645,13 +645,14 @@ impl TranscriptionManager {
         // fallback under Auto or after a GPU crash); log what loaded.
         info!(
             "Loaded transcribe-cpp model '{}' (requested {:?}, requested device {}, \
-             bound backend '{}', bound device '{}', supports_streaming={}, \
+             bound backend '{}', bound device '{}' (uuid {}), supports_streaming={}, \
              supports_translate={}, supports_language_detect={})",
             model_id,
             backend,
             requested_device,
             info.backend,
             info.device,
+            info.device_uuid.as_deref().unwrap_or("none"),
             caps.supports_streaming,
             caps.supports_translate,
             caps.supports_language_detect

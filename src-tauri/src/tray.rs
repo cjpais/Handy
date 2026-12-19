@@ -795,6 +795,30 @@ fn last_transcript_text(entry: &HistoryEntry) -> &str {
         .unwrap_or(&entry.transcription_text)
 }
 
+/// Whether Handy shows a tray (menu bar) icon: the setting is on and `--no-tray`
+/// wasn't passed. See AGENTS.md "Window and tray behavior".
+pub fn tray_enabled(settings: &settings::AppSettings, cli: &crate::cli::CliArgs) -> bool {
+    settings.show_tray_icon && !cli.no_tray
+}
+
+/// [`tray_enabled`] for the running app.
+pub fn tray_enabled_for(app: &AppHandle) -> bool {
+    let cli = app
+        .try_state::<crate::cli::CliArgs>()
+        .map(|args| args.inner().clone())
+        .unwrap_or_default();
+    tray_enabled(&settings::get_settings(app), &cli)
+}
+
+/// Whether this launch starts as if the window had been closed. The setting needs
+/// somewhere to live (tray, or macOS Dock); `--start-hidden` always applies.
+pub fn starts_hidden(settings: &settings::AppSettings, cli: &crate::cli::CliArgs) -> bool {
+    if cli.start_hidden {
+        return true;
+    }
+    settings.start_hidden && (cfg!(target_os = "macos") || tray_enabled(settings, cli))
+}
+
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
     let tray = app.state::<TrayIcon>();
     if let Err(e) = tray.set_visible(visible) {
@@ -813,11 +837,7 @@ pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
 /// relaunch brings the icon back without a full quit.
 #[cfg(target_os = "macos")]
 pub fn recreate_tray_icon(app: &AppHandle) {
-    let no_tray = app
-        .try_state::<crate::cli::CliArgs>()
-        .map(|args| args.no_tray)
-        .unwrap_or(false);
-    if no_tray || !settings::get_settings(app).show_tray_icon {
+    if !tray_enabled_for(app) {
         return;
     }
     let Some(tray) = app.try_state::<TrayIcon>() else {
@@ -858,6 +878,56 @@ pub fn copy_last_transcript(app: &AppHandle) {
     }
 
     info!("Copied last transcript to clipboard via tray.");
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::{starts_hidden, tray_enabled};
+    use crate::cli::CliArgs;
+    use crate::settings::get_default_settings;
+
+    fn case(tray_setting: bool, hidden_setting: bool, no_tray: bool, start_hidden: bool) -> bool {
+        let mut settings = get_default_settings();
+        settings.show_tray_icon = tray_setting;
+        settings.start_hidden = hidden_setting;
+        let cli = CliArgs {
+            no_tray,
+            start_hidden,
+            ..Default::default()
+        };
+        starts_hidden(&settings, &cli)
+    }
+
+    #[test]
+    fn no_tray_flag_turns_the_tray_off() {
+        let settings = get_default_settings();
+        assert!(tray_enabled(&settings, &CliArgs::default()));
+        let cli = CliArgs {
+            no_tray: true,
+            ..Default::default()
+        };
+        assert!(!tray_enabled(&settings, &cli));
+    }
+
+    #[test]
+    fn start_hidden_with_tray() {
+        assert!(!case(true, false, false, false));
+        assert!(case(true, true, false, false));
+        assert!(case(true, false, false, true));
+    }
+
+    #[test]
+    fn start_hidden_flag_is_honored_without_tray() {
+        assert!(case(false, false, false, true));
+        assert!(case(true, false, true, true));
+    }
+
+    #[test]
+    fn start_hidden_setting_without_tray_depends_on_platform() {
+        let expected = cfg!(target_os = "macos");
+        assert_eq!(case(false, true, false, false), expected);
+        assert_eq!(case(true, true, true, false), expected);
+    }
 }
 
 #[cfg(test)]

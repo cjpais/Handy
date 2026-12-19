@@ -341,6 +341,7 @@ fn load(
             .as_ref()
             .map(|d| d.label().to_string())
             .unwrap_or_else(|| "unknown".to_string()),
+        device_uuid: bound.as_ref().and_then(|d| d.device_uuid.clone()),
         capabilities: model
             .capabilities()
             .map_err(|e| format!("Failed to read model capabilities: {e}"))?,

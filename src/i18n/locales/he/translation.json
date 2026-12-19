@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "התחל מוסתר",
-        "description": "הפעל לתוך מגש המערכת בלי לפתוח את החלון."
+        "description": "הפעלה בלי לפתוח את החלון.",
+        "needsTray": "נדרש סמל במגש המערכת. בלעדיו, סגירת החלון סוגרת את Handy."
       },
       "autostart": {
         "label": "הפעל עם עליית המערכת",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "הצג אייקון במגש",
-        "description": "הצג את האייקון של Handy במגש המערכת."
+        "description": "הצגת הסמל של Handy במגש המערכת. כשהוא כבוי, סגירת החלון סוגרת את Handy.",
+        "descriptionMacos": "הצגת הסמל של Handy בשורת התפריטים. כשהוא כבוי, Handy נשאר ב-Dock."
       },
       "overlay": {
         "style": {

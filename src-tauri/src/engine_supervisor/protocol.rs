@@ -99,6 +99,7 @@ pub struct DeviceInfo {
     pub kind: String,
     pub device_type: DeviceType,
     pub device_id: Option<String>,
+    pub device_uuid: Option<String>,
     pub memory_total: u64,
     pub index: Option<usize>,
     /// Stable identity for persisting a device choice; see [`device_key`].
@@ -113,6 +114,7 @@ impl DeviceInfo {
             kind: device.kind.clone(),
             device_type: device.device_type,
             device_id: device.device_id.clone(),
+            device_uuid: device.device_uuid.clone(),
             memory_total: device.memory_total,
             index: device.index,
             key: device_key(&device.kind, device.device_id.as_deref(), &device.name),
@@ -152,6 +154,9 @@ pub struct LoadedInfo {
     pub backend: String,
     /// Label of the device the model actually bound to.
     pub device: String,
+    /// That device's UUID, if the backend reports one (Vulkan, CUDA). Logged
+    /// so a report shows which physical GPU was really used.
+    pub device_uuid: Option<String>,
     /// Whether that device is a GPU (a crash there may be the GPU's fault).
     pub on_gpu: bool,
     pub capabilities: Capabilities,

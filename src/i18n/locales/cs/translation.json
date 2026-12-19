@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Spouštět skrytě",
-        "description": "Spustit do systémové lišty bez otevření okna."
+        "description": "Spustit bez otevření okna.",
+        "needsTray": "Vyžaduje ikonu v oznamovací oblasti. Bez ní zavření okna ukončí Handy."
       },
       "autostart": {
         "label": "Spouštět při startu",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Zobrazit ikonu v systémové liště",
-        "description": "Zobrazit ikonu Handy v systémové liště."
+        "description": "Zobrazit ikonu Handy v oznamovací oblasti. Když je vypnutá, zavření okna ukončí Handy.",
+        "descriptionMacos": "Zobrazit ikonu Handy v řádku nabídek. Když je vypnutá, Handy zůstane v Docku."
       },
       "overlay": {
         "style": {

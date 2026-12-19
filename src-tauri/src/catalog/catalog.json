@@ -1,10 +1,13 @@
 {
   "schema": 2,
-  "transcribeCpp": "0.4.0",
+  "transcribeCpp": "0.6.0",
   "methodology": {
     "dictationSeconds": 30,
-    "freeWaitSeconds": 3,
-    "waitWeight": 0.5,
+    "speedTradeErrorShare": 0.2,
+    "errorOffsetPercent": 3,
+    "instantWaitSeconds": 1.5,
+    "worstLanguageWeight": 0.5,
+    "streamingErrorDiscount": 0.05,
     "overallMaxWaitSeconds": 5,
     "maxLanguageErrorPercent": 20,
     "noteMinErrorPercent": 15,
@@ -30,7 +33,106 @@
     }
   },
   "languageDetector": "lang-id-voxlingua107-ecapa",
+  "englishPicks": {
+    "best": "parakeet-unified-en-0.6b",
+    "fast": "parakeet-unified-en-0.6b",
+    "accurate": "Qwen3-ASR-1.7B"
+  },
   "models": [
+    {
+      "id": "cohere-transcribe-2.0",
+      "name": "Cohere Transcribe 2",
+      "description": "Most accurate multilingual model in 14 languages. Best with a GPU",
+      "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "previousRevisions": [],
+      "license": "apache-2.0",
+      "family": "cohere_v2",
+      "parameters": "2.1B",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "word"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": true,
+      "minEngine": "0.6.0",
+      "files": {
+        "BF16": {"filename": "cohere-transcribe-2.0-BF16.gguf", "size": 4343263616, "sha256": "d8d3d340370814d4b1d0cf768cb3a7ea9aa47902b978f9108d413a1714e5cd96"},
+        "F16": {"filename": "cohere-transcribe-2.0-F16.gguf", "size": 4343263616, "sha256": "f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2"},
+        "Q8_0": {"filename": "cohere-transcribe-2.0-Q8_0.gguf", "size": 2352361856, "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"},
+        "Q6_K": {"filename": "cohere-transcribe-2.0-Q6_K.gguf", "size": 1838045568, "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09"},
+        "Q5_K_M": {"filename": "cohere-transcribe-2.0-Q5_K_M.gguf", "size": 1660023168, "sha256": "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72"},
+        "Q4_K_M": {"filename": "cohere-transcribe-2.0-Q4_K_M.gguf", "size": 1404711296, "sha256": "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890"}
+      }
+    },
+    {
+      "id": "cohere-transcribe-2.0-nano",
+      "name": "Cohere Transcribe 2 Nano",
+      "description": "Fast, accurate dictation in 14 languages on any hardware",
+      "repository": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "previousRevisions": [],
+      "license": "apache-2.0",
+      "family": "cohere_v2",
+      "parameters": "456M",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "word"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": true,
+      "minEngine": "0.6.0",
+      "files": {
+        "BF16": {"filename": "cohere-transcribe-2.0-nano-BF16.gguf", "size": 941902880, "sha256": "990033e5cfc4c819748a7e639e7febd901fa07e29708828a89d638411eb814c8"},
+        "F16": {"filename": "cohere-transcribe-2.0-nano-F16.gguf", "size": 941902880, "sha256": "05349ae07c7278173f733ee443a6f8e094e13ed2172c63ff4ec7e652696011aa"},
+        "Q8_0": {"filename": "cohere-transcribe-2.0-nano-Q8_0.gguf", "size": 527797280, "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"},
+        "Q6_K": {"filename": "cohere-transcribe-2.0-nano-Q6_K.gguf", "size": 420820000, "sha256": "367ab6e7dabc0e9c439281fa65565fc47a81080bb8c7cbaafd754d6e8fd2ffaf"},
+        "Q5_K_M": {"filename": "cohere-transcribe-2.0-nano-Q5_K_M.gguf", "size": 385788960, "sha256": "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f"},
+        "Q4_K_M": {"filename": "cohere-transcribe-2.0-nano-Q4_K_M.gguf", "size": 334728224, "sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81"}
+      }
+    },
     {
       "id": "parakeet-unified-en-0.6b",
       "name": "Parakeet Unified English 0.6B",
@@ -38,13 +140,30 @@
       "repository": "handy-computer/parakeet-unified-en-0.6b-gguf",
       "revision": "7e948f21b7bdbac698d3318db9d350f1096f3b6c",
       "previousRevisions": [],
-      "license": "cc-by-4.0",
+      "license": "other",
       "family": "parakeet",
       "parameters": "618M",
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": {
+        "mode": "buffered",
+        "presets": [
+          {"name": "70-1-0", "leftMs": 5600, "chunkMs": 80, "rightMs": 0, "lookaheadMs": 80, "default": false},
+          {"name": "70-1-1", "leftMs": 5600, "chunkMs": 80, "rightMs": 80, "lookaheadMs": 160, "default": false},
+          {"name": "70-2-2", "leftMs": 5600, "chunkMs": 160, "rightMs": 160, "lookaheadMs": 320, "default": false},
+          {"name": "70-2-4", "leftMs": 5600, "chunkMs": 160, "rightMs": 320, "lookaheadMs": 480, "default": false},
+          {"name": "70-7-7", "leftMs": 5600, "chunkMs": 560, "rightMs": 560, "lookaheadMs": 1120, "default": false},
+          {"name": "70-13-13", "leftMs": 5600, "chunkMs": 1040, "rightMs": 1040, "lookaheadMs": 2080, "default": true}
+        ]
+      },
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -102,7 +221,17 @@
         "ro-RO",
         "et-EE"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -134,7 +263,27 @@
         "es",
         "fr"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "de",
+          "es",
+          "fr"
+        ],
+        "pairs": [
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "fr"],
+          ["fr", "en"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -174,7 +323,12 @@
         "vi",
         "ko"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -299,7 +453,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -338,7 +504,15 @@
         "hi",
         "ko"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -389,7 +563,14 @@
         "el",
         "mt"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -440,7 +621,14 @@
         "sv",
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -467,7 +655,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -523,7 +718,12 @@
         "hu",
         "mk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 5218.56,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -580,7 +780,12 @@
         "sl",
         "sv"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 2439.36,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -631,7 +836,87 @@
         "ru",
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "bg",
+          "hr",
+          "cs",
+          "da",
+          "nl",
+          "en",
+          "et",
+          "fi",
+          "fr",
+          "de",
+          "el",
+          "hu",
+          "it",
+          "lt",
+          "mt",
+          "pl",
+          "pt",
+          "ro",
+          "sk",
+          "sl",
+          "es",
+          "sv",
+          "ru",
+          "uk"
+        ],
+        "pairs": [
+          ["en", "bg"],
+          ["bg", "en"],
+          ["en", "hr"],
+          ["hr", "en"],
+          ["en", "cs"],
+          ["cs", "en"],
+          ["en", "da"],
+          ["da", "en"],
+          ["en", "nl"],
+          ["nl", "en"],
+          ["en", "et"],
+          ["et", "en"],
+          ["en", "fi"],
+          ["fi", "en"],
+          ["en", "fr"],
+          ["fr", "en"],
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "el"],
+          ["el", "en"],
+          ["en", "hu"],
+          ["hu", "en"],
+          ["en", "it"],
+          ["it", "en"],
+          ["en", "lt"],
+          ["lt", "en"],
+          ["en", "mt"],
+          ["mt", "en"],
+          ["en", "pl"],
+          ["pl", "en"],
+          ["en", "pt"],
+          ["pt", "en"],
+          ["en", "ro"],
+          ["ro", "en"],
+          ["en", "sk"],
+          ["sk", "en"],
+          ["en", "sl"],
+          ["sl", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "sv"],
+          ["sv", "en"],
+          ["en", "ru"],
+          ["ru", "en"],
+          ["en", "uk"],
+          ["uk", "en"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -658,7 +943,12 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 3253.76,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -686,7 +976,12 @@
         "en",
         "ar"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -715,7 +1010,12 @@
         "en",
         "ja"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 19514.88,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -742,7 +1042,14 @@
       "languages": [
         "ru"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -769,7 +1076,14 @@
       "languages": [
         "ru"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -791,12 +1105,16 @@
       "revision": "2b0b44d0d6c8b94a2e4f04a2cf3ec6a5c054463b",
       "previousRevisions": [],
       "license": "apache-2.0",
-      "family": "granite5_ctc",
+      "family": "granite_speech5_ctc",
       "parameters": "473M",
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -828,7 +1146,37 @@
         "pt",
         "ja"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "fr",
+          "de",
+          "es",
+          "pt",
+          "ja",
+          "it",
+          "zh"
+        ],
+        "pairs": [
+          ["en", "fr"],
+          ["fr", "en"],
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "pt"],
+          ["pt", "en"],
+          ["en", "ja"],
+          ["ja", "en"],
+          ["en", "it"],
+          ["en", "zh"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 377.4,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -855,7 +1203,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -882,7 +1237,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -913,7 +1275,18 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true, "diarize": true},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxSpeakers": null,
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -969,7 +1342,12 @@
         "hu",
         "mk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 5218.56,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1000,7 +1378,12 @@
         "ja",
         "ko"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 30,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1034,7 +1417,24 @@
         "nl",
         "hi"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "fr",
+          "de",
+          "es",
+          "it",
+          "pt",
+          "nl",
+          "hi"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 10448.64,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1159,7 +1559,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1178,9 +1590,11 @@
       "name": "Whisper Large v3 Turbo",
       "description": "Accurate in many languages. Slow without a GPU",
       "repository": "handy-computer/whisper-large-v3-turbo-gguf",
-      "revision": "5eaf945c7978e564bae5b28a5b1639dd93c2bfb1",
-      "previousRevisions": [],
-      "license": "apache-2.0",
+      "revision": "18ada752005f5fddef499256f9a458d0b37a203a",
+      "previousRevisions": [
+        "5eaf945c7978e564bae5b28a5b1639dd93c2bfb1"
+      ],
+      "license": "mit",
       "family": "whisper",
       "parameters": "809M",
       "languages": [
@@ -1285,17 +1699,24 @@
         "yue",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F16": {"filename": "whisper-large-v3-turbo-F16.gguf", "size": 1625935520, "sha256": "e1d0144e9afc9f479d9e51fc92c7dea9dc36059655eeb3819f16ad2de779046a"},
-        "Q8_0": {"filename": "whisper-large-v3-turbo-Q8_0.gguf", "size": 886381760, "sha256": "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183"},
-        "Q6_K": {"filename": "whisper-large-v3-turbo-Q6_K.gguf", "size": 692536928, "sha256": "3881dc17bf345f7ce4a3c48327074951e1550c8a1e89fa58d554d9f26a1b6274"},
-        "Q5_K_M": {"filename": "whisper-large-v3-turbo-Q5_K_M.gguf", "size": 619628128, "sha256": "977b5db4e004349dffd1ab9caa10ba5aaba3fc3edd3ba72cadb84328a3203e36"},
-        "Q4_K_M": {"filename": "whisper-large-v3-turbo-Q4_K_M.gguf", "size": 536069728, "sha256": "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed"}
+        "F16": {"filename": "whisper-large-v3-turbo-F16.gguf", "size": 1625935488, "sha256": "c8506ddfa3d4eb9279170d722a75422db00dbdbd7618531bbb81926e0598eb8f"},
+        "Q8_0": {"filename": "whisper-large-v3-turbo-Q8_0.gguf", "size": 886381728, "sha256": "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220"},
+        "Q6_K": {"filename": "whisper-large-v3-turbo-Q6_K.gguf", "size": 692536896, "sha256": "b8b4d57e1a6fc49bcd7843faadf224c27cb27707e13db7e6dbfbfffe39878103"},
+        "Q5_K_M": {"filename": "whisper-large-v3-turbo-Q5_K_M.gguf", "size": 619628096, "sha256": "06fc9923c09fb3ae878ea12c34d1be3ed18fad039ab14b4b045c7b6c40af56b2"},
+        "Q4_K_M": {"filename": "whisper-large-v3-turbo-Q4_K_M.gguf", "size": 536069696, "sha256": "c6e172d0074f0fa9440b88247854b50643cd4bb58b8515c797bbed16d858c7df"}
       }
     },
     {
@@ -1312,7 +1733,19 @@
         "zh",
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1438,7 +1871,19 @@
         "yue",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": true,
@@ -1469,7 +1914,27 @@
         "es",
         "fr"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "de",
+          "es",
+          "fr"
+        ],
+        "pairs": [
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "fr"],
+          ["fr", "en"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1501,7 +1966,27 @@
         "es",
         "fr"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "de",
+          "es",
+          "fr"
+        ],
+        "pairs": [
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "fr"],
+          ["fr", "en"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 400,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1528,7 +2013,16 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": true},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxSpeakers": 4,
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "diarize",
       "curated": false,
@@ -1537,6 +2031,60 @@
         "F32": {"filename": "diar_streaming_sortformer_4spk-v2.1-F32.gguf", "size": 470910560, "sha256": "61597ce9447539ca32ce6fefb923551ab6afbdc068223c5d19929296ad2aa380"},
         "F16": {"filename": "diar_streaming_sortformer_4spk-v2.1-F16.gguf", "size": 236606560, "sha256": "62faec7b99ad23e323087597604b50728abe85089b6364970b019a845547bf99"},
         "Q8_0": {"filename": "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf", "size": 139310336, "sha256": "a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9"}
+      }
+    },
+    {
+      "id": "gigaam-multilingual-v2-e2e-rnnt",
+      "name": "GigaAM Multilingual v2 E2E-RNN-T",
+      "description": "",
+      "repository": "handy-computer/gigaam-multilingual-v2-e2e-rnnt-gguf",
+      "revision": "900498822f139362454a97a487a9e9778ca57b01",
+      "previousRevisions": [],
+      "license": "mit",
+      "family": "gigaam",
+      "parameters": "776M",
+      "languages": [
+        "ru",
+        "en",
+        "kk",
+        "ky",
+        "uz",
+        "be",
+        "fr",
+        "es",
+        "ba",
+        "ka",
+        "hy",
+        "ro",
+        "tk",
+        "az",
+        "tg",
+        "de",
+        "it",
+        "nl",
+        "pl",
+        "pt",
+        "tt"
+      ],
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": false,
+      "minEngine": "0.6.0",
+      "files": {
+        "F32": {"filename": "gigaam-multilingual-v2-e2e-rnnt-F32.gguf", "size": 3104463040, "sha256": "8c7044f7a0ab1787792380a4f3ebe0bc2ef63d205fcda4068031937dd568bf89"},
+        "F16": {"filename": "gigaam-multilingual-v2-e2e-rnnt-F16.gguf", "size": 1554223552, "sha256": "84ca8885f3106a5ec6784cf4867206999582f225cbe848d56cb387c2b1e6d1b1"},
+        "Q8_0": {"filename": "gigaam-multilingual-v2-e2e-rnnt-Q8_0.gguf", "size": 827548800, "sha256": "7918692c4479aef98a73df426df7d0487919676880f5ce667d8c484413cfaf03"},
+        "Q6_K": {"filename": "gigaam-multilingual-v2-e2e-rnnt-Q6_K.gguf", "size": 641640064, "sha256": "a7c4609681531417e4d73eecb03fea3120310060aaf1d977510d34fee727b956"},
+        "Q5_K_M": {"filename": "gigaam-multilingual-v2-e2e-rnnt-Q5_K_M.gguf", "size": 555713664, "sha256": "229689d98286bd7f17698f33b8f7c8839567d66b256e29813ad1ab601d090031"},
+        "Q4_K_M": {"filename": "gigaam-multilingual-v2-e2e-rnnt-Q4_K_M.gguf", "size": 465101952, "sha256": "787de12c943d14c947376447260da75272e92a1ff3eb981203b3985fb82379b6"}
       }
     },
     {
@@ -1552,7 +2100,14 @@
       "languages": [
         "ru"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1579,7 +2134,14 @@
       "languages": [
         "ru"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1591,6 +2153,41 @@
         "Q6_K": {"filename": "gigaam-v3-rnnt-Q6_K.gguf", "size": 227252000, "sha256": "ee329ee6ef93b5da62e1915927278a9930b04ac95b2735e7c80e64b725f3f82d"},
         "Q5_K_M": {"filename": "gigaam-v3-rnnt-Q5_K_M.gguf", "size": 205690784, "sha256": "3541b4e6b2c3909e99254bcb7c61565137038f24db5651a779885d0c08257348"},
         "Q4_K_M": {"filename": "gigaam-v3-rnnt-Q4_K_M.gguf", "size": 183246752, "sha256": "33b09558330ccfdc5c156e6d6b57c89759a0ac3b653bcdfcd5f1e13f20fc1e76"}
+      }
+    },
+    {
+      "id": "gigaam-v4-e2e-rnnt",
+      "name": "GigaAM v4 E2E-RNN-T",
+      "description": "",
+      "repository": "handy-computer/gigaam-v4-e2e-rnnt-gguf",
+      "revision": "442d9ac7b0e71f6db48ad8021600a51bf48509c8",
+      "previousRevisions": [],
+      "license": "mit",
+      "family": "gigaam",
+      "parameters": "239M",
+      "languages": [
+        "ru",
+        "en"
+      ],
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": false,
+      "minEngine": "0.6.0",
+      "files": {
+        "F32": {"filename": "gigaam-v4-e2e-rnnt-F32.gguf", "size": 956411456, "sha256": "6cd32ae7ded4ec470075ac7acb79c248b64818f118c6913a96c4a81ae11cd745"},
+        "F16": {"filename": "gigaam-v4-e2e-rnnt-F16.gguf", "size": 478906688, "sha256": "2316a5ed089c77567ad0efcb2a334d8af5ab043188f877d47d77b39464ecb39e"},
+        "Q8_0": {"filename": "gigaam-v4-e2e-rnnt-Q8_0.gguf", "size": 255076352, "sha256": "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29"},
+        "Q6_K": {"filename": "gigaam-v4-e2e-rnnt-Q6_K.gguf", "size": 198385536, "sha256": "2a026b8f602b657009440404c58babff079ca459d947f2af9b481e6e0cb2a38b"},
+        "Q5_K_M": {"filename": "gigaam-v4-e2e-rnnt-Q5_K_M.gguf", "size": 171524096, "sha256": "2b9cbe16df68637047b7037ba705c6a7ddec44c04a258f97b9e09454f0dfa9f9"},
+        "Q4_K_M": {"filename": "gigaam-v4-e2e-rnnt-Q4_K_M.gguf", "size": 143673344, "sha256": "69720d3f4f3b9e92babc29afb4c556569095b31c4581a696804dd236d4d26fbc"}
       }
     },
     {
@@ -1611,7 +2208,37 @@
         "pt",
         "ja"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "fr",
+          "de",
+          "es",
+          "pt",
+          "ja",
+          "it",
+          "zh"
+        ],
+        "pairs": [
+          ["en", "fr"],
+          ["fr", "en"],
+          ["en", "de"],
+          ["de", "en"],
+          ["en", "es"],
+          ["es", "en"],
+          ["en", "pt"],
+          ["pt", "en"],
+          ["en", "ja"],
+          ["ja", "en"],
+          ["en", "it"],
+          ["en", "zh"]
+        ]
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 377.4,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1642,7 +2269,12 @@
         "es",
         "pt"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 384,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1673,7 +2305,15 @@
         "es",
         "pt"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": true},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "word"
+      ],
+      "maxSpeakers": null,
+      "maxAudioSeconds": 377.4,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1695,12 +2335,16 @@
       "revision": "fb8091e2c1e50ef67d3e795ee9f84d703343d7c5",
       "previousRevisions": [],
       "license": "cc-by-nc-sa-4.0",
-      "family": "granite5_ctc",
+      "family": "granite_speech5_ctc",
       "parameters": "473M",
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1833,7 +2477,12 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 30,
+      "longFormStrategy": "hard-cap",
       "quant": "F16",
       "role": "langid",
       "curated": false,
@@ -1857,7 +2506,12 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -1873,23 +2527,30 @@
       "name": "Moonshine Base Arabic",
       "description": "",
       "repository": "handy-computer/moonshine-base-ar-gguf",
-      "revision": "1ae85af52b16eac8bcebda0287e6195ed1956e86",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "05f839ce58ee34eef666fb9725e2ef83dd81bb09",
+      "previousRevisions": [
+        "1ae85af52b16eac8bcebda0287e6195ed1956e86"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "ar"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-ar-F32.gguf", "size": 247657088, "sha256": "5c0f54279e41c195c5b5c288cdee94b0960bdc8be518dfd22aac11850254fb2b"},
-        "F16": {"filename": "moonshine-base-ar-F16.gguf", "size": 131789440, "sha256": "9a70242ad42fb130a417c11127f5e7ad227c03b0c4a287fa60757efa3cccd714"},
-        "Q8_0": {"filename": "moonshine-base-ar-Q8_0.gguf", "size": 77476480, "sha256": "1a5b34653dfff0917d5bc7de1aeafca674162a5efa674472358d1b7f1644cf73"}
+        "F32": {"filename": "moonshine-base-ar-F32.gguf", "size": 247657152, "sha256": "6027467ca69de2e318f3fef3b94e53b1fe7a23279f5c2c55d674f43fed7849c6"},
+        "F16": {"filename": "moonshine-base-ar-F16.gguf", "size": 131789504, "sha256": "97195a5830c2a6c8719476d5c1109c2328cd7c7c7bc86938f18ff5bfc933c44f"},
+        "Q8_0": {"filename": "moonshine-base-ar-Q8_0.gguf", "size": 77476544, "sha256": "0724aee48dc1ec95c6faf8249ebd5f4bf71dd709ec3ca33ccf6d9d466119da69"}
       }
     },
     {
@@ -1897,23 +2558,30 @@
       "name": "Moonshine Base Japanese",
       "description": "",
       "repository": "handy-computer/moonshine-base-ja-gguf",
-      "revision": "aac5cfff17ae28b6f17ae790a3e309ae0ca5911c",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "1674f5f93b7655000951d25d496dcfac947b3968",
+      "previousRevisions": [
+        "aac5cfff17ae28b6f17ae790a3e309ae0ca5911c"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "ja"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-ja-F32.gguf", "size": 247657088, "sha256": "649f65dbc795d9fd4cf23f2123a09cdcdffba7e071891caa39e60d6a84c19082"},
-        "F16": {"filename": "moonshine-base-ja-F16.gguf", "size": 131789440, "sha256": "a3fb02bb2f6d6b5082818fb60cbc816a20e3865502adca2e1fd94068b29e5d2b"},
-        "Q8_0": {"filename": "moonshine-base-ja-Q8_0.gguf", "size": 77476480, "sha256": "8ee6e9d7c9df69a3ea654af77659f1c0c08bf90998c2e2a269826096ffafc4f0"}
+        "F32": {"filename": "moonshine-base-ja-F32.gguf", "size": 247657152, "sha256": "81676e6fbfaeead6372510b816e67a2fc6c52c165a1a83b8722925e12d157fec"},
+        "F16": {"filename": "moonshine-base-ja-F16.gguf", "size": 131789504, "sha256": "02501243bf4ffed4bdbe9d86cf19e693c6893e515d3a18614cdaba0b0d7a7ae2"},
+        "Q8_0": {"filename": "moonshine-base-ja-Q8_0.gguf", "size": 77476544, "sha256": "097c88175904208e0f22311212b9d95dee70cd84882a2a4fc04fa3f5a1165654"}
       }
     },
     {
@@ -1921,23 +2589,30 @@
       "name": "Moonshine Base Korean",
       "description": "",
       "repository": "handy-computer/moonshine-base-ko-gguf",
-      "revision": "03813c71abe85b40cd0671d3cfa420e831d7e333",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "f18fb612b8ec33fc50a7afdb69a1fed9cb3ef46d",
+      "previousRevisions": [
+        "03813c71abe85b40cd0671d3cfa420e831d7e333"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "ko"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-ko-F32.gguf", "size": 247657088, "sha256": "7b4a358a883537ce5584f867c683f1850027ddb842c7cdb526b6b4704402eeb1"},
-        "F16": {"filename": "moonshine-base-ko-F16.gguf", "size": 131789440, "sha256": "79b29fd6803723b7884824710aebef743f068e2db0fc3ad0488bc16b05b69c2c"},
-        "Q8_0": {"filename": "moonshine-base-ko-Q8_0.gguf", "size": 77476480, "sha256": "b430672cfdde98b894bd98adf1a8b3470308fea39ad1e6bb0f54d8fc9e114471"}
+        "F32": {"filename": "moonshine-base-ko-F32.gguf", "size": 247657152, "sha256": "a854be12522c7f01e87a4a11220e89ee5f4bef2b5c2cdbcaa464cf2622a98d26"},
+        "F16": {"filename": "moonshine-base-ko-F16.gguf", "size": 131789504, "sha256": "c1f7689b361dbbaa1081f0c25fac4d4c3e51352c17b20f4ac77762f5e52e9aae"},
+        "Q8_0": {"filename": "moonshine-base-ko-Q8_0.gguf", "size": 77476544, "sha256": "f500024f8362c84baab53067d5b2946afbeec9d170ffc348d75690ca051a799f"}
       }
     },
     {
@@ -1945,23 +2620,30 @@
       "name": "Moonshine Base Ukrainian",
       "description": "",
       "repository": "handy-computer/moonshine-base-uk-gguf",
-      "revision": "d6ec586909c5209c0c17243dc4f5e55164f85dfb",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "ab049e2593f5752db27e12d5d560a60082f1be8f",
+      "previousRevisions": [
+        "d6ec586909c5209c0c17243dc4f5e55164f85dfb"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-uk-F32.gguf", "size": 247657120, "sha256": "2d230e76f32e4e9e818b53c0abe70cfb65c15e1ee28170bcc324bce0470e7c4b"},
-        "F16": {"filename": "moonshine-base-uk-F16.gguf", "size": 131789472, "sha256": "e603b1e70da31060b0094f34732996156ec8e89cb1068e2f2cf64a91c3ea6cff"},
-        "Q8_0": {"filename": "moonshine-base-uk-Q8_0.gguf", "size": 77476512, "sha256": "6dcac8c3905706e8c8416f531a479eccaa38cdaf1eae439f776fda4d4faa88d3"}
+        "F32": {"filename": "moonshine-base-uk-F32.gguf", "size": 247657152, "sha256": "a4caa4372bc752f451ed6639b5c9fa95f9643d70ee8fb7c1487e668dcbf444fd"},
+        "F16": {"filename": "moonshine-base-uk-F16.gguf", "size": 131789504, "sha256": "b1a2b81fa2cc0f867944f6c781df29af53ed5e88c9bb56668653b5ca50b1096e"},
+        "Q8_0": {"filename": "moonshine-base-uk-Q8_0.gguf", "size": 77476544, "sha256": "186ca7089ee0606cb9952c73a130f7ba54895fd3053a34278aa0082ecb3c50ec"}
       }
     },
     {
@@ -1969,23 +2651,30 @@
       "name": "Moonshine Base Vietnamese",
       "description": "",
       "repository": "handy-computer/moonshine-base-vi-gguf",
-      "revision": "76ccec93f5854ae16d2dab72d5b762fe10c0df81",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "9350464011cc379a91bfdcff6b63c150681320ec",
+      "previousRevisions": [
+        "76ccec93f5854ae16d2dab72d5b762fe10c0df81"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "vi"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-vi-F32.gguf", "size": 247657120, "sha256": "b04a66041ac50f0274668e17ec62a9ec93bdae23af39b98cc0923fbca2ff2c72"},
-        "F16": {"filename": "moonshine-base-vi-F16.gguf", "size": 131789472, "sha256": "1406f7c80cad755f93d4915d21fbcf5e65f19d4c93e8a3966f970a6a4d6f7068"},
-        "Q8_0": {"filename": "moonshine-base-vi-Q8_0.gguf", "size": 77476512, "sha256": "d382ec7ac6aa821d25b921ab982bf1bf29da591cad73372b65209c6a74decb36"}
+        "F32": {"filename": "moonshine-base-vi-F32.gguf", "size": 247657152, "sha256": "163d3e23bb0ca7f4fdfb270972c808fbfbdcc6a3df46b39a1145d8fec36aeb2e"},
+        "F16": {"filename": "moonshine-base-vi-F16.gguf", "size": 131789504, "sha256": "810042d0776caea4920c33cc883deea7609bc4eef6f29cd4e955fe94632ffad6"},
+        "Q8_0": {"filename": "moonshine-base-vi-Q8_0.gguf", "size": 77476544, "sha256": "5197e3cbb7f6cac5a854b9d2ad23a4ead9b3f63cb79c131108424200316c4732"}
       }
     },
     {
@@ -1993,23 +2682,30 @@
       "name": "Moonshine Base Chinese",
       "description": "",
       "repository": "handy-computer/moonshine-base-zh-gguf",
-      "revision": "64385c681d79767be73ce8591b4609854ac750c9",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "0af85e91f10c82328194ee8fd0062c88b7045a30",
+      "previousRevisions": [
+        "64385c681d79767be73ce8591b4609854ac750c9"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "62M",
       "languages": [
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-base-zh-F32.gguf", "size": 247657088, "sha256": "1a54db0bec02f81730e6378b185f807cdf9065a477c7171f01914ca917408673"},
-        "F16": {"filename": "moonshine-base-zh-F16.gguf", "size": 131789440, "sha256": "bead0492ab45cee75411d5e59e95a5e796b86ab6cde3bfee4613c02cba9f2e35"},
-        "Q8_0": {"filename": "moonshine-base-zh-Q8_0.gguf", "size": 77476480, "sha256": "1bae1d753b29b0c34038585b576d28e4f262ed10c6c7217e023fa5d624dc15ad"}
+        "F32": {"filename": "moonshine-base-zh-F32.gguf", "size": 247657152, "sha256": "fd4efadcf4f299fc10e47cb6a969f8aefb85c607175eeef7685b5898777b77ed"},
+        "F16": {"filename": "moonshine-base-zh-F16.gguf", "size": 131789504, "sha256": "506f0d7e880ecae0b08080863f457163353cb0cbf862801133be43ce223bdaeb"},
+        "Q8_0": {"filename": "moonshine-base-zh-Q8_0.gguf", "size": 77476544, "sha256": "f2d0e167827aa2b17219902c4f524863913be25c33beffb42b416352d3194771"}
       }
     },
     {
@@ -2025,7 +2721,15 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 81.92,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2049,7 +2753,15 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 81.92,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2073,7 +2785,15 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 81.92,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2097,7 +2817,12 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2113,23 +2838,30 @@
       "name": "Moonshine Tiny Arabic",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-ar-gguf",
-      "revision": "2360cb6893cb523da51875eaffc8050d2ca7b56d",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "797a90bdb410bb11bee3fc44f0e13b79836ca93c",
+      "previousRevisions": [
+        "2360cb6893cb523da51875eaffc8050d2ca7b56d"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "ar"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-ar-F32.gguf", "size": 109969088, "sha256": "39cacdf5c240930cca65c06eb176eb49c25aa59dd2a425cc8c04a0a14bc9cc64"},
-        "F16": {"filename": "moonshine-tiny-ar-F16.gguf", "size": 59244224, "sha256": "209dd912f51f04a67977d0d93ea7363b0190786c3d7e1a2fbbbd0e94c4001aad"},
-        "Q8_0": {"filename": "moonshine-tiny-ar-Q8_0.gguf", "size": 35466944, "sha256": "e0bfa7c3aad2fe7acce022566daa1bb6140b6b263ba79655241acec7f7e0000b"}
+        "F32": {"filename": "moonshine-tiny-ar-F32.gguf", "size": 109969120, "sha256": "61f0bab78e3fa9d1605cbd5f63c9c5a05245e1dc62638aa6f005945d2b12394d"},
+        "F16": {"filename": "moonshine-tiny-ar-F16.gguf", "size": 59244256, "sha256": "2786b380393ae11d52e17dca12b6792e223b61b8a8eca49cc73bd9f4e54a5c10"},
+        "Q8_0": {"filename": "moonshine-tiny-ar-Q8_0.gguf", "size": 35466976, "sha256": "6fefb5fd1a1bad78f1f2e946996313d5e343c902ddb5c4d42e6e42d2599ca953"}
       }
     },
     {
@@ -2137,23 +2869,30 @@
       "name": "Moonshine Tiny Japanese",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-ja-gguf",
-      "revision": "627aae63193d6c47cbdf316346119dcdc65d9b0d",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "9bddc8011cdade1b88bfdb73921d061972ea578c",
+      "previousRevisions": [
+        "627aae63193d6c47cbdf316346119dcdc65d9b0d"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "ja"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-ja-F32.gguf", "size": 109969088, "sha256": "4c87575b72de88ba148ffd0fa87c8cde20e0761974a6fed458822131a71e239b"},
-        "F16": {"filename": "moonshine-tiny-ja-F16.gguf", "size": 59244224, "sha256": "5a8b7960b119d1d2a947509ca9b4be6e71f6759973d5c200283335bfddd8cb43"},
-        "Q8_0": {"filename": "moonshine-tiny-ja-Q8_0.gguf", "size": 35466944, "sha256": "b47da12b2238cd176d9deebf31d49803c9eb4e99de5fd3abf672b4c0e2773c26"}
+        "F32": {"filename": "moonshine-tiny-ja-F32.gguf", "size": 109969120, "sha256": "a5565b829ac6ad75ee0dddfc4a2daa02060997eb51c5e9802d4a9362f822536a"},
+        "F16": {"filename": "moonshine-tiny-ja-F16.gguf", "size": 59244256, "sha256": "e092a8c336546e8a45b0ce0ab8eaf753430dd94408cca77dbdf17d1bb247ff23"},
+        "Q8_0": {"filename": "moonshine-tiny-ja-Q8_0.gguf", "size": 35466976, "sha256": "0983221896a7271aa48341cb04d7f00c91f561493c423d3086189ed0eeec679a"}
       }
     },
     {
@@ -2161,23 +2900,30 @@
       "name": "Moonshine Tiny Korean",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-ko-gguf",
-      "revision": "b858a303948b69c8b2442f700e936a07ba5f64da",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "d090db2d9467b0c4cb91b9112b2da2d337a23ecc",
+      "previousRevisions": [
+        "b858a303948b69c8b2442f700e936a07ba5f64da"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "ko"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-ko-F32.gguf", "size": 109969088, "sha256": "1a13e4a0b7a97c9974ca1f88b275f8e43bf6453225cf549712efe4ec7aa1ad40"},
-        "F16": {"filename": "moonshine-tiny-ko-F16.gguf", "size": 59244224, "sha256": "4228c8e92d6308166f96708de35af09318d624c3c1495e80eb8f6180790edd5d"},
-        "Q8_0": {"filename": "moonshine-tiny-ko-Q8_0.gguf", "size": 35466944, "sha256": "3ffe3340ceed10843789e2f7bf580097213c97a3537cae7031dbfe2a409b36b7"}
+        "F32": {"filename": "moonshine-tiny-ko-F32.gguf", "size": 109969120, "sha256": "cbf9cfd94d489fe8164d7a60d1b964d7a9b3168f7a257924b0f038354f391ea1"},
+        "F16": {"filename": "moonshine-tiny-ko-F16.gguf", "size": 59244256, "sha256": "b3713566e68e60baa926982b8c5571fd453a43c209f49ca508b5bfcd67cd8af9"},
+        "Q8_0": {"filename": "moonshine-tiny-ko-Q8_0.gguf", "size": 35466976, "sha256": "8f237a01aca8c89b85c88b3483f31a21d26e997477cb2bd410daadaede05d7a9"}
       }
     },
     {
@@ -2185,23 +2931,30 @@
       "name": "Moonshine Tiny Ukrainian",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-uk-gguf",
-      "revision": "b4c991eb4223caa4de770843185476b0c86056b4",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "da669450485c6ba60a2e33cf7d0d17e85c2dd523",
+      "previousRevisions": [
+        "b4c991eb4223caa4de770843185476b0c86056b4"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-uk-F32.gguf", "size": 109969088, "sha256": "7c2bf9f4562f9c094f12fe73d490d03dc2971bc7f31bf0b2e5b3b10b92330610"},
-        "F16": {"filename": "moonshine-tiny-uk-F16.gguf", "size": 59244224, "sha256": "08521642651a398a6c7afac28395ce5cc6938d30f9563bde4c13fe898438ff69"},
-        "Q8_0": {"filename": "moonshine-tiny-uk-Q8_0.gguf", "size": 35466944, "sha256": "61c372f6d99cce6c7b7c45626a51a6c935217368e715d9c4e036ce85f4496338"}
+        "F32": {"filename": "moonshine-tiny-uk-F32.gguf", "size": 109969120, "sha256": "2fdd9bc257cd20d06d369061eb76b780adc9e59c6f3dbceb841e352af1d4159f"},
+        "F16": {"filename": "moonshine-tiny-uk-F16.gguf", "size": 59244256, "sha256": "de14b3ac235b4f57a8c4dde33fff011b8bdfcbff443e84be9999a7d755255177"},
+        "Q8_0": {"filename": "moonshine-tiny-uk-Q8_0.gguf", "size": 35466976, "sha256": "748eeee3a5892022e47c9fb30fd5d4089e335851fbd5728c2991bc6f3836353f"}
       }
     },
     {
@@ -2209,23 +2962,30 @@
       "name": "Moonshine Tiny Vietnamese",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-vi-gguf",
-      "revision": "d97be0111a74a9058689beacc05b38969d2b68aa",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "4944164bf4fd69452ece61247f4a673de51e5a44",
+      "previousRevisions": [
+        "d97be0111a74a9058689beacc05b38969d2b68aa"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "vi"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-vi-F32.gguf", "size": 109969088, "sha256": "7423501769416a83eb4763ea85be58e4c20ca629d9181f522a2a2da398b9c194"},
-        "F16": {"filename": "moonshine-tiny-vi-F16.gguf", "size": 59244224, "sha256": "94464f474fc4a574951e335a731fabaf97a2e517a96bf4fcfd82791a67fa40ce"},
-        "Q8_0": {"filename": "moonshine-tiny-vi-Q8_0.gguf", "size": 35466944, "sha256": "a42a80ef2e3636104aa2aff87cdde3e251e319e7d0d1acb3fb594cc601d8b95f"}
+        "F32": {"filename": "moonshine-tiny-vi-F32.gguf", "size": 109969120, "sha256": "a9255530bf5fca2057990bfa9ebebe1d1dcda45825917382c901b766d5b81281"},
+        "F16": {"filename": "moonshine-tiny-vi-F16.gguf", "size": 59244256, "sha256": "c3d2c789cac625cd8591ffb5fabe26b522b3d438c3a8c01b1697b1f3d344381f"},
+        "Q8_0": {"filename": "moonshine-tiny-vi-Q8_0.gguf", "size": 35466976, "sha256": "40729a03b6dc5ceaf51ddab399fc8fc74c1b08c655ea610f4a2f49b0e407bc5d"}
       }
     },
     {
@@ -2233,23 +2993,30 @@
       "name": "Moonshine Tiny Chinese",
       "description": "",
       "repository": "handy-computer/moonshine-tiny-zh-gguf",
-      "revision": "2aca379ba0dc978d878b84b76231d5ba5550e738",
-      "previousRevisions": [],
-      "license": "mit",
+      "revision": "6dbc7db4b3bc8aec307df4302f26f2fc7b30daee",
+      "previousRevisions": [
+        "2aca379ba0dc978d878b84b76231d5ba5550e738"
+      ],
+      "license": "other",
       "family": "moonshine",
       "parameters": "27M",
       "languages": [
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 48.5,
+      "longFormStrategy": "soft-window",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
-      "minEngine": "0.2.4",
+      "minEngine": "0.4.1",
       "files": {
-        "F32": {"filename": "moonshine-tiny-zh-F32.gguf", "size": 109969088, "sha256": "43cb182cedd45d7117846bb540bb2b33ee200ec35095b9f7a697ea3ad3c9602f"},
-        "F16": {"filename": "moonshine-tiny-zh-F16.gguf", "size": 59244224, "sha256": "33c59e565336f1b8d6da86cb6d6321e8797bb65e9bf11947258e7340d3dcd968"},
-        "Q8_0": {"filename": "moonshine-tiny-zh-Q8_0.gguf", "size": 35466944, "sha256": "95387abe90625410f8e2bcec43faaaadc0d92ef1e721117eb8a69cd31a7ef692"}
+        "F32": {"filename": "moonshine-tiny-zh-F32.gguf", "size": 109969120, "sha256": "28053ddcce6b79bffa6fe85462aae71b30a8c87833d83c226907b78da8facec8"},
+        "F16": {"filename": "moonshine-tiny-zh-F16.gguf", "size": 59244256, "sha256": "5fc54e2e7a8301fd2f2ef1f9bcff56e2f99c5ec22778479e249a227b45cc6d18"},
+        "Q8_0": {"filename": "moonshine-tiny-zh-Q8_0.gguf", "size": 35466976, "sha256": "3dbe630122d3c90a332da35942c09fc4ef1b320e3e6539c0f10faa6ae1a22121"}
       }
     },
     {
@@ -2268,7 +3035,15 @@
         "en",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": true},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxSpeakers": null,
+      "maxAudioSeconds": 9845.84,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2280,6 +3055,107 @@
         "Q6_K": {"filename": "MOSS-Transcribe-Diarize-Q6_K.gguf", "size": 768151712, "sha256": "f36e6edd7cae9d9c280b8bc48b4bfd10d9ccfe17995cf8daa9517a94329e2bbd"},
         "Q5_K_M": {"filename": "MOSS-Transcribe-Diarize-Q5_K_M.gguf", "size": 700313760, "sha256": "52deaeff931272f3d49eb437f0f4916e42fce9f42e68db250047408241cf473c"},
         "Q4_K_M": {"filename": "MOSS-Transcribe-Diarize-Q4_K_M.gguf", "size": 617345184, "sha256": "e371990f2c8f21ded18e18cfac8906b059b5ee7cbce154ed4d3c582c05100b8b"}
+      }
+    },
+    {
+      "id": "Nemotron-3-Diarization",
+      "name": "Nemotron 3 Diarization",
+      "description": "",
+      "repository": "handy-computer/Nemotron-3-Diarization-gguf",
+      "revision": "dfb4385f5adcd8a108821404b787dbf3835b4590",
+      "previousRevisions": [],
+      "license": "other",
+      "family": "nemotron3_diar",
+      "parameters": "99M",
+      "languages": [
+        "en"
+      ],
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": true},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxSpeakers": 8,
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "diarize",
+      "curated": false,
+      "minEngine": "0.6.0",
+      "files": {
+        "BF16": {"filename": "Nemotron-3-Diarization-BF16.gguf", "size": 198937312, "sha256": "652f1355abeaca953a126f4241828f60ca45d07c6b4648228e571faffc358c6d"},
+        "F16": {"filename": "Nemotron-3-Diarization-F16.gguf", "size": 200706784, "sha256": "8d697d9e3762d53d53ae999f30bf1f3dffc2e8df741d4086cfd9190576af84a2"},
+        "Q8_0": {"filename": "Nemotron-3-Diarization-Q8_0.gguf", "size": 108664384, "sha256": "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028"}
+      }
+    },
+    {
+      "id": "nemotron-labs-unified-asr-0.6b",
+      "name": "Nemotron Labs Unified ASR 0.6B",
+      "description": "",
+      "repository": "handy-computer/nemotron-labs-unified-asr-0.6b-gguf",
+      "revision": "b4e9896606dea32ab54d35ad8751e54864fb1af2",
+      "previousRevisions": [],
+      "license": "other",
+      "family": "parakeet",
+      "parameters": "627M",
+      "languages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": {
+        "mode": "buffered",
+        "presets": [
+          {"name": "70-1-1", "leftMs": 5600, "chunkMs": 80, "rightMs": 80, "lookaheadMs": 160, "default": false},
+          {"name": "70-1-2", "leftMs": 5600, "chunkMs": 80, "rightMs": 160, "lookaheadMs": 240, "default": false},
+          {"name": "70-1-3", "leftMs": 5600, "chunkMs": 80, "rightMs": 240, "lookaheadMs": 320, "default": false},
+          {"name": "70-2-5", "leftMs": 5600, "chunkMs": 160, "rightMs": 400, "lookaheadMs": 560, "default": false},
+          {"name": "70-7-7", "leftMs": 5600, "chunkMs": 560, "rightMs": 560, "lookaheadMs": 1120, "default": false},
+          {"name": "70-13-13", "leftMs": 5600, "chunkMs": 1040, "rightMs": 1040, "lookaheadMs": 2080, "default": true}
+        ]
+      },
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "asr",
+      "curated": false,
+      "minEngine": "0.6.0",
+      "files": {
+        "F32": {"filename": "nemotron-labs-unified-asr-0.6b-F32.gguf", "size": 2506964864, "sha256": "994283d557f12a6e792ec2131109ae3b883a3207066c037a75aa8619087d4f42"},
+        "F16": {"filename": "nemotron-labs-unified-asr-0.6b-F16.gguf", "size": 1255980928, "sha256": "f6db5a525812823401d369654c83d0842527932ee384c24161b8d4ad99c94c8b"},
+        "Q8_0": {"filename": "nemotron-labs-unified-asr-0.6b-Q8_0.gguf", "size": 740361088, "sha256": "53af479a0b724cf53a4c60931bac1808f5cee6d3c0fe52bbd29a310ad8fd662c"},
+        "Q6_K": {"filename": "nemotron-labs-unified-asr-0.6b-Q6_K.gguf", "size": 610686848, "sha256": "66a69231e2eb2f420a1749b9eaa52b26bb5376e3fd0c15c00e6508de42df581d"},
+        "Q5_K_M": {"filename": "nemotron-labs-unified-asr-0.6b-Q5_K_M.gguf", "size": 549012352, "sha256": "d2c12832ead59a37f4702cc36fdbbc748b44aa7dba6c6fd41899d2675068c409"},
+        "Q4_K_M": {"filename": "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf", "size": 485229440, "sha256": "60135c7fea8cfcce6df60da3edfc2de7cd372238b6dc32f8308d1e1b78eb3e21"}
       }
     },
     {
@@ -2295,7 +3171,17 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2346,7 +3232,14 @@
         "sv",
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2373,7 +3266,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2400,7 +3300,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2451,7 +3358,14 @@
         "sv",
         "uk"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2478,7 +3392,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2505,7 +3426,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2532,7 +3460,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2559,7 +3494,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "token"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2574,6 +3516,36 @@
       }
     },
     {
+      "id": "sava",
+      "name": "SAVA",
+      "description": "",
+      "repository": "handy-computer/sava-gguf",
+      "revision": "14148ff23a26fb049b8491388b9b23c3ddd05834",
+      "previousRevisions": [],
+      "license": "apache-2.0",
+      "family": "sava",
+      "parameters": "26M",
+      "languages": [],
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
+      "quant": "Q8_0",
+      "role": "turn",
+      "curated": false,
+      "minEngine": "0.5.0",
+      "files": {
+        "F32": {"filename": "sava-F32.gguf", "size": 102841856, "sha256": "45ca0a803cbdafbe1a90b0c65499ab0e934088c5af707d483adfc70dc7cc2c3d"},
+        "F16": {"filename": "sava-F16.gguf", "size": 51863008, "sha256": "55bd69f2f70d6636911bda005337cecd2652d7ba83deb28c26e694806755b1a6"},
+        "Q8_0": {"filename": "sava-Q8_0.gguf", "size": 28459168, "sha256": "b44d5ce86b6d45e53284b134b498d3f785c873e36cdc41befe848f00f68620b8"}
+      }
+    },
+    {
       "id": "silero-vad-v6.2",
       "name": "Silero VAD v6.2",
       "description": "",
@@ -2584,13 +3556,72 @@
       "family": "silero_vad",
       "parameters": "0M",
       "languages": [],
-      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false},
+      "capabilities": {"streaming": true, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": {
+        "mode": null,
+        "presets": []
+      },
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "F32",
       "role": "vad",
       "curated": false,
       "minEngine": "0.4.0",
       "files": {
         "F32": {"filename": "silero-vad-v6.2-F32.gguf", "size": 1241056, "sha256": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"}
+      }
+    },
+    {
+      "id": "smart-turn-v3.2",
+      "name": "Smart Turn v3.2",
+      "description": "",
+      "repository": "handy-computer/smart-turn-v3.2-gguf",
+      "revision": "c298dfe77553dc2f15a2b2ffee6d256abf96e82a",
+      "previousRevisions": [],
+      "license": "bsd-2-clause",
+      "family": "smart_turn",
+      "parameters": "8M",
+      "languages": [
+        "ar",
+        "bn",
+        "zh",
+        "da",
+        "nl",
+        "de",
+        "en",
+        "fi",
+        "fr",
+        "hi",
+        "id",
+        "it",
+        "ja",
+        "ko",
+        "mr",
+        "no",
+        "pl",
+        "pt",
+        "ru",
+        "es",
+        "tr",
+        "uk",
+        "vi"
+      ],
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [],
+      "maxAudioSeconds": 8,
+      "longFormStrategy": "hard-cap",
+      "quant": "Q8_0",
+      "role": "turn",
+      "curated": false,
+      "minEngine": "0.5.0",
+      "files": {
+        "F32": {"filename": "smart-turn-v3.2-F32.gguf", "size": 32075328, "sha256": "7c3d8410ed81d11380e47eb8bde21b8277573f36827f09ed841b62cce9e4135d"},
+        "F16": {"filename": "smart-turn-v3.2-F16.gguf", "size": 17493536, "sha256": "c647e9e8f58d50ab242e0fcd63ff6ca0a5ab3a3c913818380c5d285cfc91c9e8"},
+        "Q8_0": {"filename": "smart-turn-v3.2-Q8_0.gguf", "size": 10658336, "sha256": "23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982"}
       }
     },
     {
@@ -2613,7 +3644,24 @@
         "nl",
         "hi"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": false},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": false, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en",
+          "fr",
+          "de",
+          "es",
+          "it",
+          "pt",
+          "nl",
+          "hi"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [],
+      "maxAudioSeconds": 10448.64,
+      "longFormStrategy": "hard-cap",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2738,7 +3786,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2765,7 +3825,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -2890,7 +3957,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3015,7 +4094,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3042,7 +4133,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3069,7 +4167,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3194,7 +4299,19 @@
         "yo",
         "zh"
       ],
-      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": true, "languageDetection": true, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": {
+        "targets": [
+          "en"
+        ],
+        "pairs": null
+      },
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3221,7 +4338,14 @@
       "languages": [
         "en"
       ],
-      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true},
+      "capabilities": {"streaming": false, "translate": false, "languageDetection": false, "timestamps": true, "diarize": false},
+      "streaming": null,
+      "translation": null,
+      "timestampGranularities": [
+        "segment"
+      ],
+      "maxAudioSeconds": null,
+      "longFormStrategy": "chunked-unbounded",
       "quant": "Q8_0",
       "role": "asr",
       "curated": false,
@@ -3237,6 +4361,44 @@
     }
   ],
   "results": {
+    "cohere-transcribe-2.0": {
+      "accuracy": {
+        "ar": {"error": 9.19, "ciLower": 7.89},
+        "de": {"error": 3.31, "ciLower": 2.93},
+        "el": {"error": 5.32, "ciLower": 4.72},
+        "en": {"error": 3.27, "ciLower": 2.88},
+        "es": {"error": 2.92, "ciLower": 2.57},
+        "fr": {"error": 3.68, "ciLower": 3.2},
+        "it": {"error": 1.99, "ciLower": 1.67},
+        "ja": {"error": 3.14, "ciLower": 2.71},
+        "ko": {"error": 4.05, "ciLower": 3.14},
+        "nl": {"error": 4.48, "ciLower": 3.68},
+        "pl": {"error": 3.72, "ciLower": 3.11},
+        "pt": {"error": 3.54, "ciLower": 3.1},
+        "vi": {"error": 4.15, "ciLower": 3.74},
+        "zh": {"error": 7.63, "ciLower": 6.75}
+      },
+      "performance": {"accelerated": 9.41, "cpu": 5.085}
+    },
+    "cohere-transcribe-2.0-nano": {
+      "accuracy": {
+        "ar": {"error": 10.42, "ciLower": 9.16},
+        "de": {"error": 4.4, "ciLower": 3.93},
+        "el": {"error": 8.07, "ciLower": 7.43},
+        "en": {"error": 4.05, "ciLower": 3.62},
+        "es": {"error": 3.31, "ciLower": 2.96},
+        "fr": {"error": 4.86, "ciLower": 4.4},
+        "it": {"error": 2.25, "ciLower": 1.95},
+        "ja": {"error": 4.57, "ciLower": 4.1},
+        "ko": {"error": 4.77, "ciLower": 3.81},
+        "nl": {"error": 5.38, "ciLower": 4.64},
+        "pl": {"error": 6.34, "ciLower": 5.77},
+        "pt": {"error": 4.16, "ciLower": 3.71},
+        "vi": {"error": 6.71, "ciLower": 5.69},
+        "zh": {"error": 10.04, "ciLower": 9.13}
+      },
+      "performance": {"accelerated": 31.34, "cpu": 18.925}
+    },
     "parakeet-unified-en-0.6b": {
       "accuracy": {
         "en": {"error": 3.99, "ciLower": 3.6}
@@ -3512,37 +4674,37 @@
     },
     "Fun-ASR-MLT-Nano-2512": {
       "accuracy": {
-        "ar": {"error": 25.79, "ciLower": 24.27},
-        "bg": {"error": 84.98, "ciLower": 81.46},
-        "cs": {"error": 53.56, "ciLower": 51.65},
-        "da": {"error": 69.93, "ciLower": 68.45},
-        "el": {"error": 103.55, "ciLower": 101.64},
-        "en": {"error": 4.9, "ciLower": 4.4},
-        "et": {"error": 64.22, "ciLower": 62.44},
-        "fi": {"error": 68.16, "ciLower": 66.48},
-        "fil": {"error": 15.62, "ciLower": 14.78},
-        "ga": {"error": 100.08, "ciLower": 97.48},
-        "hi": {"error": 43.96, "ciLower": 39.95},
-        "hr": {"error": 61.07, "ciLower": 58.92},
-        "hu": {"error": 113.21, "ciLower": 110.7},
-        "id": {"error": 7.52, "ciLower": 6.85},
-        "ja": {"error": 2.32, "ciLower": 2.01},
-        "ko": {"error": 5.2, "ciLower": 4.21},
-        "lt": {"error": 78.42, "ciLower": 76.74},
-        "lv": {"error": 56.71, "ciLower": 55.13},
-        "ms": {"error": 9.92, "ciLower": 9.01},
-        "mt": {"error": 91.71, "ciLower": 90.91},
-        "nl": {"error": 42.97, "ciLower": 41.38},
-        "pl": {"error": 59.34, "ciLower": 57.63},
-        "pt": {"error": 28.24, "ciLower": 26.85},
-        "ro": {"error": 74.39, "ciLower": 72.46},
-        "sk": {"error": 64.01, "ciLower": 62.69},
-        "sl": {"error": 75.22, "ciLower": 73.63},
-        "sv": {"error": 75.36, "ciLower": 72.22},
-        "th": {"error": 7.99, "ciLower": 7.2},
-        "vi": {"error": 8.32, "ciLower": 7.7},
-        "yue": {"error": 12.72, "ciLower": 11.82},
-        "zh": {"error": 8.64, "ciLower": 7.7}
+        "ar": {"error": 25.88, "ciLower": 24.28},
+        "bg": {"error": 55.78, "ciLower": 54.02},
+        "cs": {"error": 48.7, "ciLower": 47},
+        "da": {"error": 55.94, "ciLower": 54.54},
+        "el": {"error": 100.43, "ciLower": 98.03},
+        "en": {"error": 5.02, "ciLower": 4.55},
+        "et": {"error": 61.09, "ciLower": 59.79},
+        "fi": {"error": 65.77, "ciLower": 64.46},
+        "fil": {"error": 14.29, "ciLower": 13.54},
+        "ga": {"error": 95.78, "ciLower": 95.12},
+        "hi": {"error": 23.07, "ciLower": 20.9},
+        "hr": {"error": 67.52, "ciLower": 65.39},
+        "hu": {"error": 110.75, "ciLower": 108.48},
+        "id": {"error": 7.32, "ciLower": 6.62},
+        "ja": {"error": 2.1, "ciLower": 1.8},
+        "ko": {"error": 5.41, "ciLower": 4.38},
+        "lt": {"error": 75.25, "ciLower": 74.08},
+        "lv": {"error": 52.14, "ciLower": 50.75},
+        "ms": {"error": 9.11, "ciLower": 8.38},
+        "mt": {"error": 89.25, "ciLower": 88.37},
+        "nl": {"error": 42.36, "ciLower": 40.55},
+        "pl": {"error": 52.34, "ciLower": 50.88},
+        "pt": {"error": 22.23, "ciLower": 21.21},
+        "ro": {"error": 67.83, "ciLower": 66.23},
+        "sk": {"error": 60.13, "ciLower": 58.77},
+        "sl": {"error": 72.73, "ciLower": 70.8},
+        "sv": {"error": 71.6, "ciLower": 69.47},
+        "th": {"error": 7.28, "ciLower": 6.56},
+        "vi": {"error": 8.22, "ciLower": 7.62},
+        "yue": {"error": 8.39, "ciLower": 7.74},
+        "zh": {"error": 7.33, "ciLower": 6.42}
       },
       "performance": {"accelerated": 8.835, "cpu": 5.47}
     },
@@ -3601,13 +4763,13 @@
       "accuracy": {
         "ru": {"error": 5.53, "ciLower": 5.01}
       },
-      "performance": {"accelerated": 35.375, "cpu": 11.455}
+      "performance": {"accelerated": 33.91, "cpu": 18.225}
     },
     "gigaam-v3-e2e-rnnt": {
       "accuracy": {
         "ru": {"error": 5.35, "ciLower": 4.85}
       },
-      "performance": {"accelerated": 15.02, "cpu": 7.875}
+      "performance": {"accelerated": 14.73, "cpu": 10.675}
     },
     "granite-speech-5.0-470m-turboctc": {
       "accuracy": {
@@ -3990,17 +5152,47 @@
       },
       "performance": {"accelerated": 15.48, "cpu": 8.85}
     },
+    "gigaam-multilingual-v2-e2e-rnnt": {
+      "accuracy": {
+        "az": {"error": 6.67, "ciLower": 6.19},
+        "be": {"error": 4.43, "ciLower": 4.07},
+        "de": {"error": 3.87, "ciLower": 3.51},
+        "en": {"error": 4.52, "ciLower": 4.11},
+        "es": {"error": 2.93, "ciLower": 2.63},
+        "fr": {"error": 4.36, "ciLower": 3.92},
+        "hy": {"error": 4.5, "ciLower": 4.09},
+        "it": {"error": 2.04, "ciLower": 1.8},
+        "ka": {"error": 6.51, "ciLower": 6.03},
+        "kk": {"error": 4.79, "ciLower": 4.34},
+        "ky": {"error": 5.9, "ciLower": 5.49},
+        "nl": {"error": 4.58, "ciLower": 3.95},
+        "pl": {"error": 4.64, "ciLower": 4.17},
+        "pt": {"error": 4.44, "ciLower": 4},
+        "ro": {"error": 4.22, "ciLower": 3.85},
+        "ru": {"error": 4.03, "ciLower": 3.58},
+        "tg": {"error": 8, "ciLower": 7.01},
+        "uz": {"error": 28.9, "ciLower": 27.67}
+      },
+      "performance": {"accelerated": 9.69, "cpu": 7.785}
+    },
     "gigaam-v3-ctc": {
       "accuracy": {
         "ru": {"error": 8.42, "ciLower": 7.64}
       },
-      "performance": {"accelerated": 39.77, "cpu": 11.825}
+      "performance": {"accelerated": 37.49, "cpu": 19.615}
     },
     "gigaam-v3-rnnt": {
       "accuracy": {
         "ru": {"error": 8.07, "ciLower": 7.34}
       },
-      "performance": {"accelerated": 26.74, "cpu": 10.34}
+      "performance": {"accelerated": 25.605, "cpu": 15.63}
+    },
+    "gigaam-v4-e2e-rnnt": {
+      "accuracy": {
+        "en": {"error": 4.92, "ciLower": 4.48},
+        "ru": {"error": 4.36, "ciLower": 3.9}
+      },
+      "performance": {"accelerated": 34.06, "cpu": 26.845}
     },
     "granite-4.0-1b-speech": {
       "accuracy": {
@@ -4147,6 +5339,36 @@
         "zh": {"error": 9.23, "ciLower": 8.2}
       },
       "performance": {"accelerated": 3.065, "cpu": 1.57}
+    },
+    "nemotron-labs-unified-asr-0.6b": {
+      "accuracy": {
+        "bg": {"error": 11.6, "ciLower": 10.84},
+        "cs": {"error": 11.63, "ciLower": 10.84},
+        "da": {"error": 17.89, "ciLower": 17.12},
+        "de": {"error": 5.32, "ciLower": 4.85},
+        "el": {"error": 29.03, "ciLower": 27.97},
+        "en": {"error": 4.74, "ciLower": 4.33},
+        "es": {"error": 3.39, "ciLower": 3.07},
+        "et": {"error": 16.59, "ciLower": 15.78},
+        "fi": {"error": 12.47, "ciLower": 11.74},
+        "fr": {"error": 6.21, "ciLower": 5.62},
+        "hr": {"error": 10.44, "ciLower": 9.79},
+        "hu": {"error": 16.94, "ciLower": 16.2},
+        "it": {"error": 3.28, "ciLower": 2.95},
+        "lt": {"error": 19.96, "ciLower": 19.2},
+        "lv": {"error": 21.09, "ciLower": 20.23},
+        "mt": {"error": 18.28, "ciLower": 17.5},
+        "nl": {"error": 7.75, "ciLower": 6.97},
+        "pl": {"error": 7.24, "ciLower": 6.69},
+        "pt": {"error": 4.84, "ciLower": 4.35},
+        "ro": {"error": 10.68, "ciLower": 10.09},
+        "ru": {"error": 7.15, "ciLower": 6.64},
+        "sk": {"error": 9.79, "ciLower": 9.05},
+        "sl": {"error": 22.63, "ciLower": 21.55},
+        "sv": {"error": 15.02, "ciLower": 14.2},
+        "uk": {"error": 9.31, "ciLower": 8.67}
+      },
+      "performance": {"accelerated": 23.87, "cpu": 13.01}
     },
     "nemotron-speech-streaming-en-0.6b": {
       "accuracy": {

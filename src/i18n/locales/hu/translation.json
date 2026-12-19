@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Indítás rejtve",
-        "description": "Indítás a tálcára, az ablak megnyitása nélkül."
+        "description": "Indítás az ablak megnyitása nélkül.",
+        "needsTray": "Ehhez a tálcaikon szükséges. Nélküle az ablak bezárásakor a Handy kilép."
       },
       "autostart": {
         "label": "Automatikus indítás",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Tálcaikon megjelenítése",
-        "description": "A Handy ikonjának megjelenítése a tálcán."
+        "description": "A Handy ikon megjelenítése a tálcán. Ha ki van kapcsolva, az ablak bezárásakor a Handy kilép.",
+        "descriptionMacos": "A Handy ikon megjelenítése a menüsorban. Ha ki van kapcsolva, a Handy a Dockban marad."
       },
       "overlay": {
         "style": {
