@@ -230,6 +230,25 @@ fn rest_operation(
         ("POST", "/v1/control/toggle") => Toggle,
         ("POST", "/v1/control/cancel") => Cancel,
         ("POST", "/v1/control/reedit-last") => ReeditLast,
+        ("POST", "/v1/voice/speak") => VoiceSpeak,
+        ("POST", "/v1/voice/stop") => VoiceStop,
+        ("POST", "/v1/voice/pause") => VoicePause,
+        ("POST", "/v1/voice/resume") => VoiceResume,
+        ("GET", "/v1/voice/status") => VoiceStatus,
+        ("POST", "/v1/voice/session/start") => VoiceSessionStart,
+        ("POST", "/v1/voice/session/stop") => VoiceSessionStop,
+        ("GET", "/v1/voice/session/status") => VoiceSessionStatus,
+        ("GET", "/v1/voice/events") => VoicePollEvents,
+        ("POST", "/v1/voice/convo/start") => VoiceConvoStart,
+        ("POST", "/v1/voice/convo/stop") => VoiceConvoStop,
+        ("GET", "/v1/voice/convo/status") => VoiceConvoStatus,
+        ("POST", "/v1/voice/convo/send") => VoiceConvoSend,
+        ("GET", "/v1/voice/t3/threads") => VoiceT3Threads,
+        ("GET", "/v1/voice/plan") => VoiceGetPlan,
+        ("POST", "/v1/voice/plan") => VoiceUpdatePlan,
+        ("POST", "/v1/voice/delegate") => VoiceDelegateTask,
+        ("GET", "/v1/voice/tasks") => VoiceListTasks,
+        ("POST", "/v1/voice/tasks/cancel") => VoiceCancelTask,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
@@ -269,9 +288,24 @@ fn rest_operation(
             }
             Value::Object(args)
         }
+        VoicePollEvents => {
+            let mut args = serde_json::Map::new();
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                let number = || ApiError::bad(format!("Invalid {key}"));
+                let parsed = match key.as_ref() {
+                    "since" => json!(value.parse::<u64>().map_err(|_| number())?),
+                    "limit" => json!(value.parse::<usize>().map_err(|_| number())?),
+                    _ => continue,
+                };
+                args.insert(key.into_owned(), parsed);
+            }
+            Value::Object(args)
+        }
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
-        | ListProfiles | ListReplacements | ListSnippets | ReeditLast => json!({}),
-        Toggle if request.body.is_empty() => json!({}),
+        | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
+        | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus | VoiceConvoStop
+        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan | VoiceListTasks => json!({}),
+        Toggle | VoiceSessionStart | VoiceConvoStart if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
                 .map_err(|_| ApiError::bad("Invalid JSON body"))?;
@@ -330,6 +364,46 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
         assert_eq!(operation, Operation::DeletePrompt);
         assert_eq!(args, json!({"id":"a+b/c&d"}));
+
+        request.method = "POST".into();
+        request.body = r#"{"text":"Привет","interrupt":true}"#.as_bytes().to_vec();
+        let (operation, args) = rest_operation(&request, "/v1/voice/speak", "").unwrap();
+        assert_eq!(operation, Operation::VoiceSpeak);
+        assert_eq!(args, json!({"text":"Привет","interrupt":true}));
+
+        request.body.clear();
+        for (method, path, expected_op) in [
+            ("POST", "/v1/voice/stop", Operation::VoiceStop),
+            ("POST", "/v1/voice/pause", Operation::VoicePause),
+            ("POST", "/v1/voice/resume", Operation::VoiceResume),
+            ("GET", "/v1/voice/status", Operation::VoiceStatus),
+            (
+                "POST",
+                "/v1/voice/session/start",
+                Operation::VoiceSessionStart,
+            ),
+            (
+                "POST",
+                "/v1/voice/session/stop",
+                Operation::VoiceSessionStop,
+            ),
+            (
+                "GET",
+                "/v1/voice/session/status",
+                Operation::VoiceSessionStatus,
+            ),
+        ] {
+            request.method = method.into();
+            let (op, empty_args) = rest_operation(&request, path, "").unwrap();
+            assert_eq!(op, expected_op);
+            assert_eq!(empty_args, json!({}));
+        }
+
+        request.method = "GET".into();
+        let (op, poll_args) =
+            rest_operation(&request, "/v1/voice/events", "since=7&limit=25").unwrap();
+        assert_eq!(op, Operation::VoicePollEvents);
+        assert_eq!(poll_args, json!({"since":7,"limit":25}));
     }
 
     #[tokio::test]

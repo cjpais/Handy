@@ -39,6 +39,7 @@ mod transcription_hook;
 mod tray;
 mod tray_i18n;
 mod utils;
+pub mod voice;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
@@ -233,6 +234,19 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     });
     app_handle.manage(tray::TrayState::new());
     app_handle.manage(TranscriptionJobManager::new(app_handle));
+    let tts_manager = Arc::new(voice::TtsManager::new(app_handle.clone()));
+    let voice_session = Arc::new(voice::VoiceSessionManager::new(
+        app_handle.clone(),
+        tts_manager.clone(),
+    ));
+    let voice_convo = Arc::new(voice::VoiceConversationManager::new(
+        app_handle.clone(),
+        voice_session.clone(),
+        tts_manager.clone(),
+    ));
+    app_handle.manage(tts_manager);
+    app_handle.manage(voice_session);
+    app_handle.manage(voice_convo);
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -723,6 +737,22 @@ pub fn run(cli_args: CliArgs) {
         .commands(collect_commands![
             commands::automation::update_automation_setting,
             commands::automation::update_automation_item,
+            commands::voice::voice_get_state,
+            commands::voice::voice_start_conversation,
+            commands::voice::voice_stop_conversation,
+            commands::voice::voice_send_turn,
+            commands::voice::voice_speak_test,
+            commands::voice::voice_stop_speaking,
+            commands::voice::voice_list_t3_threads,
+            commands::voice::voice_delegate_task,
+            commands::voice::voice_cancel_task,
+            commands::voice::voice_pause_conversation,
+            commands::voice::voice_resume_conversation,
+            commands::voice::voice_open_main_window,
+            commands::voice::voice_send_plan_to_t3,
+            commands::voice::voice_get_overlay_position,
+            commands::voice::voice_move_overlay,
+            commands::voice::voice_reset_overlay_position,
             shortcut::change_binding,
             shortcut::reset_binding,
             shortcut::change_shortcut_activation_setting,
@@ -1242,6 +1272,15 @@ pub fn run(cli_args: CliArgs) {
 
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
+            if let Some(convo) = app.try_state::<Arc<voice::VoiceConversationManager>>() {
+                let _ = convo.stop();
+            }
+            if let Some(session) = app.try_state::<Arc<voice::VoiceSessionManager>>() {
+                let _ = session.stop();
+            }
+            if let Some(tts) = app.try_state::<Arc<voice::TtsManager>>() {
+                tts.shutdown();
+            }
             if let Some(audio) = app.try_state::<Arc<AudioRecordingManager>>() {
                 audio.finish_recording_output_on_exit();
             }

@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AudioLines,
   Cog,
   FlaskConical,
   History,
@@ -20,6 +21,7 @@ import {
   AboutSettings,
   PostProcessingSettings,
   ModelsSettings,
+  VoiceModeSettings,
 } from "./settings";
 
 export type SidebarSection = keyof typeof SECTIONS_CONFIG;
@@ -70,6 +72,12 @@ export const SECTIONS_CONFIG = {
     icon: Sparkles,
     component: PostProcessingSettings,
     enabled: (settings) => settings?.post_process_enabled ?? false,
+  },
+  voice: {
+    labelKey: "sidebar.voiceMode",
+    icon: AudioLines,
+    component: VoiceModeSettings,
+    enabled: () => true,
   },
   automation: {
     labelKey: "sidebar.automation",

@@ -658,6 +658,13 @@ impl TranscriptionCoordinator {
                     if !was_locked && state.is_recording_locked() {
                         emit_recording_phase(&app, RecordingPhase::Locked);
                     }
+                    if matches!(state.stage, Stage::Idle) {
+                        if let Some(session) =
+                            app.try_state::<std::sync::Arc<crate::voice::VoiceSessionManager>>()
+                        {
+                            session.resume_after_dictation();
+                        }
+                    }
                 }
                 debug!("Transcription coordinator exited");
             }));
@@ -753,6 +760,11 @@ fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect) {
             binding_id,
             hotkey_string,
         } => {
+            if let Some(session) =
+                app.try_state::<std::sync::Arc<crate::voice::VoiceSessionManager>>()
+            {
+                session.suspend_for_dictation();
+            }
             let started = start(app, &binding_id, &hotkey_string);
             state.on_start_result(&binding_id, started);
             if started {

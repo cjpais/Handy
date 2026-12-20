@@ -30,6 +30,7 @@ export const GeneralSettings: React.FC = () => {
         <ShortcutInput shortcutId="transcribe" grouped={true} />
         <ShortcutInput shortcutId="edit_selection" grouped={true} />
         <ShortcutInput shortcutId="reedit_last" grouped={true} />
+        <ShortcutInput shortcutId="voice_mode" grouped={true} />
         <ShortcutActivationSetting descriptionMode="tooltip" grouped={true} />
         {/* Cancel shortcut remains hidden on Linux because of dynamic shortcut instability. */}
         {!isLinux && <ShortcutInput shortcutId="cancel" grouped={true} />}

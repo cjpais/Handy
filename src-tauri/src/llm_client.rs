@@ -8,6 +8,25 @@ use std::error::Error as StdError;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamTurnResult {
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+}
+
 #[derive(Debug, Serialize)]
 struct ChatMessage {
     role: String,
@@ -692,6 +711,475 @@ async fn send_anthropic_message(
     Ok(message.into_text())
 }
 
+/// Parse a single SSE `data:` payload line into a text delta for OpenAI or Anthropic streams.
+/// Returns `Ok(Some(text))` for a content delta, `Ok(None)` for keepalives/metadata/`[DONE]`.
+pub fn parse_sse_delta(
+    api_format: PostProcessApiFormat,
+    data: &str,
+) -> Result<Option<String>, String> {
+    let trimmed = data.trim();
+    if trimmed.is_empty() || trimmed == "[DONE]" {
+        return Ok(None);
+    }
+    let value: Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("Invalid SSE JSON chunk: {e}"))?;
+    match api_format {
+        PostProcessApiFormat::OpenAi => Ok(value
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|choice| choice.get("delta"))
+            .and_then(|delta| delta.get("content"))
+            .and_then(|content| content.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)),
+        PostProcessApiFormat::Anthropic => {
+            if value.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
+                Ok(value
+                    .get("delta")
+                    .and_then(|delta| delta.get("text"))
+                    .and_then(|text| text.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Stream a multi-turn chat completion over SSE, invoking `on_delta` for each text chunk.
+/// Stops immediately when `cancel` becomes true or `on_delta` returns false.
+pub async fn send_chat_completion_stream<F>(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    system_prompt: String,
+    turns: Vec<ChatTurn>,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_delta: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str) -> bool,
+{
+    use futures_util::StreamExt;
+    use std::sync::atomic::Ordering;
+
+    let base_url = provider.base_url.trim_end_matches('/');
+    let (url, body) = match provider.api_format {
+        PostProcessApiFormat::OpenAi => {
+            let mut messages = Vec::with_capacity(turns.len() + 1);
+            if !system_prompt.trim().is_empty() {
+                messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": system_prompt,
+                }));
+            }
+            for turn in turns {
+                messages.push(serde_json::json!({
+                    "role": turn.role,
+                    "content": turn.content,
+                }));
+            }
+            (
+                format!("{base_url}/chat/completions"),
+                serde_json::json!({
+                    "model": model,
+                    "messages": messages,
+                    "stream": true,
+                }),
+            )
+        }
+        PostProcessApiFormat::Anthropic => {
+            let messages: Vec<Value> = turns
+                .into_iter()
+                .map(|turn| {
+                    serde_json::json!({
+                        "role": turn.role,
+                        "content": turn.content,
+                    })
+                })
+                .collect();
+            (
+                format!("{base_url}/messages"),
+                serde_json::json!({
+                    "model": model,
+                    "max_tokens": 1024,
+                    "system": system_prompt,
+                    "messages": messages,
+                    "stream": true,
+                }),
+            )
+        }
+    };
+
+    let response = create_client(provider, &api_key)?
+        .post(&url)
+        .header("Accept", "text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| report_reqwest_error("Streaming HTTP request failed", &e))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "Streaming API request failed with HTTP status {}",
+            status.as_u16()
+        ));
+    }
+
+    // Some OpenAI-compatible servers (including local proxies) ignore `stream: true`
+    // and return a regular `application/json` completion response. Handle that cleanly
+    // instead of silently returning empty text.
+    let is_plain_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+    if is_plain_json {
+        let text = match provider.api_format {
+            PostProcessApiFormat::OpenAi => {
+                let completion: ChatCompletionResponse = read_json_response(response).await?;
+                completion
+                    .choices
+                    .into_iter()
+                    .next()
+                    .and_then(|c| c.message.content)
+                    .unwrap_or_default()
+            }
+            PostProcessApiFormat::Anthropic => {
+                let message: AnthropicMessagesResponse = read_json_response(response).await?;
+                message.into_text().unwrap_or_default()
+            }
+        };
+        if !text.is_empty() && !cancel.load(Ordering::Acquire) {
+            let _ = on_delta(&text);
+        }
+        return Ok(text);
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut byte_buf: Vec<u8> = Vec::new();
+    let mut full_text = String::new();
+
+    while let Some(chunk_res) = stream.next().await {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        let chunk = chunk_res
+            .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
+        byte_buf.extend_from_slice(&chunk);
+
+        while let Some(newline_idx) = byte_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=newline_idx).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let line = line.trim_end_matches(['\r', '\n']);
+
+            if let Some(data) = line.strip_prefix("data:") {
+                if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
+                    full_text.push_str(&delta);
+                    if cancel.load(Ordering::Acquire) || !on_delta(&delta) {
+                        return Ok(full_text);
+                    }
+                }
+            }
+        }
+    }
+
+    // Flush any final SSE line or non-SSE JSON body that arrived without a trailing newline.
+    let trailing_owned = String::from_utf8_lossy(&byte_buf);
+    let trailing = trailing_owned.trim();
+    if !trailing.is_empty() && !cancel.load(Ordering::Acquire) {
+        if let Some(data) = trailing.strip_prefix("data:") {
+            if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
+                full_text.push_str(&delta);
+                let _ = on_delta(&delta);
+            }
+        } else if full_text.is_empty() && trailing.starts_with('{') {
+            let parsed = match provider.api_format {
+                PostProcessApiFormat::OpenAi => {
+                    serde_json::from_str::<ChatCompletionResponse>(trailing)
+                        .ok()
+                        .and_then(|c| c.choices.into_iter().next())
+                        .and_then(|c| c.message.content)
+                }
+                PostProcessApiFormat::Anthropic => {
+                    serde_json::from_str::<AnthropicMessagesResponse>(trailing)
+                        .ok()
+                        .and_then(|m| m.into_text())
+                }
+            };
+            if let Some(text) = parsed.filter(|s| !s.is_empty()) {
+                full_text.push_str(&text);
+                let _ = on_delta(&text);
+            }
+        }
+    }
+
+    Ok(full_text)
+}
+
+fn merge_openai_tool_call_deltas(acc: &mut Vec<ToolCall>, value: &Value) {
+    let Some(deltas) = value
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|choice| choice.get("delta"))
+        .and_then(|delta| delta.get("tool_calls"))
+        .and_then(|tc| tc.as_array())
+    else {
+        return;
+    };
+
+    for item in deltas {
+        let idx = item
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(acc.len());
+        while acc.len() <= idx {
+            acc.push(ToolCall {
+                id: String::new(),
+                name: String::new(),
+                arguments: String::new(),
+            });
+        }
+        let slot = &mut acc[idx];
+        if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+            if !id.is_empty() {
+                slot.id = id.to_string();
+            }
+        }
+        if let Some(func) = item.get("function") {
+            if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
+                slot.name.push_str(name);
+            }
+            if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
+                slot.arguments.push_str(args);
+            }
+        }
+    }
+}
+
+/// Stream a chat completion with optional OpenAI-format function calling tools.
+/// Streams any spoken text deltas via `on_delta` while accumulating any tool calls.
+pub async fn send_chat_completion_stream_with_tools<F>(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    messages: Vec<Value>,
+    tools: Option<Vec<Value>>,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_delta: F,
+) -> Result<StreamTurnResult, String>
+where
+    F: FnMut(&str) -> bool,
+{
+    use futures_util::StreamExt;
+    use std::sync::atomic::Ordering;
+
+    if provider.api_format != PostProcessApiFormat::OpenAi {
+        // Fallback for non-OpenAI formats: extract system + turns and run regular stream.
+        let mut system_prompt = String::new();
+        let mut turns = Vec::new();
+        for msg in messages {
+            let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("user");
+            let content = msg
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if role == "system" {
+                system_prompt = content;
+            } else if !content.is_empty() {
+                turns.push(ChatTurn {
+                    role: if role == "tool" {
+                        "user".to_string()
+                    } else {
+                        role.to_string()
+                    },
+                    content,
+                });
+            }
+        }
+        let text = send_chat_completion_stream(
+            provider,
+            api_key,
+            model,
+            system_prompt,
+            turns,
+            cancel,
+            on_delta,
+        )
+        .await?;
+        return Ok(StreamTurnResult {
+            text,
+            tool_calls: Vec::new(),
+        });
+    }
+
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/chat/completions");
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+    });
+    if let Some(tool_defs) = tools.filter(|t| !t.is_empty()) {
+        body["tools"] = Value::Array(tool_defs);
+        body["tool_choice"] = Value::String("auto".to_string());
+    }
+
+    let response = create_client(provider, &api_key)?
+        .post(&url)
+        .header("Accept", "text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| report_reqwest_error("Streaming tool-calling HTTP request failed", &e))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "Streaming API request failed with HTTP status {}",
+            status.as_u16()
+        ));
+    }
+
+    let is_plain_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+    if is_plain_json {
+        let raw_bytes = read_bounded_response(
+            response,
+            |e| report_reqwest_error("Failed reading JSON response", &e),
+            || "Response exceeded maximum size".to_string(),
+        )
+        .await?;
+        let val: Value = serde_json::from_slice(&raw_bytes)
+            .map_err(|e| format!("Invalid JSON completion response: {e}"))?;
+        let msg = val
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|c| c.get("message"));
+        let text = msg
+            .and_then(|m| m.get("content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let mut tool_calls = Vec::new();
+        if let Some(arr) = msg
+            .and_then(|m| m.get("tool_calls"))
+            .and_then(|v| v.as_array())
+        {
+            for item in arr {
+                let id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let name = item
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let arguments = item
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}")
+                    .to_string();
+                if !name.is_empty() {
+                    tool_calls.push(ToolCall {
+                        id,
+                        name,
+                        arguments,
+                    });
+                }
+            }
+        }
+        if !text.is_empty() && !cancel.load(Ordering::Acquire) {
+            let _ = on_delta(&text);
+        }
+        return Ok(StreamTurnResult { text, tool_calls });
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut byte_buf: Vec<u8> = Vec::new();
+    let mut result = StreamTurnResult::default();
+
+    while let Some(chunk_res) = stream.next().await {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        let chunk = chunk_res
+            .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
+        byte_buf.extend_from_slice(&chunk);
+
+        while let Some(newline_idx) = byte_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=newline_idx).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let line = line.trim_end_matches(['\r', '\n']);
+
+            if let Some(data) = line.strip_prefix("data:") {
+                let trimmed = data.trim();
+                if trimmed.is_empty() || trimmed == "[DONE]" {
+                    continue;
+                }
+                if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                    merge_openai_tool_call_deltas(&mut result.tool_calls, &value);
+                    if let Some(delta) = value
+                        .get("choices")
+                        .and_then(|c| c.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|choice| choice.get("delta"))
+                        .and_then(|delta| delta.get("content"))
+                        .and_then(|content| content.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        result.text.push_str(delta);
+                        if cancel.load(Ordering::Acquire) || !on_delta(delta) {
+                            return Ok(result);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !byte_buf.is_empty() && !cancel.load(Ordering::Acquire) {
+        let trailing = String::from_utf8_lossy(&byte_buf);
+        if let Some(data) = trailing.trim().strip_prefix("data:") {
+            let trimmed = data.trim();
+            if !trimmed.is_empty() && trimmed != "[DONE]" {
+                if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                    merge_openai_tool_call_deltas(&mut result.tool_calls, &value);
+                    if let Some(delta) = value
+                        .get("choices")
+                        .and_then(|c| c.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|choice| choice.get("delta"))
+                        .and_then(|delta| delta.get("content"))
+                        .and_then(|content| content.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        result.text.push_str(delta);
+                        let _ = on_delta(delta);
+                    }
+                }
+            }
+        }
+    }
+
+    result.tool_calls.retain(|tc| !tc.name.is_empty());
+    Ok(result)
+}
+
 /// Fetch available models from an OpenAI-compatible API
 /// Returns a list of model IDs
 pub async fn fetch_models(
@@ -1170,5 +1658,70 @@ mod tests {
         )
         .await;
         assert!(result.unwrap_err().contains("truncated"));
+    }
+
+    #[tokio::test]
+    async fn streaming_completion_falls_back_to_plain_json_response() {
+        let base_url = serve_one_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"Привет! Чем помочь?"}}]}"#,
+        )
+        .await;
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut received = String::new();
+        let result = send_chat_completion_stream(
+            &provider("custom", &base_url),
+            "key".to_string(),
+            "test-model",
+            "Be concise.".to_string(),
+            vec![ChatTurn {
+                role: "user".to_string(),
+                content: "Привет".to_string(),
+            }],
+            &cancel,
+            |delta| {
+                received.push_str(delta);
+                true
+            },
+        )
+        .await;
+        assert_eq!(result, Ok("Привет! Чем помочь?".to_string()));
+        assert_eq!(received, "Привет! Чем помочь?");
+    }
+
+    #[test]
+    fn merges_streaming_openai_tool_call_deltas() {
+        let mut acc = Vec::new();
+        let chunk1: Value = serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_123",
+                        "function": { "name": "read_workspace_file", "arguments": "{\"path\":" }
+                    }]
+                }
+            }]
+        });
+        let chunk2: Value = serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "function": { "arguments": "\"src/lib.rs\"}" }
+                    }]
+                }
+            }]
+        });
+        merge_openai_tool_call_deltas(&mut acc, &chunk1);
+        merge_openai_tool_call_deltas(&mut acc, &chunk2);
+        assert_eq!(
+            acc,
+            vec![ToolCall {
+                id: "call_123".to_string(),
+                name: "read_workspace_file".to_string(),
+                arguments: "{\"path\":\"src/lib.rs\"}".to_string(),
+            }]
+        );
     }
 }

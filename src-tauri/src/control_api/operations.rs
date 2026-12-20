@@ -60,12 +60,36 @@ pub(crate) enum Operation {
     Toggle,
     Cancel,
     ReeditLast,
+    VoiceSpeak,
+    VoiceStop,
+    VoicePause,
+    VoiceResume,
+    VoiceStatus,
+    VoiceSessionStart,
+    VoiceSessionStop,
+    VoiceSessionStatus,
+    VoicePollEvents,
+    VoiceConvoStart,
+    VoiceConvoStop,
+    VoiceConvoStatus,
+    VoiceConvoSend,
+    VoiceT3Threads,
+    VoiceGetPlan,
+    VoiceUpdatePlan,
+    VoiceDelegateTask,
+    VoiceListTasks,
+    VoiceCancelTask,
 }
 
 impl Operation {
     pub fn success_status(self) -> u16 {
         match self {
-            Self::DownloadModel | Self::TranscribeFile | Self::Toggle | Self::ReeditLast => 202,
+            Self::DownloadModel
+            | Self::TranscribeFile
+            | Self::Toggle
+            | Self::ReeditLast
+            | Self::VoiceSpeak
+            | Self::VoiceConvoSend => 202,
             _ => 200,
         }
     }
@@ -107,6 +131,15 @@ impl Control {
                         Vec::new()
                     })
                 };
+                let voice_tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .map(|tts| tts.status());
+                let voice_session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .map(|session| session.status());
+                let voice_convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .map(|convo| convo.status());
                 Ok(json!({
                     "version": VERSION,
                     "is_recording": is_recording,
@@ -119,6 +152,9 @@ impl Control {
                     "available_microphones": devices_or_empty(microphones),
                     "available_output_devices": devices_or_empty(outputs),
                     "active_notices": crate::notices::get_active_notices(app.state()),
+                    "voice_tts": voice_tts,
+                    "voice_session": voice_session,
+                    "voice_convo": voice_convo,
                 }))
             }
             GetSettings => serialize(redact(get_settings(app))),
@@ -218,6 +254,231 @@ impl Control {
                 .await
                 .map_err(ApiError::internal)?;
                 Ok(json!({"ok": true}))
+            }
+            VoiceSpeak => {
+                let request: crate::voice::SpeakRequest = decode(arguments)?;
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || tts.speak(request))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(ApiError::bad)?;
+                serialize(status)
+            }
+            VoiceStop => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.stop_now("api"))
+            }
+            VoicePause => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.pause())
+            }
+            VoiceResume => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.resume())
+            }
+            VoiceStatus => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.status())
+            }
+            VoiceSessionStart => {
+                let request: crate::voice::StartSessionRequest = decode(arguments)?;
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || session.start(request))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|error| ApiError(409, error))?;
+                serialize(status)
+            }
+            VoiceSessionStop => {
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || session.stop())
+                    .await
+                    .map_err(ApiError::internal)?;
+                serialize(status)
+            }
+            VoiceSessionStatus => {
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?;
+                serialize(session.status())
+            }
+            VoicePollEvents => {
+                #[derive(Deserialize, Default)]
+                struct PollArgs {
+                    #[serde(default)]
+                    since: u64,
+                    limit: Option<usize>,
+                }
+                let args: PollArgs = decode(arguments)?;
+                let limit = args.limit.unwrap_or(50).clamp(1, 200);
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?;
+                let events = session.poll_events(args.since, limit);
+                let next_since = events.last().map(|e| e.seq).unwrap_or(args.since);
+                Ok(json!({
+                    "events": events,
+                    "next_since": next_since,
+                    "session": session.status(),
+                }))
+            }
+            VoiceConvoStart => {
+                let request: crate::voice::StartConversationRequest = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice conversation manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || convo.start(request))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|error| ApiError(409, error))?;
+                serialize(status)
+            }
+            VoiceConvoStop => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice conversation manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || convo.stop())
+                    .await
+                    .map_err(ApiError::internal)?;
+                serialize(status)
+            }
+            VoiceConvoStatus => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                serialize(convo.status())
+            }
+            VoiceConvoSend => {
+                #[derive(Deserialize)]
+                struct SendArgs {
+                    text: String,
+                }
+                let args: SendArgs = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let status = convo.send_text_turn(args.text).map_err(ApiError::bad)?;
+                serialize(status)
+            }
+            VoiceT3Threads => {
+                #[derive(Deserialize, Default)]
+                struct ThreadsArgs {
+                    limit: Option<usize>,
+                    t3_mcp_url: Option<String>,
+                    t3_mcp_token: Option<String>,
+                }
+                let args: ThreadsArgs = decode(arguments)?;
+                let conn = crate::voice::t3_bridge::resolve_t3_connection(
+                    args.t3_mcp_url.as_deref(),
+                    args.t3_mcp_token.as_deref(),
+                )
+                .map_err(|e| ApiError(503, e))?;
+                let bridge =
+                    crate::voice::t3_bridge::T3Bridge::new(conn).map_err(ApiError::internal)?;
+                bridge
+                    .list_threads(args.limit.unwrap_or(20))
+                    .await
+                    .map_err(|e| ApiError(502, e))
+            }
+            VoiceGetPlan => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let (path, plan, markdown) = convo.get_plan();
+                Ok(json!({
+                    "plan_path": path,
+                    "plan": plan,
+                    "markdown": markdown,
+                }))
+            }
+            VoiceUpdatePlan => {
+                let patch: crate::voice::PlanPatch = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let (path, plan, markdown) =
+                    convo.update_plan(patch).map_err(ApiError::internal)?;
+                Ok(json!({
+                    "plan_path": path,
+                    "plan": plan,
+                    "markdown": markdown,
+                }))
+            }
+            VoiceDelegateTask => {
+                #[derive(Deserialize)]
+                struct DelegateArgs {
+                    task: String,
+                    label: Option<String>,
+                    isolation: Option<String>,
+                }
+                let args: DelegateArgs = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let record = convo
+                    .delegate_task(args.task, args.label, args.isolation)
+                    .await
+                    .map_err(|e| ApiError(502, e))?;
+                serialize(record)
+            }
+            VoiceListTasks => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                Ok(json!({ "tasks": convo.list_delegated_tasks() }))
+            }
+            VoiceCancelTask => {
+                #[derive(Deserialize)]
+                struct CancelTaskArgs {
+                    task_id: String,
+                }
+                let args: CancelTaskArgs = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                convo
+                    .cancel_delegated_task(&args.task_id)
+                    .await
+                    .map_err(|e| ApiError(502, e))?;
+                Ok(json!({ "cancelled": true, "task_id": args.task_id }))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement

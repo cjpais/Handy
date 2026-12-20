@@ -22,7 +22,8 @@
     "postProcessing": "Постобработка",
     "history": "История",
     "debug": "Отладка",
-    "about": "О программе"
+    "about": "О программе",
+    "voiceMode": "Голосовой режим"
   },
   "onboarding": {
     "customModelDescription": "Официально не поддерживается",
@@ -410,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "Горячая клавиша постобработки",
             "description": "Специальное сочетание клавиш для ИИ-постобработки вашей транскрипции."
+          },
+          "voice_mode": {
+            "name": "Горячая клавиша голосового режима",
+            "description": "Глобальная комбинация клавиш для включения и выключения полнодуплексного голосового режима."
           }
         },
         "errors": {
@@ -963,6 +968,80 @@
           "details": "Handy использует ggml для быстрого локального преобразования речи в текст. Спасибо великолепной работе Георгия Герганова и участников."
         }
       }
+    },
+    "voiceMode": {
+      "sessionGroup": "Голосовая сессия",
+      "statusLabel": "Статус",
+      "statusDescription": "Полнодуплексный голосовой диалог с AEC3 barge-in и локальным Piper TTS.",
+      "loading": "Загрузка...",
+      "startButton": "Запустить",
+      "stopButton": "Остановить",
+      "modeLabel": "Режим диалога",
+      "modeDescription": "Выберите стиль ответов и способ обновления живого плана.",
+      "modeBrainstorm": "Брейншторм (живой план)",
+      "modePairProgramming": "Парное программирование",
+      "modeBackgroundCompanion": "Фоновый компаньон",
+      "aecLabel": "Эхоподавление",
+      "aecDescription": "WebRTC AEC3 вычитает звук динамиков, чтобы можно было перебивать ассистента без наушников.",
+      "aecWebRtc": "WebRTC AEC3",
+      "aecBypass": "Отключено (наушники)",
+      "t3ThreadLabel": "Тред T3 Code",
+      "t3ThreadDescription": "Привяжите голосовой диалог к активному треду T3 Code или оставьте пустым для прямого LLM.",
+      "t3ThreadNone": "Прямой LLM (без треда T3)",
+      "refreshThreads": "Обновить",
+      "t3LoadFailed": "Не удалось загрузить треды T3 Code",
+      "planConfigLabel": "Файл живого плана",
+      "planConfigDescription": "Необязательное название и путь к Markdown-файлу для автообновления в режиме брейншторма.",
+      "planTitlePlaceholder": "Название плана (необязательно)",
+      "planPathPlaceholder": "Путь к Markdown, напр. /tmp/plan.md",
+      "controlsGroup": "Проверка речи и текстовый ввод",
+      "sendTurnLabel": "Отправить текстовую реплику",
+      "sendTurnDescription": "Отправить текстовое сообщение напрямую в активный голосовой диалог.",
+      "sendTurnPlaceholder": "Введите сообщение для голосового диалога...",
+      "sendTurnButton": "Отправить",
+      "ttsTestLabel": "Локальный Piper TTS",
+      "ttsReadyDescription": "Локальный голос Piper готов к потоковому синтезу речи.",
+      "ttsUnavailableDescription": "Установите Piper CLI и голосовую модель для воспроизведения речи.",
+      "ttsSampleDefault": "Голосовой режим готов к работе.",
+      "speakButton": "Озвучить",
+      "stopSpeakingButton": "Стоп",
+      "livingPlanGroup": "Живой план",
+      "emptyPlan": "Обновлений плана пока нет.",
+      "delegationGroup": "Фоновые агенты кодирования",
+      "delegateLabel": "Делегировать задачу в T3 Code",
+      "delegateDescription": "Запустить фонового агента без остановки голосового диалога; завершение будет озвучено через TTS.",
+      "delegateLabelPlaceholder": "Короткое название (необязательно)",
+      "delegateWorktree": "Изолировать в worktree",
+      "delegateTaskPlaceholder": "Опишите задачу кодирования для фонового агента...",
+      "delegateButton": "Делегировать",
+      "cancelTaskButton": "Отменить",
+      "noTasks": "Пока нет делегированных фоновых задач.",
+      "actionFailed": "Ошибка голосового режима",
+      "llmProviderLabel": "LLM-провайдер для голоса",
+      "llmProviderDescription": "Отдельный чат-провайдер, если не выбран поток T3 Code. По умолчанию используется провайдер постобработки.",
+      "llmProviderDefault": "По умолчанию (провайдер постобработки)",
+      "llmModelPlaceholder": "Модель (необязательно)",
+      "workspaceLabel": "Папка проекта (только чтение)",
+      "workspaceDescription": "Необязательный путь к локальному репозиторию, чтобы голосовой режим мог искать код, читать файлы и смотреть git status.",
+      "workspacePlaceholder": "/путь/к/проекту (необязательно)",
+      "canvasTitle": "Голосовой холст",
+      "canvasActiveHint": "Нажмите на сферу, чтобы прервать речь, поставить на паузу или продолжить.",
+      "canvasIdleHint": "Нажмите Option+Shift+V или кликните по сфере, чтобы начать голосовой мозговой штурм.",
+      "orbClickHint": "Нажмите, чтобы начать, поставить на паузу, продолжить или прервать",
+      "pauseButton": "Пауза",
+      "resumeButton": "Продолжить",
+      "copyHandoffButton": "Копировать план",
+      "sendToT3Button": "Отправить в T3",
+      "copiedHandoff": "План и диаграммы скопированы",
+      "copiedMermaid": "Код Mermaid скопирован",
+      "sentToT3": "План и диаграммы отправлены в T3 Code",
+      "transcriptPaneTitle": "Живой диалог",
+      "transcriptEmpty": "Запустите голосовой режим и начните говорить — диалог и вызовы инструментов появятся здесь.",
+      "interruptedTag": "прервано",
+      "diagramsTab": "Диаграммы",
+      "planTab": "Живой план",
+      "copyMermaid": "Копировать Mermaid",
+      "diagramsEmpty": "Попросите нарисовать блок-схему, архитектуру или диаграмму — она появится здесь в реальном времени."
     }
   },
   "footer": {
@@ -1049,7 +1128,17 @@
   "overlay": {
     "transcribing": "Расшифровка...",
     "processing": "Обработка...",
-    "loadingModel": "Загрузка модели..."
+    "loadingModel": "Загрузка модели...",
+    "voiceListening": "Слушаю",
+    "voiceThinking": "Думаю...",
+    "voiceSpeaking": "Говорю",
+    "voicePaused": "Пауза",
+    "voicePause": "Пауза голосового режима",
+    "voiceResume": "Возобновить голосовой режим",
+    "voiceInterrupt": "Прервать речь",
+    "voiceStop": "Остановить голосовой режим",
+    "voiceOpen": "Открыть голосовой режим Handy",
+    "voiceTasksActive": "Агентов в работе: {{count}}"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} может блокировать 1 сочетание клавиш",

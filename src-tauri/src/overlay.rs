@@ -55,8 +55,13 @@ const OVERLAY_HEIGHT: f64 = 50.0;
 const OVERLAY_STREAM_WIDTH: f64 = 400.0;
 const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
 
+// Floating Voice Mode orb pill (ChatGPT-style always-on-top indicator + controls)
+const OVERLAY_VOICE_WIDTH: f64 = 296.0;
+const OVERLAY_VOICE_HEIGHT: f64 = 58.0;
+
 const NOTICE_STATE: &str = "notice";
 const LIVE_NOTICE_STATE: &str = "live_notice";
+const VOICE_MODE_STATE: &str = "voice_mode";
 
 /// How long a notice holds before the overlay fades it.
 const NOTICE_HOLD: Duration = Duration::from_secs(4);
@@ -79,9 +84,21 @@ fn notice_state(session_is_live: bool) -> &'static str {
 fn overlay_dimensions(state: &str) -> (f64, f64) {
     if is_live_state(state) {
         (OVERLAY_STREAM_WIDTH, OVERLAY_STREAM_HEIGHT)
+    } else if state == VOICE_MODE_STATE {
+        (OVERLAY_VOICE_WIDTH, OVERLAY_VOICE_HEIGHT)
     } else {
         (OVERLAY_WIDTH, OVERLAY_HEIGHT)
     }
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VoiceOverlayPayload {
+    pub active: bool,
+    pub state: crate::voice::ConversationState,
+    pub mode: crate::voice::ConversationMode,
+    pub turn_count: usize,
+    pub active_tasks: usize,
+    pub t3_bound: bool,
 }
 
 static LAST_MIC_LEVEL_EMIT: AtomicU64 = AtomicU64::new(0);
@@ -583,15 +600,25 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
 
             let pos_started = std::time::Instant::now();
             #[cfg(not(target_os = "windows"))]
-            let set_pos_elapsed =
-                if let Some((x, y)) = calculate_overlay_position(app_handle, width, height) {
+            let set_pos_elapsed = {
+                let custom = if state == VOICE_MODE_STATE {
+                    *VOICE_OVERLAY_CUSTOM_POS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                } else {
+                    None
+                };
+                if let Some((x, y)) =
+                    custom.or_else(|| calculate_overlay_position(app_handle, width, height))
+                {
                     let set_pos_started = std::time::Instant::now();
                     let _ = overlay_window
                         .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
                     set_pos_started.elapsed()
                 } else {
                     std::time::Duration::ZERO
-                };
+                }
+            };
             #[cfg(target_os = "windows")]
             let set_pos_elapsed = {
                 let set_pos_started = std::time::Instant::now();
@@ -668,6 +695,73 @@ pub fn show_transcribing_overlay(app_handle: &AppHandle) {
 /// Shows the processing overlay window
 pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
+}
+
+/// Shows the always-on-top floating Voice Mode orb pill and pushes its initial state.
+/// Always shows regardless of dictation `overlay_style` so active Voice Mode is visibly indicated.
+pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    VOICE_OVERLAY_ACTIVE.store(true, Ordering::SeqCst);
+    OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
+    OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
+
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        show_overlay_state_on_main(&handle, VOICE_MODE_STATE);
+        let _ = handle.emit_to("recording_overlay", "voice-overlay-state", payload);
+    });
+}
+
+/// Pushes an updated Voice Mode state (listening/thinking/speaking/paused/tasks)
+/// to the visible floating orb without re-running window geometry placement.
+pub fn update_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    if !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let _ = handle.emit_to("recording_overlay", "voice-overlay-state", payload);
+    });
+}
+
+/// Hides the floating Voice Mode orb pill.
+pub fn hide_voice_overlay(app_handle: &AppHandle) {
+    VOICE_OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
+    hide_recording_overlay(app_handle);
+}
+
+/// Returns the current logical `(x, y)` origin of the floating overlay window.
+pub fn get_voice_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
+    let overlay_window = app_handle.get_webview_window("recording_overlay")?;
+    let scale = overlay_window.scale_factor().unwrap_or(1.0);
+    let pos = overlay_window.outer_position().ok()?;
+    let logical: tauri::LogicalPosition<f64> = pos.to_logical(scale);
+    Some((logical.x, logical.y))
+}
+
+/// Moves the floating Voice Mode orb pill to `(x, y)` logical coordinates and remembers it.
+pub fn move_voice_overlay(app_handle: &AppHandle, x: f64, y: f64) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    *VOICE_OVERLAY_CUSTOM_POS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((x, y));
+
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        if let Some(overlay_window) = handle.get_webview_window("recording_overlay") {
+            let _ = overlay_window
+                .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
+        }
+    });
+}
+
+/// Clears any dragged custom position and snaps the Voice Mode orb back to its default edge.
+pub fn reset_voice_overlay_position(app_handle: &AppHandle) {
+    *VOICE_OVERLAY_CUSTOM_POS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    update_overlay_position(app_handle);
 }
 
 /// Shows `notice` in place of the session's overlay and fades it after
@@ -809,6 +903,12 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
 // populates the cache from initial settings.
 static OVERLAY_ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Set while Voice Conversation Mode owns the always-on-top floating orb overlay.
+static VOICE_OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Remembered logical `(x, y)` position when the user drags the floating Voice Mode orb.
+static VOICE_OVERLAY_CUSTOM_POS: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
 /// Tracks whether gtk-layer-shell was successfully initialized (Linux only).
 /// Used to skip layer-shell calls when the window is a regular fallback.
 #[cfg(target_os = "linux")]
@@ -830,7 +930,7 @@ pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
     // directly characterized; see issue #1279 for the investigation).
     // For users with `overlay_style: none` (the Linux default) this skip
     // eliminates the upstream driver of that accumulation.
-    if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
+    if !OVERLAY_ENABLED.load(Ordering::Relaxed) && !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
 

@@ -15,6 +15,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aec3"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e01e59d8e76cad6340c1df50f8c6877f5c3fb0b047d5aca87def5f1753b717c6"
+dependencies = [
+ "log",
+ "num-complex",
+ "rustfft",
+]
+
+[[package]]
 name = "ahash"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2463,6 +2474,7 @@ dependencies = [
 name = "handy"
 version = "0.10.3"
 dependencies = [
+ "aec3",
  "anyhow",
  "arboard",
  "chrono",

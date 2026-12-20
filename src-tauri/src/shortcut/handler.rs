@@ -32,6 +32,22 @@ pub fn handle_shortcut_event(
     hotkey_string: &str,
     is_pressed: bool,
 ) {
+    // Silence active TTS immediately on any dictation or cancel keypress before
+    // loading settings or entering the coordinator. When idle this is a single atomic load.
+    let interrupted_tts =
+        if is_pressed && (is_transcribe_binding(binding_id) || binding_id == "cancel") {
+            app.try_state::<Arc<crate::voice::TtsManager>>()
+                .is_some_and(|tts| {
+                    if tts.is_active() {
+                        tts.stop_now(binding_id).stopped
+                    } else {
+                        false
+                    }
+                })
+        } else {
+            false
+        };
+
     let settings = get_settings(app);
 
     // Transcribe bindings are handled by the coordinator.
@@ -58,13 +74,15 @@ pub fn handle_shortcut_event(
         return;
     };
 
-    // Cancel is available during recording and Edit Mode startup.
+    // Cancel is available during recording, Edit Mode startup, or active TTS playback.
     if binding_id == "cancel" {
         let audio_manager = app.state::<Arc<AudioRecordingManager>>();
         if is_pressed
             && (audio_manager.is_recording() || crate::actions::edit_selection_is_starting())
         {
             action.start(app, binding_id, hotkey_string);
+        } else if interrupted_tts {
+            return;
         }
         return;
     }

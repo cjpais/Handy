@@ -221,6 +221,12 @@ unsafe fn process_integrity_level(
 pub fn cancel_current_operation(app: &AppHandle) {
     info!("Initiating operation cancellation...");
 
+    if let Some(tts) = app.try_state::<Arc<crate::voice::TtsManager>>() {
+        if tts.is_active() {
+            let _ = tts.stop_now("cancel");
+        }
+    }
+
     // Cancel any ongoing recording
     let audio_manager = app.state::<Arc<AudioRecordingManager>>();
     let recording_was_active = audio_manager.is_recording();

@@ -1,0 +1,112 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type VoiceModeKind =
+  | "brainstorm"
+  | "pair_programming"
+  | "background_companion";
+
+export type VoiceAecMode = "web_rtc_aec3" | "bypass";
+
+export interface VoiceTaskDto {
+  task_id: string;
+  label: string;
+  child_thread_id: string | null;
+  work_state: string;
+  summary: string | null;
+  announced: boolean;
+}
+
+export interface VoiceT3ThreadDto {
+  id: string;
+  title: string;
+  project: string | null;
+}
+
+export interface VoiceDiagramDto {
+  id: string;
+  title: string;
+  mermaid: string;
+  updated_at_ms: number;
+}
+
+export interface VoiceTranscriptItemDto {
+  id: number;
+  role: "user" | "assistant" | string;
+  content: string;
+  interrupted: boolean;
+  tools_used: string[];
+  timestamp_ms: number;
+}
+
+export interface VoiceUiState {
+  active: boolean;
+  conversation_state: string;
+  mode: VoiceModeKind;
+  turn_count: number;
+  provider_id: string | null;
+  model: string | null;
+  t3_thread_id: string | null;
+  saved_mode: VoiceModeKind;
+  saved_aec_mode: VoiceAecMode;
+  saved_t3_thread_id: string | null;
+  saved_provider_id: string | null;
+  saved_model: string | null;
+  saved_workspace_path: string | null;
+  tts_state: string;
+  tts_speaking: boolean;
+  piper_available: boolean;
+  tts_model_path: string | null;
+  plan_title: string;
+  plan_goal: string;
+  plan_markdown: string;
+  handoff_markdown: string;
+  plan_path: string | null;
+  tasks: VoiceTaskDto[];
+  diagrams: VoiceDiagramDto[];
+  transcript: VoiceTranscriptItemDto[];
+  last_error: string | null;
+}
+
+export interface VoiceStartArgs {
+  mode?: VoiceModeKind | null;
+  t3_thread_id?: string | null;
+  provider_id?: string | null;
+  model?: string | null;
+  workspace_path?: string | null;
+  plan_path?: string | null;
+  plan_title?: string | null;
+  aec_mode?: VoiceAecMode | null;
+}
+
+export const voiceApi = {
+  getState: () => invoke<VoiceUiState>("voice_get_state"),
+  startConversation: (args: VoiceStartArgs) =>
+    invoke<VoiceUiState>("voice_start_conversation", { args }),
+  stopConversation: () => invoke<VoiceUiState>("voice_stop_conversation"),
+  pauseConversation: () => invoke<VoiceUiState>("voice_pause_conversation"),
+  resumeConversation: () => invoke<VoiceUiState>("voice_resume_conversation"),
+  openMainWindow: () => invoke<void>("voice_open_main_window"),
+  sendPlanToT3: (threadId?: string | null) =>
+    invoke<string>("voice_send_plan_to_t3", { threadId: threadId ?? null }),
+  getOverlayPosition: () =>
+    invoke<{ x: number; y: number } | null>("voice_get_overlay_position"),
+  moveOverlay: (x: number, y: number) =>
+    invoke<void>("voice_move_overlay", { x, y }),
+  resetOverlayPosition: () => invoke<void>("voice_reset_overlay_position"),
+  sendTurn: (text: string) => invoke<VoiceUiState>("voice_send_turn", { text }),
+  speakTest: (text: string) => invoke<void>("voice_speak_test", { text }),
+  stopSpeaking: () => invoke<void>("voice_stop_speaking"),
+  listT3Threads: (limit = 15) =>
+    invoke<VoiceT3ThreadDto[]>("voice_list_t3_threads", { limit }),
+  delegateTask: (
+    task: string,
+    label?: string | null,
+    isolation?: string | null,
+  ) =>
+    invoke<VoiceTaskDto>("voice_delegate_task", {
+      task,
+      label: label ?? null,
+      isolation: isolation ?? null,
+    }),
+  cancelTask: (taskId: string) => invoke<void>("voice_cancel_task", { taskId }),
+};

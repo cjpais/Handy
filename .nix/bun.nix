@@ -341,6 +341,154 @@
     url = "https://registry.npmjs.org/@jridgewell/trace-mapping/-/trace-mapping-0.3.31.tgz";
     hash = "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==";
   };
+  "@mermaid-js/core@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/core/-/core-13.0.0.tgz";
+    hash = "sha512-JRZ3X1hfxN/WOmtM+7eAAFoqOmnPWjti4i6O7csP7YVSVtwETZFMHdtj7uZ+sP1AqbOElO9cPCCPMdF6NZmjmQ==";
+  };
+  "@mermaid-js/diagram-agentflow@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-agentflow/-/diagram-agentflow-13.0.0.tgz";
+    hash = "sha512-VG1/bHnw57sURbtGDiVBk7jRIGSLa+rqNQ+xzG5rVt2nO7ZtSDkMvBnayiM+majelac64myn5vACA0XuFqKaBQ==";
+  };
+  "@mermaid-js/diagram-architecture@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-architecture/-/diagram-architecture-13.0.0.tgz";
+    hash = "sha512-VPQFovSW4MgiHcidN6uhEWONB4Ktsvn459R1CJMqJWRLM+FQr+d+7OvRgIcPShMOfHAJkyIrw608mHcbs1qxWQ==";
+  };
+  "@mermaid-js/diagram-block@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-block/-/diagram-block-13.0.0.tgz";
+    hash = "sha512-8982stb8Ibd4x4Vdj/31pqqYzfDMSuZu+hAkvMKEEXklnnpjByE1xHXDt3fGP3TiBgLj/DI9EWHslcBZlOPqmQ==";
+  };
+  "@mermaid-js/diagram-c4@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-c4/-/diagram-c4-13.0.0.tgz";
+    hash = "sha512-2ArjNS08pQ7qO1pKZY0gRZz18BWDOHfeb8gDAZr5pJdG0PUJVhrx0n5db7n3vCLSfXV+phz+xN4ifdcT4gvt9Q==";
+  };
+  "@mermaid-js/diagram-class@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-class/-/diagram-class-13.0.0.tgz";
+    hash = "sha512-69senhdGf7ReXIsk4Bg0lwmUOn/RhJvAUbe65zWPGJR5O6AtEXxNpzKDMjoSUBLnBZonyNmaNqKX3lhqYjPPdg==";
+  };
+  "@mermaid-js/diagram-cynefin@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-cynefin/-/diagram-cynefin-13.0.0.tgz";
+    hash = "sha512-/jkXjEbpFX+Om2Tk8Jd33RA807+D4KQiTctcPzuoxySWWO126u/Qhi0eZnJLCCqD8C1r+mjEZrnSBG9zgRmeOg==";
+  };
+  "@mermaid-js/diagram-er@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-er/-/diagram-er-13.0.0.tgz";
+    hash = "sha512-4nQNNNWExbCz21m/kZedF1HFGoVDDJplagk4bX7WEDbcaClT04fiLoS4FbZabluv14dfdcmNoNE/dsSs/aMBLA==";
+  };
+  "@mermaid-js/diagram-eventmodeling@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-eventmodeling/-/diagram-eventmodeling-13.0.0.tgz";
+    hash = "sha512-cnh48se4SUUuhbV1m6lNo5p2TQRftc18lkA9S/SYZ0pxjzJasg9YwgIpE9/5vz0v7lgGSx1oc5hfZ1s/PXLICg==";
+  };
+  "@mermaid-js/diagram-flowchart@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-flowchart/-/diagram-flowchart-13.0.0.tgz";
+    hash = "sha512-w9WS/LHDkrxhhnjBHGH7uXi5yt6xu1KYg00HqC6O67mJxYKLmkI1Fc6z2eScwRQ4Sbx3BC0aYy9X8UzdSkjA2w==";
+  };
+  "@mermaid-js/diagram-gantt@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-gantt/-/diagram-gantt-13.0.0.tgz";
+    hash = "sha512-1uRFgbc6Abu6dMt4B+BYI8sDFWq07oiAW5U7HWWXkLFyxsyx2CPGv8Zwjk0C005q7uhopZAhZ5zRZq+ExPxaIw==";
+  };
+  "@mermaid-js/diagram-gitgraph@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-gitgraph/-/diagram-gitgraph-13.0.0.tgz";
+    hash = "sha512-S44+v3HktyJaQo3zU1etT3cpoRNtVL3a4n9NrnxfR8nfwJbHGAGDBqkhmhbkzoXE67yaKBoxNV1vnITRHNygBA==";
+  };
+  "@mermaid-js/diagram-info@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-info/-/diagram-info-13.0.0.tgz";
+    hash = "sha512-QR67gGExsvj51M4pvo1Sk3hUxIqBPhvKZsP0IF/GP3uHV7raCd/VjAiXO4/GerCG6aIsYVcJ4bAw4DesvYSfrg==";
+  };
+  "@mermaid-js/diagram-ishikawa@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-ishikawa/-/diagram-ishikawa-13.0.0.tgz";
+    hash = "sha512-vbwi0YLhxnrIXPoSh02OtTW4QXWbIgfAO1iipZjo9UmRgNHsSbZtu4tgbiC92accxDHGCFcc1HaxTaEiFO6ToQ==";
+  };
+  "@mermaid-js/diagram-journey@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-journey/-/diagram-journey-13.0.0.tgz";
+    hash = "sha512-8nVCp5KQOnLeymdZX6spnVrYTqJm4rzHu2HuE4lyUTVelHgUa7fEfjpqjM5uRkJRuO30E86/aajOqyhc+GfJXA==";
+  };
+  "@mermaid-js/diagram-json@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-json/-/diagram-json-13.0.0.tgz";
+    hash = "sha512-+J/08H4UMDO/a4qNVfCepXCdl6dxHQ6ldV0wy8lXLcWHCa/9C/ulVUDQFGDi8Y3bLeXPfG9HwJqYO257Imi8OQ==";
+  };
+  "@mermaid-js/diagram-kanban@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-kanban/-/diagram-kanban-13.0.0.tgz";
+    hash = "sha512-F3xNKOYjjhYDxctTyZf+ZxIeCUZmj8MJLKTVXYToYQq88pn5dR2wkNSu9Ac5cjRpx2y+8ZoWVowsNKhZ2Jdqtw==";
+  };
+  "@mermaid-js/diagram-mindmap@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-mindmap/-/diagram-mindmap-13.0.0.tgz";
+    hash = "sha512-+MJvxCAohHaWkibKMX8HlGOKQeEFC+W+PNt9kZMpBDgTdViKsWDca7UW+DcayMKzMDl3BA24H7h+d9N6mjXXig==";
+  };
+  "@mermaid-js/diagram-packet@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-packet/-/diagram-packet-13.0.0.tgz";
+    hash = "sha512-4L869lldKV6UGv60Thte7qa0iTdQbWAAq5C3kZ6uAY9ulld+uls1mTrgwsQ/Hpw5V9FqT1ZahXpDcOvys3Jnyw==";
+  };
+  "@mermaid-js/diagram-pie@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-pie/-/diagram-pie-13.0.0.tgz";
+    hash = "sha512-K8uqH00Mkz/yCyiYNxjiLQmsA+icwaCdo9RJ1x2kUpQ6+ukrSaAkA6kVinIOp22nY+HZt9w46imiHFloPZZRgA==";
+  };
+  "@mermaid-js/diagram-quadrant@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-quadrant/-/diagram-quadrant-13.0.0.tgz";
+    hash = "sha512-ps7atUgZWlcdkd/SLEDnnlF9SE/FhZx8jbvI2cWgR5MhQaUI4YE0uWvO+Cm0jiRHtHlraKXmWs3lP8Q+2wfB6A==";
+  };
+  "@mermaid-js/diagram-radar@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-radar/-/diagram-radar-13.0.0.tgz";
+    hash = "sha512-v83gOEn7wv7Z2vDtsDUNqQcqwTr9TSJ7bXk0IyfUeLm1exD5f+rrHn5sZpDzQA6hh+QoMGaGTc6a8C5xveYHlw==";
+  };
+  "@mermaid-js/diagram-railroad@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-railroad/-/diagram-railroad-13.0.0.tgz";
+    hash = "sha512-we2/EMdi/Ao+ov5dAwDnegiM118wfZYcNsX3Q+Rld70Zdimmn1xeB+axc/Uh8ayXXHNA5RjncEa8SYLlgQ4xMw==";
+  };
+  "@mermaid-js/diagram-requirement@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-requirement/-/diagram-requirement-13.0.0.tgz";
+    hash = "sha512-RcxYUR+dGNsHse0LPlsM0GTYaBFblx7H5joUyXPUVfnPZiGpFqnKjDUtYR9SLS+wh6omMyVQ1D6Frmkoq/EnAA==";
+  };
+  "@mermaid-js/diagram-sankey@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-sankey/-/diagram-sankey-13.0.0.tgz";
+    hash = "sha512-6EKDLzq0PS1g1p83hFP1qsj6cJcfDjBt9/8oCKd39EILRYjU4ds0pFe3+9R6ATOihHWcicuT5XaVbb+lI0rXQQ==";
+  };
+  "@mermaid-js/diagram-sequence@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-sequence/-/diagram-sequence-13.0.0.tgz";
+    hash = "sha512-M+GgSP2efDB7lbpQ16//KxcPsq8JgTkVyxLd7vF1yeKP/nzhyyvHOsL8ABNqe0lXCfPtR+pA5dNPoFcTUhM34A==";
+  };
+  "@mermaid-js/diagram-state@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-state/-/diagram-state-13.0.0.tgz";
+    hash = "sha512-1JFEZv13FoWX8jjaD/bSvYpAsjFHMM3NwxHMMX0PqPEePjJw04Te8J3xSnUsUwaeZrNKuS/S31rnG+0wLOHnGw==";
+  };
+  "@mermaid-js/diagram-timeline@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-timeline/-/diagram-timeline-13.0.0.tgz";
+    hash = "sha512-ie8SauXukA33QkOn1ZIm0/D42quyz9QxDnrjcALFBWsD8os+G8N+GPRfOSWrR123V+cj+h75eF4GDsc0OVOoug==";
+  };
+  "@mermaid-js/diagram-treemap@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-treemap/-/diagram-treemap-13.0.0.tgz";
+    hash = "sha512-sBQfJI62PLm0ch2BOToOtD01BkhZmsJ4ONU2SVaaWUvdOcKQWxNjH0B46s+WElpFPsX/6HJpbyOhbQEHqFgfKQ==";
+  };
+  "@mermaid-js/diagram-treeview@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-treeview/-/diagram-treeview-13.0.0.tgz";
+    hash = "sha512-eAPU1msYZA7xY8yETt2L6Yr2SmvPzl4a/Z5St5EXl0PeZL8zLugfeJqs79KABJgG+ckxgA8/jFb5pOUyOm97Kw==";
+  };
+  "@mermaid-js/diagram-usecase@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-usecase/-/diagram-usecase-13.0.0.tgz";
+    hash = "sha512-zNvVG8Mde/ju19umDJfk/RnkpcZO6kFjiVhXL+rUGnS3fSS0urm0mbFMt62PhxBXft3C9J/EHZvkTj74prmJ9g==";
+  };
+  "@mermaid-js/diagram-venn@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-venn/-/diagram-venn-13.0.0.tgz";
+    hash = "sha512-cCjSjacDeYAnuODI7XBsevICwUzrfnjM4SzJ8EHIT5MJNMoFan4YiXfMgKVjbTVrwZ9Ydld4Tqg3zwb77Z8dEw==";
+  };
+  "@mermaid-js/diagram-wardley@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-wardley/-/diagram-wardley-13.0.0.tgz";
+    hash = "sha512-oSykiiPJY12mxHzbge7KhW50ca+DDqEucRNJBSLLd6E3R5zlCwR0Aou7x7KUupxMi0vto0Tw3vyoUq5rr91Eww==";
+  };
+  "@mermaid-js/diagram-xychart@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-xychart/-/diagram-xychart-13.0.0.tgz";
+    hash = "sha512-VkPxejTHsdFgZhtLg5rG9Oj4tWUtlBeBe1AN+vVYp9SbpEytLOqyje//BYQvUTejA/AEEDElctpWjN3Bw0SVpw==";
+  };
+  "@mermaid-js/diagram-zenuml@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/diagram-zenuml/-/diagram-zenuml-13.0.0.tgz";
+    hash = "sha512-0IxyAIHM9t1TWwAvrkkSeh1w5YJ092sC4TvZRyHOJ9y3EisppanOUe+w96gr4FquUCyAXLFQ1ZTQmz8hTkkjnA==";
+  };
+  "@mermaid-js/mermaid-base@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/mermaid-base/-/mermaid-base-13.0.0.tgz";
+    hash = "sha512-PwJMOTxGztNyocJeGWtWVtny3xnPdWjFK74q+LKk8zOWjjD0n10R00TStRT2AM+Bb9bieRM6axzNrioW/1Yi8A==";
+  };
+  "@mermaid-js/shared@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/@mermaid-js/shared/-/shared-13.0.0.tgz";
+    hash = "sha512-6joIC1KFJ4v2GaAFG72ypXk5Ja5oH/HwN51gY7H28+gCb7ZRg91Z7cPDrW0e8QTSsOjXIEMkzDw4vtg1mNm8CQ==";
+  };
   "@napi-rs/wasm-runtime@1.0.7" = fetchurl {
     url = "https://registry.npmjs.org/@napi-rs/wasm-runtime/-/wasm-runtime-1.0.7.tgz";
     hash = "sha512-SeDnOO0Tk7Okiq6DbXmmBODgOAb9dp9gjlphokTUxmt8U3liIP1ZsozBahH69j/RJv+Rfs6IwUKHTgQYJ/HBAw==";
@@ -1280,6 +1428,10 @@
   "memoize-one@6.0.0" = fetchurl {
     url = "https://registry.npmjs.org/memoize-one/-/memoize-one-6.0.0.tgz";
     hash = "sha512-rkpe71W0N0c0Xz6QD0eJETuWAJGnJ9afsl1srmwPrI+yBCkge5EycXXbYRyvL29zZVUWQCY7InPRCv3GDXuZNw==";
+  };
+  "mermaid@13.0.0" = fetchurl {
+    url = "https://registry.npmjs.org/mermaid/-/mermaid-13.0.0.tgz";
+    hash = "sha512-0Uk8PJOpT+swi1Pl+tuja0rpeBFNpC8KXNQwFqyBvggxR3ywmM6fA4JJDSJCTjFvPHSjlly7dsuedjHZR4GGIQ==";
   };
   "micromark-core-commonmark@2.0.3" = fetchurl {
     url = "https://registry.npmjs.org/micromark-core-commonmark/-/micromark-core-commonmark-2.0.3.tgz";

@@ -1,0 +1,256 @@
+/* ChatGPT Live-inspired shimmering aurora orb & Voice Canvas animations */
+
+.voice-canvas-orb-wrap {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  padding: 0;
+  outline: none;
+}
+
+.voice-canvas-orb-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  opacity: 0.45;
+  filter: blur(14px);
+  pointer-events: none;
+  transition:
+    opacity 250ms ease,
+    transform 180ms ease;
+}
+
+.voice-canvas-orb-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(168, 85, 247, 0.45);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.voice-canvas-orb-core {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  overflow: hidden;
+  transition:
+    transform 140ms ease,
+    box-shadow 250ms ease,
+    filter 250ms ease;
+  box-shadow:
+    inset 0 0 14px rgba(255, 255, 255, 0.35),
+    0 6px 22px rgba(59, 130, 246, 0.35);
+}
+
+.voice-canvas-orb-core::before,
+.voice-canvas-orb-core::after {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  border-radius: 42%;
+  pointer-events: none;
+}
+
+/* Off / Idle state */
+.voice-canvas-orb--off .voice-canvas-orb-core {
+  background: radial-gradient(circle at 30% 30%, #64748b, #334155 68%, #0f172a);
+  box-shadow:
+    inset 0 0 10px rgba(255, 255, 255, 0.2),
+    0 4px 12px rgba(15, 23, 42, 0.25);
+}
+.voice-canvas-orb--off .voice-canvas-orb-halo {
+  opacity: 0.12;
+  background: radial-gradient(circle, #64748b, transparent 70%);
+}
+
+/* Listening state: fluid sky / cyan / indigo shimmer reacting to mic */
+.voice-canvas-orb--listening .voice-canvas-orb-core {
+  background: radial-gradient(
+    circle at 32% 28%,
+    #e0f2fe 0%,
+    #38bdf8 34%,
+    #6366f1 72%,
+    #1e1b4b 100%
+  );
+  animation: voice-orb-morph 5.5s ease-in-out infinite;
+}
+.voice-canvas-orb--listening .voice-canvas-orb-core::before {
+  background: conic-gradient(
+    from 0deg,
+    rgba(56, 189, 248, 0.75),
+    rgba(129, 140, 248, 0.65),
+    rgba(45, 212, 191, 0.75),
+    rgba(56, 189, 248, 0.75)
+  );
+  mix-blend-mode: screen;
+  animation: voice-orb-spin 6s linear infinite;
+}
+.voice-canvas-orb--listening .voice-canvas-orb-halo {
+  opacity: 0.55;
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.8),
+    rgba(99, 102, 241, 0.4),
+    transparent 72%
+  );
+}
+
+/* Thinking state: fast iridescent violet-amber-cyan swirl */
+.voice-canvas-orb--thinking .voice-canvas-orb-core {
+  background: radial-gradient(
+    circle at 35% 30%,
+    #fef3c7 0%,
+    #c084fc 38%,
+    #6366f1 75%,
+    #312e81 100%
+  );
+  animation: voice-orb-morph 2.8s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 16px rgba(255, 255, 255, 0.45),
+    0 6px 26px rgba(168, 85, 247, 0.48);
+}
+.voice-canvas-orb--thinking .voice-canvas-orb-core::before {
+  background: conic-gradient(
+    from 0deg,
+    rgba(251, 191, 36, 0.85),
+    rgba(192, 132, 252, 0.9),
+    rgba(56, 189, 248, 0.85),
+    rgba(251, 191, 36, 0.85)
+  );
+  mix-blend-mode: screen;
+  animation: voice-orb-spin 2.2s linear infinite;
+}
+.voice-canvas-orb--thinking .voice-canvas-orb-halo {
+  opacity: 0.7;
+  background: radial-gradient(
+    circle,
+    rgba(192, 132, 252, 0.85),
+    rgba(251, 191, 36, 0.45),
+    transparent 72%
+  );
+}
+
+/* Speaking state: vibrant magenta / violet / cyan aurora waves + ripples */
+.voice-canvas-orb--speaking .voice-canvas-orb-core {
+  background: radial-gradient(
+    circle at 30% 25%,
+    #fdf4ff 0%,
+    #e879f9 32%,
+    #8b5cf6 68%,
+    #2e1065 100%
+  );
+  animation:
+    voice-orb-speak-pulse 1.5s ease-in-out infinite,
+    voice-orb-morph 3.4s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 18px rgba(255, 255, 255, 0.5),
+    0 8px 28px rgba(217, 70, 239, 0.55);
+}
+.voice-canvas-orb--speaking .voice-canvas-orb-core::before {
+  background: conic-gradient(
+    from 90deg,
+    rgba(244, 114, 182, 0.9),
+    rgba(167, 139, 250, 0.85),
+    rgba(56, 189, 248, 0.85),
+    rgba(244, 114, 182, 0.9)
+  );
+  mix-blend-mode: screen;
+  animation: voice-orb-spin 3.2s linear infinite;
+}
+.voice-canvas-orb--speaking .voice-canvas-orb-ring {
+  animation: voice-orb-ripple 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.voice-canvas-orb--speaking .voice-canvas-orb-halo {
+  opacity: 0.8;
+  background: radial-gradient(
+    circle,
+    rgba(232, 121, 249, 0.85),
+    rgba(139, 92, 246, 0.5),
+    transparent 72%
+  );
+}
+
+/* Paused state */
+.voice-canvas-orb--paused .voice-canvas-orb-core {
+  background: radial-gradient(circle at 35% 35%, #94a3b8, #475569 65%, #1e293b);
+  filter: saturate(0.45);
+}
+.voice-canvas-orb--paused .voice-canvas-orb-halo {
+  opacity: 0.2;
+  background: radial-gradient(circle, #94a3b8, transparent 70%);
+}
+
+.voice-canvas-orb-wrap:hover .voice-canvas-orb-core {
+  filter: brightness(1.08);
+}
+
+.voice-chat-bubble-enter {
+  animation: voice-bubble-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.voice-diagram-svg svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+@keyframes voice-orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes voice-orb-morph {
+  0%,
+  100% {
+    border-radius: 52% 48% 50% 50% / 48% 52% 48% 52%;
+  }
+  33% {
+    border-radius: 47% 53% 54% 46% / 53% 47% 53% 47%;
+  }
+  66% {
+    border-radius: 54% 46% 47% 53% / 47% 54% 46% 53%;
+  }
+}
+
+@keyframes voice-orb-speak-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+@keyframes voice-orb-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes voice-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

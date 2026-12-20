@@ -681,6 +681,30 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
+    #[serde(default)]
+    pub voice_tts_piper_path: Option<String>,
+    #[serde(default)]
+    pub voice_tts_model_path: Option<String>,
+    #[serde(default = "default_voice_tts_length_scale")]
+    pub voice_tts_length_scale: f32,
+    #[serde(default = "default_voice_tts_volume")]
+    pub voice_tts_volume: f32,
+    #[serde(default)]
+    pub voice_aec_mode: crate::voice::AecMode,
+    #[serde(default)]
+    pub voice_mode_kind: Option<crate::voice::ConversationMode>,
+    #[serde(default)]
+    pub voice_t3_thread_id: Option<String>,
+    #[serde(default)]
+    pub voice_llm_provider_id: Option<String>,
+    #[serde(default)]
+    pub voice_llm_model: Option<String>,
+    #[serde(default)]
+    pub voice_workspace_path: Option<String>,
+    #[serde(default = "default_voice_fast_silence_ms")]
+    pub voice_fast_silence_ms: u64,
+    #[serde(default = "default_voice_incomplete_silence_ms")]
+    pub voice_incomplete_silence_ms: u64,
 }
 
 fn default_model() -> String {
@@ -824,6 +848,22 @@ fn default_recording_retention_period() -> RecordingRetentionPeriod {
 
 fn default_audio_feedback_volume() -> f32 {
     1.0
+}
+
+fn default_voice_tts_length_scale() -> f32 {
+    1.0
+}
+
+fn default_voice_tts_volume() -> f32 {
+    1.0
+}
+
+fn default_voice_fast_silence_ms() -> u64 {
+    550
+}
+
+fn default_voice_incomplete_silence_ms() -> u64 {
+    2100
 }
 
 fn default_sound_theme() -> SoundTheme {
@@ -1149,6 +1189,23 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: String::new(),
         },
     );
+    #[cfg(target_os = "macos")]
+    let default_voice_mode_shortcut = "option+shift+v";
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let default_voice_mode_shortcut = "ctrl+alt+v";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let default_voice_mode_shortcut = "alt+shift+v";
+
+    bindings.insert(
+        "voice_mode".to_string(),
+        ShortcutBinding {
+            id: "voice_mode".to_string(),
+            name: "Voice Mode".to_string(),
+            description: "Toggle full-duplex Voice Conversation Mode on or off.".to_string(),
+            default_binding: default_voice_mode_shortcut.to_string(),
+            current_binding: default_voice_mode_shortcut.to_string(),
+        },
+    );
     bindings.insert(
         "cancel".to_string(),
         ShortcutBinding {
@@ -1250,6 +1307,18 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
+        voice_tts_piper_path: None,
+        voice_tts_model_path: None,
+        voice_tts_length_scale: default_voice_tts_length_scale(),
+        voice_tts_volume: default_voice_tts_volume(),
+        voice_aec_mode: crate::voice::AecMode::default(),
+        voice_mode_kind: None,
+        voice_t3_thread_id: None,
+        voice_llm_provider_id: None,
+        voice_llm_model: None,
+        voice_workspace_path: None,
+        voice_fast_silence_ms: default_voice_fast_silence_ms(),
+        voice_incomplete_silence_ms: default_voice_incomplete_silence_ms(),
     }
 }
 
