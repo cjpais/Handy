@@ -1,21 +1,37 @@
 //! A recording's live decode: a stream the model decodes as audio arrives,
-//! or long-form chunks decoded as the recording goes.
+//! a rolling live preview on a non-streaming model, or long-form chunks
+//! decoded as the recording goes.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use log::{debug, error, info};
 use transcribe_cpp::StreamOptions;
 
 use super::chunked::{ChunkSetup, ChunkedDecode, PendingSetup};
+use super::live_translate::LiveTranslator;
 use super::policy::LiveDecode;
 use super::{
     emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
     StreamFinalizeReply, StreamPerf, TranscriptionManager, MAX_FEED_SAMPLES,
 };
+use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
 use crate::audio_toolkit::OutputLanguageEvidence;
-use crate::engine_supervisor::{EngineError, LoadedInfo, StreamHandle, StreamProgress};
+use crate::engine_supervisor::{CancelMark, EngineError, LoadedInfo, StreamHandle, StreamProgress};
+use crate::language_detection::Plan;
 use crate::settings::AppSettings;
+
+const SAMPLE_RATE: usize = WHISPER_SAMPLE_RATE as usize;
+const PREVIEW_WINDOW_SAMPLES: usize = 15 * SAMPLE_RATE;
+const PREVIEW_KEEP_OVERLAP_MS: usize = 3_000;
+const PREVIEW_KEEP_OVERLAP_SAMPLES: usize = PREVIEW_KEEP_OVERLAP_MS * SAMPLE_RATE / 1000;
+const PREVIEW_MIN_TOTAL_SAMPLES: usize = 8_000;
+const PREVIEW_MIN_NEW_SAMPLES: usize = 8_000;
+const PREVIEW_LANG_DETECT_SPEECH_SAMPLES: usize = 2 * SAMPLE_RATE;
+const PREVIEW_GPU_MIN_COOLDOWN: Duration = Duration::from_millis(350);
+const PREVIEW_CPU_MIN_COOLDOWN: Duration = Duration::from_millis(800);
+const PREVIEW_SLOW_THRESHOLD: Duration = Duration::from_millis(2_500);
 
 /// One recording's live decode.
 pub(super) struct LiveSession<'a> {
@@ -26,6 +42,9 @@ pub(super) struct LiveSession<'a> {
 enum LiveDecoder<'a> {
     /// With the run setup its result finishes with.
     Stream(StreamSession<'a>, Box<RunSetup>),
+    /// Rolling preview for non-streaming models; always falls back to full-context
+    /// batch decode on finalize.
+    Preview(Box<PreviewSession<'a>>),
     /// Its setup is resolved by its first chunk.
     Chunked(Box<ChunkedDecode<'a>>),
 }
@@ -59,6 +78,10 @@ impl<'a> LiveSession<'a> {
                 let stream = StreamSession::begin(tm, info, &settings, &setup, model_id)?;
                 LiveDecoder::Stream(stream, Box::new(setup))
             }
+            LiveDecode::Preview => {
+                let preview = PreviewSession::begin(tm, info, settings, plan, model_id);
+                LiveDecoder::Preview(Box::new(preview))
+            }
             LiveDecode::Chunked => {
                 info!("Live long-form chunking started (model '{}')", model_id);
                 let backend = settings.vad_backend;
@@ -81,11 +104,22 @@ impl<'a> LiveSession<'a> {
         })
     }
 
+    pub(super) fn is_preview(&self) -> bool {
+        matches!(self.decoder, LiveDecoder::Preview(_))
+    }
+
     pub(super) fn feed(&mut self, pcm: Vec<f32>) {
         self.captured_samples += pcm.len();
         match &mut self.decoder {
             LiveDecoder::Stream(stream, _) => stream.feed(pcm),
+            LiveDecoder::Preview(preview) => preview.feed(pcm),
             LiveDecoder::Chunked(chunks) => chunks.push(pcm),
+        }
+    }
+
+    pub(super) fn maybe_preview(&mut self, stopping: &AtomicBool, cancelled: &AtomicBool) {
+        if let LiveDecoder::Preview(preview) = &mut self.decoder {
+            preview.maybe_preview(stopping, cancelled);
         }
     }
 
@@ -100,6 +134,7 @@ impl<'a> LiveSession<'a> {
                     text,
                     model_detected_language,
                 })),
+            LiveDecoder::Preview(preview) => preview.finish(),
             LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples),
         }
     }
@@ -207,6 +242,7 @@ struct StreamSession<'a> {
     model_id: String,
     feed: Arc<Mutex<EngineFeed>>,
     perf: Arc<Mutex<StreamPerf>>,
+    translator: Option<Arc<LiveTranslator>>,
     /// In auto mode the model's own LID is the best remaining evidence; the
     /// snapshot is only materialized when it can change the outcome.
     want_language: bool,
@@ -226,10 +262,13 @@ impl<'a> StreamSession<'a> {
         // audio and update preview text.
         let perf = Arc::new(Mutex::new(StreamPerf::new()));
         let feed = Arc::new(Mutex::new(EngineFeed::default()));
+        let translator =
+            LiveTranslator::from_settings(tm.app_handle.clone(), settings).map(Arc::new);
         let on_progress = {
             let feed = Arc::downgrade(&feed);
             let perf = Arc::clone(&perf);
             let app_handle = tm.app_handle.clone();
+            let translator = translator.clone();
             let preview_script = PreviewScript::new(settings.chinese_script, &output_language);
             move |progress: StreamProgress| {
                 if let Some(feed) = feed.upgrade() {
@@ -247,6 +286,9 @@ impl<'a> StreamSession<'a> {
                     let (committed, tentative) =
                         preview_script.convert(&text.committed, &text.tentative);
                     emit_stream_text(&app_handle, &committed, &tentative);
+                    if let Some(translator) = &translator {
+                        translator.update(&committed, &tentative);
+                    }
                 }
                 perf.maybe_log();
             }
@@ -281,6 +323,7 @@ impl<'a> StreamSession<'a> {
             model_id: model_id.to_string(),
             feed,
             perf,
+            translator,
             want_language: matches!(output_language, OutputLanguageEvidence::Unknown),
         })
     }
@@ -296,6 +339,9 @@ impl<'a> StreamSession<'a> {
         captured_samples: usize,
         recorded_samples: usize,
     ) -> Result<Option<Decoded>, EngineError> {
+        if let Some(translator) = &self.translator {
+            translator.stop();
+        }
         let (stream, pending_samples, outstanding, peak_outstanding) = {
             let mut feed = self.feed.lock().unwrap_or_else(|e| e.into_inner());
             let pending_samples = feed.backlog.pending.len();
@@ -371,6 +417,9 @@ impl<'a> StreamSession<'a> {
 
 impl Drop for StreamSession<'_> {
     fn drop(&mut self) {
+        if let Some(translator) = &self.translator {
+            translator.stop();
+        }
         // Close the handle even if a progress callback just upgraded its
         // weak reference. Dropping the handle skips queued engine feeds.
         let stream = self
@@ -380,6 +429,405 @@ impl Drop for StreamSession<'_> {
             .stream
             .take();
         drop(stream);
+    }
+}
+
+fn normalize_word(word: &str) -> String {
+    let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+    if trimmed.is_empty() {
+        word.to_lowercase()
+    } else {
+        trimmed.to_lowercase()
+    }
+}
+
+fn words_match(a: &str, b: &str) -> bool {
+    normalize_word(a) == normalize_word(b)
+}
+
+/// Remove words at the start of a newly rolled window that overlap the tail of
+/// `frozen_prefix` (from the 3 s overlap audio).
+fn strip_frozen_overlap(frozen_prefix: &str, raw_words: Vec<String>) -> Vec<String> {
+    if frozen_prefix.is_empty() || raw_words.is_empty() {
+        return raw_words;
+    }
+    let frozen_words: Vec<&str> = frozen_prefix.split_whitespace().collect();
+    if frozen_words.is_empty() {
+        return raw_words;
+    }
+    let tail = &frozen_words[frozen_words.len().saturating_sub(24)..];
+
+    // Exact prefix match (skip = 0), longest overlap first.
+    let max_k = tail.len().min(raw_words.len());
+    for k in (1..=max_k).rev() {
+        let tail_slice = &tail[tail.len() - k..];
+        if tail_slice
+            .iter()
+            .zip(raw_words[..k].iter())
+            .all(|(a, b)| words_match(a, b))
+        {
+            return raw_words[k..].to_vec();
+        }
+    }
+
+    // If the window cut split the first overlap word, tolerate up to 2 leading
+    // garbled words when at least 2 consecutive tail words match.
+    let max_skip = 2.min(raw_words.len());
+    for skip in 1..=max_skip {
+        let max_k = tail.len().min(raw_words.len() - skip);
+        for k in (2..=max_k).rev() {
+            let tail_slice = &tail[tail.len() - k..];
+            if tail_slice
+                .iter()
+                .zip(raw_words[skip..skip + k].iter())
+                .all(|(a, b)| words_match(a, b))
+            {
+                return raw_words[skip + k..].to_vec();
+            }
+        }
+    }
+
+    raw_words
+}
+
+/// Pure word-level LocalAgreement-2 stabilizer for rolling live previews.
+/// Committed text is strictly append-only across decodes and window slides.
+#[derive(Default, Debug)]
+struct PreviewStabilizer {
+    frozen_prefix: String,
+    prev_window_words: Vec<String>,
+    committed_window_words: Vec<String>,
+}
+
+impl PreviewStabilizer {
+    /// Freeze the current window's committed words into `frozen_prefix` when
+    /// the rolling audio buffer slides forward.
+    fn freeze_window(&mut self) {
+        if !self.committed_window_words.is_empty() {
+            if !self.frozen_prefix.is_empty() {
+                self.frozen_prefix.push(' ');
+            }
+            self.frozen_prefix
+                .push_str(&self.committed_window_words.join(" "));
+        }
+        self.committed_window_words.clear();
+        self.prev_window_words.clear();
+    }
+
+    /// Incorporate the latest window decode and return `(committed, tentative)`.
+    fn update(&mut self, window_text: &str) -> (String, String) {
+        let raw_words: Vec<String> = window_text.split_whitespace().map(str::to_string).collect();
+        let words = strip_frozen_overlap(&self.frozen_prefix, raw_words);
+
+        let lcp = self
+            .prev_window_words
+            .iter()
+            .zip(words.iter())
+            .take_while(|(a, b)| words_match(a, b))
+            .count();
+        let stable_len = lcp.saturating_sub(1);
+        if stable_len > self.committed_window_words.len() {
+            self.committed_window_words
+                .extend_from_slice(&words[self.committed_window_words.len()..stable_len]);
+        }
+        self.prev_window_words = words;
+
+        let committed = if self.frozen_prefix.is_empty() {
+            self.committed_window_words.join(" ")
+        } else if self.committed_window_words.is_empty() {
+            self.frozen_prefix.clone()
+        } else {
+            format!(
+                "{} {}",
+                self.frozen_prefix,
+                self.committed_window_words.join(" ")
+            )
+        };
+        let tentative_start = self
+            .committed_window_words
+            .len()
+            .min(self.prev_window_words.len());
+        let tentative = self.prev_window_words[tentative_start..].join(" ");
+        (committed, tentative)
+    }
+}
+
+/// Event-driven scheduler and circuit breaker for rolling live previews.
+#[derive(Debug)]
+struct PreviewScheduler {
+    on_gpu: bool,
+    last_preview_at: Option<Instant>,
+    last_preview_total_samples: usize,
+    last_compute: Duration,
+    consecutive_slow: u32,
+    tripped: bool,
+}
+
+impl PreviewScheduler {
+    fn new(on_gpu: bool) -> Self {
+        Self {
+            on_gpu,
+            last_preview_at: None,
+            last_preview_total_samples: 0,
+            last_compute: Duration::ZERO,
+            consecutive_slow: 0,
+            tripped: false,
+        }
+    }
+
+    fn cooldown(&self) -> Duration {
+        if self.on_gpu {
+            PREVIEW_GPU_MIN_COOLDOWN.max(self.last_compute.saturating_mul(2))
+        } else {
+            PREVIEW_CPU_MIN_COOLDOWN.max(self.last_compute.saturating_mul(3))
+        }
+    }
+
+    fn should_run(
+        &self,
+        total_samples: usize,
+        now: Instant,
+        stopping: bool,
+        cancelled: bool,
+    ) -> bool {
+        if stopping || cancelled || self.tripped {
+            return false;
+        }
+        if total_samples < PREVIEW_MIN_TOTAL_SAMPLES {
+            return false;
+        }
+        if total_samples.saturating_sub(self.last_preview_total_samples) < PREVIEW_MIN_NEW_SAMPLES {
+            return false;
+        }
+        if let Some(last_at) = self.last_preview_at {
+            if now.saturating_duration_since(last_at) < self.cooldown() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn record_result(&mut self, total_samples: usize, finished_at: Instant, compute: Duration) {
+        self.last_preview_total_samples = total_samples;
+        self.last_preview_at = Some(finished_at);
+        self.last_compute = compute;
+        if compute > PREVIEW_SLOW_THRESHOLD {
+            self.consecutive_slow += 1;
+            let limit = if self.on_gpu { 2 } else { 1 };
+            if self.consecutive_slow >= limit {
+                self.tripped = true;
+            }
+        } else {
+            self.consecutive_slow = 0;
+        }
+    }
+
+    fn is_tripped(&self) -> bool {
+        self.tripped
+    }
+}
+
+/// Rolling live preview for non-streaming models. Emits stabilized preview text
+/// to the overlay while recording, and always returns `Ok(None)` on finish so
+/// `transcribe_recording()` falls back to full-context `decode_batch()`.
+struct PreviewSession<'a> {
+    tm: &'a TranscriptionManager,
+    mark: CancelMark,
+    model_id: String,
+    info: LoadedInfo,
+    settings: AppSettings,
+    plan: Plan,
+    setup: Option<RunSetup>,
+    language_detected: bool,
+    window_pcm: Vec<f32>,
+    total_samples: usize,
+    scheduler: PreviewScheduler,
+    stabilizer: PreviewStabilizer,
+    last_emitted: (String, String),
+    translator: Option<LiveTranslator>,
+    failed: bool,
+}
+
+impl<'a> PreviewSession<'a> {
+    fn begin(
+        tm: &'a TranscriptionManager,
+        info: &LoadedInfo,
+        settings: AppSettings,
+        plan: Plan,
+        model_id: &str,
+    ) -> Self {
+        tm.stream_active.store(true, Ordering::Release);
+        info!(
+            "Live rolling preview started (model '{}', backend '{}', on_gpu={})",
+            model_id, info.backend, info.on_gpu
+        );
+        let translator = LiveTranslator::from_settings(tm.app_handle.clone(), &settings);
+        Self {
+            tm,
+            mark: tm.engine.cancel_mark(),
+            model_id: model_id.to_string(),
+            info: info.clone(),
+            settings,
+            language_detected: !plan.detects(),
+            plan,
+            setup: None,
+            window_pcm: Vec::new(),
+            total_samples: 0,
+            scheduler: PreviewScheduler::new(info.on_gpu),
+            stabilizer: PreviewStabilizer::default(),
+            last_emitted: (String::new(), String::new()),
+            translator,
+            failed: false,
+        }
+    }
+
+    fn feed(&mut self, pcm: Vec<f32>) {
+        self.total_samples += pcm.len();
+        if self.failed || self.scheduler.is_tripped() {
+            return;
+        }
+        self.window_pcm.extend(pcm);
+        if self.window_pcm.len() > PREVIEW_WINDOW_SAMPLES {
+            let drop_len = self.window_pcm.len() - PREVIEW_KEEP_OVERLAP_SAMPLES;
+            self.window_pcm.drain(..drop_len);
+            self.stabilizer.freeze_window();
+        }
+    }
+
+    fn resolve_setup(&mut self) {
+        if self.language_detected && self.setup.is_some() {
+            return;
+        }
+        if self.plan.detects() && self.tm.model_manager.language_detector_path().is_some() {
+            if self.window_pcm.len() >= PREVIEW_LANG_DETECT_SPEECH_SAMPLES {
+                let speech = self.tm.detection_speech(&self.settings, &self.window_pcm);
+                if speech.len() >= PREVIEW_LANG_DETECT_SPEECH_SAMPLES {
+                    let setup = self.tm.setup_for_speech(
+                        &self.info,
+                        &self.settings,
+                        &self.plan,
+                        Some(&speech),
+                    );
+                    self.setup = Some(setup);
+                    self.language_detected = true;
+                    return;
+                }
+            }
+            if self.setup.is_none() {
+                let setup =
+                    self.tm
+                        .setup_for_speech(&self.info, &self.settings, &self.plan, Some(&[]));
+                self.setup = Some(setup);
+            }
+        } else {
+            if self.setup.is_none() {
+                let setup = self
+                    .tm
+                    .setup_for_speech(&self.info, &self.settings, &self.plan, None);
+                self.setup = Some(setup);
+            }
+            self.language_detected = true;
+        }
+    }
+
+    fn maybe_preview(&mut self, stopping: &AtomicBool, cancelled: &AtomicBool) {
+        if self.failed {
+            return;
+        }
+        let now = Instant::now();
+        if !self.scheduler.should_run(
+            self.total_samples,
+            now,
+            stopping.load(Ordering::Acquire),
+            cancelled.load(Ordering::Acquire),
+        ) {
+            return;
+        }
+        if self.window_pcm.is_empty() {
+            return;
+        }
+
+        self.resolve_setup();
+
+        if stopping.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire) {
+            return;
+        }
+
+        let run_options = self
+            .setup
+            .as_ref()
+            .expect("setup resolved before preview")
+            .run_options
+            .clone();
+        let started = Instant::now();
+        let result = self.tm.run_batch(
+            self.mark,
+            self.window_pcm.clone().into(),
+            &run_options,
+            &self.model_id,
+        );
+        let finished = Instant::now();
+        let elapsed = finished.saturating_duration_since(started);
+
+        match result {
+            Ok(transcript) => {
+                self.scheduler
+                    .record_result(self.total_samples, finished, elapsed);
+                if self.scheduler.is_tripped() {
+                    info!(
+                        "Live preview circuit breaker tripped after {:.2}s compute on {} \
+                         ({} samples); disabling preview for this recording",
+                        elapsed.as_secs_f64(),
+                        if self.info.on_gpu { "GPU" } else { "CPU" },
+                        self.window_pcm.len()
+                    );
+                    self.window_pcm.clear();
+                    self.window_pcm.shrink_to_fit();
+                }
+                if stopping.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                let (raw_committed, raw_tentative) = self.stabilizer.update(&transcript.text);
+                if raw_committed.is_empty() && raw_tentative.is_empty() {
+                    return;
+                }
+                let output_language = self
+                    .setup
+                    .as_ref()
+                    .expect("setup resolved before preview")
+                    .output_language(&self.settings, transcript.language);
+                let preview_script =
+                    PreviewScript::new(self.settings.chinese_script, &output_language);
+                let (committed, tentative) = preview_script.convert(&raw_committed, &raw_tentative);
+                if committed != self.last_emitted.0 || tentative != self.last_emitted.1 {
+                    emit_stream_text(&self.tm.app_handle, &committed, &tentative);
+                    if let Some(translator) = &self.translator {
+                        translator.update(&committed, &tentative);
+                    }
+                    self.last_emitted = (committed, tentative);
+                }
+            }
+            Err(EngineError::Cancelled) => {
+                debug!("Live preview stopped by cancel");
+                self.failed = true;
+                self.window_pcm.clear();
+            }
+            Err(e) => {
+                info!(
+                    "Live preview failed ({}); disabling preview for this recording",
+                    e
+                );
+                self.failed = true;
+                self.window_pcm.clear();
+            }
+        }
+    }
+
+    fn finish(self) -> StreamFinalizeReply {
+        if let Some(translator) = &self.translator {
+            translator.stop();
+        }
+        Ok(None)
     }
 }
 
@@ -414,5 +862,180 @@ mod tests {
         assert_eq!(backlog.flush(), None);
         assert_eq!(backlog.acknowledge(), None);
         assert_eq!(backlog.awaiting, 1);
+    }
+
+    #[test]
+    fn stabilizer_commits_lcp_minus_one_across_updates() {
+        let mut stabilizer = PreviewStabilizer::default();
+        assert_eq!(
+            stabilizer.update("one two three"),
+            ("".to_string(), "one two three".to_string())
+        );
+        assert_eq!(
+            stabilizer.update("one two three four"),
+            ("one two".to_string(), "three four".to_string())
+        );
+        assert_eq!(
+            stabilizer.update("one two three four five"),
+            ("one two three".to_string(), "four five".to_string())
+        );
+    }
+
+    #[test]
+    fn stabilizer_matches_words_across_case_and_punctuation() {
+        let mut stabilizer = PreviewStabilizer::default();
+        assert_eq!(
+            stabilizer.update("Привет как дела"),
+            ("".to_string(), "Привет как дела".to_string())
+        );
+        assert_eq!(
+            stabilizer.update("Привет, как дела сегодня"),
+            ("Привет, как".to_string(), "дела сегодня".to_string())
+        );
+    }
+
+    #[test]
+    fn stabilizer_never_shrinks_committed_on_divergence_or_empty() {
+        let mut stabilizer = PreviewStabilizer::default();
+        stabilizer.update("one two three");
+        assert_eq!(
+            stabilizer.update("one two three four"),
+            ("one two".to_string(), "three four".to_string())
+        );
+        assert_eq!(
+            stabilizer.update("one"),
+            ("one two".to_string(), "".to_string())
+        );
+        assert_eq!(
+            stabilizer.update(""),
+            ("one two".to_string(), "".to_string())
+        );
+    }
+
+    #[test]
+    fn stabilizer_freezes_prefix_and_deduplicates_window_overlap() {
+        let mut stabilizer = PreviewStabilizer::default();
+        stabilizer.update("one two three four");
+        assert_eq!(
+            stabilizer.update("one two three four five"),
+            ("one two three".to_string(), "four five".to_string())
+        );
+
+        stabilizer.freeze_window();
+        assert_eq!(stabilizer.frozen_prefix, "one two three");
+
+        // Exact overlap suffix stripped
+        assert_eq!(
+            stabilizer.update("two three four five six"),
+            ("one two three".to_string(), "four five six".to_string())
+        );
+        assert_eq!(
+            stabilizer.update("two three four five six seven"),
+            (
+                "one two three four five".to_string(),
+                "six seven".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn stabilizer_handles_garbled_cut_word_and_pure_overlap() {
+        let mut stabilizer = PreviewStabilizer::default();
+        stabilizer.update("alpha beta gamma delta");
+        stabilizer.update("alpha beta gamma delta epsilon");
+        stabilizer.freeze_window();
+        assert_eq!(stabilizer.frozen_prefix, "alpha beta gamma");
+
+        // Cut split "alpha" -> garbled token followed by 2 matching tail words
+        assert_eq!(
+            stabilizer.update("garbled beta gamma delta"),
+            ("alpha beta gamma".to_string(), "delta".to_string())
+        );
+        // Pure overlap yields empty tentative
+        assert_eq!(
+            stabilizer.update("beta gamma"),
+            ("alpha beta gamma".to_string(), "".to_string())
+        );
+        // Single common word after skip > 0 is NOT falsely stripped
+        assert_eq!(
+            stabilizer.update("fresh gamma next"),
+            (
+                "alpha beta gamma".to_string(),
+                "fresh gamma next".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn scheduler_enforces_sample_thresholds_and_stop_cancel_flags() {
+        let t0 = Instant::now();
+        let mut scheduler = PreviewScheduler::new(true);
+
+        assert!(!scheduler.should_run(7_999, t0, false, false));
+        assert!(!scheduler.should_run(8_000, t0, true, false));
+        assert!(!scheduler.should_run(8_000, t0, false, true));
+        assert!(scheduler.should_run(8_000, t0, false, false));
+
+        scheduler.record_result(8_000, t0, Duration::from_millis(100));
+        let later = t0 + Duration::from_secs(2);
+        assert!(!scheduler.should_run(15_999, later, false, false));
+        assert!(scheduler.should_run(16_000, later, false, false));
+    }
+
+    #[test]
+    fn scheduler_applies_adaptive_gpu_and_cpu_cooldowns() {
+        let t0 = Instant::now();
+
+        let mut gpu = PreviewScheduler::new(true);
+        gpu.record_result(8_000, t0, Duration::from_millis(100));
+        assert_eq!(gpu.cooldown(), Duration::from_millis(350));
+        assert!(!gpu.should_run(16_000, t0 + Duration::from_millis(349), false, false));
+        assert!(gpu.should_run(16_000, t0 + Duration::from_millis(350), false, false));
+
+        gpu.record_result(16_000, t0, Duration::from_millis(400));
+        assert_eq!(gpu.cooldown(), Duration::from_millis(800));
+        assert!(!gpu.should_run(24_000, t0 + Duration::from_millis(799), false, false));
+        assert!(gpu.should_run(24_000, t0 + Duration::from_millis(800), false, false));
+
+        let mut cpu = PreviewScheduler::new(false);
+        cpu.record_result(8_000, t0, Duration::from_millis(100));
+        assert_eq!(cpu.cooldown(), Duration::from_millis(800));
+        assert!(!cpu.should_run(16_000, t0 + Duration::from_millis(799), false, false));
+        assert!(cpu.should_run(16_000, t0 + Duration::from_millis(800), false, false));
+
+        cpu.record_result(16_000, t0, Duration::from_millis(400));
+        assert_eq!(cpu.cooldown(), Duration::from_millis(1_200));
+        assert!(!cpu.should_run(24_000, t0 + Duration::from_millis(1_199), false, false));
+        assert!(cpu.should_run(24_000, t0 + Duration::from_millis(1_200), false, false));
+    }
+
+    #[test]
+    fn scheduler_circuit_breaker_trips_1x_cpu_and_2x_consecutive_gpu() {
+        let t0 = Instant::now();
+        let far = t0 + Duration::from_secs(30);
+
+        let mut cpu = PreviewScheduler::new(false);
+        cpu.record_result(8_000, t0, Duration::from_millis(2_500));
+        assert!(!cpu.is_tripped());
+        assert!(cpu.should_run(16_000, far, false, false));
+
+        cpu.record_result(16_000, t0, Duration::from_millis(2_501));
+        assert!(cpu.is_tripped());
+        assert!(!cpu.should_run(24_000, far, false, false));
+
+        let mut gpu = PreviewScheduler::new(true);
+        gpu.record_result(8_000, t0, Duration::from_millis(2_600));
+        assert!(!gpu.is_tripped());
+        assert!(gpu.should_run(16_000, far, false, false));
+
+        // A fast decode resets the consecutive slow counter.
+        gpu.record_result(16_000, t0, Duration::from_millis(400));
+        assert!(!gpu.is_tripped());
+
+        gpu.record_result(24_000, t0, Duration::from_millis(2_600));
+        assert!(!gpu.is_tripped());
+        gpu.record_result(32_000, t0, Duration::from_millis(2_600));
+        assert!(gpu.is_tripped());
+        assert!(!gpu.should_run(40_000, far, false, false));
     }
 }

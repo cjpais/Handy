@@ -67,6 +67,13 @@ const RecordingOverlay: React.FC = () => {
     committed: "",
     tentative: "",
   });
+  const [streamTranslation, setStreamTranslation] = useState<{
+    committed: string;
+    tentative: string;
+  }>({
+    committed: "",
+    tentative: "",
+  });
   const [phase, setPhase] = useState<StreamPhase>("listening");
   const [workKind, setWorkKind] = useState<StreamWorkKind>("transcribing");
   const [elapsed, setElapsed] = useState(0);
@@ -111,6 +118,7 @@ const RecordingOverlay: React.FC = () => {
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
           setStreamText({ committed: "", tentative: "" });
+          setStreamTranslation({ committed: "", tentative: "" });
         }
 
         await syncLanguageFromSettings();
@@ -146,6 +154,7 @@ const RecordingOverlay: React.FC = () => {
         fadeTimerRef.current = setTimeout(() => {
           setNotice(null);
           setStreamText({ committed: "", tentative: "" });
+          setStreamTranslation({ committed: "", tentative: "" });
         }, OVERLAY_FADE_MS);
       });
 
@@ -168,6 +177,13 @@ const RecordingOverlay: React.FC = () => {
 
       const unlistenStream = await events.streamTextEvent.listen((event) => {
         setStreamText(event.payload);
+      });
+
+      const unlistenTranslation = await listen<{
+        committed: string;
+        tentative: string;
+      }>("stream-translation-event", (event) => {
+        setStreamTranslation(event.payload);
       });
 
       const unlistenPhase = await events.streamPhaseEvent.listen((event) => {
@@ -210,6 +226,7 @@ const RecordingOverlay: React.FC = () => {
         unlistenReady();
         unlistenLevel();
         unlistenStream();
+        unlistenTranslation();
         unlistenPhase();
         unlistenModel();
         clearTimeout(modelLoadTimerRef.current);
@@ -235,7 +252,7 @@ const RecordingOverlay: React.FC = () => {
     // Fade the top edge only once text actually overflows the cap.
     setOverflowing(el.scrollHeight > el.clientHeight + 1);
     if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [streamText]);
+  }, [streamText, streamTranslation]);
 
   // `session` re-runs this when a new Live session starts mid-load (e.g. a
   // retry during a cold load), since the reset doesn't change the other deps.
@@ -356,8 +373,13 @@ const RecordingOverlay: React.FC = () => {
   // ---- Live overlay: a pill that sculpts open into a panel ----
   const liveNotice = state === "live_notice" ? shownNotice : null;
   if (state === "streaming" || liveNotice) {
+    const hasTranslation =
+      streamTranslation.committed.length > 0 ||
+      streamTranslation.tentative.length > 0;
     const hasText =
-      streamText.committed.length > 0 || streamText.tentative.length > 0;
+      streamText.committed.length > 0 ||
+      streamText.tentative.length > 0 ||
+      hasTranslation;
     const working = !liveNotice && phase === "working";
     // A notice keeps the transcript; with none, the panel explains the notice.
     const noticeText =
@@ -411,6 +433,18 @@ const RecordingOverlay: React.FC = () => {
                     <span className="scaret" />
                   )}
                 </p>
+                {hasTranslation && (
+                  <p className="stranslation">
+                    <span className="stranslation-committed">
+                      {streamTranslation.committed
+                        ? streamTranslation.committed + " "
+                        : ""}
+                    </span>
+                    <span className="stranslation-tentative">
+                      {streamTranslation.tentative}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
           </div>

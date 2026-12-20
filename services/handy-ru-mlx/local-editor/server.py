@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import gc
 import json
 import os
@@ -85,6 +87,7 @@ _log_lock = threading.Lock()
 _mlock = threading.Lock()
 _pcache_lock = threading.Lock()
 _preroute_lock = threading.Lock()
+_preview_lock = threading.Lock()
 _tcache_lock = threading.Lock()
 _ecache_lock = threading.Lock()
 _ecache_save_lock = threading.Lock()
@@ -96,6 +99,7 @@ _preroute_timer = None
 _preroute_cancel = None
 _preroute_ev = None
 _preroute_digest = None
+_preview_cancel: threading.Event | None = None
 
 _session_token = secrets.token_hex(32)
 _session_path = None
@@ -557,14 +561,20 @@ def _should_preroute():
 
 def _resolve_post_process_mode():
     default_mode = cfg.get('post_process_mode', 'clear')
-    if default_mode in pgen.DRAFT_MODES or default_mode not in pgen.PROMPTS:
+    if default_mode in pgen.DRAFT_MODES or default_mode == 'en_prompt_live' or default_mode not in pgen.PROMPTS:
         default_mode = 'clear'
     app_modes = cfg.get('post_process_app_modes')
     if isinstance(app_modes, dict) and app_modes:
         bid = _frontmost_bundle_id().lower()
         if bid:
             for k, v in app_modes.items():
-                if isinstance(k, str) and k.lower() == bid and v not in pgen.DRAFT_MODES and v in pgen.PROMPTS:
+                if (
+                    isinstance(k, str)
+                    and k.lower() == bid
+                    and v not in pgen.DRAFT_MODES
+                    and v != 'en_prompt_live'
+                    and v in pgen.PROMPTS
+                ):
                     return v
     return default_mode
 
@@ -692,6 +702,36 @@ def _rewrite(
             last = time.monotonic()
 
 
+def cancel_live_preview() -> None:
+    """Cancel any in-flight live preview translation."""
+    global _preview_cancel
+    with _preview_lock:
+        ev = _preview_cancel
+        _preview_cancel = None
+    if ev is not None:
+        ev.set()
+
+
+def _start_live_preview() -> threading.Event:
+    """Cancel any prior live preview and register a fresh cancellation event."""
+    global _preview_cancel
+    ev = threading.Event()
+    with _preview_lock:
+        prev = _preview_cancel
+        _preview_cancel = ev
+    if prev is not None:
+        prev.set()
+    return ev
+
+
+def _finish_live_preview(ev: threading.Event) -> None:
+    """Clear the active live preview cancellation handle if it still matches."""
+    global _preview_cancel
+    with _preview_lock:
+        if _preview_cancel is ev:
+            _preview_cancel = None
+
+
 def cancel_preroute():
     global _preroute_timer, _preroute_cancel, _preroute_ev, _preroute_digest
     with _preroute_lock:
@@ -810,12 +850,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if cors:
             self.send_header('Access-Control-Allow-Origin', voice.ORIGIN)
-            self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Connection', 'close')
         self.end_headers()
         self.wfile.write(body)
+
+    def send_empty(self, status=204):
+        self.send_response(status)
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Connection', 'close')
+        self.end_headers()
 
     def send_text(self, text):
         body = text.encode('utf-8')
@@ -1147,8 +1193,89 @@ class Handler(BaseHTTPRequestHandler):
                 schedule_preroute(reg, delay=0.15)
             return
 
+        if self.path == '/v1/live/translate-preview':
+            if not self.auth():
+                return
+            if self.headers.get('Host') != self._expected_host():
+                return self.reply({}, 403)
+            size = self._parse_len()
+            if not 0 < size <= 16384:
+                return self.reply({}, 400)
+            raw_bytes = _read_exact(self.rfile, size)
+            if raw_bytes is None:
+                return self.reply({}, 400)
+            try:
+                payload = json.loads(raw_bytes.decode('utf-8', errors='replace'))
+            except Exception:
+                return self.reply({}, 400)
+            if not isinstance(payload, dict):
+                return self.reply({}, 400)
+            raw_text = payload.get('text')
+            raw_ctx = payload.get('context_en', '')
+            if (
+                not isinstance(raw_text, str)
+                or (raw_ctx is not None and not isinstance(raw_ctx, str))
+                or '<|' in raw_text
+                or '<|' in (raw_ctx or '')
+            ):
+                return self.reply({}, 400)
+            if _resolve_post_process_mode() != 'en_prompt' and not cfg.get('live_preview_translate_enabled', False):
+                return self.send_empty(204)
+            text = _apply_personal(raw_text)[0].strip()
+            if not text:
+                return self.send_empty(204)
+            if not _HAS_CYRILLIC.search(text):
+                cancel_live_preview()
+                return self.reply({'translation': text, 'backend': 'passthrough'})
+            context_en = ' '.join((raw_ctx or '').split()[-15:])
+            cancel_ev = _start_live_preview()
+            try:
+                if cfg.get('post_process_backend', 'local') == 'opencode' and ocp.is_enabled(cfg, 'en_prompt'):
+                    try:
+                        out = ocp.translate_preview_ru_en(text, context_en, cfg, cancel_event=cancel_ev)
+                    except Exception:
+                        out = ''
+                    if cancel_ev.is_set():
+                        return self.send_empty(204)
+                    if out:
+                        return self.reply({'translation': out, 'backend': 'opencode'})
+                if loaded is None and cfg.get('lazy_local_model', True) and not cfg.get('live_preview_allow_cold_load', False):
+                    return self.send_empty(204)
+                if not _mlock.acquire(blocking=False):
+                    return self.reply({}, 409)
+                try:
+                    if cancel_ev.is_set():
+                        return self.send_empty(204)
+                    if loaded is None and cfg.get('lazy_local_model', True) and not cfg.get('live_preview_allow_cold_load', False):
+                        return self.send_empty(204)
+                    try:
+                        eng = _ensure_loaded_locked(model)
+                    except Exception:
+                        return self.send_empty(204)
+                    live_input = pgen.format_live_input(text, context_en)
+                    try:
+                        out = pgen.rewrite(
+                            live_input,
+                            'en_prompt_live',
+                            eng,
+                            cancel_event=cancel_ev,
+                            timeout=float(cfg.get('live_preview_mlx_timeout') or 1.8),
+                        )
+                    except Exception:
+                        out = ''
+                    finally:
+                        last = time.monotonic()
+                finally:
+                    _mlock.release()
+                if cancel_ev.is_set() or not out:
+                    return self.send_empty(204)
+                return self.reply({'translation': out, 'backend': 'mlx'})
+            finally:
+                _finish_live_preview(cancel_ev)
+
         if not self.auth():
             return
+        cancel_live_preview()
         cancel_preroute()
         cancel_bg_prompt()
         try:
@@ -1235,6 +1362,7 @@ def load_config(cfg_path=None, cfg_dict=None):
         _prompt_cache.clear()
     with _tcache_lock:
         _translate_cache.clear()
+    cancel_live_preview()
     _ecache_load()
     _originals_load()
     return cfg

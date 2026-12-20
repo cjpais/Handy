@@ -1,4 +1,6 @@
 """Optional OpenCode Go prompt rewriting backend with keep-alive HTTPS, SSE streaming, and CLI fallback."""
+from __future__ import annotations
+
 import http.client
 import json
 import os
@@ -209,7 +211,7 @@ def _http_headers(key, accept):
     }
 
 
-def _call_http_messages(messages, max_tokens, cfg, cancel_event=None, temperature=0.0):
+def _call_http_messages(messages, max_tokens, cfg, cancel_event=None, temperature=0.0, timeout=None):
     """Low-level pooled keep-alive HTTP call returning raw content string or None on failure."""
     _set_last_error(None)
     _set_last_finish_reason(None)
@@ -218,7 +220,7 @@ def _call_http_messages(messages, max_tokens, cfg, cancel_event=None, temperatur
         _set_last_error("no_api_key")
         return None
     scheme, host, port, path = _http_endpoint(cfg)
-    timeout = float(cfg.get("opencode_timeout") or DEFAULT_TIMEOUT)
+    req_timeout = float(timeout) if timeout is not None else float(cfg.get("opencode_timeout") or DEFAULT_TIMEOUT)
     model_id = _model_id_for_http(cfg)
     payload = {
         "model": model_id,
@@ -231,11 +233,20 @@ def _call_http_messages(messages, max_tokens, cfg, cancel_event=None, temperatur
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = _http_headers(key, "application/json")
 
+    deadline = time.monotonic() + req_timeout if timeout is not None else None
     for attempt in range(2):
         if cancel_event is not None and cancel_event.is_set():
             _set_last_error("cancelled")
             return None
-        conn = _acquire_conn(scheme, host, port, timeout)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _set_last_error("timeout")
+                return None
+            attempt_timeout = remaining
+        else:
+            attempt_timeout = req_timeout
+        conn = _acquire_conn(scheme, host, port, attempt_timeout)
         try:
             conn.request("POST", path, body=body, headers=headers)
             resp = conn.getresponse()
@@ -311,6 +322,38 @@ def classify_route(text, cfg, cancel_event=None):
     ):
         return ""
     return result
+
+
+def translate_preview_ru_en(
+    text: str,
+    context_en: str | None,
+    cfg: dict | None,
+    cancel_event: threading.Event | None = None,
+) -> str:
+    """Fast side-effect-free RU->EN live dictation preview via pooled HTTP."""
+    clean_text = (text or "").strip()
+    if not clean_text or len(clean_text) > 2500 or "<|" in clean_text:
+        return ""
+    if cancel_event is not None and cancel_event.is_set():
+        return ""
+    max_tokens = min(160, max(48, len(clean_text.split()) * 3))
+    cfg_timeout = float((cfg or {}).get("live_preview_timeout") or (cfg or {}).get("opencode_timeout") or 2.5)
+    timeout = min(2.5, max(0.2, cfg_timeout))
+    messages = [
+        {"role": "system", "content": pgen.PROMPTS["en_prompt_live"]},
+        {"role": "user", "content": pgen.format_live_input(clean_text, context_en)},
+    ]
+    raw = _call_http_messages(
+        messages,
+        max_tokens=max_tokens,
+        cfg=cfg,
+        cancel_event=cancel_event,
+        temperature=0.0,
+        timeout=timeout,
+    )
+    if cancel_event is not None and cancel_event.is_set():
+        return ""
+    return pgen._clean_output(raw) if raw else ""
 
 
 def _call_http(text, mode, cfg, cancel_event=None):

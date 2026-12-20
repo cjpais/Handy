@@ -1187,22 +1187,24 @@ impl ShortcutAction for TranscribeAction {
             streaming: model_supports_streaming,
             long_form: false,
         };
+        let live_preview = settings.overlay_style == OverlayStyle::Live;
         if !http
             && !partial_send
-            && live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None
+            && live_decode(expected_model, settings.long_form_chunking, live_preview)
+                != LiveDecode::None
         {
-            tm.start_stream(settings.clone());
+            // The stream may also run for plain dictation and hidden overlays.
+            // Never forward partials to the editor in those sessions.
+            let mut stream_settings = settings.clone();
+            stream_settings.post_process_enabled &=
+                live_preview && post_process && edit_start.is_none();
+            tm.start_stream(stream_settings);
         }
         let plan_elapsed = plan_started.elapsed();
 
-        // Sizing the overlay follows the same advertised capability. A model that
-        // doesn't stream (or whose capability is not known yet) gets the compact
-        // pill instead of an oversized transparent live window.
         let overlay_started = Instant::now();
         match settings.overlay_style {
-            OverlayStyle::Live if model_supports_streaming && !partial_send => {
-                utils::show_streaming_overlay(app)
-            }
+            OverlayStyle::Live if !http && !partial_send => utils::show_streaming_overlay(app),
             OverlayStyle::Live | OverlayStyle::Minimal => show_recording_overlay(app),
             OverlayStyle::None => {} // show_overlay_state no-ops on None anyway
         }
@@ -1368,6 +1370,7 @@ impl ShortcutAction for TranscribeAction {
         let rm = Arc::clone(&app.state::<Arc<AudioRecordingManager>>());
         let tm = Arc::clone(&app.state::<Arc<TranscriptionManager>>());
         let hm = Arc::clone(&app.state::<Arc<HistoryManager>>());
+        tm.begin_stop();
         let model_guard = tm.hold_model_for_dictation();
 
         set_tray_state(app, TrayIconState::Transcribing);

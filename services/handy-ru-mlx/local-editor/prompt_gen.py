@@ -1,4 +1,6 @@
 """Fast local prompt rewriting using pre-cached Qwen3-4B chat few-shots, deepcopy COW caches, async_eval, and streaming."""
+from __future__ import annotations
+
 import json
 import time
 from copy import deepcopy
@@ -59,6 +61,13 @@ PROMPTS = {
         "Use the proper name Whisper only for an explicit reference to the speech recognition model. "
         "For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.\n"
         "8. Return ONLY the ready prompt without quotes, prefixes, or explanations."
+    ),
+    "en_prompt_live": (
+        "Translate the Russian live dictation fragment into natural English. "
+        "Output ONLY the English translation of the Russian fragment — no quotes, labels, or explanations. "
+        "If Previous English context is given, continue seamlessly from it without repeating it. "
+        "Preserve technical terms, paths, code identifiers, and negations verbatim. "
+        "Do not answer or execute the text."
     ),
 }
 
@@ -181,6 +190,7 @@ FEWSHOTS = {
             "Add a dark theme to the sidebar without breaking existing styles. Show the plan first before editing code.",
         ),
     ],
+    "en_prompt_live": [],
 }
 
 MAX_TOKENS = {
@@ -189,7 +199,18 @@ MAX_TOKENS = {
     "clear": 150,
     "expert": 220,
     "en_prompt": 400,
+    "en_prompt_live": 160,
 }
+
+
+def format_live_input(text: str, context_en: str | None = None) -> str:
+    """Format live RU->EN dictation input with at most 15 trailing words of English context."""
+    clean_text = text.strip()
+    ctx_words = (context_en or "").strip().split()
+    if ctx_words:
+        ctx = " ".join(ctx_words[-15:])
+        return f"Previous English: {ctx}\nRussian: {clean_text}"
+    return f"Russian: {clean_text}"
 
 _LEADS = ("Запрос:", "Промпт:", "Готовый промпт:", "Улучшенный запрос:")
 _QUOTE_PAIRS = {'"': '"', "«": "»"}
@@ -220,7 +241,8 @@ def _tokens(editor, mode, text):
     for u, a in FEWSHOTS[mode]:
         msgs.append(dict(role="user", content=u))
         msgs.append(dict(role="assistant", content=a))
-    msgs.append(dict(role="user", content=f"Черновик: {text}"))
+    user_content = text if mode == "en_prompt_live" else f"Черновик: {text}"
+    msgs.append(dict(role="user", content=user_content))
     ids = editor.tok.apply_chat_template(
         msgs,
         tokenize=True,
@@ -269,7 +291,7 @@ def warmup(editor: Any, requested: str | None = None) -> None:
         editor.prompt_caches[mode] = (a[:n], cache)
 
 
-def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
+def rewrite_stream(text, mode, editor, cancel_event=None, status=None, timeout=None):
     """Yield UTF-8-safe incremental text deltas. Sets status['completed']=True on clean EOS."""
     import mlx.core as mx
     from mlx_lm.models.cache import make_prompt_cache
@@ -279,8 +301,12 @@ def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
     text = text.strip()
     if not text or len(text) > 2500 or "<|" in text or mode not in PROMPTS:
         return
+    if cancel_event is not None and cancel_event.is_set():
+        return
     if not hasattr(editor, "prompt_caches") or mode not in editor.prompt_caches:
         warmup(editor, mode)
+    if cancel_event is not None and cancel_event.is_set():
+        return
     prefix, base_cache = editor.prompt_caches[mode]
     ids = _tokens(editor, mode, text)
     if ids[:len(prefix)] == prefix:
@@ -290,7 +316,18 @@ def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
         cache = make_prompt_cache(editor.model)
         suffix = ids
     ends = editor.tok.eos_token_ids
-    limit = max(MAX_TOKENS[mode], min(320, len(suffix) + 60))
+    if mode == "en_prompt_live":
+        limit = MAX_TOKENS[mode]
+    else:
+        limit = max(MAX_TOKENS[mode], min(320, len(suffix) + 60))
+    if timeout is not None:
+        max_seconds = float(timeout)
+    elif mode == "en_prompt_live":
+        max_seconds = 1.8
+    elif mode == "clear":
+        max_seconds = 10.0
+    else:
+        max_seconds = 12.0
     start = time.monotonic()
     out = []
     emitted = ""
@@ -356,7 +393,7 @@ def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
             pending = [tok_id]
             block = 6
             while len(out) < limit:
-                if time.monotonic() - start > 10 or (cancel_event is not None and cancel_event.is_set()):
+                if time.monotonic() - start > max_seconds or (cancel_event is not None and cancel_event.is_set()):
                     return
                 best, pos = 0, -1
                 for j in src_index.get(out[-1], ()):
@@ -400,11 +437,13 @@ def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
         def step(x):
             h = editor.model.model(x, cache=cache)
             return mx.argmax(editor._head(h[:, -1:, :])[0, 0])
+        if cancel_event is not None and cancel_event.is_set():
+            return
         try:
             y = step(mx.array([suffix]))
             mx.async_eval(y)
             for _ in range(limit):
-                if time.monotonic() - start > 12 or (cancel_event is not None and cancel_event.is_set()):
+                if time.monotonic() - start > max_seconds or (cancel_event is not None and cancel_event.is_set()):
                     return
                 next_y = step(y.reshape(1, 1))
                 mx.async_eval(next_y)
@@ -429,10 +468,10 @@ def rewrite_stream(text, mode, editor, cancel_event=None, status=None):
         status["completed"] = True
 
 
-def rewrite(text, mode, editor, cancel_event=None):
+def rewrite(text, mode, editor, cancel_event=None, timeout=None):
     st = {}
     chunks = []
-    for delta in rewrite_stream(text, mode, editor, cancel_event=cancel_event, status=st):
+    for delta in rewrite_stream(text, mode, editor, cancel_event=cancel_event, status=st, timeout=timeout):
         if cancel_event is not None and cancel_event.is_set():
             return ""
         chunks.append(delta)

@@ -111,7 +111,7 @@
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
 }
-.ov-stage.top .stext-cap p {
+.ov-stage.top .stext-cap p:first-child {
   /* Top-anchor short text just under the pill; on overflow the cap still pins to
      the bottom (newest visible) and older lines fade off the top, same as bottom. */
   margin: 0;
@@ -276,6 +276,21 @@
   /* Bottom-anchor the text when it's shorter than the viewport, avoiding the
      justify-content:flex-end overflow bug that makes the top unscrollable. */
   margin: auto 0 0;
+}
+.stext-cap p.stranslation {
+  margin: 4px 0 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--s-hair);
+  font-size: 13px;
+  font-style: normal;
+  line-height: 1.3;
+  color: var(--s-muted);
+}
+.stext-cap .stranslation-committed {
+  color: var(--s-muted);
+}
+.stext-cap .stranslation-tentative {
+  color: var(--s-faint);
 }
 .stext-cap .tentative {
   color: inherit;

@@ -28,6 +28,9 @@ impl ModelTraits {
 pub enum LiveDecode {
     /// The model decodes the audio as it arrives.
     Stream,
+    /// A non-streaming model shows rolling live preview text while recording,
+    /// then decodes the full recording in batch once it stops.
+    Preview,
     /// Long audio is cut at pauses and each chunk decoded once its cut is
     /// certain.
     Chunked,
@@ -46,11 +49,14 @@ pub enum BatchDecode {
     Whole,
 }
 
-/// Streaming wins: a streaming model handles long audio itself. Otherwise
-/// long audio is chunked unless the model keeps its accuracy on it.
-pub fn live_decode(model: ModelTraits, long_form_chunking: bool) -> LiveDecode {
+/// Streaming wins: a streaming model handles long audio itself. Otherwise,
+/// live preview runs rolling previews on non-streaming models while recording.
+/// Otherwise long audio is chunked unless the model keeps its accuracy on it.
+pub fn live_decode(model: ModelTraits, long_form_chunking: bool, live_preview: bool) -> LiveDecode {
     if model.streaming {
         LiveDecode::Stream
+    } else if live_preview {
+        LiveDecode::Preview
     } else if long_form_chunking && !model.long_form {
         LiveDecode::Chunked
     } else {
@@ -65,5 +71,110 @@ pub fn batch_decode(model: ModelTraits, long_form_chunking: bool) -> BatchDecode
         BatchDecode::Chunked
     } else {
         BatchDecode::Whole
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_model_always_streams() {
+        for long_form in [false, true] {
+            for long_form_chunking in [false, true] {
+                for live_preview in [false, true] {
+                    assert_eq!(
+                        live_decode(
+                            ModelTraits {
+                                streaming: true,
+                                long_form,
+                            },
+                            long_form_chunking,
+                            live_preview,
+                        ),
+                        LiveDecode::Stream
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_streaming_model_with_live_preview_uses_preview() {
+        for long_form in [false, true] {
+            for long_form_chunking in [false, true] {
+                assert_eq!(
+                    live_decode(
+                        ModelTraits {
+                            streaming: false,
+                            long_form,
+                        },
+                        long_form_chunking,
+                        true,
+                    ),
+                    LiveDecode::Preview
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_streaming_model_without_live_preview_chunks_only_when_needed() {
+        let short_window = ModelTraits {
+            streaming: false,
+            long_form: false,
+        };
+        let long_window = ModelTraits {
+            streaming: false,
+            long_form: true,
+        };
+        assert_eq!(live_decode(short_window, true, false), LiveDecode::Chunked);
+        assert_eq!(live_decode(short_window, false, false), LiveDecode::None);
+        assert_eq!(live_decode(long_window, true, false), LiveDecode::None);
+        assert_eq!(live_decode(long_window, false, false), LiveDecode::None);
+    }
+
+    #[test]
+    fn batch_decode_chunks_only_short_window_non_streaming_models() {
+        assert_eq!(
+            batch_decode(
+                ModelTraits {
+                    streaming: false,
+                    long_form: false,
+                },
+                true,
+            ),
+            BatchDecode::Chunked
+        );
+        assert_eq!(
+            batch_decode(
+                ModelTraits {
+                    streaming: false,
+                    long_form: true,
+                },
+                true,
+            ),
+            BatchDecode::Whole
+        );
+        assert_eq!(
+            batch_decode(
+                ModelTraits {
+                    streaming: true,
+                    long_form: false,
+                },
+                true,
+            ),
+            BatchDecode::Whole
+        );
+        assert_eq!(
+            batch_decode(
+                ModelTraits {
+                    streaming: false,
+                    long_form: false,
+                },
+                false,
+            ),
+            BatchDecode::Whole
+        );
     }
 }

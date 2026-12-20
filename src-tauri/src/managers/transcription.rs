@@ -20,7 +20,8 @@ use crate::managers::model::ModelManager;
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
-    get_settings, AppSettings, ChineseScript, ModelUnloadTimeout, TranscribeAcceleratorSetting,
+    get_settings, AppSettings, ChineseScript, ModelUnloadTimeout, OverlayStyle,
+    TranscribeAcceleratorSetting,
 };
 use anyhow::Result;
 use live::LiveSession;
@@ -40,6 +41,7 @@ use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
 mod chunked;
 mod job;
 mod live;
+mod live_translate;
 pub mod policy;
 
 pub use job::ChunkControl;
@@ -146,6 +148,31 @@ fn drain_ready_frames(
     frames
 }
 
+/// Drain every already-queued `Feed` frame before checking whether to run a
+/// rolling live preview, preserving any trailing `Finalize` or `Cancel` in
+/// `next` so the worker stops immediately.
+fn drain_all_feed_frames(
+    rx: &mpsc::Receiver<StreamCmd>,
+    pcm: &mut Vec<f32>,
+    next: &mut Option<StreamCmd>,
+) -> usize {
+    let mut frames = 0;
+    loop {
+        match rx.try_recv() {
+            Ok(StreamCmd::Feed(frame)) => {
+                pcm.extend(frame);
+                frames += 1;
+            }
+            Ok(cmd) => {
+                *next = Some(cmd);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    frames
+}
+
 #[cfg(test)]
 mod stream_queue_tests {
     use super::*;
@@ -176,6 +203,41 @@ mod stream_queue_tests {
         assert_eq!(drain_ready_frames(&rx, &mut pcm, &mut next), 0);
         assert!(matches!(next, Some(StreamCmd::Finalize { .. })));
     }
+
+    #[test]
+    fn draining_all_feed_frames_stops_at_finalize() {
+        let (tx, rx) = mpsc::channel();
+        let (reply, _) = mpsc::channel();
+        tx.send(StreamCmd::Feed(vec![2.0; MAX_FEED_SAMPLES]))
+            .unwrap();
+        tx.send(StreamCmd::Feed(vec![3.0; MAX_FEED_SAMPLES]))
+            .unwrap();
+        tx.send(StreamCmd::Finalize {
+            reply,
+            samples: 2 * MAX_FEED_SAMPLES + 1,
+        })
+        .unwrap();
+
+        let mut pcm = vec![1.0];
+        let mut next = None;
+        assert_eq!(drain_all_feed_frames(&rx, &mut pcm, &mut next), 2);
+        assert_eq!(pcm.len(), 2 * MAX_FEED_SAMPLES + 1);
+        assert!(matches!(next, Some(StreamCmd::Finalize { .. })));
+    }
+
+    #[test]
+    fn mark_stopping_sets_flag_without_closing_route() {
+        let router = StreamRouter::new();
+        let (_rx, cancelled, stopping) = router.open();
+        assert!(router.is_open());
+        assert!(!stopping.load(Ordering::Acquire));
+        assert!(!cancelled.load(Ordering::Acquire));
+
+        router.mark_stopping();
+        assert!(router.is_open());
+        assert!(stopping.load(Ordering::Acquire));
+        assert!(!cancelled.load(Ordering::Acquire));
+    }
 }
 
 /// Routes real-time audio frames to the active streaming worker. Shared between
@@ -198,6 +260,9 @@ struct Route {
     /// Set by `cancel_stream`, so the worker drops audio still queued ahead
     /// of the `Cancel` instead of decoding it.
     cancelled: Arc<AtomicBool>,
+    /// Set by `begin_stop`, so a rolling preview worker stops starting new
+    /// decodes immediately once recording stop is requested.
+    stopping: Arc<AtomicBool>,
 }
 
 impl StreamRouter {
@@ -209,17 +274,26 @@ impl StreamRouter {
     }
 
     /// Open a fresh command channel for a new streaming session, returning the
-    /// receiver the worker should drain and its cancel flag. Caller must
-    /// ensure no prior channel is still open.
-    fn open(&self) -> (mpsc::Receiver<StreamCmd>, Arc<AtomicBool>) {
+    /// receiver the worker should drain along with its cancel and stopping
+    /// flags. Caller must ensure no prior channel is still open.
+    fn open(&self) -> (mpsc::Receiver<StreamCmd>, Arc<AtomicBool>, Arc<AtomicBool>) {
         let (tx, rx) = mpsc::channel::<StreamCmd>();
         let cancelled = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::new(AtomicBool::new(false));
         *self.route.lock().unwrap() = Some(Route {
             tx,
             cancelled: Arc::clone(&cancelled),
+            stopping: Arc::clone(&stopping),
         });
         self.open.store(true, Ordering::Relaxed);
-        (rx, cancelled)
+        (rx, cancelled, stopping)
+    }
+
+    /// Mark the active route as stopping without closing it.
+    fn mark_stopping(&self) {
+        if let Some(route) = self.route.lock().unwrap().as_ref() {
+            route.stopping.store(true, Ordering::Release);
+        }
     }
 
     /// Take the route out (closing the channel to new feeds), so the caller
@@ -963,17 +1037,26 @@ impl TranscriptionManager {
             warn!("start_stream lost a race with another stream worker");
             return;
         }
-        let (rx, cancelled) = self.router.open();
+        let (rx, cancelled, stopping) = self.router.open();
         self.stream_active.store(false, Ordering::Release);
 
         let manager = self.clone();
-        thread::spawn(move || manager.run_stream_worker(rx, cancelled, worker_id, settings));
+        thread::spawn(move || {
+            manager.run_stream_worker(rx, cancelled, stopping, worker_id, settings)
+        });
+    }
+
+    /// Mark the active live route as stopping without closing it, so rolling
+    /// previews stop launching new decodes before `stop_recording()` completes.
+    pub fn begin_stop(&self) {
+        self.router.mark_stopping();
     }
 
     fn run_stream_worker(
         &self,
         rx: mpsc::Receiver<StreamCmd>,
         cancelled: Arc<AtomicBool>,
+        stopping: Arc<AtomicBool>,
         worker_id: u64,
         settings: AppSettings,
     ) {
@@ -1018,7 +1101,12 @@ impl TranscriptionManager {
             caps.supports_translate,
             caps.languages,
         );
-        let mode = live_decode(ModelTraits::of(&info), settings.long_form_chunking);
+        let live_preview = settings.overlay_style == OverlayStyle::Live;
+        let mode = live_decode(
+            ModelTraits::of(&info),
+            settings.long_form_chunking,
+            live_preview,
+        );
         let Some(mut session) = LiveSession::begin(self, mode, &info, &model_id, settings) else {
             // Nothing to decode live: the recording is transcribed in batch.
             self.router.clear();
@@ -1033,11 +1121,15 @@ impl TranscriptionManager {
         let mut next = None;
         let mut frames = 0;
         let mut batches = 0;
+        let is_preview = session.is_preview();
         while let Some(cmd) = next.take().or_else(|| rx.recv().ok()) {
             match cmd {
                 StreamCmd::Feed(mut pcm) => {
                     if cancelled.load(Ordering::Acquire) {
                         return;
+                    }
+                    if is_preview && stopping.load(Ordering::Acquire) {
+                        continue;
                     }
                     frames += 1;
                     if awaiting_sound {
@@ -1050,17 +1142,37 @@ impl TranscriptionManager {
                             if cancelled.load(Ordering::Acquire) {
                                 return;
                             }
+                            if is_preview && stopping.load(Ordering::Acquire) {
+                                break;
+                            }
                             batches += 1;
                             session.feed(frame);
                         }
+                        if is_preview && stopping.load(Ordering::Acquire) {
+                            continue;
+                        }
                     }
-                    frames += drain_ready_frames(&rx, &mut pcm, &mut next);
+                    if is_preview {
+                        frames += drain_all_feed_frames(&rx, &mut pcm, &mut next);
+                    } else {
+                        frames += drain_ready_frames(&rx, &mut pcm, &mut next);
+                    }
                     if cancelled.load(Ordering::Acquire) {
                         return;
+                    }
+                    if is_preview && stopping.load(Ordering::Acquire) {
+                        continue;
                     }
                     batches += 1;
                     self.touch_activity();
                     session.feed(pcm);
+                    if is_preview
+                        && !matches!(next, Some(StreamCmd::Finalize { .. } | StreamCmd::Cancel))
+                        && !stopping.load(Ordering::Acquire)
+                        && !cancelled.load(Ordering::Acquire)
+                    {
+                        session.maybe_preview(&stopping, &cancelled);
+                    }
                 }
                 StreamCmd::Finalize { reply, samples } => {
                     debug!("Live capture queue: {frames} frames in {batches} batches");
@@ -1095,6 +1207,7 @@ impl TranscriptionManager {
             debug!("Live finalize unavailable: no route");
             return Ok(None);
         };
+        route.stopping.store(true, Ordering::Release);
         let started = Instant::now();
         let (reply_tx, reply_rx) = mpsc::channel();
         let finalize = StreamCmd::Finalize {
@@ -1127,6 +1240,7 @@ impl TranscriptionManager {
     pub fn cancel_stream(&self) {
         if let Some(route) = self.router.take() {
             route.cancelled.store(true, Ordering::Release);
+            route.stopping.store(true, Ordering::Release);
             let _ = route.tx.send(StreamCmd::Cancel);
         }
         self.stream_active.store(false, Ordering::Release);
@@ -1339,7 +1453,17 @@ impl TranscriptionManager {
         } else {
             None
         };
-        let language = plan.decide(speech.as_deref(), |speech, allowed| {
+        self.setup_for_speech(info, settings, plan, speech.as_deref())
+    }
+
+    fn setup_for_speech(
+        &self,
+        info: &LoadedInfo,
+        settings: &AppSettings,
+        plan: &Plan,
+        speech: Option<&[f32]>,
+    ) -> RunSetup {
+        let language = plan.decide(speech, |speech, allowed| {
             let path = self
                 .model_manager
                 .language_detector_path()
