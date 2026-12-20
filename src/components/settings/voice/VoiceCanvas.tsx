@@ -14,7 +14,11 @@ import { listen } from "@tauri-apps/api/event";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { notify } from "@/stores/noticeStore";
-import { voiceApi, type VoiceUiState } from "@/lib/voiceApi";
+import {
+  voiceApi,
+  type VoiceSessionRecordSummary,
+  type VoiceUiState,
+} from "@/lib/voiceApi";
 import "./VoiceCanvas.css";
 
 const k = (name: string) => `settings.voiceMode.${name}`;
@@ -47,6 +51,8 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
   const [sendingToT3, setSendingToT3] = useState(false);
   const [sendingApproval, setSendingApproval] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [records, setRecords] = useState<VoiceSessionRecordSummary[]>([]);
+  const [savingRecord, setSavingRecord] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const prevDiagramCountRef = useRef(0);
 
@@ -58,6 +64,45 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
     (task) =>
       task.work_state === "working" && (task.progress || task.pending_approval),
   );
+
+  useEffect(() => {
+    let disposed = false;
+    const refresh = () => {
+      void voiceApi.listSessionRecords().then(
+        (newRecords) => {
+          if (!disposed) setRecords(newRecords);
+        },
+        (error: unknown) => {
+          if (!disposed) {
+            notify({ title: t(k("actionFailed")), detail: String(error) });
+          }
+        },
+      );
+    };
+    const listener = listen("voice-archive-changed", refresh);
+    refresh();
+    return () => {
+      disposed = true;
+      void listener.then((unlisten) => unlisten());
+    };
+  }, [isActive, t]);
+
+  const handleSaveRecord = async (target: "archive" | "kb" | "wiki") => {
+    setSavingRecord(true);
+    try {
+      if (target === "archive") {
+        const record = await voiceApi.saveSessionRecord();
+        notify({ title: t(k("recordSaved")), detail: record.filename });
+      } else {
+        await voiceApi.promoteSessionRecord(target);
+        notify({ title: t(k("promotionStarted")) });
+      }
+    } catch (error) {
+      notify({ title: t(k("actionFailed")), detail: String(error) });
+    } finally {
+      setSavingRecord(false);
+    }
+  };
 
   // Subscribe to live mic-level events so the shimmering orb breathes with your voice.
   useEffect(() => {
@@ -274,6 +319,43 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
             </span>
           </Button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-strong px-4 py-2">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["archive", "saveRecordButton"],
+              ["kb", "saveToKbButton"],
+              ["wiki", "saveToWikiButton"],
+            ] as const
+          ).map(([target, label]) => (
+            <Button
+              key={target}
+              variant="secondary"
+              size="sm"
+              disabled={!state || busy || savingRecord}
+              onClick={() => void handleSaveRecord(target)}
+            >
+              {t(k(label))}
+            </Button>
+          ))}
+        </div>
+        {records.length > 0 && (
+          <details className="min-w-0 text-xs text-text-secondary">
+            <summary className="cursor-pointer">
+              {t(k("recentSessions"))}
+            </summary>
+            <ul className="mt-1 space-y-1">
+              {records.map((record) => (
+                <li key={record.id} title={record.path} className="break-all">
+                  {record.title} ·{" "}
+                  {new Date(record.created_at_ms).toLocaleString()}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
 
       {liveTasks.length > 0 && (

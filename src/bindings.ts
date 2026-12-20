@@ -139,6 +139,30 @@ async voiceSendPlanToT3(threadId: string | null) : Promise<Result<string, string
     else return { status: "error", error: e  as any };
 }
 },
+async voiceSaveSessionRecord() : Promise<Result<VoiceSessionRecordSummary, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_save_session_record") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceListSessionRecords(limit: number | null) : Promise<Result<VoiceSessionRecordSummary[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_list_session_records", { limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voicePromoteSessionRecord(recordId: string | null, target: string) : Promise<Result<VoiceTaskDto, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_promote_session_record", { recordId, target }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async voiceGetOverlayPosition() : Promise<VoiceOverlayPosition | null> {
     return await TAURI_INVOKE("voice_get_overlay_position");
 },
@@ -1712,6 +1736,7 @@ export type VoiceOverlayPosition = { x: number; y: number }
 export type VoiceSnippet = { id: string; trigger: string; expansion: string; enabled?: boolean }
 export type VoiceStartArgs = { hermes_mode: HermesMode | null; hermes_url: string | null; mode: string | null; t3_thread_id: string | null; provider_id: string | null; model: string | null; workspace_path: string | null; plan_path: string | null; plan_title: string | null; aec_mode: string | null }
 export type VoiceT3ThreadDto = { id: string; title: string; project: string | null }
+export type VoiceSessionRecordSummary = { id: string; filename: string; path: string; title: string; created_at_ms: number; turn_count: number; diagram_count: number; mode: string }
 export type VoiceTaskDto = { task_id: string; label: string; child_thread_id: string | null; work_state: string; summary: string | null; announced: boolean; progress: string | null; pending_approval: VoiceApprovalDto | null }
 export type VoiceTranscriptItemDto = { id: number; role: string; content: string; interrupted: boolean; tools_used: string[]; timestamp_ms: number }
 export type VoiceUiState = { active: boolean; conversation_state: string; mode: string; turn_count: number; provider_id: string | null; model: string | null; t3_thread_id: string | null; hermes_mode: HermesMode; hermes_connected: boolean; saved_hermes_mode: HermesMode; saved_hermes_url: string | null; saved_mode: string; saved_aec_mode: string; saved_t3_thread_id: string | null; saved_provider_id: string | null; saved_model: string | null; saved_workspace_path: string | null; tts_state: string; tts_speaking: boolean; piper_available: boolean; tts_model_path: string | null; plan_title: string; plan_goal: string; plan_markdown: string; handoff_markdown: string; plan_path: string | null; tasks: VoiceTaskDto[]; diagrams: VoiceDiagramDto[]; transcript: VoiceTranscriptItemDto[]; last_error: string | null }

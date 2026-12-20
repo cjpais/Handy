@@ -1,4 +1,5 @@
 pub mod aec;
+pub mod archive;
 mod chunking;
 pub mod commands;
 pub mod convo;

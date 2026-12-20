@@ -37,6 +37,19 @@ pub fn voice_tool_definitions(
         json!({
             "type": "function",
             "function": {
+                "name": "save_voice_record",
+                "description": "Save the current voice session as local Markdown, or start a Hermes promotion to KB or Wiki. Call only when the user explicitly asks to save the recording or promote the session to the specified destination.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target": { "type": "string", "enum": ["archive", "kb", "wiki"], "default": "archive" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "draw_diagram",
                 "description": "Create or update a live Mermaid diagram in the Handy Voice Canvas (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram). Use clean Mermaid syntax without markdown fences.",
                 "parameters": {
@@ -246,6 +259,7 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
         | "steer_hermes_task"
         | "approve_hermes_task"
         | "hermes_status" => execute_hermes_tool(name, &args, ctx).await,
+        "save_voice_record" => save_voice_record(raw_args, ctx).await,
         "draw_diagram" => {
             let id = args
                 .get("id")
@@ -438,6 +452,36 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
     }
 }
 
+async fn save_voice_record(raw_args: &str, ctx: &VoiceToolContext) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Args {
+        target: Option<String>,
+    }
+    let args: Args = serde_json::from_str(raw_args).map_err(|error| error.to_string())?;
+    let convo = ctx
+        .convo
+        .as_ref()
+        .ok_or("Voice conversation manager unavailable")?;
+    if ctx.cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Voice session save cancelled".into());
+    }
+    match args.target.as_deref().unwrap_or("archive") {
+        "archive" => convo
+            .save_current_session_record()
+            .map(|record| format!("Saved voice session '{}'.", record.title)),
+        target @ ("kb" | "wiki") => convo
+            .promote_session_record_with_cancel(None, target, &ctx.cancel)
+            .await
+            .map(|record| {
+                format!(
+                    "Started Hermes task '{}' (id={}).",
+                    record.label, record.task_id
+                )
+            }),
+        _ => Err("Save target must be archive, kb, or wiki".into()),
+    }
+}
+
 async fn execute_hermes_tool(
     name: &str,
     args: &Value,
@@ -622,8 +666,15 @@ mod tests {
     fn tool_definitions_include_workspace_tools_only_when_configured() {
         let without_ws = voice_tool_definitions(false, true, false);
         let with_ws = voice_tool_definitions(true, true, false);
-        assert_eq!(without_ws.len(), 6);
-        assert_eq!(with_ws.len(), 9);
+        assert!(without_ws
+            .iter()
+            .any(|tool| tool["function"]["name"] == "save_voice_record"));
+        for name in ["search_workspace", "read_workspace_file", "git_status"] {
+            assert!(!without_ws
+                .iter()
+                .any(|tool| tool["function"]["name"] == name));
+            assert!(with_ws.iter().any(|tool| tool["function"]["name"] == name));
+        }
     }
     #[test]
     fn hermes_tools_coexist_with_t3_tools_only_when_connected() {

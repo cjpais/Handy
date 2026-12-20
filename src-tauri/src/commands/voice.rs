@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{get_settings, write_settings};
 use crate::voice::{
+    archive::VoiceSessionRecordSummary,
     convo::DelegatedTaskRecord,
     hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
     t3_bridge::{resolve_t3_connection, T3Bridge},
@@ -421,6 +422,53 @@ pub async fn voice_send_plan_to_t3(
         .try_state::<Arc<VoiceConversationManager>>()
         .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
     convo.send_plan_to_t3(thread_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_save_session_record(
+    app: AppHandle,
+) -> Result<VoiceSessionRecordSummary, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or("Voice conversation manager unavailable")?;
+    let convo = Arc::clone(convo.inner());
+    tokio::task::spawn_blocking(move || convo.save_current_session_record())
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_list_session_records(
+    app: AppHandle,
+    limit: Option<usize>,
+) -> Result<Vec<VoiceSessionRecordSummary>, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or("Voice conversation manager unavailable")?;
+    let convo = Arc::clone(convo.inner());
+    tokio::task::spawn_blocking(move || {
+        convo.list_session_records(limit.unwrap_or(5).clamp(1, 100))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_promote_session_record(
+    app: AppHandle,
+    record_id: Option<String>,
+    target: String,
+) -> Result<VoiceTaskDto, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or("Voice conversation manager unavailable")?;
+    convo
+        .promote_session_record(record_id.as_deref(), &target)
+        .await
+        .map(Into::into)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]

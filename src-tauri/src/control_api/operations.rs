@@ -103,6 +103,7 @@ pub(crate) enum Operation {
     VoiceConvoSend,
     VoiceT3Threads,
     VoiceGetPlan,
+    VoiceSearchSessions,
     VoiceUpdatePlan,
     VoiceDelegateTask,
     VoiceListTasks,
@@ -517,6 +518,34 @@ impl Control {
                     .list_threads(args.limit.unwrap_or(20))
                     .await
                     .map_err(|e| ApiError(502, e))
+            }
+            VoiceSearchSessions => {
+                #[derive(Deserialize)]
+                struct Args {
+                    query: String,
+                    limit: Option<usize>,
+                }
+                let Args { query, limit } = decode(arguments)?;
+                let limit = limit.unwrap_or(10);
+                if query.trim().is_empty() {
+                    return Err(ApiError(400, "query must not be empty".into()));
+                }
+                if !(1..=20).contains(&limit) {
+                    return Err(ApiError(400, "limit must be between 1 and 20".into()));
+                }
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let convo = Arc::clone(convo.inner());
+                let hits = tokio::task::spawn_blocking(move || {
+                    convo.search_session_records(&query, limit)
+                })
+                .await
+                .map_err(|err| ApiError::internal(err.to_string()))?
+                .map_err(ApiError::internal)?;
+                serialize(&hits)
             }
             VoiceGetPlan => {
                 let convo = app

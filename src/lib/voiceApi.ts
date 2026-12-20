@@ -1,4 +1,4 @@
-import type { VoiceTaskDto } from "@/bindings";
+import type { VoiceSessionRecordSummary, VoiceTaskDto } from "@/bindings";
 import { invoke } from "@tauri-apps/api/core";
 
 export type VoiceModeKind =
@@ -16,7 +16,7 @@ export interface HermesHealthStatus {
 
 export type VoiceAecMode = "web_rtc_aec3" | "bypass";
 
-export type { VoiceTaskDto } from "@/bindings";
+export type { VoiceSessionRecordSummary, VoiceTaskDto } from "@/bindings";
 
 export type HermesApprovalDecision = "once" | "session" | "always" | "deny";
 
@@ -89,6 +89,17 @@ export interface VoiceStartArgs {
 }
 
 export const voiceApi = {
+  saveSessionRecord: () =>
+    invoke<VoiceSessionRecordSummary>("voice_save_session_record"),
+  listSessionRecords: (limit = 5) =>
+    invoke<VoiceSessionRecordSummary[]>("voice_list_session_records", {
+      limit,
+    }),
+  promoteSessionRecord: (target: "kb" | "wiki", recordId?: string) =>
+    invoke<VoiceTaskDto>("voice_promote_session_record", {
+      target,
+      recordId: recordId ?? null,
+    }),
   checkHermesStatus: (hermesUrl: string) =>
     invoke<HermesHealthStatus>("voice_check_hermes_status", { hermesUrl }),
   getState: () => invoke<VoiceUiState>("voice_get_state"),

@@ -246,6 +246,7 @@ fn rest_operation(
         ("POST", "/v1/voice/convo/send") => VoiceConvoSend,
         ("GET", "/v1/voice/t3/threads") => VoiceT3Threads,
         ("GET", "/v1/voice/plan") => VoiceGetPlan,
+        ("POST", "/v1/voice/sessions/search") => VoiceSearchSessions,
         ("POST", "/v1/voice/plan") => VoiceUpdatePlan,
         ("POST", "/v1/voice/delegate") => VoiceDelegateTask,
         ("GET", "/v1/voice/tasks") => VoiceListTasks,
@@ -377,6 +378,12 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/voice/diagram", "").unwrap();
         assert_eq!(operation, Operation::VoiceDrawDiagram);
         assert_eq!(args, diagram);
+
+        let search = json!({"query":"Mermaid plan","limit":3});
+        request.body = serde_json::to_vec(&search).unwrap();
+        let (operation, args) = rest_operation(&request, "/v1/voice/sessions/search", "").unwrap();
+        assert_eq!(operation, Operation::VoiceSearchSessions);
+        assert_eq!(args, search);
 
         request.body.clear();
         for (method, path, expected_op) in [

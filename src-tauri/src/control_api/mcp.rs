@@ -106,6 +106,10 @@ fn tools() -> Vec<Tool> {
         ("handy_voice_t3_threads", "List active T3 Code threads reachable over T3's local MCP endpoint.", VoiceT3Threads, json!({
             "limit":{"type":"integer","minimum":1,"maximum":50}
         }), &[]),
+        ("handy_search_voice_sessions", "Search local archived voice sessions for all query terms and return matching snippets.", VoiceSearchSessions, json!({
+            "query":{"type":"string","minLength":1},
+            "limit":{"type":"integer","minimum":1,"maximum":20,"default":10}
+        }), &["query"]),
         ("handy_voice_get_plan", "Read the current Voice Brainstorm Mode living plan (structured JSON and rendered markdown).", VoiceGetPlan, json!({}), &[]),
         ("handy_voice_update_plan", "Apply a structured patch (goal, decisions, architecture, open questions, next steps) to the living plan markdown file.", VoiceUpdatePlan, json!({
             "title":{"type":"string"},
@@ -179,11 +183,17 @@ where
         }
         Some("ping") => json!({}),
         Some("tools/list") => {
-            let tools: Vec<_> = tools().into_iter().map(|tool| json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": {"type":"object","properties":tool.properties,"required":tool.required},
-            })).collect();
+            let tools: Vec<_> = tools().into_iter().map(|tool| {
+                let mut item = json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "inputSchema": {"type":"object","properties":tool.properties,"required":tool.required},
+                });
+                if tool.operation == Operation::VoiceSearchSessions {
+                    item["annotations"] = json!({"readOnlyHint":true});
+                }
+                item
+            }).collect();
             json!({"tools": tools})
         }
         Some("tools/call") => {
@@ -300,6 +310,7 @@ mod tests {
                 "handy_voice_convo_status",
                 "handy_voice_convo_send",
                 "handy_voice_t3_threads",
+                "handy_search_voice_sessions",
                 "handy_voice_get_plan",
                 "handy_voice_update_plan",
                 "handy_voice_delegate_task",
@@ -403,6 +414,11 @@ mod tests {
                 "handy_voice_t3_threads",
                 Operation::VoiceT3Threads,
                 json!({"limit":10}),
+            ),
+            (
+                "handy_search_voice_sessions",
+                Operation::VoiceSearchSessions,
+                json!({"query":"living plan","limit":2}),
             ),
             ("handy_voice_get_plan", Operation::VoiceGetPlan, json!({})),
             (
