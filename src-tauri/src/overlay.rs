@@ -906,6 +906,9 @@ static OVERLAY_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Set while Voice Conversation Mode owns the always-on-top floating orb overlay.
 static VOICE_OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// Remembered logical `(x, y)` position when the user drags the floating Voice Mode orb.
+static VOICE_OVERLAY_CUSTOM_POS: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
 /// Tracks whether gtk-layer-shell was successfully initialized (Linux only).
 /// Used to skip layer-shell calls when the window is a regular fallback.
 #[cfg(target_os = "linux")]

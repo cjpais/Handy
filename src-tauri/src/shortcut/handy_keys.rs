@@ -459,8 +459,10 @@ pub fn init_shortcuts(app: &AppHandle) -> Result<(), String> {
 
 /// Register a shortcut
 pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
-        && binding.current_binding.trim().is_empty()
+    if matches!(
+        binding.id.as_ref(),
+        "edit_selection" | "reedit_last" | "voice_mode"
+    ) && binding.current_binding.trim().is_empty()
     {
         return Ok(());
     }
@@ -472,8 +474,10 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
 
 /// Unregister a shortcut
 pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
-        && binding.current_binding.trim().is_empty()
+    if matches!(
+        binding.id.as_ref(),
+        "edit_selection" | "reedit_last" | "voice_mode"
+    ) && binding.current_binding.trim().is_empty()
     {
         return Ok(());
     }

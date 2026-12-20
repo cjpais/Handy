@@ -75,8 +75,10 @@ pub fn validate_shortcut(raw: &str) -> Result<(), String> {
 
 /// Register a shortcut using Tauri's global-shortcut plugin
 pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
-        && binding.current_binding.trim().is_empty()
+    if matches!(
+        binding.id.as_ref(),
+        "edit_selection" | "reedit_last" | "voice_mode"
+    ) && binding.current_binding.trim().is_empty()
     {
         return Ok(());
     }
@@ -146,8 +148,10 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
 
 /// Unregister a shortcut from Tauri's global-shortcut plugin
 pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    if matches!(binding.id.as_ref(), "edit_selection" | "reedit_last")
-        && binding.current_binding.trim().is_empty()
+    if matches!(
+        binding.id.as_ref(),
+        "edit_selection" | "reedit_last" | "voice_mode"
+    ) && binding.current_binding.trim().is_empty()
     {
         return Ok(());
     }
