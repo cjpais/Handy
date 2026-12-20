@@ -1193,7 +1193,8 @@ language_detection_window_secs?: number;
  * not gated on this — that follows model capability. Migrated from the old
  * `overlay_position` (position `none` → style `None`).
  */
-overlay_style?: OverlayStyle }
+overlay_style?: OverlayStyle; voice_tts_piper_path?: string | null; voice_tts_model_path?: string | null; voice_tts_length_scale?: number; voice_tts_volume?: number; voice_aec_mode?: AecMode; voice_fast_silence_ms?: number; voice_incomplete_silence_ms?: number }
+export type AecMode = "web_rtc_aec3" | "bypass"
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AutoUnavailableReason = 

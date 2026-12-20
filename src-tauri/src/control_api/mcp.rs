@@ -59,6 +59,28 @@ fn tools() -> Vec<Tool> {
         ("handy_toggle_recording", "Toggle dictation, dictation with post-processing, or voice editing of the selected text.", Toggle, json!({"mode":{"type":"string","enum":["transcribe","post_process","edit_selection"]},"post_process":{"type":"boolean","default":false}}), &[]),
         ("handy_reedit_last", "Run post-processing again on the last pasted dictation.", ReeditLast, json!({}), &[]),
         ("handy_cancel", "Cancel the current dictation operation.", Cancel, json!({}), &[]),
+        ("handy_voice_speak", "Speak text through Handy's local Piper TTS player with instant shortcut interruption.", VoiceSpeak, json!({
+            "text":{"type":"string"},
+            "interrupt":{"type":"boolean","default":true},
+            "max_sentences":{"type":"integer","minimum":1},
+            "length_scale":{"type":"number","minimum":0.5,"maximum":2.0},
+            "model_path":{"type":"string"}
+        }), &["text"]),
+        ("handy_voice_stop", "Immediately stop active voice playback and clear queued sentences.", VoiceStop, json!({}), &[]),
+        ("handy_voice_pause", "Pause active voice playback while keeping the current playback position.", VoicePause, json!({}), &[]),
+        ("handy_voice_resume", "Resume paused voice playback from where it stopped.", VoiceResume, json!({}), &[]),
+        ("handy_voice_status", "Inspect Handy's voice TTS playback state, epoch, queue, and Piper availability.", VoiceStatus, json!({}), &[]),
+        ("handy_voice_session_start", "Start continuous hands-free Voice Mode listening with AEC, Silero VAD barge-in, natural-pause endpointing, and local voice commands.", VoiceSessionStart, json!({
+            "aec_mode":{"type":"string","enum":["web_rtc_aec3","bypass"]},
+            "fast_silence_ms":{"type":"integer","minimum":350,"maximum":1500},
+            "incomplete_silence_ms":{"type":"integer","minimum":1200,"maximum":4000}
+        }), &[]),
+        ("handy_voice_session_stop", "Stop continuous Voice Mode listening and release the voice microphone.", VoiceSessionStop, json!({}), &[]),
+        ("handy_voice_session_status", "Inspect Voice Mode session state, AEC mode, barge-in count, and committed turn count.", VoiceSessionStatus, json!({}), &[]),
+        ("handy_voice_poll_events", "Poll Voice Mode events (barge-in, local commands, committed turns, cancel execution) since a sequence number.", VoicePollEvents, json!({
+            "since":{"type":"integer","minimum":0},
+            "limit":{"type":"integer","minimum":1,"maximum":200}
+        }), &[]),
     ]
     .into_iter()
     .map(|(name, description, operation, properties, required)| Tool { name, description, operation, properties, required })
@@ -219,6 +241,15 @@ mod tests {
                 "handy_toggle_recording",
                 "handy_reedit_last",
                 "handy_cancel",
+                "handy_voice_speak",
+                "handy_voice_stop",
+                "handy_voice_pause",
+                "handy_voice_resume",
+                "handy_voice_status",
+                "handy_voice_session_start",
+                "handy_voice_session_stop",
+                "handy_voice_session_status",
+                "handy_voice_poll_events",
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
@@ -258,6 +289,35 @@ mod tests {
                 "handy_toggle_recording",
                 Operation::Toggle,
                 json!({"mode":"edit_selection"}),
+            ),
+            (
+                "handy_voice_speak",
+                Operation::VoiceSpeak,
+                json!({"text":"Привет!","interrupt":true}),
+            ),
+            ("handy_voice_stop", Operation::VoiceStop, json!({})),
+            ("handy_voice_pause", Operation::VoicePause, json!({})),
+            ("handy_voice_resume", Operation::VoiceResume, json!({})),
+            ("handy_voice_status", Operation::VoiceStatus, json!({})),
+            (
+                "handy_voice_session_start",
+                Operation::VoiceSessionStart,
+                json!({"aec_mode":"web_rtc_aec3"}),
+            ),
+            (
+                "handy_voice_session_stop",
+                Operation::VoiceSessionStop,
+                json!({}),
+            ),
+            (
+                "handy_voice_session_status",
+                Operation::VoiceSessionStatus,
+                json!({}),
+            ),
+            (
+                "handy_voice_poll_events",
+                Operation::VoicePollEvents,
+                json!({"since":0,"limit":10}),
             ),
         ] {
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{

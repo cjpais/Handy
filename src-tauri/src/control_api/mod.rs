@@ -230,6 +230,15 @@ fn rest_operation(
         ("POST", "/v1/control/toggle") => Toggle,
         ("POST", "/v1/control/cancel") => Cancel,
         ("POST", "/v1/control/reedit-last") => ReeditLast,
+        ("POST", "/v1/voice/speak") => VoiceSpeak,
+        ("POST", "/v1/voice/stop") => VoiceStop,
+        ("POST", "/v1/voice/pause") => VoicePause,
+        ("POST", "/v1/voice/resume") => VoiceResume,
+        ("GET", "/v1/voice/status") => VoiceStatus,
+        ("POST", "/v1/voice/session/start") => VoiceSessionStart,
+        ("POST", "/v1/voice/session/stop") => VoiceSessionStop,
+        ("GET", "/v1/voice/session/status") => VoiceSessionStatus,
+        ("GET", "/v1/voice/events") => VoicePollEvents,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
@@ -269,9 +278,23 @@ fn rest_operation(
             }
             Value::Object(args)
         }
+        VoicePollEvents => {
+            let mut args = serde_json::Map::new();
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                let number = || ApiError::bad(format!("Invalid {key}"));
+                let parsed = match key.as_ref() {
+                    "since" => json!(value.parse::<u64>().map_err(|_| number())?),
+                    "limit" => json!(value.parse::<usize>().map_err(|_| number())?),
+                    _ => continue,
+                };
+                args.insert(key.into_owned(), parsed);
+            }
+            Value::Object(args)
+        }
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
-        | ListProfiles | ListReplacements | ListSnippets | ReeditLast => json!({}),
-        Toggle if request.body.is_empty() => json!({}),
+        | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
+        | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus => json!({}),
+        Toggle | VoiceSessionStart if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
                 .map_err(|_| ApiError::bad("Invalid JSON body"))?;

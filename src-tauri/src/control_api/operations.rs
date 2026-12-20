@@ -60,12 +60,25 @@ pub(crate) enum Operation {
     Toggle,
     Cancel,
     ReeditLast,
+    VoiceSpeak,
+    VoiceStop,
+    VoicePause,
+    VoiceResume,
+    VoiceStatus,
+    VoiceSessionStart,
+    VoiceSessionStop,
+    VoiceSessionStatus,
+    VoicePollEvents,
 }
 
 impl Operation {
     pub fn success_status(self) -> u16 {
         match self {
-            Self::DownloadModel | Self::TranscribeFile | Self::Toggle | Self::ReeditLast => 202,
+            Self::DownloadModel
+            | Self::TranscribeFile
+            | Self::Toggle
+            | Self::ReeditLast
+            | Self::VoiceSpeak => 202,
             _ => 200,
         }
     }
@@ -107,6 +120,12 @@ impl Control {
                         Vec::new()
                     })
                 };
+                let voice_tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .map(|tts| tts.status());
+                let voice_session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .map(|session| session.status());
                 Ok(json!({
                     "version": VERSION,
                     "is_recording": is_recording,
@@ -119,6 +138,8 @@ impl Control {
                     "available_microphones": devices_or_empty(microphones),
                     "available_output_devices": devices_or_empty(outputs),
                     "active_notices": crate::notices::get_active_notices(app.state()),
+                    "voice_tts": voice_tts,
+                    "voice_session": voice_session,
                 }))
             }
             GetSettings => serialize(redact(get_settings(app))),
@@ -218,6 +239,93 @@ impl Control {
                 .await
                 .map_err(ApiError::internal)?;
                 Ok(json!({"ok": true}))
+            }
+            VoiceSpeak => {
+                let request: crate::voice::SpeakRequest = decode(arguments)?;
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || tts.speak(request))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(ApiError::bad)?;
+                serialize(status)
+            }
+            VoiceStop => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.stop_now("api"))
+            }
+            VoicePause => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.pause())
+            }
+            VoiceResume => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.resume())
+            }
+            VoiceStatus => {
+                let tts = app
+                    .try_state::<Arc<crate::voice::TtsManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?;
+                serialize(tts.status())
+            }
+            VoiceSessionStart => {
+                let request: crate::voice::StartSessionRequest = decode(arguments)?;
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || session.start(request))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|error| ApiError(409, error))?;
+                serialize(status)
+            }
+            VoiceSessionStop => {
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?
+                    .inner()
+                    .clone();
+                let status = tokio::task::spawn_blocking(move || session.stop())
+                    .await
+                    .map_err(ApiError::internal)?;
+                serialize(status)
+            }
+            VoiceSessionStatus => {
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?;
+                serialize(session.status())
+            }
+            VoicePollEvents => {
+                #[derive(Deserialize, Default)]
+                struct PollArgs {
+                    #[serde(default)]
+                    since: u64,
+                    limit: Option<usize>,
+                }
+                let args: PollArgs = decode(arguments)?;
+                let limit = args.limit.unwrap_or(50).clamp(1, 200);
+                let session = app
+                    .try_state::<Arc<crate::voice::VoiceSessionManager>>()
+                    .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?;
+                let events = session.poll_events(args.since, limit);
+                let next_since = events.last().map(|e| e.seq).unwrap_or(args.since);
+                Ok(json!({
+                    "events": events,
+                    "next_since": next_since,
+                    "session": session.status(),
+                }))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement

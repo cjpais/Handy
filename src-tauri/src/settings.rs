@@ -681,6 +681,20 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
+    #[serde(default)]
+    pub voice_tts_piper_path: Option<String>,
+    #[serde(default)]
+    pub voice_tts_model_path: Option<String>,
+    #[serde(default = "default_voice_tts_length_scale")]
+    pub voice_tts_length_scale: f32,
+    #[serde(default = "default_voice_tts_volume")]
+    pub voice_tts_volume: f32,
+    #[serde(default)]
+    pub voice_aec_mode: crate::voice::AecMode,
+    #[serde(default = "default_voice_fast_silence_ms")]
+    pub voice_fast_silence_ms: u64,
+    #[serde(default = "default_voice_incomplete_silence_ms")]
+    pub voice_incomplete_silence_ms: u64,
 }
 
 fn default_model() -> String {
@@ -824,6 +838,22 @@ fn default_recording_retention_period() -> RecordingRetentionPeriod {
 
 fn default_audio_feedback_volume() -> f32 {
     1.0
+}
+
+fn default_voice_tts_length_scale() -> f32 {
+    1.0
+}
+
+fn default_voice_tts_volume() -> f32 {
+    1.0
+}
+
+fn default_voice_fast_silence_ms() -> u64 {
+    550
+}
+
+fn default_voice_incomplete_silence_ms() -> u64 {
+    2100
 }
 
 fn default_sound_theme() -> SoundTheme {
@@ -1250,6 +1280,13 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
+        voice_tts_piper_path: None,
+        voice_tts_model_path: None,
+        voice_tts_length_scale: default_voice_tts_length_scale(),
+        voice_tts_volume: default_voice_tts_volume(),
+        voice_aec_mode: crate::voice::AecMode::default(),
+        voice_fast_silence_ms: default_voice_fast_silence_ms(),
+        voice_incomplete_silence_ms: default_voice_incomplete_silence_ms(),
     }
 }
 

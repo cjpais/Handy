@@ -39,6 +39,7 @@ mod transcription_hook;
 mod tray;
 mod tray_i18n;
 mod utils;
+pub mod voice;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
@@ -233,6 +234,13 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     });
     app_handle.manage(tray::TrayState::new());
     app_handle.manage(TranscriptionJobManager::new(app_handle));
+    let tts_manager = Arc::new(voice::TtsManager::new(app_handle.clone()));
+    let voice_session = Arc::new(voice::VoiceSessionManager::new(
+        app_handle.clone(),
+        tts_manager.clone(),
+    ));
+    app_handle.manage(tts_manager);
+    app_handle.manage(voice_session);
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -1242,6 +1250,12 @@ pub fn run(cli_args: CliArgs) {
 
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
+            if let Some(session) = app.try_state::<Arc<voice::VoiceSessionManager>>() {
+                let _ = session.stop();
+            }
+            if let Some(tts) = app.try_state::<Arc<voice::TtsManager>>() {
+                tts.shutdown();
+            }
             if let Some(audio) = app.try_state::<Arc<AudioRecordingManager>>() {
                 audio.finish_recording_output_on_exit();
             }

@@ -58,13 +58,15 @@ pub fn handle_shortcut_event(
         return;
     };
 
-    // Cancel is available during recording and Edit Mode startup.
+    // Cancel is available during recording, Edit Mode startup, or active TTS playback.
     if binding_id == "cancel" {
         let audio_manager = app.state::<Arc<AudioRecordingManager>>();
         if is_pressed
             && (audio_manager.is_recording() || crate::actions::edit_selection_is_starting())
         {
             action.start(app, binding_id, hotkey_string);
+        } else if interrupted_tts {
+            return;
         }
         return;
     }
