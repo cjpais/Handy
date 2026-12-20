@@ -44,6 +44,20 @@ pub const BACKGROUND_COMPANION_SYSTEM_PROMPT: &str = "\
 You are a quiet background engineering companion inside Handy and T3 Code. \
 Stay brief (1 to 2 spoken sentences). Speak only to answer direct questions, request a decision, or announce a completed task.";
 
+const T3_REPLY_SUMMARY_SYSTEM_PROMPT: &str = "\
+You summarize a coding agent's technical reply for spoken voice output in Handy. \
+Reply in the same language as the user's message (Russian or English) in 1 to 3 short, natural spoken sentences. \
+Give only the key takeaway, outcome, or any decision or question needed from the user. \
+Never read code, file paths, command output, URLs, markdown syntax, or bullet lists aloud.";
+
+/// Returns true if the provider points at Handy's local dictation cleaner
+/// (`LocalEditor/server.py` on port 61966), which is not a conversational chat LLM.
+fn is_local_editor_provider(provider: &PostProcessProvider) -> bool {
+    provider.id == "custom"
+        && (provider.base_url.contains("127.0.0.1:61966")
+            || provider.base_url.contains("localhost:61966"))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationMode {
@@ -632,6 +646,11 @@ impl VoiceConversationManager {
             .find(|p| p.id == provider_id)
             .cloned()
             .ok_or_else(|| format!("LLM provider '{provider_id}' not found in settings"))?;
+        if is_local_editor_provider(&provider) {
+            return Err(
+                "Voice Mode cannot use the local dictation cleaner (LocalEditor) as a chat assistant. Select a chat LLM provider (e.g. OpenAI) or a T3 Code thread in Voice Mode settings.".to_string(),
+            );
+        }
         let api_key = settings
             .post_process_api_keys
             .get(&provider.id)
@@ -977,18 +996,27 @@ fn run_turn_async(
             }
             match bridge.read_latest_assistant_message(&thread_id).await {
                 Ok(Some(reply)) => {
-                    let (spoken, patches) = extract_plan_updates(&reply);
-                    if !spoken.is_empty() {
+                    let (raw_reply, patches) = extract_plan_updates(&reply);
+                    let spoken = if raw_reply.is_empty() {
+                        String::new()
+                    } else if let Some(summary) = summarize_t3_reply_for_speech(
+                        &app, &tts, &inner, &epoch, turn_epoch, &cancel, &user_text, &raw_reply,
+                    )
+                    .await
+                    {
+                        summary
+                    } else {
                         if let Err(err) = tts.speak(SpeakRequest {
-                            text: spoken.clone(),
+                            text: raw_reply.clone(),
                             interrupt: true,
-                            max_sentences: Some(4),
+                            max_sentences: Some(3),
                             length_scale: None,
                             model_path: None,
                         }) {
                             warn!("Voice T3 reply TTS enqueue failed: {err}");
                         }
-                    }
+                        raw_reply
+                    };
                     let payload = {
                         let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
                         apply_plan_patches_locked(&mut st, patches);
@@ -1046,6 +1074,16 @@ fn run_turn_async(
             );
             return;
         };
+        if is_local_editor_provider(&provider) {
+            set_error(
+                &app,
+                &inner,
+                &epoch,
+                turn_epoch,
+                "Voice Mode cannot use LocalEditor as a chat assistant. Select a chat LLM provider (e.g. OpenAI) in Voice Mode settings.".to_string(),
+            );
+            return;
+        }
         let api_key = settings
             .post_process_api_keys
             .get(&provider.id)
@@ -1231,6 +1269,127 @@ fn set_error(
         overlay_payload_locked(&st, st.state != ConversationState::Off)
     };
     crate::overlay::update_voice_overlay(app, payload);
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn summarize_t3_reply_for_speech(
+    app: &AppHandle,
+    tts: &Arc<TtsManager>,
+    inner: &Arc<Mutex<ConvoInner>>,
+    epoch: &Arc<AtomicU64>,
+    turn_epoch: u64,
+    cancel: &Arc<AtomicBool>,
+    user_text: &str,
+    raw_reply: &str,
+) -> Option<String> {
+    let settings = get_settings(app);
+    let provider_id = settings
+        .voice_llm_provider_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&settings.post_process_provider_id);
+    let provider = settings
+        .post_process_providers
+        .iter()
+        .find(|p| p.id == provider_id)
+        .cloned()?;
+    if is_local_editor_provider(&provider) {
+        return None;
+    }
+    let api_key = settings
+        .post_process_api_keys
+        .get(&provider.id)
+        .cloned()
+        .unwrap_or_default();
+    let model = settings
+        .voice_llm_model
+        .as_deref()
+        .filter(|m| !m.trim().is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            settings
+                .post_process_models
+                .get(&provider.id)
+                .filter(|m| !m.trim().is_empty())
+                .cloned()
+        })?;
+
+    let clipped_reply: String = raw_reply.chars().take(6000).collect();
+    let prompt_turn = ChatTurn {
+        role: "user".to_string(),
+        content: format!(
+            "User asked:\n{user_text}\n\nCoding agent replied:\n{clipped_reply}\n\nSummarize the reply for spoken voice output in 1 to 3 short sentences."
+        ),
+    };
+
+    let mut chunker = ClauseChunker::new();
+    let mut first_clause = true;
+    let result = send_chat_completion_stream(
+        &provider,
+        api_key,
+        &model,
+        T3_REPLY_SUMMARY_SYSTEM_PROMPT.to_string(),
+        vec![prompt_turn],
+        cancel,
+        |delta| {
+            if epoch.load(Ordering::Acquire) != turn_epoch {
+                return false;
+            }
+            for clause in chunker.push_delta(delta) {
+                if epoch.load(Ordering::Acquire) != turn_epoch {
+                    return false;
+                }
+                let interrupt = first_clause;
+                first_clause = false;
+                if let Err(err) = tts.speak(SpeakRequest {
+                    text: clause,
+                    interrupt,
+                    max_sentences: None,
+                    length_scale: None,
+                    model_path: None,
+                }) {
+                    warn!("Voice T3 summary TTS enqueue failed: {err}");
+                } else {
+                    let payload = {
+                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if st.state == ConversationState::Thinking {
+                            st.state = ConversationState::Speaking;
+                            Some(overlay_payload_locked(&st, true))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(payload) = payload {
+                        crate::overlay::update_voice_overlay(app, payload);
+                    }
+                }
+            }
+            true
+        },
+    )
+    .await;
+
+    let cancelled = cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch;
+    if !cancelled {
+        if let Some(tail) = chunker.finish() {
+            let _ = tts.speak(SpeakRequest {
+                text: tail,
+                interrupt: first_clause,
+                max_sentences: None,
+                length_scale: None,
+                model_path: None,
+            });
+        }
+    }
+
+    match result {
+        Ok(text) if !text.trim().is_empty() => Some(text),
+        Ok(_) => None,
+        Err(err) => {
+            warn!("T3 spoken summary failed, falling back to raw reply: {err}");
+            None
+        }
+    }
 }
 
 #[cfg(test)]
