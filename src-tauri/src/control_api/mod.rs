@@ -353,6 +353,46 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
         assert_eq!(operation, Operation::DeletePrompt);
         assert_eq!(args, json!({"id":"a+b/c&d"}));
+
+        request.method = "POST".into();
+        request.body = r#"{"text":"Привет","interrupt":true}"#.as_bytes().to_vec();
+        let (operation, args) = rest_operation(&request, "/v1/voice/speak", "").unwrap();
+        assert_eq!(operation, Operation::VoiceSpeak);
+        assert_eq!(args, json!({"text":"Привет","interrupt":true}));
+
+        request.body.clear();
+        for (method, path, expected_op) in [
+            ("POST", "/v1/voice/stop", Operation::VoiceStop),
+            ("POST", "/v1/voice/pause", Operation::VoicePause),
+            ("POST", "/v1/voice/resume", Operation::VoiceResume),
+            ("GET", "/v1/voice/status", Operation::VoiceStatus),
+            (
+                "POST",
+                "/v1/voice/session/start",
+                Operation::VoiceSessionStart,
+            ),
+            (
+                "POST",
+                "/v1/voice/session/stop",
+                Operation::VoiceSessionStop,
+            ),
+            (
+                "GET",
+                "/v1/voice/session/status",
+                Operation::VoiceSessionStatus,
+            ),
+        ] {
+            request.method = method.into();
+            let (op, empty_args) = rest_operation(&request, path, "").unwrap();
+            assert_eq!(op, expected_op);
+            assert_eq!(empty_args, json!({}));
+        }
+
+        request.method = "GET".into();
+        let (op, poll_args) =
+            rest_operation(&request, "/v1/voice/events", "since=7&limit=25").unwrap();
+        assert_eq!(op, Operation::VoicePollEvents);
+        assert_eq!(poll_args, json!({"since":7,"limit":25}));
     }
 
     #[tokio::test]
