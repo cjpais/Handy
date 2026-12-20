@@ -73,6 +73,7 @@ pub(crate) enum Operation {
     VoiceConvoStop,
     VoiceConvoStatus,
     VoiceConvoSend,
+    VoiceT3Threads,
 }
 
 impl Operation {
@@ -381,6 +382,26 @@ impl Control {
                     })?;
                 let status = convo.send_text_turn(args.text).map_err(ApiError::bad)?;
                 serialize(status)
+            }
+            VoiceT3Threads => {
+                #[derive(Deserialize, Default)]
+                struct ThreadsArgs {
+                    limit: Option<usize>,
+                    t3_mcp_url: Option<String>,
+                    t3_mcp_token: Option<String>,
+                }
+                let args: ThreadsArgs = decode(arguments)?;
+                let conn = crate::voice::t3_bridge::resolve_t3_connection(
+                    args.t3_mcp_url.as_deref(),
+                    args.t3_mcp_token.as_deref(),
+                )
+                .map_err(|e| ApiError(503, e))?;
+                let bridge =
+                    crate::voice::t3_bridge::T3Bridge::new(conn).map_err(ApiError::internal)?;
+                bridge
+                    .list_threads(args.limit.unwrap_or(20))
+                    .await
+                    .map_err(|e| ApiError(502, e))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement

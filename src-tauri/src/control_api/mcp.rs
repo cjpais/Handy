@@ -81,19 +81,25 @@ fn tools() -> Vec<Tool> {
             "since":{"type":"integer","minimum":0},
             "limit":{"type":"integer","minimum":1,"maximum":200}
         }), &[]),
-        ("handy_voice_convo_start", "Start full-duplex streaming Voice Conversation Mode (mic -> AEC3 -> VAD -> streaming LLM SSE -> Piper TTS).", VoiceConvoStart, json!({
+        ("handy_voice_convo_start", "Start full-duplex streaming Voice Conversation Mode (local streaming LLM or bound T3 Code thread).", VoiceConvoStart, json!({
             "system_prompt":{"type":"string"},
             "provider_id":{"type":"string"},
             "model":{"type":"string"},
+            "t3_thread_id":{"type":"string"},
+            "t3_mcp_url":{"type":"string"},
+            "t3_mcp_token":{"type":"string"},
             "aec_mode":{"type":"string","enum":["web_rtc_aec3","bypass"]},
             "fast_silence_ms":{"type":"integer","minimum":350,"maximum":1500},
             "incomplete_silence_ms":{"type":"integer","minimum":1200,"maximum":4000}
         }), &[]),
         ("handy_voice_convo_stop", "Stop streaming Voice Conversation Mode, cancel any active LLM stream, and stop TTS.", VoiceConvoStop, json!({}), &[]),
-        ("handy_voice_convo_status", "Inspect streaming Voice Conversation Mode state, turn count, provider, and model.", VoiceConvoStatus, json!({}), &[]),
+        ("handy_voice_convo_status", "Inspect streaming Voice Conversation Mode state, turn count, provider, model, and bound T3 thread.", VoiceConvoStatus, json!({}), &[]),
         ("handy_voice_convo_send", "Send a text turn directly into the active streaming Voice Conversation loop.", VoiceConvoSend, json!({
             "text":{"type":"string"}
         }), &["text"]),
+        ("handy_voice_t3_threads", "List active T3 Code threads reachable over T3's local MCP endpoint.", VoiceT3Threads, json!({
+            "limit":{"type":"integer","minimum":1,"maximum":50}
+        }), &[]),
     ]
     .into_iter()
     .map(|(name, description, operation, properties, required)| Tool { name, description, operation, properties, required })
@@ -267,6 +273,7 @@ mod tests {
                 "handy_voice_convo_stop",
                 "handy_voice_convo_status",
                 "handy_voice_convo_send",
+                "handy_voice_t3_threads",
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
@@ -355,6 +362,11 @@ mod tests {
                 "handy_voice_convo_send",
                 Operation::VoiceConvoSend,
                 json!({"text":"Привет!"}),
+            ),
+            (
+                "handy_voice_t3_threads",
+                Operation::VoiceT3Threads,
+                json!({"limit":10}),
             ),
         ] {
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{

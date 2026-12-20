@@ -1,0 +1,367 @@
+//! Bidirectional Streamable HTTP MCP client for T3 Code (`http://127.0.0.1:3773/mcp`).
+//! Connects Handy's VoiceConversationManager to an active T3 thread for
+//! sending turns, reading replies, and independently interrupting agent runs.
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    process::Command,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
+    time::Duration,
+};
+
+const DEFAULT_T3_MCP_URL: &str = "http://127.0.0.1:3773/mcp";
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct T3ConnectionConfig {
+    pub url: String,
+    pub bearer_token: String,
+}
+
+static CACHED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn cached_token_slot() -> &'static Mutex<Option<String>> {
+    CACHED_TOKEN.get_or_init(|| Mutex::new(None))
+}
+
+fn find_t3_cli() -> Option<String> {
+    if let Ok(path) = std::env::var("T3CODE_CLI_PATH") {
+        if !path.trim().is_empty() && std::path::Path::new(&path).is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let local = format!("{home}/.local/bin/t3");
+        if std::path::Path::new(&local).is_file() {
+            return Some(local);
+        }
+    }
+    Some("t3".to_string())
+}
+
+pub fn discover_t3_mcp_url(override_url: Option<&str>) -> String {
+    if let Some(url) = override_url.map(str::trim).filter(|s| !s.is_empty()) {
+        return url.to_string();
+    }
+    if let Ok(url) = std::env::var("T3_MCP_URL") {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(cli) = find_t3_cli() {
+        if let Ok(output) = Command::new(cli).args(["mcp", "url", "--json"]).output() {
+            if output.status.success() {
+                if let Ok(val) = serde_json::from_slice::<Value>(&output.stdout) {
+                    if let Some(url) = val.get("url").and_then(Value::as_str) {
+                        if !url.trim().is_empty() {
+                            return url.trim().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    DEFAULT_T3_MCP_URL.to_string()
+}
+
+pub fn resolve_t3_bearer_token(override_token: Option<&str>) -> Result<String, String> {
+    if let Some(token) = override_token.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(token.to_string());
+    }
+    if let Ok(token) = std::env::var("T3_MCP_BEARER_TOKEN") {
+        let trimmed = token.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    {
+        let guard = cached_token_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = guard.as_ref() {
+            return Ok(token.clone());
+        }
+    }
+
+    let cli = find_t3_cli()
+        .ok_or_else(|| "T3 CLI not found to mint a local session token".to_string())?;
+    let output = Command::new(&cli)
+        .args([
+            "auth",
+            "session",
+            "issue",
+            "--scope",
+            "orchestration:read",
+            "--scope",
+            "orchestration:operate",
+            "--label",
+            "handy-voice",
+            "--ttl",
+            "30d",
+            "--token-only",
+        ])
+        .output()
+        .map_err(|e| format!("Failed to invoke `{cli} auth session issue`: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Failed to mint T3 bearer token ({}): {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if token.is_empty() {
+        return Err("T3 auth session issue returned an empty token".to_string());
+    }
+    *cached_token_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
+    Ok(token)
+}
+
+pub fn resolve_t3_connection(
+    override_url: Option<&str>,
+    override_token: Option<&str>,
+) -> Result<T3ConnectionConfig, String> {
+    let url = discover_t3_mcp_url(override_url);
+    let bearer_token = resolve_t3_bearer_token(override_token)?;
+    Ok(T3ConnectionConfig { url, bearer_token })
+}
+
+pub struct T3Bridge {
+    config: T3ConnectionConfig,
+    http: Client,
+    next_id: AtomicU64,
+}
+
+impl T3Bridge {
+    pub fn new(config: T3ConnectionConfig) -> Result<Self, String> {
+        let http = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| format!("Failed to build T3 HTTP client: {e}"))?;
+        Ok(Self {
+            config,
+            http,
+            next_id: AtomicU64::new(1),
+        })
+    }
+
+    pub async fn list_threads(&self, limit: usize) -> Result<Value, String> {
+        self.call_tool(
+            "t3_thread_list",
+            json!({
+                "allProjects": true,
+                "limit": limit.clamp(1, 50),
+            }),
+        )
+        .await
+    }
+
+    pub async fn send_message(
+        &self,
+        thread_id: &str,
+        text: &str,
+        mode: &str,
+    ) -> Result<Value, String> {
+        self.call_tool(
+            "t3_thread_send",
+            json!({
+                "threadId": thread_id,
+                "text": text,
+                "mode": mode,
+            }),
+        )
+        .await
+    }
+
+    pub async fn interrupt_thread(&self, thread_id: &str) -> Result<Value, String> {
+        self.call_tool(
+            "t3_thread_interrupt",
+            json!({
+                "threadId": thread_id,
+            }),
+        )
+        .await
+    }
+
+    pub async fn wait_for_thread(&self, thread_id: &str) -> Result<Value, String> {
+        self.call_tool(
+            "t3_thread_wait",
+            json!({
+                "threadId": thread_id,
+            }),
+        )
+        .await
+    }
+
+    pub async fn read_latest_assistant_message(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<String>, String> {
+        let value = self
+            .call_tool(
+                "t3_thread_read",
+                json!({
+                    "threadId": thread_id,
+                    "view": "messages",
+                    "limit": 6,
+                }),
+            )
+            .await?;
+        Ok(extract_latest_assistant_text(&value))
+    }
+
+    async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments,
+            }
+        });
+
+        let response = self
+            .http
+            .post(&self.config.url)
+            .bearer_auth(&self.config.bearer_token)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("T3 MCP request `{name}` failed: {e}"))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("Failed reading T3 MCP response for `{name}`: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("T3 MCP `{name}` returned HTTP {}", status.as_u16()));
+        }
+
+        parse_mcp_tool_result(&body)
+    }
+}
+
+/// Parse a Streamable HTTP MCP `tools/call` response (either plain JSON or SSE `data:` framed).
+pub fn parse_mcp_tool_result(raw: &str) -> Result<Value, String> {
+    let json_payload = if let Some(data_line) = raw
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("data:").map(str::trim))
+        .filter(|s| !s.is_empty() && *s != "[DONE]")
+    {
+        data_line
+    } else {
+        raw.trim()
+    };
+
+    let msg: Value = serde_json::from_str(json_payload)
+        .map_err(|e| format!("Invalid T3 MCP JSON response: {e}"))?;
+
+    if let Some(error) = msg.get("error") {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown T3 MCP error");
+        return Err(message.to_string());
+    }
+
+    let result = msg
+        .get("result")
+        .ok_or_else(|| "T3 MCP response missing `result`".to_string())?;
+    let is_error = result
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    if let Some(text) = result
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|item| item.get("text"))
+        .and_then(Value::as_str)
+    {
+        if is_error {
+            return Err(text.to_string());
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+            return Ok(parsed);
+        }
+        return Ok(Value::String(text.to_string()));
+    }
+
+    Ok(result.clone())
+}
+
+/// Extract the newest assistant message text from a `t3_thread_read` payload.
+pub fn extract_latest_assistant_text(payload: &Value) -> Option<String> {
+    let messages = payload
+        .get("messages")
+        .or_else(|| payload.get("items"))
+        .and_then(Value::as_array)?;
+
+    for msg in messages.iter().rev() {
+        let role = msg
+            .get("role")
+            .or_else(|| msg.get("author"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if role.eq_ignore_ascii_case("assistant") || role.eq_ignore_ascii_case("agent") {
+            if let Some(text) = msg
+                .get("text")
+                .or_else(|| msg.get("content"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(text.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_plain_and_sse_wrapped_mcp_tool_results() {
+        let plain = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}"#;
+        assert_eq!(parse_mcp_tool_result(plain).unwrap(), json!({"ok": true}));
+
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"threads\\\":[]}\"}]}}\n\n";
+        assert_eq!(parse_mcp_tool_result(sse).unwrap(), json!({"threads": []}));
+    }
+
+    #[test]
+    fn extracts_latest_assistant_message_from_thread_read() {
+        let payload = json!({
+            "messages": [
+                {"role": "user", "text": "Посмотри биллинг"},
+                {"role": "assistant", "text": "Инфраструктура уже готова, нужно поменять расчёт прав."}
+            ]
+        });
+        assert_eq!(
+            extract_latest_assistant_text(&payload),
+            Some("Инфраструктура уже готова, нужно поменять расчёт прав.".to_string())
+        );
+    }
+}

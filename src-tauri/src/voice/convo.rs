@@ -5,6 +5,7 @@
 use super::{
     aec::AecMode,
     session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
+    t3_bridge::{resolve_t3_connection, T3Bridge},
     tts::{SpeakRequest, TtsManager},
 };
 use crate::{
@@ -44,6 +45,9 @@ pub struct StartConversationRequest {
     pub system_prompt: Option<String>,
     pub provider_id: Option<String>,
     pub model: Option<String>,
+    pub t3_thread_id: Option<String>,
+    pub t3_mcp_url: Option<String>,
+    pub t3_mcp_token: Option<String>,
     pub aec_mode: Option<AecMode>,
     pub fast_silence_ms: Option<u64>,
     pub incomplete_silence_ms: Option<u64>,
@@ -57,6 +61,7 @@ pub struct ConversationStatus {
     pub turn_count: usize,
     pub provider_id: Option<String>,
     pub model: Option<String>,
+    pub t3_thread_id: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -222,6 +227,8 @@ struct ConvoInner {
     system_prompt: String,
     provider_id: Option<String>,
     model: Option<String>,
+    t3_thread_id: Option<String>,
+    t3_bridge: Option<Arc<T3Bridge>>,
     history: ConversationHistory,
     last_error: Option<String>,
 }
@@ -233,6 +240,8 @@ impl Default for ConvoInner {
             system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT.to_string(),
             provider_id: None,
             model: None,
+            t3_thread_id: None,
+            t3_bridge: None,
             history: ConversationHistory::default(),
             last_error: None,
         }
@@ -263,8 +272,25 @@ impl VoiceConversationManager {
     }
 
     pub fn start(&self, request: StartConversationRequest) -> Result<ConversationStatus, String> {
-        let (provider, _api_key, model) =
-            self.resolve_llm(request.provider_id.as_deref(), request.model.as_deref())?;
+        let t3_thread_id = request
+            .t3_thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        let (provider_id, model, t3_bridge) = if t3_thread_id.is_some() {
+            let conn = resolve_t3_connection(
+                request.t3_mcp_url.as_deref(),
+                request.t3_mcp_token.as_deref(),
+            )?;
+            let bridge = Arc::new(T3Bridge::new(conn)?);
+            (Some("t3_code".to_string()), None, Some(bridge))
+        } else {
+            let (provider, _api_key, model) =
+                self.resolve_llm(request.provider_id.as_deref(), request.model.as_deref())?;
+            (Some(provider.id), Some(model), None)
+        };
 
         self.session.start(StartSessionRequest {
             aec_mode: request.aec_mode,
@@ -280,8 +306,10 @@ impl VoiceConversationManager {
                 .system_prompt
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_VOICE_SYSTEM_PROMPT.to_string());
-            inner.provider_id = Some(provider.id.clone());
-            inner.model = Some(model.clone());
+            inner.provider_id = provider_id.clone();
+            inner.model = model.clone();
+            inner.t3_thread_id = t3_thread_id.clone();
+            inner.t3_bridge = t3_bridge;
             inner.history.clear();
             inner.last_error = None;
         }
@@ -292,8 +320,7 @@ impl VoiceConversationManager {
         }
 
         info!(
-            "Voice conversation loop started (provider={}, model={}, epoch={epoch})",
-            provider.id, model
+            "Voice conversation loop started (provider={provider_id:?}, model={model:?}, t3_thread={t3_thread_id:?}, epoch={epoch})"
         );
         Ok(self.status())
     }
@@ -343,6 +370,7 @@ impl VoiceConversationManager {
             turn_count: inner.history.len(),
             provider_id: inner.provider_id.clone(),
             model: inner.model.clone(),
+            t3_thread_id: inner.t3_thread_id.clone(),
             last_error: inner.last_error.clone(),
         }
     }
@@ -448,6 +476,23 @@ impl VoiceConversationManager {
                                 turn_epoch,
                             );
                         }
+                        VoiceEventKind::CancelExecution => {
+                            let target = {
+                                let st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                st.t3_bridge.clone().zip(st.t3_thread_id.clone())
+                            };
+                            if let Some((bridge, thread_id)) = target {
+                                tauri::async_runtime::spawn(async move {
+                                    if let Err(err) = bridge.interrupt_thread(&thread_id).await {
+                                        warn!("T3 thread interrupt failed: {err}");
+                                    } else {
+                                        info!(
+                                            "Interrupted T3 thread {thread_id} via voice command"
+                                        );
+                                    }
+                                });
+                            }
+                        }
                         VoiceEventKind::SessionStopped => {
                             let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
                             st.state = ConversationState::Off;
@@ -498,10 +543,10 @@ fn run_turn_async(
     let cancel = Arc::new(AtomicBool::new(false));
     *cancel_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&cancel));
 
-    let (system_prompt, turns, provider_id_opt, model_opt) = {
+    let (system_prompt, turns, provider_id_opt, model_opt, t3_target) = {
         let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
         st.history
-            .record_user_turn(user_text, interrupted_spoken_text);
+            .record_user_turn(user_text.clone(), interrupted_spoken_text);
         st.state = ConversationState::Thinking;
         st.last_error = None;
         (
@@ -509,10 +554,59 @@ fn run_turn_async(
             st.history.as_chat_turns(),
             st.provider_id.clone(),
             st.model.clone(),
+            st.t3_bridge.clone().zip(st.t3_thread_id.clone()),
         )
     };
 
     tauri::async_runtime::spawn(async move {
+        // Bound to a T3 Code thread: dispatch turn to T3, wait for reply, speak digest.
+        if let Some((bridge, thread_id)) = t3_target {
+            if let Err(err) = bridge.send_message(&thread_id, &user_text, "auto").await {
+                set_error(&inner, &epoch, turn_epoch, err);
+                return;
+            }
+            if let Err(err) = bridge.wait_for_thread(&thread_id).await {
+                if !cancel.load(Ordering::Acquire) {
+                    set_error(&inner, &epoch, turn_epoch, err);
+                }
+                return;
+            }
+            if cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch {
+                return;
+            }
+            match bridge.read_latest_assistant_message(&thread_id).await {
+                Ok(Some(reply)) => {
+                    if let Err(err) = tts.speak(SpeakRequest {
+                        text: reply.clone(),
+                        interrupt: true,
+                        max_sentences: Some(4),
+                        length_scale: None,
+                        model_path: None,
+                    }) {
+                        warn!("Voice T3 reply TTS enqueue failed: {err}");
+                    }
+                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    st.history.record_assistant_turn(reply, false);
+                    if epoch.load(Ordering::Acquire) == turn_epoch
+                        && st.state != ConversationState::Off
+                        && st.state != ConversationState::Paused
+                    {
+                        st.state = ConversationState::Listening;
+                    }
+                }
+                Ok(None) => {
+                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if epoch.load(Ordering::Acquire) == turn_epoch
+                        && st.state == ConversationState::Thinking
+                    {
+                        st.state = ConversationState::Listening;
+                    }
+                }
+                Err(err) => set_error(&inner, &epoch, turn_epoch, err),
+            }
+            return;
+        }
+
         let settings = get_settings(&app);
         let provider_id = provider_id_opt
             .as_deref()

@@ -4,6 +4,7 @@ pub mod convo;
 pub mod endpointing;
 pub mod piper;
 pub mod session;
+pub mod t3_bridge;
 pub mod text;
 pub mod tts;
 
