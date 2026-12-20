@@ -1,0 +1,17 @@
+[tools]
+bun = "1.5.0"
+
+[tasks.setup]
+run = "bun install --frozen-lockfile"
+
+[tasks.dev]
+run = "bun run dev"
+
+[tasks.check]
+run = "./scripts/check.sh"
+
+[tasks.test]
+run = "bun run test:keyboard"
+
+[tasks.build]
+run = "bun run build"

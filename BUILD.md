@@ -72,6 +72,11 @@ This guide covers how to set up the development environment and build Handy from
 
 ## Setup Instructions
 
+For frontend work, review [mise.toml](mise.toml), then run `mise trust mise.toml`, `mise install`, and `mise run setup`.
+Use `mise run dev` for Vite, `mise run check` for offline frontend checks,
+`mise run test` for the keyboard test, and `mise run build` for the frontend bundle.
+For the native app, use the Tauri commands below with the platform prerequisites above.
+
 ### Install the fork with LocalEditor on Apple Silicon
 
 Use this checkout for the fork. The upstream clone below does not include LocalEditor.
