@@ -159,6 +159,52 @@ impl T3Bridge {
         })
     }
 
+    async fn ensure_session(&self) -> Result<Option<String>, String> {
+        let mut guard = self.session_id.lock().await;
+        if let Some(sid) = guard.as_ref() {
+            return Ok(Some(sid.clone()));
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let init_payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {
+                    "name": "Handy",
+                    "version": env!("CARGO_PKG_VERSION"),
+                }
+            }
+        });
+        let response = self
+            .http
+            .post(&self.config.url)
+            .bearer_auth(&self.config.bearer_token)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+            .json(&init_payload)
+            .send()
+            .await
+            .map_err(|e| format!("T3 MCP initialize failed: {e}"))?;
+        let status = response.status();
+        let sid = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        if !status.is_success() {
+            return Err(format!(
+                "T3 MCP initialize returned HTTP {}",
+                status.as_u16()
+            ));
+        }
+        *guard = sid.clone();
+        Ok(sid)
+    }
+
     pub async fn list_threads(&self, limit: usize) -> Result<Value, String> {
         self.call_tool(
             "t3_thread_list",

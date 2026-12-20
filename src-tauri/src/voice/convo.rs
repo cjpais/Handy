@@ -15,6 +15,7 @@ use crate::{
 };
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -341,6 +342,17 @@ impl VoiceConversationManager {
             incomplete_silence_ms: request.incomplete_silence_ms,
         })?;
 
+        let mode = request.mode.unwrap_or_default();
+        let plan_path = request
+            .plan_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                default_plan_path(crate::portable::app_data_dir(&self.app).ok().as_deref())
+            });
+
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -413,6 +425,33 @@ impl VoiceConversationManager {
     pub fn status(&self) -> ConversationStatus {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.status_locked(&inner)
+    }
+
+    pub fn get_plan(&self) -> (Option<String>, LivingPlanDocument, String) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            inner.plan_path.as_ref().map(|p| p.display().to_string()),
+            inner.plan.clone(),
+            inner.plan.to_markdown(),
+        )
+    }
+
+    pub fn update_plan(
+        &self,
+        patch: PlanPatch,
+    ) -> Result<(Option<String>, LivingPlanDocument, String), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = inner.plan.apply_patch(patch);
+        if changed {
+            if let Some(path) = &inner.plan_path {
+                inner.plan.save_atomic(path)?;
+            }
+        }
+        Ok((
+            inner.plan_path.as_ref().map(|p| p.display().to_string()),
+            inner.plan.clone(),
+            inner.plan.to_markdown(),
+        ))
     }
 
     fn status_locked(&self, inner: &ConvoInner) -> ConversationStatus {
