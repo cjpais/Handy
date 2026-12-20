@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Square, Play, Send, Volume2 } from "lucide-react";
 import { SettingsGroup, SettingContainer, Textarea } from "@/components/ui";
@@ -88,13 +89,57 @@ export const VoiceModeSettings: React.FC = () => {
   );
 
   useEffect(() => {
-    void refresh();
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    let refreshTimer: number | undefined;
+    let refreshing = false;
+    let refreshPending = false;
+
+    const scheduleRefresh = () => {
+      if (disposed || refreshTimer !== undefined) return;
+      if (refreshing) {
+        refreshPending = true;
+        return;
+      }
+
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        refreshing = true;
+        void refresh().finally(() => {
+          refreshing = false;
+          if (refreshPending) {
+            refreshPending = false;
+            scheduleRefresh();
+          }
+        });
+      }, 80);
+    };
+
+    void listen("voice-state-changed", scheduleRefresh)
+      .then((stopListening) => {
+        if (disposed) {
+          stopListening();
+          return;
+        }
+        unlisten = stopListening;
+      })
+      .catch((error) => {
+        console.error("Failed to listen for voice state changes", error);
+      })
+      .finally(scheduleRefresh);
+
+    const fallbackTimer = window.setInterval(scheduleRefresh, 10_000);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.clearTimeout(refreshTimer);
+      window.clearInterval(fallbackTimer);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
     void refreshThreads(true);
-    const timer = window.setInterval(() => {
-      void refresh();
-    }, 900);
-    return () => window.clearInterval(timer);
-  }, [refresh, refreshThreads]);
+  }, [refreshThreads]);
 
   const handleToggleConversation = async () => {
     setBusy(true);

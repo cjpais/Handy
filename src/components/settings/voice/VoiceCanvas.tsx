@@ -15,10 +15,14 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { notify } from "@/stores/noticeStore";
 import { voiceApi, type VoiceUiState } from "@/lib/voiceApi";
-import { MermaidDiagram } from "./MermaidDiagram";
 import "./VoiceCanvas.css";
 
 const k = (name: string) => `settings.voiceMode.${name}`;
+const MermaidDiagram = React.lazy(() =>
+  import("./MermaidDiagram").then((module) => ({
+    default: module.MermaidDiagram,
+  })),
+);
 
 interface VoiceCanvasProps {
   state: VoiceUiState | null;
@@ -402,7 +406,15 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
                   <div className="text-xs font-semibold">
                     {currentDiagram.title}
                   </div>
-                  <MermaidDiagram source={currentDiagram.mermaid} />
+                  <React.Suspense
+                    fallback={
+                      <p className="text-xs text-text-secondary">
+                        {t(k("loading"))}
+                      </p>
+                    }
+                  >
+                    <MermaidDiagram source={currentDiagram.mermaid} />
+                  </React.Suspense>
                 </div>
               ) : (
                 <div className="h-full flex flex-col items-center justify-center text-center text-xs text-text-secondary px-6 gap-2">

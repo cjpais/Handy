@@ -4,18 +4,18 @@
 
 use super::{
     aec::AecMode,
+    chunking::PlanTagFilter,
     hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesMode, SPOKEN_PROMPT},
     plan::{default_plan_path, extract_plan_updates, LivingPlanDocument, PlanPatch},
     session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     tools::{execute_tool, voice_tool_definitions, VoiceToolContext},
     tts::{SpeakRequest, TtsManager},
+    watchers::summarize_reply_for_speech,
 };
 use crate::{
-    llm_client::{
-        send_chat_completion_stream, send_chat_completion_stream_with_tools, ChatTurn,
-        StreamTurnResult,
-    },
+    llm_client::{send_chat_completion_stream_with_tools, ChatTurn, StreamTurnResult},
+    overlay::VoiceOverlayPayload,
     settings::{get_settings, PostProcessProvider},
 };
 use log::{debug, info, warn};
@@ -26,8 +26,12 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::{collections::HashMap, path::PathBuf, time::Duration};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{sync::broadcast, time::Instant};
+
+pub use super::chunking::ClauseChunker;
+
+pub(crate) const VOICE_STATE_CHANGED: &str = "voice-state-changed";
 
 const MAX_HISTORY_TURNS: usize = 24;
 const MAX_TRANSCRIPT_ENTRIES: usize = 80;
@@ -56,15 +60,9 @@ pub const BACKGROUND_COMPANION_SYSTEM_PROMPT: &str = "\
 You are a quiet background engineering companion inside Handy and T3 Code. \
 Stay brief (1 to 2 spoken sentences). Speak only to answer direct questions, request a decision, or announce a completed task.";
 
-const REPLY_SUMMARY_SYSTEM_PROMPT: &str = "\
-You summarize an agent's reply for spoken voice output in Handy. \
-Reply in the same language as the user's message (Russian or English) in 1 to 3 short, natural spoken sentences. \
-Give only the key takeaway, outcome, or any decision or question needed from the user. \
-Never read code, file paths, command output, URLs, markdown syntax, or bullet lists aloud.";
-
 /// Returns true if the provider points at Handy's local dictation cleaner
 /// (`LocalEditor/server.py` on port 61966), which is not a conversational chat LLM.
-fn is_local_editor_provider(provider: &PostProcessProvider) -> bool {
+pub(crate) fn is_local_editor_provider(provider: &PostProcessProvider) -> bool {
     provider.id == "custom"
         && (provider.base_url.contains("127.0.0.1:61966")
             || provider.base_url.contains("localhost:61966"))
@@ -139,153 +137,6 @@ pub struct ConversationTurnRecord {
     pub role: String,
     pub content: String,
     pub interrupted: bool,
-}
-
-/// Incrementally strips `<plan_update>...</plan_update>` blocks from streamed LLM deltas
-/// so structured JSON metadata is never spoken aloud by TTS, even when tags split across chunks.
-#[derive(Default)]
-struct PlanTagFilter {
-    pending: String,
-    in_tag: bool,
-}
-
-impl PlanTagFilter {
-    const OPEN_TAG: &'static str = "<plan_update>";
-    const CLOSE_TAG: &'static str = "</plan_update>";
-
-    fn push(&mut self, delta: &str) -> String {
-        self.pending.push_str(delta);
-        let mut out = String::new();
-        loop {
-            if self.in_tag {
-                if let Some(end_idx) = self.pending.find(Self::CLOSE_TAG) {
-                    self.pending.drain(..end_idx + Self::CLOSE_TAG.len());
-                    self.in_tag = false;
-                } else {
-                    let keep = Self::CLOSE_TAG.len().saturating_sub(1);
-                    if self.pending.len() > keep {
-                        let cut = self.pending.len() - keep;
-                        let cut = self.pending.ceil_char_boundary(cut);
-                        self.pending.drain(..cut);
-                    }
-                    break;
-                }
-            } else if let Some(start_idx) = self.pending.find(Self::OPEN_TAG) {
-                out.push_str(&self.pending[..start_idx]);
-                self.pending.drain(..start_idx + Self::OPEN_TAG.len());
-                self.in_tag = true;
-            } else {
-                let mut hold_from = self.pending.len();
-                for (byte_idx, ch) in self.pending.char_indices().rev() {
-                    if ch == '<' {
-                        let suffix = &self.pending[byte_idx..];
-                        if Self::OPEN_TAG.starts_with(suffix) {
-                            hold_from = byte_idx;
-                        }
-                        break;
-                    }
-                    if self.pending.len() - byte_idx >= Self::OPEN_TAG.len() {
-                        break;
-                    }
-                }
-                if hold_from > 0 {
-                    out.push_str(&self.pending[..hold_from]);
-                    self.pending.drain(..hold_from);
-                }
-                break;
-            }
-        }
-        out
-    }
-
-    fn finish(&mut self) -> String {
-        if self.in_tag {
-            self.pending.clear();
-            String::new()
-        } else {
-            std::mem::take(&mut self.pending)
-        }
-    }
-}
-
-/// Incremental clause/sentence chunker for low-latency streaming TTS.
-/// Flushes the first clause early on comma/colon/dash after >= 8 words so
-/// Piper begins speaking as soon as the first natural phrase arrives.
-#[derive(Default)]
-pub struct ClauseChunker {
-    buf: String,
-    emitted_count: usize,
-}
-
-impl ClauseChunker {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn push_delta(&mut self, delta: &str) -> Vec<String> {
-        self.buf.push_str(delta);
-        let mut out = Vec::new();
-        while let Some(cut) = self.find_cut_index() {
-            let chunk = self.buf[..cut].trim().to_string();
-            self.buf.drain(..cut);
-            let trimmed_start = self.buf.trim_start().len();
-            let lead = self.buf.len() - trimmed_start;
-            if lead > 0 {
-                self.buf.drain(..lead);
-            }
-            if !chunk.is_empty() {
-                self.emitted_count += 1;
-                out.push(chunk);
-            }
-        }
-        out
-    }
-
-    pub fn finish(&mut self) -> Option<String> {
-        let tail = self.buf.trim().to_string();
-        self.buf.clear();
-        if tail.is_empty() {
-            None
-        } else {
-            self.emitted_count += 1;
-            Some(tail)
-        }
-    }
-
-    fn find_cut_index(&self) -> Option<usize> {
-        let chars: Vec<(usize, char)> = self.buf.char_indices().collect();
-        for (i, &(byte_idx, ch)) in chars.iter().enumerate() {
-            if ch == '\n' {
-                return Some(byte_idx + ch.len_utf8());
-            }
-            if matches!(ch, '.' | '!' | '?' | '…') {
-                // Keep decimal numbers like `1.5` intact.
-                if ch == '.'
-                    && i > 0
-                    && i + 1 < chars.len()
-                    && chars[i - 1].1.is_ascii_digit()
-                    && chars[i + 1].1.is_ascii_digit()
-                {
-                    continue;
-                }
-                let next_is_space = i + 1 < chars.len() && chars[i + 1].1.is_whitespace();
-                if next_is_space {
-                    return Some(byte_idx + ch.len_utf8());
-                }
-            }
-            // Early first-clause flush on comma/semicolon/colon/em-dash after >= 8 words.
-            if self.emitted_count == 0 && matches!(ch, ',' | ';' | ':' | '—') {
-                let next_is_space = i + 1 < chars.len() && chars[i + 1].1.is_whitespace();
-                if next_is_space {
-                    let prefix = &self.buf[..byte_idx];
-                    if prefix.split_whitespace().count() >= 8 {
-                        return Some(byte_idx + ch.len_utf8());
-                    }
-                }
-            }
-        }
-        None
-    }
 }
 
 /// Bounded multi-turn conversation history with accurate truncation when the
@@ -386,26 +237,26 @@ pub struct VoiceTranscriptEntry {
     pub timestamp_ms: i64,
 }
 
-struct ConvoInner {
-    state: ConversationState,
+pub(crate) struct ConvoInner {
+    pub(super) state: ConversationState,
     mode: ConversationMode,
     system_prompt: String,
     provider_id: Option<String>,
     model: Option<String>,
-    t3_thread_id: Option<String>,
+    pub(super) t3_thread_id: Option<String>,
     t3_bridge: Option<Arc<T3Bridge>>,
     hermes_mode: HermesMode,
-    hermes_bridge: Option<Arc<HermesBridge>>,
-    hermes_runs: HashMap<String, TrackedHermesRun>,
+    pub(super) hermes_bridge: Option<Arc<HermesBridge>>,
+    pub(super) hermes_runs: HashMap<String, TrackedHermesRun>,
     workspace_path: Option<PathBuf>,
     plan_path: Option<PathBuf>,
     plan: LivingPlanDocument,
-    delegated_tasks: Vec<DelegatedTaskRecord>,
+    pub(super) delegated_tasks: Vec<DelegatedTaskRecord>,
     diagrams: Vec<VoiceDiagram>,
     next_diagram_seq: u64,
     transcript: Vec<VoiceTranscriptEntry>,
     next_transcript_id: u64,
-    history: ConversationHistory,
+    pub(super) history: ConversationHistory,
     last_error: Option<String>,
 }
 
@@ -436,9 +287,9 @@ impl Default for ConvoInner {
     }
 }
 
-struct TrackedHermesRun {
+pub(super) struct TrackedHermesRun {
     bridge: Arc<HermesBridge>,
-    stop_deadline: Option<Instant>,
+    pub(super) stop_deadline: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -448,13 +299,13 @@ struct CaptureLifecycle {
 }
 
 pub struct VoiceConversationManager {
-    app: AppHandle,
+    pub(super) app: AppHandle,
     session: Arc<VoiceSessionManager>,
-    tts: Arc<TtsManager>,
-    inner: Arc<Mutex<ConvoInner>>,
+    pub(super) tts: Arc<TtsManager>,
+    pub(super) inner: Arc<Mutex<ConvoInner>>,
     capture_lifecycle: Arc<Mutex<CaptureLifecycle>>,
-    epoch: Arc<AtomicU64>,
-    running: Arc<AtomicBool>,
+    pub(super) epoch: Arc<AtomicU64>,
+    pub(super) running: Arc<AtomicBool>,
     active_llm_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
@@ -676,7 +527,7 @@ impl VoiceConversationManager {
                 overlay_payload_locked(&inner, true),
             )
         };
-        crate::overlay::show_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, true);
 
         info!(
             "Voice conversation loop started (provider={provider_id:?}, model={model:?}, t3_thread={t3_thread_id:?}, epoch={epoch})"
@@ -787,6 +638,7 @@ impl VoiceConversationManager {
         let _ = self.tts.stop_now("convo_stop");
         let _ = self.session.stop();
         crate::overlay::hide_voice_overlay(&self.app);
+        let _ = self.app.emit(VOICE_STATE_CHANGED, ());
         status
     }
 
@@ -803,7 +655,7 @@ impl VoiceConversationManager {
                 overlay_payload_locked(&inner, self.running.load(Ordering::Acquire)),
             )
         };
-        crate::overlay::update_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, false);
         status
     }
 
@@ -818,7 +670,7 @@ impl VoiceConversationManager {
                 overlay_payload_locked(&inner, self.running.load(Ordering::Acquire)),
             )
         };
-        crate::overlay::update_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, false);
         status
     }
 
@@ -862,16 +714,23 @@ impl VoiceConversationManager {
     ) -> Result<(Option<String>, LivingPlanDocument, String), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let changed = inner.plan.apply_patch(patch);
-        if changed {
-            if let Some(path) = &inner.plan_path {
-                inner.plan.save_atomic(path)?;
+        let result = (|| {
+            if changed {
+                if let Some(path) = &inner.plan_path {
+                    inner.plan.save_atomic(path)?;
+                }
             }
+            Ok((
+                inner.plan_path.as_ref().map(|p| p.display().to_string()),
+                inner.plan.clone(),
+                inner.plan.to_markdown(),
+            ))
+        })();
+        drop(inner);
+        if changed {
+            let _ = self.app.emit(VOICE_STATE_CHANGED, ());
         }
-        Ok((
-            inner.plan_path.as_ref().map(|p| p.display().to_string()),
-            inner.plan.clone(),
-            inner.plan.to_markdown(),
-        ))
+        result
     }
 
     fn status_locked(&self, inner: &ConvoInner) -> ConversationStatus {
@@ -953,7 +812,7 @@ impl VoiceConversationManager {
             st.delegated_tasks.push(record.clone());
             overlay_payload_locked(&st, self.running.load(Ordering::Acquire))
         };
-        crate::overlay::update_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, false);
 
         // Background companion monitor: polls task_status and announces completion via TTS
         let app_for_monitor = self.app.clone();
@@ -969,28 +828,29 @@ impl VoiceConversationManager {
                 };
                 let (should_announce, payload) = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    let announce = if let Some(entry) =
-                        st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id)
-                    {
-                        entry.work_state = status.work_state.clone();
-                        if status.summary.is_some() {
-                            entry.summary = status.summary.clone();
-                        }
-                        if status.is_terminal && !entry.announced {
-                            entry.announced = true;
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
+                    let Some(entry) = st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id)
+                    else {
+                        break;
                     };
-                    (
-                        announce,
-                        overlay_payload_locked(&st, running.load(Ordering::Acquire)),
-                    )
+                    let announce = status.is_terminal && !entry.announced;
+                    let changed = announce
+                        || entry.work_state != status.work_state
+                        || status
+                            .summary
+                            .as_ref()
+                            .is_some_and(|summary| entry.summary.as_ref() != Some(summary));
+                    entry.work_state = status.work_state.clone();
+                    if status.summary.is_some() {
+                        entry.summary = status.summary.clone();
+                    }
+                    entry.announced |= announce;
+                    let payload = changed
+                        .then(|| overlay_payload_locked(&st, running.load(Ordering::Acquire)));
+                    (announce, payload)
                 };
-                crate::overlay::update_voice_overlay(&app_for_monitor, payload);
+                if let Some(payload) = payload {
+                    publish_voice_overlay_and_event(&app_for_monitor, payload, false);
+                }
 
                 if status.is_terminal {
                     if should_announce && running.load(Ordering::Acquire) {
@@ -1085,7 +945,7 @@ impl VoiceConversationManager {
                 overlay_payload_locked(&st, self.running.load(Ordering::Acquire)),
             )
         };
-        crate::overlay::update_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, false);
 
         let convo = Arc::clone(self);
         let task = task.to_owned();
@@ -1097,130 +957,6 @@ impl VoiceConversationManager {
             return Err("Hermes task cancelled".into());
         }
         Ok(record)
-    }
-
-    async fn monitor_hermes_run(
-        &self,
-        bridge: Arc<HermesBridge>,
-        id: String,
-        label: String,
-        task: String,
-    ) {
-        let (state, reply) = loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let deadline = {
-                let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(run) = st.hermes_runs.get(&id) else {
-                    return;
-                };
-                run.stop_deadline
-            };
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                warn!("Hermes did not confirm that run {id} stopped");
-                break ("unknown_outcome".to_owned(), None);
-            }
-            match bridge.run_status(&id).await {
-                Ok(status) => match status["status"].as_str() {
-                    Some(
-                        state @ ("completed" | "failed" | "cancelled" | "interrupted"
-                        | "unknown_outcome"),
-                    ) => {
-                        let reply = status["output"].as_str().filter(|s| !s.trim().is_empty());
-                        break (
-                            state.to_owned(),
-                            reply.map(|text| text.chars().take(6000).collect::<String>()),
-                        );
-                    }
-                    _ => continue,
-                },
-                Err(err) => {
-                    debug!("Hermes run status unavailable: {err}");
-                    continue;
-                }
-            }
-        };
-
-        let (stopping, payload) = {
-            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(run) = st.hermes_runs.remove(&id) else {
-                return;
-            };
-            if let Some(record) = st
-                .delegated_tasks
-                .iter_mut()
-                .find(|task| task.task_id == id)
-            {
-                record.work_state = state.clone();
-                record.summary = reply.clone();
-            }
-            (
-                run.stop_deadline.is_some(),
-                overlay_payload_locked(&st, self.running.load(Ordering::Acquire)),
-            )
-        };
-        crate::overlay::update_voice_overlay(&self.app, payload);
-
-        if stopping {
-            return;
-        }
-        let announcement_epoch = loop {
-            let current_epoch = {
-                let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                if st.state == ConversationState::Off
-                    || !st
-                        .hermes_bridge
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &bridge))
-                {
-                    return;
-                }
-                (st.state == ConversationState::Listening)
-                    .then(|| self.epoch.load(Ordering::Acquire))
-            };
-            if let Some(epoch) = current_epoch.filter(|_| !self.tts.is_active()) {
-                break epoch;
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        };
-        let raw = if let Some(reply) = reply {
-            format!("Hermes task {label} {state}. {reply}")
-        } else {
-            format!("Hermes task {label} {state}.")
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let spoken = summarize_reply_for_speech(
-            &self.app,
-            &self.tts,
-            &self.inner,
-            &self.epoch,
-            announcement_epoch,
-            &cancel,
-            &task,
-            &raw,
-        )
-        .await;
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if self.epoch.load(Ordering::Acquire) != announcement_epoch
-            || st.state != ConversationState::Listening
-        {
-            return;
-        }
-        if spoken.is_none() {
-            let _ = self.tts.speak(SpeakRequest {
-                text: raw.chars().take(240).collect(),
-                interrupt: false,
-                max_sentences: Some(2),
-                length_scale: None,
-                model_path: None,
-            });
-        }
-        if let Some(record) = st
-            .delegated_tasks
-            .iter_mut()
-            .find(|task| task.task_id == id)
-        {
-            record.announced = true;
-        }
     }
 
     pub fn list_delegated_tasks(&self) -> Vec<DelegatedTaskRecord> {
@@ -1254,8 +990,12 @@ impl VoiceConversationManager {
         title: String,
         mermaid: String,
     ) -> VoiceDiagram {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        upsert_diagram_locked(&mut st, id, title, mermaid)
+        let diagram = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            upsert_diagram_locked(&mut st, id, title, mermaid)
+        };
+        let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+        diagram
     }
 
     /// Build a clean markdown handoff document containing the Living Plan and all diagrams.
@@ -1335,7 +1075,7 @@ impl VoiceConversationManager {
             }
         };
         if let Some((bridge, payload)) = hermes {
-            crate::overlay::update_voice_overlay(&self.app, payload);
+            publish_voice_overlay_and_event(&self.app, payload, false);
             return match bridge {
                 Some(bridge) => bridge.stop_run(task_id).await,
                 None => Ok(()),
@@ -1354,7 +1094,7 @@ impl VoiceConversationManager {
             }
             overlay_payload_locked(&st, self.running.load(Ordering::Acquire))
         };
-        crate::overlay::update_voice_overlay(&self.app, payload);
+        publish_voice_overlay_and_event(&self.app, payload, false);
         Ok(())
     }
 
@@ -1421,7 +1161,7 @@ impl VoiceConversationManager {
                             }
                             overlay_payload_locked(&st, running.load(Ordering::Acquire))
                         };
-                        crate::overlay::update_voice_overlay(&app, payload);
+                        publish_voice_overlay_and_event(&app, payload, false);
                     }
                     VoiceEventKind::Error { message } => {
                         let payload = {
@@ -1432,7 +1172,7 @@ impl VoiceConversationManager {
                             }
                             overlay_payload_locked(&st, running.load(Ordering::Acquire))
                         };
-                        crate::overlay::update_voice_overlay(&app, payload);
+                        publish_voice_overlay_and_event(&app, payload, false);
                     }
                     VoiceEventKind::UserTurn {
                         text,
@@ -1476,7 +1216,7 @@ impl VoiceConversationManager {
                                 overlay_payload_locked(&st, running.load(Ordering::Acquire)),
                             )
                         };
-                        crate::overlay::update_voice_overlay(&app, payload);
+                        publish_voice_overlay_and_event(&app, payload, false);
                         if let Some((bridge, thread_id)) = target {
                             tauri::async_runtime::spawn(async move {
                                 if let Err(err) = bridge.interrupt_thread(&thread_id).await {
@@ -1496,99 +1236,11 @@ impl VoiceConversationManager {
                         }
                         let _ = tts.stop_now("session_stopped");
                         crate::overlay::hide_voice_overlay(&app);
+                        let _ = app.emit(VOICE_STATE_CHANGED, ());
                         break;
                     }
                     _ => {}
                 }
-            }
-        });
-    }
-
-    fn spawn_t3_thread_watcher(&self, bridge: Arc<T3Bridge>, thread_id: String, start_epoch: u64) {
-        let app = self.app.clone();
-        let tts = Arc::clone(&self.tts);
-        let inner = Arc::clone(&self.inner);
-        let epoch = Arc::clone(&self.epoch);
-        let running = Arc::clone(&self.running);
-
-        tauri::async_runtime::spawn(async move {
-            let mut last_seen = bridge
-                .read_latest_assistant_message(&thread_id)
-                .await
-                .ok()
-                .flatten();
-
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                if !running.load(Ordering::Acquire) {
-                    break;
-                }
-                let still_bound = {
-                    let st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    st.t3_thread_id.as_deref() == Some(thread_id.as_str())
-                        && st.state != ConversationState::Off
-                };
-                if !still_bound {
-                    break;
-                }
-                let Ok(Some(latest)) = bridge.read_latest_assistant_message(&thread_id).await
-                else {
-                    continue;
-                };
-                if last_seen.as_deref() == Some(latest.as_str()) {
-                    continue;
-                }
-                last_seen = Some(latest.clone());
-
-                // Skip announcing if user is paused or another turn is actively thinking/speaking.
-                let can_announce = {
-                    let st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    st.state == ConversationState::Listening
-                };
-                if !can_announce {
-                    continue;
-                }
-
-                let (raw_reply, patches) = extract_plan_updates(&latest);
-                if raw_reply.trim().is_empty() {
-                    continue;
-                }
-                let watch_cancel = Arc::new(AtomicBool::new(false));
-                let cur_epoch = epoch.load(Ordering::Acquire).max(start_epoch);
-                let spoken = if let Some(summary) = summarize_reply_for_speech(
-                    &app,
-                    &tts,
-                    &inner,
-                    &epoch,
-                    cur_epoch,
-                    &watch_cancel,
-                    "Summarize the latest update from the T3 Code thread.",
-                    &raw_reply,
-                )
-                .await
-                {
-                    summary
-                } else {
-                    let _ = tts.speak(SpeakRequest {
-                        text: raw_reply.clone(),
-                        interrupt: false,
-                        max_sentences: Some(3),
-                        length_scale: None,
-                        model_path: None,
-                    });
-                    raw_reply
-                };
-
-                let payload = {
-                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    apply_plan_patches_locked(&mut st, patches);
-                    st.history.record_assistant_turn(spoken, false);
-                    if st.state == ConversationState::Speaking {
-                        st.state = ConversationState::Listening;
-                    }
-                    overlay_payload_locked(&st, running.load(Ordering::Acquire))
-                };
-                crate::overlay::update_voice_overlay(&app, payload);
             }
         });
     }
@@ -1809,7 +1461,7 @@ fn run_turn_async(
             overlay_payload_locked(&st, true),
         )
     };
-    crate::overlay::update_voice_overlay(&app, thinking_payload);
+    publish_voice_overlay_and_event(&app, thinking_payload, false);
 
     tauri::async_runtime::spawn(async move {
         // Pure T3 mode (no fast Voice LLM configured): forward turn directly to T3 thread.
@@ -1863,7 +1515,7 @@ fn run_turn_async(
                             }
                             overlay_payload_locked(&st, true)
                         };
-                        crate::overlay::update_voice_overlay(&app, payload);
+                        publish_voice_overlay_and_event(&app, payload, false);
                     }
                     Ok(None) => {
                         let payload = {
@@ -1875,7 +1527,7 @@ fn run_turn_async(
                             }
                             overlay_payload_locked(&st, true)
                         };
-                        crate::overlay::update_voice_overlay(&app, payload);
+                        publish_voice_overlay_and_event(&app, payload, false);
                     }
                     Err(err) => set_error(&app, &inner, &epoch, turn_epoch, err),
                 }
@@ -2005,7 +1657,7 @@ fn run_turn_async(
                             }
                         };
                         if let Some(payload) = payload {
-                            crate::overlay::update_voice_overlay(&app_for_stream, payload);
+                            publish_voice_overlay_and_event(&app_for_stream, payload, false);
                         }
                     }
                 }
@@ -2166,7 +1818,7 @@ fn run_turn_async(
                     }
                     overlay_payload_locked(&st, true)
                 };
-                crate::overlay::update_voice_overlay(&app, payload);
+                publish_voice_overlay_and_event(&app, payload, false);
             }
             Err(error) => {
                 set_error(&app, &inner, &epoch, turn_epoch, error);
@@ -2202,7 +1854,7 @@ fn push_transcript_locked(
     }
 }
 
-fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
+pub(crate) fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
     let mut changed = false;
     for patch in patches {
         changed |= st.plan.apply_patch(patch);
@@ -2216,13 +1868,26 @@ fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
     }
 }
 
-fn overlay_payload_locked(inner: &ConvoInner, active: bool) -> crate::overlay::VoiceOverlayPayload {
+pub(crate) fn publish_voice_overlay_and_event(
+    app: &AppHandle,
+    payload: VoiceOverlayPayload,
+    show: bool,
+) {
+    if show {
+        crate::overlay::show_voice_overlay(app, payload);
+    } else {
+        crate::overlay::update_voice_overlay(app, payload);
+    }
+    let _ = app.emit(VOICE_STATE_CHANGED, ());
+}
+
+pub(crate) fn overlay_payload_locked(inner: &ConvoInner, active: bool) -> VoiceOverlayPayload {
     let active_tasks = inner
         .delegated_tasks
         .iter()
         .filter(|t| t.work_state == "working" || t.work_state == "waiting_for_children")
         .count();
-    crate::overlay::VoiceOverlayPayload {
+    VoiceOverlayPayload {
         active,
         state: inner.state,
         mode: inner.mode,
@@ -2248,128 +1913,7 @@ fn set_error(
         }
         overlay_payload_locked(&st, st.state != ConversationState::Off)
     };
-    crate::overlay::update_voice_overlay(app, payload);
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn summarize_reply_for_speech(
-    app: &AppHandle,
-    tts: &Arc<TtsManager>,
-    inner: &Arc<Mutex<ConvoInner>>,
-    epoch: &Arc<AtomicU64>,
-    turn_epoch: u64,
-    cancel: &Arc<AtomicBool>,
-    user_text: &str,
-    raw_reply: &str,
-) -> Option<String> {
-    let settings = get_settings(app);
-    let provider_id = settings
-        .voice_llm_provider_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(&settings.post_process_provider_id);
-    let provider = settings
-        .post_process_providers
-        .iter()
-        .find(|p| p.id == provider_id)
-        .cloned()?;
-    if is_local_editor_provider(&provider) {
-        return None;
-    }
-    let api_key = settings
-        .post_process_api_keys
-        .get(&provider.id)
-        .cloned()
-        .unwrap_or_default();
-    let model = settings
-        .voice_llm_model
-        .as_deref()
-        .filter(|m| !m.trim().is_empty())
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            settings
-                .post_process_models
-                .get(&provider.id)
-                .filter(|m| !m.trim().is_empty())
-                .cloned()
-        })?;
-
-    let clipped_reply: String = raw_reply.chars().take(6000).collect();
-    let prompt_turn = ChatTurn {
-        role: "user".to_string(),
-        content: format!(
-            "User asked:\n{user_text}\n\nAgent replied:\n{clipped_reply}\n\nSummarize the reply for spoken voice output in 1 to 3 short sentences."
-        ),
-    };
-
-    let mut chunker = ClauseChunker::new();
-    let mut first_clause = true;
-    let result = send_chat_completion_stream(
-        &provider,
-        api_key,
-        &model,
-        REPLY_SUMMARY_SYSTEM_PROMPT.to_string(),
-        vec![prompt_turn],
-        cancel,
-        |delta| {
-            if epoch.load(Ordering::Acquire) != turn_epoch {
-                return false;
-            }
-            for clause in chunker.push_delta(delta) {
-                if epoch.load(Ordering::Acquire) != turn_epoch {
-                    return false;
-                }
-                let interrupt = first_clause;
-                first_clause = false;
-                if let Err(err) = tts.speak(SpeakRequest {
-                    text: clause,
-                    interrupt,
-                    max_sentences: None,
-                    length_scale: None,
-                    model_path: None,
-                }) {
-                    warn!("Voice summary TTS enqueue failed: {err}");
-                } else {
-                    let payload = {
-                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        if st.state == ConversationState::Thinking {
-                            st.state = ConversationState::Speaking;
-                            Some(overlay_payload_locked(&st, true))
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(payload) = payload {
-                        crate::overlay::update_voice_overlay(app, payload);
-                    }
-                }
-            }
-            true
-        },
-    )
-    .await;
-
-    let cancelled = cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch;
-    if !cancelled {
-        if let Some(tail) = chunker.finish() {
-            let _ = tts.speak(SpeakRequest {
-                text: tail,
-                interrupt: first_clause,
-                max_sentences: None,
-                length_scale: None,
-                model_path: None,
-            });
-        }
-    }
-
-    match result {
-        Ok(text) if !text.trim().is_empty() => Some(text),
-        Ok(_) => None,
-        Err(err) => {
-            warn!("Spoken summary failed, falling back to raw reply: {err}");
-            None
-        }
-    }
+    publish_voice_overlay_and_event(app, payload, false);
 }
 
 #[cfg(test)]
@@ -2415,20 +1959,6 @@ mod tests {
     }
 
     #[test]
-    fn clause_chunker_flushes_first_long_clause_early_and_preserves_decimals() {
-        let mut chunker = ClauseChunker::new();
-        let c1 =
-            chunker.push_delta("Мы можем сделать три тарифа для бизнеса с оплатой по локациям, ");
-        assert_eq!(
-            c1,
-            vec!["Мы можем сделать три тарифа для бизнеса с оплатой по локациям,"]
-        );
-        let c2 = chunker.push_delta("цена около 1.5 тысяч. Проверим биллинг? ");
-        assert_eq!(c2, vec!["цена около 1.5 тысяч.", "Проверим биллинг?"]);
-        assert_eq!(chunker.finish(), None);
-    }
-
-    #[test]
     fn conversation_history_truncates_interrupted_assistant_turn() {
         let mut history = ConversationHistory::default();
         history.record_user_turn("Добавим подписки.".into(), None);
@@ -2471,22 +2001,5 @@ mod tests {
             .unwrap(),
             Some("Понял".to_string())
         );
-    }
-
-    #[test]
-    fn plan_tag_filter_strips_split_plan_update_tags() {
-        let mut filter = PlanTagFilter::default();
-        let mut out = String::new();
-        for chunk in [
-            "Отлично, делаем по локациям. ",
-            "<plan_",
-            "update>{\"goal\":\"Per-location ",
-            "pricing\"}</plan_",
-            "update> Продолжим?",
-        ] {
-            out.push_str(&filter.push(chunk));
-        }
-        out.push_str(&filter.finish());
-        assert_eq!(out, "Отлично, делаем по локациям.  Продолжим?");
     }
 }

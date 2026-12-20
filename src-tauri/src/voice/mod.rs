@@ -1,4 +1,5 @@
 pub mod aec;
+mod chunking;
 pub mod commands;
 pub mod convo;
 pub mod endpointing;
@@ -10,6 +11,7 @@ pub mod t3_bridge;
 pub mod text;
 pub mod tools;
 pub mod tts;
+mod watchers;
 
 pub use aec::AecMode;
 pub use convo::{
