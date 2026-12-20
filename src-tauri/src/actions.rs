@@ -2315,6 +2315,47 @@ mod tests {
     }
 
     #[test]
+    fn local_editor_template_sends_only_opted_in_context() {
+        let store: serde_json::Value = serde_json::from_str(include_str!(
+            "../../services/handy-ru-mlx/config/settings_store.template.json"
+        ))
+        .unwrap();
+        let mut settings: AppSettings = serde_json::from_value(store["settings"].clone()).unwrap();
+        assert_eq!(settings.post_process_provider_id, "custom");
+        assert_eq!(
+            settings.post_process_selected_prompt_id.as_deref(),
+            Some("local-ru-editor")
+        );
+        assert!(!settings.context_aware_post_processing);
+        assert!(!settings.include_recent_history_context);
+        let mut app = crate::app_context::ActiveAppContext::default();
+        app.app_name = Some("Editor".into());
+        for enabled in [false, true] {
+            let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"Edited"}}]}"#);
+            settings
+                .post_process_provider_mut("custom")
+                .unwrap()
+                .base_url = url;
+            settings.context_aware_post_processing = enabled;
+            let result = tauri::async_runtime::block_on(post_process_transcription(
+                &settings,
+                "target",
+                Some(&app),
+                &["private history".into()],
+            ));
+            assert!(matches!(result, PostProcessOutcome::Done(_)));
+            let body = request.join().unwrap();
+            let message = body["messages"].as_array().unwrap().last().unwrap();
+            let expected = if enabled {
+                "<context>\n{\"app\":\"Editor\"}\n</context>\n\n<transcription>\ntarget\n</transcription>"
+            } else {
+                "target"
+            };
+            assert_eq!(message["content"], expected);
+        }
+    }
+
+    #[test]
     fn actual_request_keeps_system_static_and_legacy_user_unchanged() {
         for template in ["Clean the text.", "Clean this: ${output}"] {
             let (url, request) = serve_once(r#"{"choices":[{"message":{"content":"Edited"}}]}"#);

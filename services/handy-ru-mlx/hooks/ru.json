@@ -1,0 +1,921 @@
+[
+  {
+    "id": "e13de0bc-3807-4730-8c07-607d016da86a",
+    "canonical": "GitHub Actions",
+    "variants": ["гитхаб экшнс", "гитхаб экшенс", "github экшнс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2bf302ad-2166-4523-95d6-97121682b57b",
+    "canonical": "OpenAI",
+    "variants": ["опенэйай", "опен эй ай"],
+    "caseSensitive": false
+  },
+  {
+    "id": "4fa10553-42e0-478a-bc93-fb7720664582",
+    "canonical": "VPS",
+    "variants": ["ви пи эс", "впс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "89d56541-b7a6-4b8c-8318-979dfaddebd2",
+    "canonical": "issue",
+    "variants": ["ишью", "ищью"],
+    "caseSensitive": false
+  },
+  {
+    "id": "9b0e7e40-5111-4d60-8165-1f05a3a63df5",
+    "canonical": "main",
+    "variants": ["мейн", "мэйн"],
+    "caseSensitive": false
+  },
+  {
+    "id": "91e10481-472b-4aee-967e-e60ffa028c2f",
+    "canonical": "dev",
+    "variants": ["дев"],
+    "caseSensitive": false
+  },
+  {
+    "id": "ce410579-612d-4c02-835c-8f9b525dc320",
+    "canonical": "GigaAM",
+    "variants": ["гига эй эм"],
+    "caseSensitive": false
+  },
+  {
+    "id": "6d5f55b7-25d0-4204-a75e-e07ac0862c2f",
+    "canonical": "GigaChat",
+    "variants": ["гигачат", "гига чат"],
+    "caseSensitive": false
+  },
+  {
+    "id": "8f1c37cf-5edf-4fa4-b5f4-41d256ed296d",
+    "canonical": "ChatGPT",
+    "variants": ["чат джипити", "чат гпт", "чатджипити"],
+    "caseSensitive": false
+  },
+  {
+    "id": "e9de84a0-6cba-4596-9839-9c11d8713ce5",
+    "canonical": "Telegram Mini App",
+    "variants": [
+      "телеграм мини апп",
+      "телеграм мини ап",
+      "telegram мини апп",
+      "телеграм миниэпп"
+    ],
+    "caseSensitive": false
+  },
+  {
+    "id": "6e37e924-97d2-4fb6-9d3f-bb19e6ece801",
+    "canonical": "worktree",
+    "variants": ["ворктри", "ворк три", "ворк-три", "work tree"],
+    "caseSensitive": false
+  },
+  {
+    "id": "87f046ff-4819-4ce2-bca0-c0fd65946e32",
+    "canonical": "GitHub",
+    "variants": ["гитхаб", "гит хаб", "гит-хаб"],
+    "caseSensitive": false
+  },
+  {
+    "id": "5309ac99-75ee-459f-96e5-a2ede8f977cc",
+    "canonical": "Codex",
+    "variants": ["кодекс", "коудекс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000001",
+    "canonical": "pull request",
+    "variants": [
+      "пулл реквест",
+      "пул-реквест",
+      "пулреквест",
+      "пул реквест",
+      "pull реквест",
+      "пул рекуэст",
+      "пулл-реквест"
+    ],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000002",
+    "canonical": "merge",
+    "variants": ["мёрдж", "мердж", "мерж"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000003",
+    "canonical": "rebase",
+    "variants": ["ребейз", "ребэйз", "ребазить"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000004",
+    "canonical": "commit",
+    "variants": ["коммит", "комит"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000005",
+    "canonical": "branch",
+    "variants": ["бранч", "бренч"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000006",
+    "canonical": "force push",
+    "variants": ["форс пуш", "форспуш"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000007",
+    "canonical": "cherry-pick",
+    "variants": ["черри пик", "черри-пик", "черрипик"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000008",
+    "canonical": "stash",
+    "variants": ["стэш", "стеш"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-000000000009",
+    "canonical": "revert",
+    "variants": ["реверт", "ревертнуть"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000A",
+    "canonical": "squash",
+    "variants": ["сквош", "сквошить"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000B",
+    "canonical": "conflict",
+    "variants": ["конфликт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000C",
+    "canonical": "diff",
+    "variants": ["дифф", "диф"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000D",
+    "canonical": "repo",
+    "variants": ["репо", "реп"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000E",
+    "canonical": "code review",
+    "variants": ["код ревью", "кодревью", "код-ревью"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1A000001-0000-0000-0000-00000000000F",
+    "canonical": "refactor",
+    "variants": ["рефактор", "рефакторинг", "рефакторить"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000001",
+    "canonical": "linter",
+    "variants": ["линтер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000002",
+    "canonical": "formatter",
+    "variants": ["форматтер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000003",
+    "canonical": "build",
+    "variants": ["билд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000004",
+    "canonical": "bundle",
+    "variants": ["бандл"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000005",
+    "canonical": "debug",
+    "variants": ["дебаг", "дебажить"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000006",
+    "canonical": "breakpoint",
+    "variants": ["брейкпоинт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000007",
+    "canonical": "unit test",
+    "variants": ["юнит тест", "юнит-тест", "юниттест"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000008",
+    "canonical": "integration test",
+    "variants": ["интеграционный тест", "интеграционные тесты"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-000000000009",
+    "canonical": "end-to-end",
+    "variants": ["энд ту энд", "e2e", "енд ту енд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000A",
+    "canonical": "mock",
+    "variants": ["мок", "замокать"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000B",
+    "canonical": "stub",
+    "variants": ["стаб"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000C",
+    "canonical": "fixture",
+    "variants": ["фикстура", "фикстуры"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000D",
+    "canonical": "CI",
+    "variants": ["си ай", "сиай"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000E",
+    "canonical": "CD",
+    "variants": ["си ди", "сиди"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1B000002-0000-0000-0000-00000000000F",
+    "canonical": "pipeline",
+    "variants": ["пайплайн"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000001",
+    "canonical": "TypeScript",
+    "variants": ["тайпскрипт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000002",
+    "canonical": "JavaScript",
+    "variants": ["джаваскрипт", "жс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000003",
+    "canonical": "Swift",
+    "variants": ["свифт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000004",
+    "canonical": "Kotlin",
+    "variants": ["котлин"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000005",
+    "canonical": "Python",
+    "variants": ["питон", "пайтон"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000006",
+    "canonical": "Rust",
+    "variants": ["раст"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000007",
+    "canonical": "Go",
+    "variants": ["голанг", "гоу"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000008",
+    "canonical": "Ruby",
+    "variants": ["руби"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-000000000009",
+    "canonical": "Java",
+    "variants": ["джава"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1C000003-0000-0000-0000-00000000000A",
+    "canonical": "C++",
+    "variants": ["си плюс плюс", "сиплюсплюс"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000001",
+    "canonical": "React",
+    "variants": ["реакт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000002",
+    "canonical": "Vue",
+    "variants": ["вью", "вю"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000003",
+    "canonical": "Next.js",
+    "variants": ["некст джс", "некстжс", "некст"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000004",
+    "canonical": "Nuxt",
+    "variants": ["накст"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000005",
+    "canonical": "Svelte",
+    "variants": ["свелт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000006",
+    "canonical": "Tailwind",
+    "variants": ["тейлвинд", "тэйлвинд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000007",
+    "canonical": "CSS",
+    "variants": ["цсс", "сиэсэс"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000008",
+    "canonical": "HTML",
+    "variants": ["хтмл", "аштиэмэл"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1D000004-0000-0000-0000-000000000009",
+    "canonical": "DOM",
+    "variants": ["дом"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1D000004-0000-0000-0000-00000000000A",
+    "canonical": "viewport",
+    "variants": ["вьюпорт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1D000004-0000-0000-0000-00000000000B",
+    "canonical": "responsive",
+    "variants": ["респонсив", "адаптивный"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000001",
+    "canonical": "wireframe",
+    "variants": ["вайрфрейм", "варифрейм"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000002",
+    "canonical": "mockup",
+    "variants": ["макап", "мокап"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000003",
+    "canonical": "prototype",
+    "variants": ["прототип"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000004",
+    "canonical": "layout",
+    "variants": ["лейаут"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000005",
+    "canonical": "padding",
+    "variants": ["паддинг", "падинг"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000006",
+    "canonical": "margin",
+    "variants": ["маржин", "марджин"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000007",
+    "canonical": "design system",
+    "variants": ["дизайн систем", "дизайн-систем", "дизайнсистем"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000008",
+    "canonical": "Figma",
+    "variants": ["фигма"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1E000005-0000-0000-0000-000000000009",
+    "canonical": "accessibility",
+    "variants": ["аксесабилити", "эксесабилити"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000001",
+    "canonical": "endpoint",
+    "variants": ["эндпоинт", "эндпойнт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000002",
+    "canonical": "API",
+    "variants": ["апи", "эй пи ай"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000003",
+    "canonical": "REST",
+    "variants": ["рест"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000004",
+    "canonical": "GraphQL",
+    "variants": ["графкуэл", "граф кьюэл", "графQL"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000005",
+    "canonical": "middleware",
+    "variants": ["мидлварь", "миддлварь", "мидлвар"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000006",
+    "canonical": "handler",
+    "variants": ["хэндлер", "хендлер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000007",
+    "canonical": "controller",
+    "variants": ["контроллер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000008",
+    "canonical": "service",
+    "variants": ["сервис"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-000000000009",
+    "canonical": "repository",
+    "variants": ["репозиторий"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000A",
+    "canonical": "schema",
+    "variants": ["схема"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000B",
+    "canonical": "migration",
+    "variants": ["миграция"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000C",
+    "canonical": "webhook",
+    "variants": ["вебхук", "веб хук"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000D",
+    "canonical": "auth",
+    "variants": ["авторизация", "аутентификация"],
+    "caseSensitive": false
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000E",
+    "canonical": "JWT",
+    "variants": ["джей ви ти", "джвт"],
+    "caseSensitive": true
+  },
+  {
+    "id": "1F000006-0000-0000-0000-00000000000F",
+    "canonical": "OAuth",
+    "variants": ["оаус", "о ауф"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000001",
+    "canonical": "Postgres",
+    "variants": ["постгрес", "постгресс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000002",
+    "canonical": "MySQL",
+    "variants": ["майсиквел", "майэскьюэл"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000003",
+    "canonical": "Redis",
+    "variants": ["редис", "рэдис"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000004",
+    "canonical": "MongoDB",
+    "variants": ["монга", "монго"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000005",
+    "canonical": "ClickHouse",
+    "variants": ["кликхаус"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000006",
+    "canonical": "SQL",
+    "variants": ["эскьюэл", "сиквел"],
+    "caseSensitive": true
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000007",
+    "canonical": "query",
+    "variants": ["квери", "запрос"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000008",
+    "canonical": "index",
+    "variants": ["индекс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-000000000009",
+    "canonical": "transaction",
+    "variants": ["транзакция"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-00000000000A",
+    "canonical": "cache",
+    "variants": ["кэш", "кеш"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-00000000000B",
+    "canonical": "shard",
+    "variants": ["шард", "шардинг"],
+    "caseSensitive": false
+  },
+  {
+    "id": "20000007-0000-0000-0000-00000000000C",
+    "canonical": "replica",
+    "variants": ["реплика"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000001",
+    "canonical": "Docker",
+    "variants": ["докер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000002",
+    "canonical": "Kubernetes",
+    "variants": ["кубернетес", "кубер", "k8s", "к8с"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000003",
+    "canonical": "pod",
+    "variants": ["под"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000004",
+    "canonical": "deployment",
+    "variants": ["деплоймент"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000005",
+    "canonical": "ingress",
+    "variants": ["ингресс", "ингрес"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000006",
+    "canonical": "Helm chart",
+    "variants": ["хелм чарт", "хелмчарт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000007",
+    "canonical": "deploy",
+    "variants": ["деплой"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000008",
+    "canonical": "rollback",
+    "variants": ["роллбэк", "ролбек", "ролл бек"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-000000000009",
+    "canonical": "runner",
+    "variants": ["раннер"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000A",
+    "canonical": "monitoring",
+    "variants": ["мониторинг"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000B",
+    "canonical": "dashboard",
+    "variants": ["дашборд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000C",
+    "canonical": "alert",
+    "variants": ["алерт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000D",
+    "canonical": "Grafana",
+    "variants": ["графана"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000E",
+    "canonical": "Prometheus",
+    "variants": ["прометеус", "прометей"],
+    "caseSensitive": false
+  },
+  {
+    "id": "21000008-0000-0000-0000-00000000000F",
+    "canonical": "Terraform",
+    "variants": ["терраформ"],
+    "caseSensitive": false
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000001",
+    "canonical": "AWS",
+    "variants": ["авс", "эй даблю эс"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000002",
+    "canonical": "S3",
+    "variants": ["эс три"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000003",
+    "canonical": "Lambda",
+    "variants": ["лямбда"],
+    "caseSensitive": false
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000004",
+    "canonical": "EC2",
+    "variants": ["и си два"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000005",
+    "canonical": "GCP",
+    "variants": ["джи си пи"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000006",
+    "canonical": "Azure",
+    "variants": ["эжур", "азур"],
+    "caseSensitive": false
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000007",
+    "canonical": "CDN",
+    "variants": ["си ди эн"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000008",
+    "canonical": "DNS",
+    "variants": ["ди эн эс"],
+    "caseSensitive": true
+  },
+  {
+    "id": "22000009-0000-0000-0000-000000000009",
+    "canonical": "VPN",
+    "variants": ["ви пи эн"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000001",
+    "canonical": "Claude",
+    "variants": ["клод", "клауд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000002",
+    "canonical": "Claude Code",
+    "variants": ["клод код"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000003",
+    "canonical": "MCP",
+    "variants": ["эм си пи", "эмсипи"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000004",
+    "canonical": "Opus",
+    "variants": ["опус"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000005",
+    "canonical": "Sonnet",
+    "variants": ["сонет", "соннет"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000006",
+    "canonical": "Haiku",
+    "variants": ["хайку"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000007",
+    "canonical": "LLM",
+    "variants": ["элелем", "эл эл эм"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000008",
+    "canonical": "embedding",
+    "variants": ["эмбеддинг", "эмбединг"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-000000000009",
+    "canonical": "prompt",
+    "variants": ["промпт", "промт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-00000000000A",
+    "canonical": "tokenizer",
+    "variants": ["токенайзер", "токенизатор"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-00000000000B",
+    "canonical": "context window",
+    "variants": ["контекст виндоу", "контекстное окно"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-00000000000C",
+    "canonical": "fine-tuning",
+    "variants": ["файн тюнинг", "файнтюнинг", "файн-тюнинг"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-00000000000D",
+    "canonical": "inference",
+    "variants": ["инференс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2300000A-0000-0000-0000-00000000000E",
+    "canonical": "RAG",
+    "variants": ["раг"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000001",
+    "canonical": "backend",
+    "variants": ["бэкенд", "бекенд", "бэк энд", "бэкэнд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000002",
+    "canonical": "frontend",
+    "variants": ["фронтенд", "фронт энд", "фронт-энд", "фронтэнд"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000003",
+    "canonical": "fullstack",
+    "variants": ["фулстек", "фулл стек", "фулл-стек"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000004",
+    "canonical": "DevOps",
+    "variants": ["девопс"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000005",
+    "canonical": "QA",
+    "variants": ["кью эй", "куа"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000006",
+    "canonical": "SRE",
+    "variants": ["эс ар и"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000007",
+    "canonical": "standup",
+    "variants": ["стендап", "стэндап"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000008",
+    "canonical": "retro",
+    "variants": ["ретро"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-000000000009",
+    "canonical": "sprint",
+    "variants": ["спринт"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-00000000000A",
+    "canonical": "backlog",
+    "variants": ["бэклог", "беклог"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-00000000000B",
+    "canonical": "scope",
+    "variants": ["скоуп"],
+    "caseSensitive": false
+  },
+  {
+    "id": "2400000B-0000-0000-0000-00000000000C",
+    "canonical": "MVP",
+    "variants": ["эм ви пи"],
+    "caseSensitive": true
+  },
+  {
+    "id": "2400000B-0000-0000-0000-00000000000D",
+    "canonical": "PR",
+    "variants": ["пи ар", "пи-ар"],
+    "caseSensitive": false
+  }
+]

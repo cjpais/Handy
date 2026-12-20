@@ -1,0 +1,129 @@
+#!/opt/homebrew/bin/python3.12 -IS
+import sys, pathlib, re, json
+data=json.loads((pathlib.Path(__file__).with_name('ru.json')).read_text(encoding='utf-8'))
+terms={v.casefold():e['canonical'] for e in data for v in e['variants'] if v}
+terms.update({'ролбэк':'rollback','кубернетс':'Kubernetes','kubernets':'Kubernetes','cubernets':'Kubernetes','кьюбернитс':'Kubernetes','бэкинд':'backend','фронтинд':'frontend','фронтинг':'frontend'})
+# Avoid translating ordinary Russian words or turning verbs into nouns.
+for w in 'дом под сиди сервис запрос схема индекс конфликт реп дев мок миграция реплика транзакция авторизация аутентификация адаптивный прототип опус сонет хайку ретро стендап прометей контроллер ребазить ревертнуть сквошить рефакторить дебажить замокать'.split():
+    terms.pop(w,None)
+extra={
+'merge':'мёрж|мёрш|мерш|омерш|омерж|мэрдж|мэрж',
+'merge request':'мерж реквест|мердж реквест|мёрдж реквест|мерж-реквест|merge реквест',
+'Git':'гит','git merge':'гит мерж|гит мердж|гит мерш|git мерж',
+'push':'пуш','git push':'гит пуш','git pull':'гит пул','git status':'гит статус',
+'pull request':'пулл-реквест|пул риквест|пулл риквест|пул реквэст|пуллреквест|пул request|poolrequest|pullrequest',
+'PR':'пи эр|пиэр','CI/CD':'си ай си ди|сиай сиди|си ай сиди|сиайсиди|ci cd',
+'GitHub':'гитхабе|гитхаба|гит хабе|гит хаба|гитхабу','GitLab':'гитлаб|гит лаб|гитлабе',
+'worktree':'ворк трии|ворк три|ворктри|ворк тре|уорктри|уорк три',
+'rebase':'рибейз|рибэйз|ребейс','squash':'сквэш','commit':'каммит|коммитт',
+'dev':'дэв','prod':'прод','staging':'стейджинг|стэйджинг','production':'продакшен|продакшн',
+'deploy':'диплой|деплай|диплай','hotfix':'хот фикс|хотфикс|хот-фикс','bugfix':'багфикс|баг фикс',
+'feature flag':'фича флаг|фича-флаг|фичефлаг','review':'ревью|ревьюв','issues':'ишьюс|ишьюз',
+'frontend':'фронт енд|фронт-енд','backend':'бэк енд|бэк-энд|бек энд',
+'TypeScript':'тайп скрипт','JavaScript':'джава скрипт','Next.js':'некст джи эс|некст джиэс',
+'Node.js':'нод джс|ноуд джс|нода джс|нод джи эс','React Native':'реакт нейтив|реакт нэйтив',
+'API':'эйпиай|апиай','REST API':'рест апи|рест эй пи ай',
+'MCP':'эм си пи|эм-си-пи','MCP-сервер':'эм си пи сервер|эмсипи сервер|mcp сервер',
+'Codex':'коудэкс|кодэкс|коудексе','Claude Code':'клауд код|клод коуд|клауд коуд',
+'ChatGPT':'чат джипи ти|чат джи пи ти|чат жпт','Telegram Mini App':'телеграм мини эпп|телеграм мини апп|телеграм мини-апп',
+'Docker Compose':'докер композ|докер компоуз','PostgreSQL':'постгрес ку эль|постгрес кью эл|постгрес эскьюэл',
+'Kubernetes':'куберниц|кубернетис','WebSocket':'вебсокет|веб сокет','localhost':'локалхост|локал хост',
+'смержи':'смерджи|смёрджи|смёржи|смержи|смерши|смержни|с мержи',
+'смержить':'смерджить|смёрджить|смёржить|смершить','замержи':'замерджи|замёрджи|замерши',
+'закоммить':'закомить|за коммить|за комить','запушь':'запуш|за пушь','задеплой':'за деплой|задиплой|задеплай',
+'запушить':'за пушить','заревьюй':'за ревьюй|заревьюи'}
+for name,aliases in extra.items():
+    for word in aliases.split('|'):
+        terms[word]=name
+terms.update({
+ 'юнит тесты':'unit tests','юнит-тесты':'unit tests','юниттесты':'unit tests','юниттест':'unit test',
+ 'е два е':'e2e','и ту и':'e2e','плейрайт':'Playwright','плейврайт':'Playwright',
+ 'пулл риквэст':'pull request','код ревию':'code review','код ревьюв':'code review',
+ 'гитхаб экшен':'GitHub Actions','гитхаб экшенз':'GitHub Actions','гит хаб экшнс':'GitHub Actions',
+ 'докер компоус':'Docker Compose','докер компос':'Docker Compose','кибернетс':'Kubernetes',
+ 'джей эс он':'JSON','джей эс о эн':'JSON','джейсон файл':'JSON-файл','тайп чек':'typecheck',
+ 'пул реквесты':'pull requests','пул-реквесты':'pull requests','пулл реквесты':'pull requests',
+ 'мерж конфликт':'merge conflict','мердж конфликт':'merge conflict',
+ 'гит диф':'git diff','гит дифф':'git diff','гит лог':'git log','гит ребейз':'git rebase',
+ 'гит коммит':'git commit','гит чекаут':'git checkout','гит пулл':'git pull',
+ 'хот фикс':'hotfix','фича флаги':'feature flags','редис кеш':'Redis cache',
+ 'тайп скрипте':'TypeScript','свифт юай':'SwiftUI','телеграм мини эп':'Telegram Mini App',
+ 'фаст апи':'FastAPI','фаст эй пи ай':'FastAPI','эн пи эм':'npm','энпиэм':'npm','эн пи икс':'npx',
+ 'пи эн пи эм':'pnpm','нпм':'npm','нода джей эс':'Node.js','веб сокеты':'WebSockets',
+ 'чат джи пи ти':'ChatGPT','опен эйай':'OpenAI','клоуд код':'Claude Code','гига ам':'GigaAM',
+ 'смерджить':'смержить','закомичу':'закоммичу','закомитить':'закоммитить','задеплоить':'задеплоить'
+})
+terms.update({
+ 'пул реквист':'pull request','пулл реквист':'pull request','пол реквист':'pull request',
+ 'докер-компоус':'Docker Compose','докер-компоуз':'Docker Compose','бикенда':'бэкенда','бикенд':'backend',
+ 'макос':'macOS','мак ос':'macOS','макось':'macOS','опен сорс':'open-source','опенсорс':'open-source',
+ 'опен сорсные':'open-source','опенсорсные':'open-source','опен сорсный':'open-source','опенсорсный':'open-source',
+ 'тетри код':'T3 Code','тетри-код':'T3 Code','ти три код':'T3 Code','т3 код':'T3 Code',
+ 'промpt':'промпт','промп':'промпт','проптинг':'промптинг','промптинга':'промптинга','голосового вода':'голосового ввода',
+})
+def slang(m):
+    word=m[0]
+    result=terms.get(word.casefold(),word)
+    return result.capitalize() if result[0] in 'абвгдежзийклмнопрстуфхцчшщьыъэюя' and word[0].isupper() else result
+pat=r'(?<![\w/@.-])(?:'+'|'.join(map(re.escape,sorted(terms,key=len,reverse=True)))+r')(?![\w/-])'
+s=sys.stdin.buffer.read().decode()
+protected=[]
+def keep(m):
+    protected.append(m[0])
+    return '\ue000'+str(len(protected)-1)+'\ue001'
+s=re.sub(r'(```[\s\S]*?```|`[^`\n]*`|https?://\S+|[^\s@]+@[^\s@]+|(?<!\S)(?:/|\./|~/)\S+|(?<!\w)[\w-]+(?:/[\w.-]+)+|(?<!\w)[\w-]+\.(?:tsx?|jsx?|py|json|md|swift|rs|css|html|yaml|yml)\b)',keep,s,flags=re.M)
+s=re.sub(r'(?i)\bэм[ -]си[ -]пи\b','MCP',s)
+# Clean dictated pauses before applying the technical dictionary.
+def clean(line):
+    if not line or '://' in line or '`' in line or line.startswith(('/', '$ ', 'git ')):
+        return line
+    filler = r'(?:э+(?:[-‑–]э+)*(?:[-‑–]?м+)?|м{3,}|м(?:[-‑–]м)+|у(?:м{2,}|-м+)|uh+m*|um+|хм+|ум(?=[ ,]+(?:давай|сделай|проверь|можно|нужно|открой|запусти|добавь|покажи|убери|создай|я|мы)\b))'
+    if not re.search(r'(?i)\b'+filler+r'\b',line):
+        return line
+    if re.search(r'(?i)\b(?:букв[ауы]|звук|слово|символ|удали|убери|убирать|напиши|переменная)\s+'+filler+r'\b',line):
+        return line
+    if re.fullmatch(r'(?i)\s*(?:'+filler+r'(?=[, ….!?]|$)[, ….!?]*)+',line):
+        return ''
+    def lead(m):
+        first=m[2]
+        return m[1]+first.upper()
+    line=re.sub(r'(?i)(^\s*|[.!?]\s+)(?:'+filler+r'(?:[, …:]+|$))+([а-яё]?)',lead,line)
+    line=re.sub(r'(?i)(?:,? +'+filler+r')+(?=[.!?…]* *$)', '',line)
+    line=re.sub(r'(?i)(?:,? +'+filler+r'(?=[, …]))+[, …]*',' ',line)
+    return line
+s='\n'.join(clean(line) for line in s.split('\n'))
+s=re.sub(r'([!?])(?=[А-ЯЁ])|(?<=[а-яё])([.])(?=[А-ЯЁ](?:[а-яё]|\b))',r'\g<0> ',s) if '://' not in s and '`' not in s else s
+def technical(t):
+    t=re.sub(r'(?i)\b(?:о?м[еёэ]р(?:дж|ж|ш)|merge)\s*[.,]?\s+merge\b|\bо?м[еёэ]р(?:дж|ж|ш)\.merge\b','merge',t)
+    t=re.sub(r'(?i)\b(смержи|смерджи|смерши|открой|создай|проверь|закрой|мержи|этот|новый) пиар\b',r'\1 PR',t)
+    t=re.sub(r'(?i)\b(в|из|на|ветка|ветку|ветке|ветки) дев(?=\s+(?:в|и|после|затем|потом|до)\b|[.,!?]|$)',r'\1 dev',t)
+    t=re.sub(pat,slang,t,flags=re.I)
+    t=re.sub(r'(?i)\b(уголовный|гражданский|трудовой|семейный|налоговый|жилищный) Codex\b',r'\1 кодекс',t)
+    t=re.sub(r'(?i)\b(проверь|запусти|запустим|проверить) (?:геплей|гиплей|гепла)\b',r'\1 deploy',t)
+    t=re.sub(r'(?i)\b(проверь|создай|открой|закрой|смержи|мержи|смержить) пиар\b',r'\1 PR',t)
+    t=re.sub(r'(?<=\w)\.(?=[А-ЯЁ][а-яё])','. ',t)
+    t=re.sub(r'(?i)\b(запусти|проверь|запустим|проверить|успешный|последний|после) деплей\b',r'\1 deploy',t)
+    t=re.sub(r'(?i)\b(после|до|для) мержи\b',r'\1 мержа',t)
+    t=re.sub(r'(?i)\b(создай|добавь|удали) (отдельный |новый )?ворк три\b',r'\1 \2worktree',t)
+    t=re.sub(r'(?i)\b(перейди|пушь|запушь|смержи|мержи|влей|переключись) (в|на) деф\b',r'\1 \2 dev',t)
+    t=re.sub(r'(?i)\b(смержи|смержить|мержи|открой|проверь|закрой|создай) (?:пэ эр|пиар|пи ар|пр)(?=\s+\d|\s+в\s+(?:main|dev)\b|[.!?]|$)',r'\1 PR',t)
+    return t
+s=technical(s)
+s=re.sub(r'\ue000([0-9]{1,6})\ue001',lambda m:protected[int(m[1])] if int(m[1])<len(protected) else m[0],s)
+try:
+    sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+    import personal
+    state=personal.read()
+    s,_=personal.apply(s,state)
+    if state.get('enabled'):personal.notify(s)
+except Exception:pass
+# Do not block pasting if the optional local editor is unavailable.
+try:
+    import http.client
+    cfg=json.loads((pathlib.Path(__file__).resolve().parent.parent/'LocalEditor/local.json').read_text())
+    c=http.client.HTTPConnection('127.0.0.1',cfg['port'],timeout=0.05)
+    c.request('POST','/voice/register',s.encode(),{'Authorization':'Bearer '+cfg['token']})
+    c.getresponse().read()
+    c.close()
+except Exception:pass
+sys.stdout.buffer.write(s.encode())

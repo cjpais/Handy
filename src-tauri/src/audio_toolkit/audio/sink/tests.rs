@@ -3,8 +3,6 @@ use crate::audio_toolkit::vad::{VadFrame, VoiceActivityDetector};
 use handy_recorder::{AudioChunk, Sink};
 use std::sync::{mpsc, Arc, Mutex};
 
-/// Keeps frames whose first sample is non-zero, and records how the sink
-/// configured it.
 #[derive(Default)]
 struct ScriptedVad {
     frame_samples: usize,
@@ -14,7 +12,7 @@ struct ScriptedVad {
 
 impl VoiceActivityDetector for ScriptedVad {
     fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> anyhow::Result<VadFrame<'a>> {
-        Ok(if frame[0] != 0.0 {
+        Ok(if frame[0].abs() > 0.01 {
             VadFrame::Speech(frame)
         } else {
             VadFrame::Noise
@@ -144,6 +142,51 @@ fn sound_counts_even_when_vad_drops_it() {
     let captured = h.sink.finish();
     assert!(captured.samples.is_empty());
     assert!(!captured.input_silent);
+}
+
+#[test]
+fn quiet_recordings_reach_live_and_batch_asr_at_the_same_higher_level() {
+    for policy in [
+        VadPolicy::Disabled,
+        VadPolicy::Offline,
+        VadPolicy::Streaming,
+    ] {
+        let mut h = harness(policy);
+        for _ in 0..400 {
+            h.sink
+                .process_chunk(chunk(&[0.005, -0.005, 0.002, -0.002], FRAME));
+        }
+        let samples = h.sink.finish().samples;
+        assert_eq!(*h.fed.lock().unwrap(), samples);
+        if policy == VadPolicy::Disabled {
+            assert_eq!(samples.len(), 1600);
+        } else {
+            assert!(samples.len() < 1600);
+        }
+        let last = samples.last_chunk::<FRAME>().expect("audible speech");
+        assert!(last[0] > 0.01 && last[0] <= 0.04);
+        assert!(last[1] < -0.01);
+    }
+}
+
+#[test]
+fn quiet_gain_preserves_silence_and_does_not_clip_sudden_loud_speech() {
+    let mut h = harness(VadPolicy::Disabled);
+    let noise = [0.0005, -0.0005, 0.0, 0.0];
+    h.sink.process_chunk(chunk(&noise, FRAME));
+    for _ in 0..800 {
+        h.sink.process_chunk(chunk(&[0.004; FRAME], FRAME));
+    }
+    h.sink.process_chunk(chunk(&[0.2, -0.2, 0.1, -0.1], FRAME));
+    h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    h.sink.process_chunk(chunk(&[1.0, -1.0, 0.5, -0.5], FRAME));
+    let samples = h.sink.finish().samples;
+    assert_eq!(&samples[..FRAME], &noise);
+    assert_eq!(&samples[3204..3208], &[0.2, -0.2, 0.1, -0.1]);
+    assert_eq!(
+        &samples[samples.len() - 8..],
+        &[0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.5, -0.5]
+    );
 }
 
 #[test]

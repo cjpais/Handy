@@ -1,0 +1,23 @@
+{
+  "port": 61966,
+  "model": "Qwen3-4B-Instruct-2507-4bit",
+  "token": "REPLACE_WITH_LOCAL_TOKEN",
+  "prompt_backend": "local",
+  "post_process_backend": "local",
+  "post_process_mode": "clear",
+  "route_backend": "local",
+  "evolve_enabled": false,
+  "evolve_interval": 25,
+  "lazy_local_model": true,
+  "idle_unload_seconds": 300,
+  "bg_prompt_enabled": false,
+  "ticket_dir": "",
+  "origin": "http://127.0.0.1",
+  "context_roots": [],
+  "opencode_model": "opencode-go/deepseek-v4.1-flash-fast",
+  "translate_model": "opencode-go/claude-haiku-5-5",
+  "opencode_modes": ["clear", "expert", "en_prompt"],
+  "opencode_fewshots": false,
+  "opencode_timeout": 10,
+  "opencode_api_key": ""
+}

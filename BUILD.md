@@ -72,6 +72,25 @@ This guide covers how to set up the development environment and build Handy from
 
 ## Setup Instructions
 
+### Install the fork with LocalEditor on Apple Silicon
+
+Use this checkout for the fork. The upstream clone below does not include LocalEditor.
+Quit Handy before the first setup. Run these commands from the repository root.
+
+```bash
+bun install --frozen-lockfile
+bun run install:editor
+bun run install:local
+```
+
+The editor installer downloads GigaAM and Qwen and registers a per-user LaunchAgent.
+The app installer builds, signs and launches `/Applications/Handy.app`.
+Use `bun run install:local` alone for later app rebuilds.
+This fork has no signed update feed, so it skips automatic updates.
+
+The editor and transcription hook come from [handy-ru-mlx at 89e52cf](https://github.com/dadg-tech/handy-ru-mlx/tree/89e52cf5d3a238d86e513c7d68a7b10ba9748683).
+Their [MIT license](services/handy-ru-mlx/LICENSE) applies to the imported code.
+
 ### 1. Clone the Repository
 
 ```bash

@@ -123,6 +123,7 @@ pub struct CapturedAudio {
 pub struct CaptureSink {
     vad: CaptureVad,
     policy: VadPolicy,
+    preamp: QuietPreamp,
     visualizer: AudioVisualiser,
     on_levels: LevelCallback,
     on_audio: AudioFrameCallback,
@@ -137,6 +138,48 @@ pub struct CaptureSink {
 /// Spectrum window at 16 kHz: 32 ms, near the overlay's ~30 Hz refresh.
 const VISUALIZER_WINDOW: usize = 512;
 const VISUALIZER_BUCKETS: usize = 16;
+
+struct QuietPreamp {
+    gain: f32,
+    buffer: Vec<f32>,
+}
+
+impl QuietPreamp {
+    fn apply<'a>(&'a mut self, frame: &'a [f32], valid: usize) -> &'a [f32] {
+        const MAX_GAIN: f32 = 6.0;
+        const TARGET_PEAK: f32 = 0.08;
+        const NOISE_FLOOR: f32 = 0.001;
+        const FULL_GAIN_AT: f32 = 0.004;
+        const RISE_SAMPLES: f32 = constants::WHISPER_SAMPLE_RATE as f32 * 0.064;
+        const FALL_SAMPLES: usize = constants::WHISPER_SAMPLE_RATE as usize * 4 / 1000;
+
+        let peak = frame[..valid].iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+        if peak <= NOISE_FLOOR || peak >= TARGET_PEAK {
+            self.gain = 1.0;
+            return frame;
+        }
+
+        let activity = ((peak - NOISE_FLOOR) / (FULL_GAIN_AT - NOISE_FLOOR)).min(1.0);
+        let target = 1.0 + activity * ((TARGET_PEAK / peak).clamp(1.0, MAX_GAIN) - 1.0);
+        let gain_ceiling = TARGET_PEAK / peak;
+        let start = self.gain.min(gain_ceiling);
+        self.gain = (start + (MAX_GAIN - 1.0) * valid as f32 / RISE_SAMPLES).min(target);
+        let ramp = if start > self.gain {
+            valid.min(FALL_SAMPLES)
+        } else {
+            valid
+        };
+        let step = (self.gain - start) / ramp as f32;
+        self.buffer.clear();
+        self.buffer.extend(
+            frame
+                .iter()
+                .enumerate()
+                .map(|(i, &sample)| sample * (start + step * (i + 1).min(ramp) as f32)),
+        );
+        &self.buffer
+    }
+}
 
 impl CaptureSink {
     /// A sink for one recording. Resets the detector and applies the policy's
@@ -154,6 +197,10 @@ impl CaptureSink {
             vad.detector.reset();
         }
         Self {
+            preamp: QuietPreamp {
+                gain: 1.0,
+                buffer: Vec::with_capacity(vad.frame_samples()),
+            },
             vad,
             policy,
             visualizer: AudioVisualiser::new(
@@ -235,9 +282,10 @@ impl Sink for CaptureSink {
             (self.on_levels)(levels);
         }
 
+        let frame = self.preamp.apply(chunk.samples, chunk.valid_frames);
         let filter_audio = self.policy != VadPolicy::Disabled;
         if !filter_audio {
-            Self::emit(&mut self.samples, &self.on_audio, real);
+            Self::emit(&mut self.samples, &self.on_audio, &frame[..real.len()]);
             if self.pause_chunks.is_none() {
                 return;
             }
@@ -245,7 +293,7 @@ impl Sink for CaptureSink {
 
         // The detector needs whole frames, so the final chunk goes in with its
         // zero padding; at most one frame of silence reaches the recording.
-        let speech = match self.vad.detector.push_frame(chunk.samples) {
+        let speech = match self.vad.detector.push_frame(frame) {
             Ok(VadFrame::Speech(frame)) => {
                 if filter_audio {
                     Self::emit(&mut self.samples, &self.on_audio, frame);
@@ -255,7 +303,7 @@ impl Sink for CaptureSink {
             Ok(VadFrame::Noise) => false,
             Err(_) => {
                 if filter_audio {
-                    Self::emit(&mut self.samples, &self.on_audio, chunk.samples);
+                    Self::emit(&mut self.samples, &self.on_audio, frame);
                 }
                 true
             }

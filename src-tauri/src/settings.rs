@@ -1679,23 +1679,33 @@ fn self_update_possible() -> bool {
     true
 }
 
-/// Update checks are forced off (without touching the persisted setting) when
-/// `HANDY_DISABLE_UPDATER` is set — e.g. by the Nix package, since self-update
-/// can't work against an immutable /nix/store install — or when this build
-/// cannot install its own update (see `linux_self_update_possible`).
-pub fn update_checks_forced_disabled() -> bool {
-    use std::sync::OnceLock;
-    static IS_UPDATER_DISABLED: OnceLock<bool> = OnceLock::new();
-    *IS_UPDATER_DISABLED
-        .get_or_init(|| utils::env_flag_enabled("HANDY_DISABLE_UPDATER") || !self_update_possible())
+fn has_signed_update_feed(updater: &serde_json::Value) -> bool {
+    updater["endpoints"]
+        .as_array()
+        .is_some_and(|urls| !urls.is_empty())
+        && updater["pubkey"]
+            .as_str()
+            .is_some_and(|key| !key.trim().is_empty())
 }
 
-/// Effective updater state: the user's stored preference, overridden to `false`
-/// while `HANDY_DISABLE_UPDATER` is set. Callers deciding whether to actually
-/// check for updates must use this rather than reading `update_checks_enabled`
-/// directly, so the forced-off state never leaks into the persisted setting.
-pub fn update_checks_effectively_enabled(settings: &AppSettings) -> bool {
-    settings.update_checks_enabled && !update_checks_forced_disabled()
+/// Keep the saved preference intact on builds without their own signed feed.
+pub fn update_checks_forced_disabled(app: &AppHandle) -> bool {
+    use std::sync::OnceLock;
+    static IS_UPDATER_DISABLED: OnceLock<bool> = OnceLock::new();
+    *IS_UPDATER_DISABLED.get_or_init(|| {
+        !app.config()
+            .plugins
+            .0
+            .get("updater")
+            .is_some_and(has_signed_update_feed)
+            || utils::env_flag_enabled("HANDY_DISABLE_UPDATER")
+            || !self_update_possible()
+    })
+}
+
+/// Whether this build and the user's preference both allow update checks.
+pub fn update_checks_effectively_enabled(app: &AppHandle, settings: &AppSettings) -> bool {
+    settings.update_checks_enabled && !update_checks_forced_disabled(app)
 }
 
 // Keeps a privacy-setting change and a disk job's commit from overlapping.
@@ -1764,6 +1774,17 @@ pub fn get_recording_retention_period(app: &AppHandle) -> RecordingRetentionPeri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fork_requires_a_signed_update_feed() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(!has_signed_update_feed(&config["plugins"]["updater"]));
+        let mut feed = serde_json::json!({"endpoints": ["https://example.org/latest.json"]});
+        assert!(!has_signed_update_feed(&feed));
+        feed["pubkey"] = "key".into();
+        assert!(has_signed_update_feed(&feed));
+    }
 
     #[test]
     fn llm_context_sharing_requires_explicit_opt_in() {

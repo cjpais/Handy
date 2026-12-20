@@ -25,8 +25,8 @@ pub fn is_portable() -> bool {
 
 #[tauri::command]
 #[specta::specta]
-pub fn is_update_checks_locked() -> bool {
-    update_checks_forced_disabled()
+pub fn is_update_checks_locked(app: AppHandle) -> bool {
+    update_checks_forced_disabled(&app)
 }
 
 #[tauri::command]

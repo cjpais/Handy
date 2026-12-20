@@ -1,0 +1,35 @@
+# Python & MLX runtime
+__pycache__/
+*.py[cod]
+.pytest_cache/
+editor-env/
+.venv/
+
+# Local secrets & runtime state
+local.json
+settings_store.json
+settings_store.backup-*.json
+.handy-ru-mlx-manifest.json
+*.sock
+*.lock
+permission.txt
+history.db
+recordings/
+edit_cache.json
+originals.json
+asr_hints.json
+evolve_buffer.json
+evolve.log
+server.log
+
+# Large model weights (downloaded via scripts/download-models.sh)
+*.gguf
+*.safetensors
+*.bin
+models/
+Qwen*/
+
+# macOS & backups
+.DS_Store
+*.bak
+before-*
