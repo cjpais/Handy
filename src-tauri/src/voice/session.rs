@@ -104,6 +104,13 @@ struct HandyUtteranceDecoder {
 
 impl UtteranceDecoder for HandyUtteranceDecoder {
     fn decode(&self, samples: Vec<f32>) -> Result<String, String> {
+        if !self.tm.is_model_loaded() {
+            self.tm.initiate_model_load(false);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !self.tm.is_model_loaded() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
         self.tm
             .transcribe(samples)
             .map_err(|error| format!("Voice transcription failed: {error}"))
@@ -536,6 +543,9 @@ impl VoiceSessionManager {
         generation: u64,
     ) -> Result<RunningCapture, String> {
         let settings = get_settings(app);
+        if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {
+            tm.initiate_model_load(true);
+        }
         let vad: Box<dyn VoiceActivityDetector> = create_detector(VadBackend::Silero, app)
             .map_err(|e| format!("Failed to initialize Silero VAD for Voice Mode: {e}"))?;
         let vad_frame_samples = vad.frame_samples();
