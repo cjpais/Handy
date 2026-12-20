@@ -396,6 +396,15 @@ impl VoiceConversationManager {
             self.spawn_event_loop(rx);
         }
 
+        let (status, payload) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                self.status_locked(&inner),
+                overlay_payload_locked(&inner, true),
+            )
+        };
+        crate::overlay::show_voice_overlay(&self.app, payload);
+
         info!(
             "Voice conversation loop started (provider={provider_id:?}, model={model:?}, t3_thread={t3_thread_id:?}, epoch={epoch})"
         );
@@ -628,7 +637,7 @@ impl VoiceConversationManager {
                 };
                 let (should_announce, payload) = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(entry) =
+                    let announce = if let Some(entry) =
                         st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id)
                     {
                         entry.work_state = status.work_state.clone();
@@ -643,7 +652,11 @@ impl VoiceConversationManager {
                         }
                     } else {
                         false
-                    }
+                    };
+                    (
+                        announce,
+                        overlay_payload_locked(&st, running.load(Ordering::Acquire)),
+                    )
                 };
                 crate::overlay::update_voice_overlay(&app_for_monitor, payload);
 
@@ -699,11 +712,15 @@ impl VoiceConversationManager {
             }
         };
         bridge.task_cancel(task_id).await?;
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id) {
-            entry.work_state = "cancelled".to_string();
-            entry.announced = true;
-        }
+        let payload = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                entry.work_state = "cancelled".to_string();
+                entry.announced = true;
+            }
+            overlay_payload_locked(&st, self.running.load(Ordering::Acquire))
+        };
+        crate::overlay::update_voice_overlay(&self.app, payload);
         Ok(())
     }
 
@@ -728,10 +745,19 @@ impl VoiceConversationManager {
                         }
                         VoiceEventKind::Command { command } => {
                             use super::commands::VoiceCommand;
-                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                            match command {
-                                VoiceCommand::PauseConversation => {
-                                    st.state = ConversationState::Paused;
+                            let payload = {
+                                let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                match command {
+                                    VoiceCommand::PauseConversation => {
+                                        st.state = ConversationState::Paused;
+                                    }
+                                    VoiceCommand::ResumeConversation
+                                    | VoiceCommand::StopSpeaking
+                                        if st.state != ConversationState::Off =>
+                                    {
+                                        st.state = ConversationState::Listening;
+                                    }
+                                    _ => {}
                                 }
                                 overlay_payload_locked(&st, running.load(Ordering::Acquire))
                             };
