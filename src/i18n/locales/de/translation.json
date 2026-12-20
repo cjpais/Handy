@@ -1023,7 +1023,25 @@
       "llmModelPlaceholder": "Model override (optional)",
       "workspaceLabel": "Project Workspace (Read-Only)",
       "workspaceDescription": "Optional local repository path so Voice Mode can search code, read files, and check git status while talking.",
-      "workspacePlaceholder": "/path/to/your/project (optional)"
+      "workspacePlaceholder": "/path/to/your/project (optional)",
+      "canvasTitle": "Voice Canvas",
+      "canvasActiveHint": "Click the orb to pause, resume, or interrupt speech.",
+      "canvasIdleHint": "Press Option+Shift+V or click the orb to start live voice brainstorming.",
+      "orbClickHint": "Click to start, pause, resume, or interrupt",
+      "pauseButton": "Pause",
+      "resumeButton": "Resume",
+      "copyHandoffButton": "Copy Plan",
+      "sendToT3Button": "Send to T3",
+      "copiedHandoff": "Plan & diagrams copied to clipboard",
+      "copiedMermaid": "Mermaid source copied",
+      "sentToT3": "Sent plan & diagrams to T3 Code",
+      "transcriptPaneTitle": "Live Conversation",
+      "transcriptEmpty": "Start Voice Mode and speak — your live conversation and tool calls appear here.",
+      "interruptedTag": "interrupted",
+      "diagramsTab": "Diagrams",
+      "planTab": "Living Plan",
+      "copyMermaid": "Copy Mermaid",
+      "diagramsEmpty": "Ask Voice Mode to draw a flowchart, sequence, or architecture diagram and it will render here live."
     }
   },
   "footer": {

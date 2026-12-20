@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{get_settings, write_settings};
 use crate::voice::{
@@ -29,6 +29,24 @@ pub struct VoiceT3ThreadDto {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceDiagramDto {
+    pub id: String,
+    pub title: String,
+    pub mermaid: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceTranscriptItemDto {
+    pub id: u64,
+    pub role: String,
+    pub content: String,
+    pub interrupted: bool,
+    pub tools_used: Vec<String>,
+    pub timestamp_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct VoiceUiState {
     pub active: bool,
     pub conversation_state: String,
@@ -50,8 +68,11 @@ pub struct VoiceUiState {
     pub plan_title: String,
     pub plan_goal: String,
     pub plan_markdown: String,
+    pub handoff_markdown: String,
     pub plan_path: Option<String>,
     pub tasks: Vec<VoiceTaskDto>,
+    pub diagrams: Vec<VoiceDiagramDto>,
+    pub transcript: Vec<VoiceTranscriptItemDto>,
     pub last_error: Option<String>,
 }
 
@@ -78,6 +99,29 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
     let status = convo.status();
     let tts_status = tts.status();
     let (plan_path, plan, plan_markdown) = convo.get_plan();
+    let handoff_markdown = convo.format_handoff_markdown();
+    let diagrams = convo
+        .list_diagrams()
+        .into_iter()
+        .map(|d| VoiceDiagramDto {
+            id: d.id,
+            title: d.title,
+            mermaid: d.mermaid,
+            updated_at_ms: d.updated_at_ms,
+        })
+        .collect();
+    let transcript = convo
+        .list_transcript()
+        .into_iter()
+        .map(|t| VoiceTranscriptItemDto {
+            id: t.id,
+            role: t.role,
+            content: t.content,
+            interrupted: t.interrupted,
+            tools_used: t.tools_used,
+            timestamp_ms: t.timestamp_ms,
+        })
+        .collect();
     let tasks = convo
         .list_delegated_tasks()
         .into_iter()
@@ -134,8 +178,11 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
         plan_title: plan.title,
         plan_goal: plan.goal,
         plan_markdown,
+        handoff_markdown,
         plan_path,
         tasks,
+        diagrams,
+        transcript,
         last_error: status.last_error.or(tts_status.last_error),
     })
 }
@@ -289,6 +336,19 @@ pub fn voice_resume_conversation(app: AppHandle) -> Result<VoiceUiState, String>
 #[specta::specta]
 pub fn voice_open_main_window(app: AppHandle) {
     crate::show_main_window(&app);
+    let _ = app.emit("navigate-voice-mode", ());
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_send_plan_to_t3(
+    app: AppHandle,
+    thread_id: Option<String>,
+) -> Result<String, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.send_plan_to_t3(thread_id).await
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]

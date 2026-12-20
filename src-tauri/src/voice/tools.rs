@@ -30,6 +30,35 @@ pub fn voice_tool_definitions(has_workspace: bool, has_t3_thread: bool) -> Vec<V
         json!({
             "type": "function",
             "function": {
+                "name": "draw_diagram",
+                "description": "Create or update a live Mermaid diagram in the Handy Voice Canvas (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, classDiagram). Use clean Mermaid syntax without markdown fences.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "Optional stable ID to update an existing diagram (e.g. 'billing-flow')." },
+                        "title": { "type": "string", "description": "Short descriptive title for the diagram." },
+                        "mermaid": { "type": "string", "description": "Valid Mermaid diagram source code (e.g. 'flowchart TD\\n  A[Start] --> B[End]')." }
+                    },
+                    "required": ["title", "mermaid"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "send_plan_to_t3",
+                "description": "Send the distilled Living Plan and all Mermaid diagrams from this brainstorm to the bound (or specified) T3 Code thread.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "thread_id": { "type": "string", "description": "Optional T3 thread ID; defaults to the bound/saved thread." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "list_t3_threads",
                 "description": "List recent T3 Code threads (id, title, project) to see what conversations exist.",
                 "parameters": {
@@ -175,6 +204,44 @@ fn get_or_create_bridge(ctx: &VoiceToolContext) -> Result<Arc<T3Bridge>, String>
 pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) -> String {
     let args: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| json!({}));
     let result: Result<String, String> = match name {
+        "draw_diagram" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Diagram")
+                .to_string();
+            let mermaid = args
+                .get("mermaid")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if mermaid.trim().is_empty() {
+                Err("mermaid source must not be empty".to_string())
+            } else if let Some(convo) = &ctx.convo {
+                let d = convo.upsert_diagram(id, title, mermaid);
+                Ok(format!(
+                    "Rendered diagram '{}' (id={}) in Voice Canvas.",
+                    d.title, d.id
+                ))
+            } else {
+                Err("VoiceConversationManager unavailable".to_string())
+            }
+        }
+        "send_plan_to_t3" => {
+            let thread_id = args
+                .get("thread_id")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            if let Some(convo) = &ctx.convo {
+                convo.send_plan_to_t3(thread_id).await
+            } else {
+                Err("VoiceConversationManager unavailable".to_string())
+            }
+        }
         "list_t3_threads" => {
             let limit = args
                 .get("limit")
@@ -431,7 +498,7 @@ mod tests {
     fn tool_definitions_include_workspace_tools_only_when_configured() {
         let without_ws = voice_tool_definitions(false, true);
         let with_ws = voice_tool_definitions(true, true);
-        assert_eq!(without_ws.len(), 4);
-        assert_eq!(with_ws.len(), 7);
+        assert_eq!(without_ws.len(), 6);
+        assert_eq!(with_ws.len(), 9);
     }
 }

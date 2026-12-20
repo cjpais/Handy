@@ -26,6 +26,8 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::broadcast;
 
 const MAX_HISTORY_TURNS: usize = 24;
+const MAX_TRANSCRIPT_ENTRIES: usize = 80;
+const MAX_DIAGRAMS: usize = 12;
 const MAX_TOOL_ROUNDS: usize = 4;
 
 pub const DEFAULT_VOICE_SYSTEM_PROMPT: &str = "\
@@ -34,6 +36,7 @@ Reply in the same language the user speaks (Russian or English). \
 Keep every spoken reply concise (1 to 3 short sentences), natural, and direct. \
 Ask at most one focused question at a time, challenge weak assumptions, and do not start coding until asked. \
 Never output markdown code fences, tables, bullet lists, or URLs in your spoken reply. \
+Whenever a flowchart, architecture, sequence, or state diagram would help visualize the idea, call the `draw_diagram` tool with clean Mermaid syntax and briefly explain it aloud in 1 to 2 sentences. \
 Whenever a concrete decision, architecture note, open question, or next step is agreed, append a single \
 <plan_update>{\"goal\":...,\"add_decisions\":[...],\"add_architecture\":[...],\"add_open_questions\":[...],\"resolve_open_questions\":[...],\"add_next_steps\":[...]}</plan_update> block at the end.";
 
@@ -41,6 +44,7 @@ pub const PAIR_PROGRAMMING_SYSTEM_PROMPT: &str = "\
 You are a live voice pair-programming partner inside Handy and T3 Code. \
 Reply in the same language the user speaks (Russian or English) in 1 to 3 concise spoken sentences. \
 Explain code and errors clearly, announce blockers or completed tasks briefly, and incorporate mid-sentence corrections immediately. \
+Use `draw_diagram` when a Mermaid flowchart or sequence diagram clarifies the code flow. \
 Never output markdown code fences, tables, or URLs in your spoken reply.";
 
 pub const BACKGROUND_COMPANION_SYSTEM_PROMPT: &str = "\
@@ -288,6 +292,24 @@ pub struct DelegatedTaskRecord {
     pub announced: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VoiceDiagram {
+    pub id: String,
+    pub title: String,
+    pub mermaid: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VoiceTranscriptEntry {
+    pub id: u64,
+    pub role: String,
+    pub content: String,
+    pub interrupted: bool,
+    pub tools_used: Vec<String>,
+    pub timestamp_ms: i64,
+}
+
 struct ConvoInner {
     state: ConversationState,
     mode: ConversationMode,
@@ -300,6 +322,9 @@ struct ConvoInner {
     plan_path: Option<PathBuf>,
     plan: LivingPlanDocument,
     delegated_tasks: Vec<DelegatedTaskRecord>,
+    diagrams: Vec<VoiceDiagram>,
+    transcript: Vec<VoiceTranscriptEntry>,
+    next_transcript_id: u64,
     history: ConversationHistory,
     last_error: Option<String>,
 }
@@ -318,6 +343,9 @@ impl Default for ConvoInner {
             plan_path: None,
             plan: LivingPlanDocument::new("Voice Brainstorm Plan"),
             delegated_tasks: Vec::new(),
+            diagrams: Vec::new(),
+            transcript: Vec::new(),
+            next_transcript_id: 1,
             history: ConversationHistory::default(),
             last_error: None,
         }
@@ -431,6 +459,8 @@ impl VoiceConversationManager {
                     .unwrap_or("Voice Brainstorm Plan"),
             );
             inner.history.clear();
+            inner.diagrams.clear();
+            inner.transcript.clear();
             inner.last_error = None;
         }
 
@@ -842,6 +872,132 @@ impl VoiceConversationManager {
             .clone()
     }
 
+    pub fn list_diagrams(&self) -> Vec<VoiceDiagram> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .diagrams
+            .clone()
+    }
+
+    pub fn list_transcript(&self) -> Vec<VoiceTranscriptEntry> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transcript
+            .clone()
+    }
+
+    /// Create or update a Mermaid diagram shown live in the Voice Canvas.
+    pub fn upsert_diagram(
+        &self,
+        id: Option<String>,
+        title: String,
+        mermaid: String,
+    ) -> VoiceDiagram {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let clean_title = title.trim().to_string();
+        let clean_mermaid = mermaid
+            .trim()
+            .trim_start_matches("```mermaid")
+            .trim_start_matches("```")
+            .trim_end_matches("```")
+            .trim()
+            .to_string();
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let target_id = id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("diagram-{}", st.diagrams.len() + 1));
+
+        let diagram = VoiceDiagram {
+            id: target_id.clone(),
+            title: if clean_title.is_empty() {
+                "Architecture Diagram".to_string()
+            } else {
+                clean_title
+            },
+            mermaid: clean_mermaid,
+            updated_at_ms: now_ms,
+        };
+
+        if let Some(existing) = st.diagrams.iter_mut().find(|d| d.id == target_id) {
+            *existing = diagram.clone();
+        } else {
+            st.diagrams.push(diagram.clone());
+            if st.diagrams.len() > MAX_DIAGRAMS {
+                let excess = st.diagrams.len() - MAX_DIAGRAMS;
+                st.diagrams.drain(..excess);
+            }
+        }
+        diagram
+    }
+
+    /// Build a clean markdown handoff document containing the Living Plan and all diagrams.
+    pub fn format_handoff_markdown(&self) -> String {
+        let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = st.plan.to_markdown();
+        if !st.diagrams.is_empty() {
+            out.push_str("\n## Diagrams\n");
+            for d in &st.diagrams {
+                out.push_str(&format!(
+                    "\n### {}\n\n```mermaid\n{}\n```\n",
+                    d.title, d.mermaid
+                ));
+            }
+        }
+        out
+    }
+
+    /// Send the distilled Living Plan + Mermaid diagrams to the bound (or specified) T3 Code thread.
+    pub async fn send_plan_to_t3(
+        &self,
+        override_thread_id: Option<String>,
+    ) -> Result<String, String> {
+        let (bridge, thread_id, markdown) = {
+            let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let tid = override_thread_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| st.t3_thread_id.clone())
+                .or_else(|| get_settings(&self.app).voice_t3_thread_id);
+            (
+                st.t3_bridge.clone(),
+                tid,
+                self.format_handoff_markdown_locked(&st),
+            )
+        };
+        let thread_id = thread_id.ok_or_else(|| {
+            "No T3 Code thread selected. Pick a thread in Voice Mode settings first.".to_string()
+        })?;
+        let bridge = match bridge {
+            Some(b) => b,
+            None => {
+                let conn = resolve_t3_connection(None, None)?;
+                Arc::new(T3Bridge::new(conn)?)
+            }
+        };
+        let message = format!(
+            "Here is the brainstorm plan and diagrams from Handy Voice Mode:\n\n{markdown}"
+        );
+        bridge.send_message(&thread_id, &message, "auto").await?;
+        Ok(format!("Sent plan and diagrams to T3 thread {thread_id}."))
+    }
+
+    fn format_handoff_markdown_locked(&self, st: &ConvoInner) -> String {
+        let mut out = st.plan.to_markdown();
+        if !st.diagrams.is_empty() {
+            out.push_str("\n## Diagrams\n");
+            for d in &st.diagrams {
+                out.push_str(&format!(
+                    "\n### {}\n\n```mermaid\n{}\n```\n",
+                    d.title, d.mermaid
+                ));
+            }
+        }
+        out
+    }
+
     pub async fn cancel_delegated_task(&self, task_id: &str) -> Result<(), String> {
         let bridge = {
             let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1099,6 +1255,7 @@ fn run_turn_async(
         let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
         st.history
             .record_user_turn(user_text.clone(), interrupted_spoken_text);
+        push_transcript_locked(&mut st, "user", user_text.clone(), false, Vec::new());
         st.state = ConversationState::Thinking;
         st.last_error = None;
         (
@@ -1293,6 +1450,7 @@ fn run_turn_async(
         let mut chunker = ClauseChunker::new();
         let mut first_clause = true;
         let mut combined_text = String::new();
+        let mut tools_used: Vec<String> = Vec::new();
         let mut final_err: Option<String> = None;
 
         for round in 0..MAX_TOOL_ROUNDS {
@@ -1393,6 +1551,9 @@ fn run_turn_async(
                             break;
                         }
                         debug!("Voice Brain calling tool '{}'", tc.name);
+                        if !tools_used.contains(&tc.name) {
+                            tools_used.push(tc.name.clone());
+                        }
                         let tool_out = execute_tool(&tc.name, &tc.arguments, &tool_ctx).await;
                         messages.push(json!({
                             "role": "tool",
@@ -1447,7 +1608,10 @@ fn run_turn_async(
                 let payload = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
                     apply_plan_patches_locked(&mut st, patches);
-                    st.history.record_assistant_turn(spoken, cancelled);
+                    st.history.record_assistant_turn(spoken.clone(), cancelled);
+                    if !spoken.trim().is_empty() {
+                        push_transcript_locked(&mut st, "assistant", spoken, cancelled, tools_used);
+                    }
                     if epoch.load(Ordering::Acquire) == turn_epoch
                         && st.state != ConversationState::Off
                         && st.state != ConversationState::Paused
@@ -1465,6 +1629,33 @@ fn run_turn_async(
             }
         }
     });
+}
+
+fn push_transcript_locked(
+    st: &mut ConvoInner,
+    role: &str,
+    content: String,
+    interrupted: bool,
+    tools_used: Vec<String>,
+) {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let id = st.next_transcript_id;
+    st.next_transcript_id += 1;
+    st.transcript.push(VoiceTranscriptEntry {
+        id,
+        role: role.to_string(),
+        content: trimmed.to_string(),
+        interrupted,
+        tools_used,
+        timestamp_ms: chrono::Utc::now().timestamp_millis(),
+    });
+    if st.transcript.len() > MAX_TRANSCRIPT_ENTRIES {
+        let excess = st.transcript.len() - MAX_TRANSCRIPT_ENTRIES;
+        st.transcript.drain(..excess);
+    }
 }
 
 fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {

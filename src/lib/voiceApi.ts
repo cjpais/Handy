@@ -22,6 +22,22 @@ export interface VoiceT3ThreadDto {
   project: string | null;
 }
 
+export interface VoiceDiagramDto {
+  id: string;
+  title: string;
+  mermaid: string;
+  updated_at_ms: number;
+}
+
+export interface VoiceTranscriptItemDto {
+  id: number;
+  role: "user" | "assistant" | string;
+  content: string;
+  interrupted: boolean;
+  tools_used: string[];
+  timestamp_ms: number;
+}
+
 export interface VoiceUiState {
   active: boolean;
   conversation_state: string;
@@ -43,8 +59,11 @@ export interface VoiceUiState {
   plan_title: string;
   plan_goal: string;
   plan_markdown: string;
+  handoff_markdown: string;
   plan_path: string | null;
   tasks: VoiceTaskDto[];
+  diagrams: VoiceDiagramDto[];
+  transcript: VoiceTranscriptItemDto[];
   last_error: string | null;
 }
 
@@ -67,6 +86,8 @@ export const voiceApi = {
   pauseConversation: () => invoke<VoiceUiState>("voice_pause_conversation"),
   resumeConversation: () => invoke<VoiceUiState>("voice_resume_conversation"),
   openMainWindow: () => invoke<void>("voice_open_main_window"),
+  sendPlanToT3: (threadId?: string | null) =>
+    invoke<string>("voice_send_plan_to_t3", { threadId: threadId ?? null }),
   getOverlayPosition: () =>
     invoke<{ x: number; y: number } | null>("voice_get_overlay_position"),
   moveOverlay: (x: number, y: number) =>

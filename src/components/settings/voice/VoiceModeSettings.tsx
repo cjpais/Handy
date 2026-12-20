@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { ShortcutInput } from "../ShortcutInput";
 import { useSettings } from "@/hooks/useSettings";
 import { notify } from "@/stores/noticeStore";
+import { VoiceCanvas } from "./VoiceCanvas";
 import {
   voiceApi,
   type VoiceAecMode,
@@ -81,7 +82,7 @@ export const VoiceModeSettings: React.FC = () => {
     void refreshThreads(true);
     const timer = window.setInterval(() => {
       void refresh();
-    }, 2000);
+    }, 900);
     return () => window.clearInterval(timer);
   }, [refresh, refreshThreads]);
 
@@ -176,7 +177,15 @@ export const VoiceModeSettings: React.FC = () => {
   const isActive = state?.active ?? false;
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
+    <div className="max-w-5xl w-full mx-auto space-y-6">
+      <VoiceCanvas
+        state={state}
+        busy={busy}
+        selectedT3ThreadId={t3ThreadId}
+        onStartOrStop={handleToggleConversation}
+        onRefresh={refresh}
+      />
+
       <SettingsGroup title={t(k("sessionGroup"))}>
         <ShortcutInput shortcutId="voice_mode" grouped={true} />
         <SettingContainer

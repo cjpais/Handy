@@ -749,6 +749,7 @@ pub fn run(cli_args: CliArgs) {
             commands::voice::voice_pause_conversation,
             commands::voice::voice_resume_conversation,
             commands::voice::voice_open_main_window,
+            commands::voice::voice_send_plan_to_t3,
             commands::voice::voice_get_overlay_position,
             commands::voice::voice_move_overlay,
             commands::voice::voice_reset_overlay_position,
