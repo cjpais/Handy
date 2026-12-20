@@ -526,6 +526,147 @@ impl VoiceConversationManager {
         Ok((provider, api_key, model))
     }
 
+    pub async fn delegate_task(
+        &self,
+        task: String,
+        label: Option<String>,
+        isolation: Option<String>,
+    ) -> Result<DelegatedTaskRecord, String> {
+        let task_trimmed = task.trim();
+        if task_trimmed.is_empty() {
+            return Err("task must not be empty".to_string());
+        }
+        let bridge = {
+            let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            st.t3_bridge.clone()
+        };
+        let bridge = match bridge {
+            Some(b) => b,
+            None => {
+                let conn = resolve_t3_connection(None, None)?;
+                Arc::new(T3Bridge::new(conn)?)
+            }
+        };
+
+        let task_label = label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| {
+                let preview: String = task_trimmed.chars().take(48).collect();
+                preview
+            });
+
+        let handle = bridge
+            .delegate_task(task_trimmed, Some(&task_label), isolation.as_deref())
+            .await?;
+
+        let record = DelegatedTaskRecord {
+            task_id: handle.task_id.clone(),
+            label: task_label.clone(),
+            child_thread_id: handle.child_thread_id.clone(),
+            work_state: "working".to_string(),
+            summary: None,
+            announced: false,
+        };
+
+        {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            st.delegated_tasks.push(record.clone());
+        }
+
+        // Background companion monitor: polls task_status and announces completion via TTS
+        let inner = Arc::clone(&self.inner);
+        let running = Arc::clone(&self.running);
+        let tts = Arc::clone(&self.tts);
+        let task_id = handle.task_id;
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let Ok(status) = bridge.task_status(&task_id).await else {
+                    continue;
+                };
+                let should_announce = {
+                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(entry) =
+                        st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id)
+                    {
+                        entry.work_state = status.work_state.clone();
+                        if status.summary.is_some() {
+                            entry.summary = status.summary.clone();
+                        }
+                        if status.is_terminal && !entry.announced {
+                            entry.announced = true;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+
+                if status.is_terminal {
+                    if should_announce && running.load(Ordering::Acquire) {
+                        let summary_snippet = status
+                            .summary
+                            .as_deref()
+                            .map(|s| s.chars().take(180).collect::<String>())
+                            .unwrap_or_default();
+                        let announcement = if summary_snippet.is_empty() {
+                            format!("Background task {} finished.", task_label)
+                        } else {
+                            format!(
+                                "Background task {} finished. {}",
+                                task_label, summary_snippet
+                            )
+                        };
+                        let _ = tts.speak(SpeakRequest {
+                            text: announcement,
+                            interrupt: false,
+                            max_sentences: None,
+                            length_scale: None,
+                            model_path: None,
+                        });
+                    }
+                    break;
+                }
+            }
+        });
+
+        Ok(record)
+    }
+
+    pub fn list_delegated_tasks(&self) -> Vec<DelegatedTaskRecord> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .delegated_tasks
+            .clone()
+    }
+
+    pub async fn cancel_delegated_task(&self, task_id: &str) -> Result<(), String> {
+        let bridge = {
+            let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            st.t3_bridge.clone()
+        };
+        let bridge = match bridge {
+            Some(b) => b,
+            None => {
+                let conn = resolve_t3_connection(None, None)?;
+                Arc::new(T3Bridge::new(conn)?)
+            }
+        };
+        bridge.task_cancel(task_id).await?;
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id) {
+            entry.work_state = "cancelled".to_string();
+            entry.announced = true;
+        }
+        Ok(())
+    }
+
     fn spawn_event_loop(&self, mut rx: broadcast::Receiver<super::session::VoiceEvent>) {
         let running = Arc::clone(&self.running);
         let epoch = Arc::clone(&self.epoch);
