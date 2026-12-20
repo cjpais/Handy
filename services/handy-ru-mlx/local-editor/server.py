@@ -964,15 +964,20 @@ class Handler(BaseHTTPRequestHandler):
             req_cancel = threading.Event()
             stream_status = {}
             chunks = []
-            self.send_response(200)
-            self.send_header('Access-Control-Allow-Origin', voice.ORIGIN)
-            self.send_header('Cache-Control', 'no-store')
-            self.send_header('Content-Type', 'text/plain; charset=utf-8')
-            self.send_header('Transfer-Encoding', 'chunked')
-            self.send_header('Connection', 'close')
-            self.end_headers()
+            headers_sent = False
             try:
                 for delta in ocp.translate_stream(text, cfg, cancel_event=req_cancel, status=stream_status):
+                    if not delta:
+                        continue
+                    if not headers_sent:
+                        self.send_response(200)
+                        self.send_header('Access-Control-Allow-Origin', voice.ORIGIN)
+                        self.send_header('Cache-Control', 'no-store')
+                        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                        self.send_header('Transfer-Encoding', 'chunked')
+                        self.send_header('Connection', 'close')
+                        self.end_headers()
+                        headers_sent = True
                     chunks.append(delta)
                     data = delta.encode('utf-8')
                     try:
@@ -983,6 +988,10 @@ class Handler(BaseHTTPRequestHandler):
                         break
             except Exception:
                 pass
+            if not headers_sent:
+                if not req_cancel.is_set():
+                    self.reply({'error': 'upstream_unavailable'}, 502, cors=True)
+                return
             try:
                 self.wfile.write(b'0\r\n\r\n')
                 self.wfile.flush()

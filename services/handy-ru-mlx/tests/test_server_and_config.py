@@ -81,6 +81,19 @@ class ServerAndLocalDefaultsTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_voice_translate_waits_for_content_before_returning_success(self) -> None:
+        port = self._start_server({"ticket_dir": str(self.tmp_path)})
+        for deltas, expected in [([], 502), ([""], 502), (["", "Про", "верка"], 200)]:
+            with self.subTest(deltas=deltas), mock.patch.object(ocp, "translate_stream", return_value=iter(deltas)):
+                body = f"{server._session_token}\nCheck stream {expected}".encode()
+                status, headers, data = self._request(port, "POST", "/voice/translate", body)
+                self.assertEqual(status, expected)
+                self.assertEqual(headers["Access-Control-Allow-Origin"], voice.ORIGIN)
+                if expected == 502:
+                    self.assertEqual(json.loads(data), {"error": "upstream_unavailable"})
+                else:
+                    self.assertEqual(data.decode(), "Проверка")
+
     def test_whisper_translation_retries_old_results_but_keeps_model_names(self) -> None:
         cache = {
             "en_prompt\0микрофон не слышит шепот": "The microphone cannot hear Whisper.",
