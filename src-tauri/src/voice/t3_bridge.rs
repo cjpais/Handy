@@ -234,14 +234,21 @@ impl T3Bridge {
     }
 
     pub async fn list_threads(&self, limit: usize) -> Result<Value, String> {
-        self.call_tool(
-            "t3_thread_list",
-            json!({
-                "allProjects": true,
-                "limit": limit.clamp(1, 50),
-            }),
-        )
-        .await
+        let clamped = limit.clamp(1, 50);
+        match self
+            .call_tool(
+                "t3_thread_list",
+                json!({
+                    "allProjects": true,
+                    "limit": clamped,
+                }),
+            )
+            .await
+        {
+            Ok(val) => Ok(val),
+            Err(mcp_err) => cli_list_threads(clamped)
+                .map_err(|cli_err| format!("{mcp_err} (CLI fallback also failed: {cli_err})")),
+        }
     }
 
     pub async fn send_message(
@@ -250,15 +257,21 @@ impl T3Bridge {
         text: &str,
         mode: &str,
     ) -> Result<Value, String> {
-        self.call_tool(
-            "t3_thread_send",
-            json!({
-                "threadId": thread_id,
-                "text": text,
-                "mode": mode,
-            }),
-        )
-        .await
+        match self
+            .call_tool(
+                "t3_thread_send",
+                json!({
+                    "threadId": thread_id,
+                    "text": text,
+                    "mode": mode,
+                }),
+            )
+            .await
+        {
+            Ok(val) => Ok(val),
+            Err(mcp_err) => cli_send_message(thread_id, text)
+                .map_err(|cli_err| format!("{mcp_err} (CLI fallback also failed: {cli_err})")),
+        }
     }
 
     pub async fn interrupt_thread(&self, thread_id: &str) -> Result<Value, String> {
@@ -333,7 +346,7 @@ impl T3Bridge {
         &self,
         thread_id: &str,
     ) -> Result<Option<String>, String> {
-        let value = self
+        match self
             .call_tool(
                 "t3_thread_read",
                 json!({
@@ -342,8 +355,12 @@ impl T3Bridge {
                     "limit": 6,
                 }),
             )
-            .await?;
-        Ok(extract_latest_assistant_text(&value))
+            .await
+        {
+            Ok(value) => Ok(extract_latest_assistant_text(&value)),
+            Err(mcp_err) => cli_read_latest_assistant_message(thread_id)
+                .map_err(|cli_err| format!("{mcp_err} (CLI fallback also failed: {cli_err})")),
+        }
     }
 
     async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
@@ -494,6 +511,94 @@ pub fn extract_latest_assistant_text(payload: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// Fallback: list threads across local `~/.t3/projects/*` via the official `t3 thread list` CLI.
+fn cli_list_threads(limit: usize) -> Result<Value, String> {
+    let cli = find_t3_cli().ok_or_else(|| "T3 CLI not found".to_string())?;
+    let mut project_dirs: Vec<(std::time::SystemTime, String, std::path::PathBuf)> = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        let projects_root = std::path::PathBuf::from(home).join(".t3").join("projects");
+        if let Ok(entries) = std::fs::read_dir(&projects_root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let mtime = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    project_dirs.push((mtime, name, path));
+                }
+            }
+        }
+    }
+    project_dirs.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut threads: Vec<Value> = Vec::new();
+    for (_, project_name, path) in project_dirs.into_iter().take(8) {
+        if threads.len() >= limit {
+            break;
+        }
+        let Ok(output) = Command::new(&cli)
+            .args(["thread", "list", "--project"])
+            .arg(&path)
+            .arg("--json")
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&output.stdout) else {
+            continue;
+        };
+        for mut item in items {
+            if threads.len() >= limit {
+                break;
+            }
+            if let Some(obj) = item.as_object_mut() {
+                obj.entry("projectTitle".to_string())
+                    .or_insert_with(|| json!(project_name));
+            }
+            threads.push(item);
+        }
+    }
+    Ok(json!({ "threads": threads }))
+}
+
+/// Fallback: send a message to a T3 thread via `t3 thread send <threadId> <text> --json`.
+fn cli_send_message(thread_id: &str, text: &str) -> Result<Value, String> {
+    let cli = find_t3_cli().ok_or_else(|| "T3 CLI not found".to_string())?;
+    let output = Command::new(&cli)
+        .args(["thread", "send", thread_id, text, "--json"])
+        .output()
+        .map_err(|e| format!("Failed invoking `{cli} thread send`: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("`t3 thread send` failed: {}", stderr.trim()));
+    }
+    Ok(serde_json::from_slice(&output.stdout).unwrap_or_else(|_| json!({ "ok": true })))
+}
+
+/// Fallback: read the latest assistant message from a T3 thread via `t3 thread show`.
+fn cli_read_latest_assistant_message(thread_id: &str) -> Result<Option<String>, String> {
+    let cli = find_t3_cli().ok_or_else(|| "T3 CLI not found".to_string())?;
+    let output = Command::new(&cli)
+        .args(["thread", "show", "--messages", "6", "--json", thread_id])
+        .output()
+        .map_err(|e| format!("Failed invoking `{cli} thread show`: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("`t3 thread show` failed: {}", stderr.trim()));
+    }
+    let val: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Invalid JSON from `t3 thread show`: {e}"))?;
+    Ok(extract_latest_assistant_text(&val))
 }
 
 #[cfg(test)]
