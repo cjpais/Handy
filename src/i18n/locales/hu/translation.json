@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Hibrid (alapból rövid válaszok)",
+      "hermesDirect": "Közvetlen",
+      "hermesOff": "Ki",
+      "hermesConnected": "Csatlakoztatva",
+      "hermesUnavailable": "Nem érhető el",
+      "hermesUntested": "Nincs tesztelve",
+      "hermesGatewayUrl": "Átjáró URL-je (opcionális)",
+      "hermesTestConnection": "Kapcsolat tesztelése",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

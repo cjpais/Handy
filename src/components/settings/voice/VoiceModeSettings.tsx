@@ -10,6 +10,8 @@ import { notify } from "@/stores/noticeStore";
 import { VoiceCanvas } from "./VoiceCanvas";
 import {
   voiceApi,
+  type HermesHealthStatus,
+  type HermesMode,
   type VoiceAecMode,
   type VoiceModeKind,
   type VoiceT3ThreadDto,
@@ -24,6 +26,12 @@ export const VoiceModeSettings: React.FC = () => {
   const [state, setState] = useState<VoiceUiState | null>(null);
   const [mode, setMode] = useState<VoiceModeKind>("brainstorm");
   const [aecMode, setAecMode] = useState<VoiceAecMode>("web_rtc_aec3");
+  const [hermesMode, setHermesMode] = useState<HermesMode>("hybrid");
+  const [hermesUrl, setHermesUrl] = useState("");
+  const [hermesHealth, setHermesHealth] = useState<HermesHealthStatus | null>(
+    null,
+  );
+  const [testingHermes, setTestingHermes] = useState(false);
   const [t3ThreadId, setT3ThreadId] = useState("");
   const [providerId, setProviderId] = useState("");
   const [model, setModel] = useState("");
@@ -49,6 +57,8 @@ export const VoiceModeSettings: React.FC = () => {
         hydratedRef.current = true;
         setMode(next.saved_mode);
         setAecMode(next.saved_aec_mode);
+        setHermesMode(next.saved_hermes_mode);
+        setHermesUrl(next.saved_hermes_url ?? "");
         setT3ThreadId(next.saved_t3_thread_id ?? "");
         setProviderId(next.saved_provider_id ?? "");
         setModel(next.saved_model ?? "");
@@ -94,6 +104,8 @@ export const VoiceModeSettings: React.FC = () => {
         : await voiceApi.startConversation({
             mode,
             aec_mode: aecMode,
+            hermes_mode: hermesMode,
+            hermes_url: hermesUrl.trim(),
             t3_thread_id: t3ThreadId.trim() || null,
             provider_id: providerId.trim() || null,
             model: model.trim() || null,
@@ -102,10 +114,22 @@ export const VoiceModeSettings: React.FC = () => {
             plan_title: planTitle.trim() || null,
           });
       setState(next);
+      setHermesHealth(null);
     } catch (error) {
       notify({ title: t(k("actionFailed")), detail: String(error) });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleTestHermes = async () => {
+    setTestingHermes(true);
+    try {
+      setHermesHealth(await voiceApi.checkHermesStatus(hermesUrl.trim()));
+    } catch (error) {
+      setHermesHealth({ ok: false, version: null, error: String(error) });
+    } finally {
+      setTestingHermes(false);
     }
   };
 
@@ -175,6 +199,16 @@ export const VoiceModeSettings: React.FC = () => {
   };
 
   const isActive = state?.active ?? false;
+  const currentHermesMode = isActive ? state?.hermes_mode : hermesMode;
+  const hermesConnected = isActive ? state?.hermes_connected : hermesHealth?.ok;
+  const hermesStatus =
+    currentHermesMode === "off"
+      ? "hermesOff"
+      : hermesConnected
+        ? "hermesConnected"
+        : hermesHealth || isActive
+          ? "hermesUnavailable"
+          : "hermesUntested";
 
   return (
     <div className="max-w-5xl w-full mx-auto space-y-6">
@@ -289,7 +323,67 @@ export const VoiceModeSettings: React.FC = () => {
           </div>
         </SettingContainer>
 
-        {!t3ThreadId && (
+        <div className="px-4 py-2">
+          <h3 className="mb-2 text-sm font-medium">{t(k("hermesAgent"))}</h3>
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label={t(k("hermesAgent"))}
+                value={hermesMode}
+                disabled={isActive || busy}
+                onChange={(event) =>
+                  setHermesMode(event.target.value as HermesMode)
+                }
+                className="rounded-md border border-line-strong bg-wash px-2.5 py-1.5 text-sm"
+              >
+                <option value="hybrid">{t(k("hermesHybrid"))}</option>
+                <option value="direct">{t(k("hermesDirect"))}</option>
+                <option value="off">{t(k("hermesOff"))}</option>
+              </select>
+              <span
+                role="status"
+                className="rounded-full border border-line-strong px-2 py-0.5 text-xs"
+              >
+                {t(k(hermesStatus))}
+                {hermesStatus === "hermesConnected" &&
+                  hermesHealth?.version && (
+                    <span className="ml-1">{hermesHealth.version}</span>
+                  )}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label={t(k("hermesGatewayUrl"))}
+                value={hermesUrl}
+                disabled={
+                  isActive || busy || testingHermes || hermesMode === "off"
+                }
+                onChange={(event) => {
+                  setHermesUrl(event.target.value);
+                  setHermesHealth(null);
+                }}
+                placeholder={t(k("hermesGatewayUrl"))}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={testingHermes || hermesMode === "off"}
+                onClick={handleTestHermes}
+              >
+                <RefreshCw
+                  size={14}
+                  className={testingHermes ? "animate-spin" : ""}
+                />
+                {t(k("hermesTestConnection"))}
+              </Button>
+            </div>
+            {hermesMode !== "off" && hermesHealth?.error && (
+              <p className="text-xs text-mid-gray">{hermesHealth.error}</p>
+            )}
+          </div>
+        </div>
+
+        {!t3ThreadId && currentHermesMode !== "direct" && (
           <SettingContainer
             title={t(k("llmProviderLabel"))}
             description={t(k("llmProviderDescription"))}

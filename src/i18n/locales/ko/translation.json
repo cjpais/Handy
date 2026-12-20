@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "하이브리드 (기본값: 짧은 응답)",
+      "hermesDirect": "직접",
+      "hermesOff": "끔",
+      "hermesConnected": "연결됨",
+      "hermesUnavailable": "사용할 수 없음",
+      "hermesUntested": "테스트하지 않음",
+      "hermesGatewayUrl": "게이트웨이 URL (선택 사항)",
+      "hermesTestConnection": "연결 테스트",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

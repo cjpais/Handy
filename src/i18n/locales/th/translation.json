@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "ไฮบริด (ตอบสั้นตามค่าเริ่มต้น)",
+      "hermesDirect": "โดยตรง",
+      "hermesOff": "ปิด",
+      "hermesConnected": "เชื่อมต่อแล้ว",
+      "hermesUnavailable": "ไม่พร้อมใช้งาน",
+      "hermesUntested": "ยังไม่ได้ทดสอบ",
+      "hermesGatewayUrl": "URL เกตเวย์ (ไม่บังคับ)",
+      "hermesTestConnection": "ทดสอบการเชื่อมต่อ",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Hibrit (varsayılan olarak kısa yanıtlar)",
+      "hermesDirect": "Doğrudan",
+      "hermesOff": "Kapalı",
+      "hermesConnected": "Bağlı",
+      "hermesUnavailable": "Kullanılamıyor",
+      "hermesUntested": "Test edilmedi",
+      "hermesGatewayUrl": "Ağ geçidi URL’si (isteğe bağlı)",
+      "hermesTestConnection": "Bağlantıyı test et",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "混合（默认简短回答）",
+      "hermesDirect": "直连",
+      "hermesOff": "关闭",
+      "hermesConnected": "已连接",
+      "hermesUnavailable": "不可用",
+      "hermesUntested": "未测试",
+      "hermesGatewayUrl": "网关 URL（可选）",
+      "hermesTestConnection": "测试连接",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

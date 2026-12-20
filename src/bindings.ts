@@ -21,6 +21,117 @@ async updateAutomationItem(change: AutomationItemChange) : Promise<Result<null, 
     else return { status: "error", error: e  as any };
 }
 },
+async voiceGetState() : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_get_state") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceCheckHermesStatus(hermesUrl: string | null) : Promise<HermesHealthStatus> {
+    return await TAURI_INVOKE("voice_check_hermes_status", { hermesUrl });
+},
+async voiceStartConversation(args: VoiceStartArgs) : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_start_conversation", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceStopConversation() : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_stop_conversation") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceSendTurn(text: string) : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_send_turn", { text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceSpeakTest(text: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_speak_test", { text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceStopSpeaking() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_stop_speaking") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceListT3Threads(limit: number | null) : Promise<Result<VoiceT3ThreadDto[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_list_t3_threads", { limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceDelegateTask(task: string, label: string | null, isolation: string | null) : Promise<Result<VoiceTaskDto, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_delegate_task", { task, label, isolation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceCancelTask(taskId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_cancel_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voicePauseConversation() : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_pause_conversation") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceResumeConversation() : Promise<Result<VoiceUiState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_resume_conversation") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceOpenMainWindow() : Promise<void> {
+    await TAURI_INVOKE("voice_open_main_window");
+},
+async voiceSendPlanToT3(threadId: string | null) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_send_plan_to_t3", { threadId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceGetOverlayPosition() : Promise<VoiceOverlayPosition | null> {
+    return await TAURI_INVOKE("voice_get_overlay_position");
+},
+async voiceMoveOverlay(x: number, y: number) : Promise<void> {
+    await TAURI_INVOKE("voice_move_overlay", { x, y });
+},
+async voiceResetOverlayPosition() : Promise<void> {
+    await TAURI_INVOKE("voice_reset_overlay_position");
+},
 async changeBinding(id: string, binding: string) : Promise<Result<BindingResponse, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_binding", { id, binding }) };
@@ -1103,6 +1214,7 @@ transcriptionJob: "transcription-job"
 
 /** user-defined types **/
 
+export type AecMode = "web_rtc_aec_3" | "bypass"
 export type AppProfile = { id: string; name: string; enabled?: boolean; app_bundle_ids?: string[]; app_name_patterns?: string[]; selected_language?: string | null; post_process_enabled?: boolean | null; post_process_prompt_id?: string | null; custom_words?: string[]; auto_submit?: boolean | null }
 /**
  * The container-level `serde(default)` (backed by the `Default` impl below)
@@ -1193,8 +1305,7 @@ language_detection_window_secs?: number;
  * not gated on this — that follows model capability. Migrated from the old
  * `overlay_position` (position `none` → style `None`).
  */
-overlay_style?: OverlayStyle; voice_tts_piper_path?: string | null; voice_tts_model_path?: string | null; voice_tts_length_scale?: number; voice_tts_volume?: number; voice_aec_mode?: AecMode; voice_fast_silence_ms?: number; voice_incomplete_silence_ms?: number }
-export type AecMode = "web_rtc_aec3" | "bypass"
+overlay_style?: OverlayStyle; voice_tts_piper_path?: string | null; voice_tts_model_path?: string | null; voice_tts_length_scale?: number; voice_tts_volume?: number; voice_aec_mode?: AecMode; voice_mode_kind?: ConversationMode | null; voice_hermes_mode?: HermesMode; voice_hermes_url?: string | null; voice_t3_thread_id?: string | null; voice_llm_provider_id?: string | null; voice_llm_model?: string | null; voice_workspace_path?: string | null; voice_fast_silence_ms?: number; voice_incomplete_silence_ms?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AutoUnavailableReason = 
@@ -1233,8 +1344,11 @@ export type ChineseScript =
  */
 "traditional_hk"
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard" | "copy_on_failure"
+export type ConversationMode = "brainstorm" | "pair_programming" | "background_companion"
 export type CustomSounds = { start: boolean; stop: boolean }
 export type GpuDeviceOption = { id: string; name: string; total_vram_mb: number }
+export type HermesHealthStatus = { ok: boolean; version: string | null; error: string | null }
+export type HermesMode = "off" | "hybrid" | "direct"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; title: string; transcription_text: string; post_processed_text: string | null; post_process_prompt: string | null; post_process_requested: boolean; 
 /**
  * The name of the file this entry was transcribed from; `None` for a
@@ -1576,7 +1690,14 @@ export type TranscriptionOutcome =
 "failed"
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
 export type VadBackend = "silero" | "earshot"
+export type VoiceDiagramDto = { id: string; title: string; mermaid: string; updated_at_ms: number }
+export type VoiceOverlayPosition = { x: number; y: number }
 export type VoiceSnippet = { id: string; trigger: string; expansion: string; enabled?: boolean }
+export type VoiceStartArgs = { hermes_mode: HermesMode | null; hermes_url: string | null; mode: string | null; t3_thread_id: string | null; provider_id: string | null; model: string | null; workspace_path: string | null; plan_path: string | null; plan_title: string | null; aec_mode: string | null }
+export type VoiceT3ThreadDto = { id: string; title: string; project: string | null }
+export type VoiceTaskDto = { task_id: string; label: string; child_thread_id: string | null; work_state: string; summary: string | null; announced: boolean }
+export type VoiceTranscriptItemDto = { id: number; role: string; content: string; interrupted: boolean; tools_used: string[]; timestamp_ms: number }
+export type VoiceUiState = { active: boolean; conversation_state: string; mode: string; turn_count: number; provider_id: string | null; model: string | null; t3_thread_id: string | null; hermes_mode: HermesMode; hermes_connected: boolean; saved_hermes_mode: HermesMode; saved_hermes_url: string | null; saved_mode: string; saved_aec_mode: string; saved_t3_thread_id: string | null; saved_provider_id: string | null; saved_model: string | null; saved_workspace_path: string | null; tts_state: string; tts_speaking: boolean; piper_available: boolean; tts_model_path: string | null; plan_title: string; plan_goal: string; plan_markdown: string; handoff_markdown: string; plan_path: string | null; tasks: VoiceTaskDto[]; diagrams: VoiceDiagramDto[]; transcript: VoiceTranscriptItemDto[]; last_error: string | null }
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/

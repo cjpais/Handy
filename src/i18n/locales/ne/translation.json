@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "हाइब्रिड (पूर्वनिर्धारित रूपमा छोटो जवाफ)",
+      "hermesDirect": "प्रत्यक्ष",
+      "hermesOff": "बन्द",
+      "hermesConnected": "जडान भयो",
+      "hermesUnavailable": "उपलब्ध छैन",
+      "hermesUntested": "परीक्षण गरिएको छैन",
+      "hermesGatewayUrl": "गेटवे URL (वैकल्पिक)",
+      "hermesTestConnection": "जडान परीक्षण गर्नुहोस्",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

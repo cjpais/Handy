@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Ibrido (risposte brevi predefinite)",
+      "hermesDirect": "Diretto",
+      "hermesOff": "Disattivato",
+      "hermesConnected": "Connesso",
+      "hermesUnavailable": "Non disponibile",
+      "hermesUntested": "Non verificato",
+      "hermesGatewayUrl": "URL del gateway (facoltativo)",
+      "hermesTestConnection": "Verifica connessione",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

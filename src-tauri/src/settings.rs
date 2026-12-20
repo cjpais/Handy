@@ -694,6 +694,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub voice_mode_kind: Option<crate::voice::ConversationMode>,
     #[serde(default)]
+    pub voice_hermes_mode: crate::voice::hermes_bridge::HermesMode,
+    #[serde(default)]
+    pub voice_hermes_url: Option<String>,
+    #[serde(default)]
     pub voice_t3_thread_id: Option<String>,
     #[serde(default)]
     pub voice_llm_provider_id: Option<String>,
@@ -1313,6 +1317,8 @@ pub fn get_default_settings() -> AppSettings {
         voice_tts_volume: default_voice_tts_volume(),
         voice_aec_mode: crate::voice::AecMode::default(),
         voice_mode_kind: None,
+        voice_hermes_mode: Default::default(),
+        voice_hermes_url: None,
         voice_t3_thread_id: None,
         voice_llm_provider_id: None,
         voice_llm_model: None,

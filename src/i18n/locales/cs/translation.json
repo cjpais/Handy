@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Hybridní (výchozí krátké odpovědi)",
+      "hermesDirect": "Přímý",
+      "hermesOff": "Vypnuto",
+      "hermesConnected": "Připojeno",
+      "hermesUnavailable": "Nedostupné",
+      "hermesUntested": "Neověřeno",
+      "hermesGatewayUrl": "URL brány (volitelné)",
+      "hermesTestConnection": "Otestovat připojení",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

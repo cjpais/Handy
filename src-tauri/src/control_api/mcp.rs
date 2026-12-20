@@ -66,6 +66,11 @@ fn tools() -> Vec<Tool> {
             "length_scale":{"type":"number","minimum":0.5,"maximum":2.0},
             "model_path":{"type":"string"}
         }), &["text"]),
+        ("handy_voice_draw_diagram", "Create or update a live Mermaid diagram in Handy's Voice Canvas.", VoiceDrawDiagram, json!({
+            "id": {"type": "string"},
+            "title": {"type": "string"},
+            "mermaid": {"type": "string"}
+        }), &["title", "mermaid"]),
         ("handy_voice_stop", "Immediately stop active voice playback and clear queued sentences.", VoiceStop, json!({}), &[]),
         ("handy_voice_pause", "Pause active voice playback while keeping the current playback position.", VoicePause, json!({}), &[]),
         ("handy_voice_resume", "Resume paused voice playback from where it stopped.", VoiceResume, json!({}), &[]),
@@ -280,6 +285,7 @@ mod tests {
                 "handy_reedit_last",
                 "handy_cancel",
                 "handy_voice_speak",
+                "handy_voice_draw_diagram",
                 "handy_voice_stop",
                 "handy_voice_pause",
                 "handy_voice_resume",
@@ -342,6 +348,11 @@ mod tests {
                 "handy_voice_speak",
                 Operation::VoiceSpeak,
                 json!({"text":"Привет!","interrupt":true}),
+            ),
+            (
+                "handy_voice_draw_diagram",
+                Operation::VoiceDrawDiagram,
+                json!({"title":"Example","mermaid":"flowchart LR; A --> B"}),
             ),
             ("handy_voice_stop", Operation::VoiceStop, json!({})),
             ("handy_voice_pause", Operation::VoicePause, json!({})),

@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Հիբրիդային (լռելյայն կարճ պատասխաններ)",
+      "hermesDirect": "Ուղիղ",
+      "hermesOff": "Անջատված",
+      "hermesConnected": "Միացված",
+      "hermesUnavailable": "Անհասանելի",
+      "hermesUntested": "Չստուգված",
+      "hermesGatewayUrl": "Դարպասի URL (ըստ ցանկության)",
+      "hermesTestConnection": "Ստուգել կապը",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

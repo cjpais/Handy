@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "משולב (תשובות קצרות כברירת מחדל)",
+      "hermesDirect": "ישיר",
+      "hermesOff": "כבוי",
+      "hermesConnected": "מחובר",
+      "hermesUnavailable": "לא זמין",
+      "hermesUntested": "לא נבדק",
+      "hermesGatewayUrl": "כתובת השער (אופציונלי)",
+      "hermesTestConnection": "בדיקת חיבור",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

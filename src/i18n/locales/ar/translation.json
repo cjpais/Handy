@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "هجين (ردود قصيرة افتراضيًا)",
+      "hermesDirect": "مباشر",
+      "hermesOff": "إيقاف",
+      "hermesConnected": "متصل",
+      "hermesUnavailable": "غير متاح",
+      "hermesUntested": "لم يُختبر",
+      "hermesGatewayUrl": "عنوان البوابة (اختياري)",
+      "hermesTestConnection": "اختبار الاتصال",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

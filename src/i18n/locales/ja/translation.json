@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "ハイブリッド（既定で短い応答）",
+      "hermesDirect": "ダイレクト",
+      "hermesOff": "オフ",
+      "hermesConnected": "接続済み",
+      "hermesUnavailable": "利用不可",
+      "hermesUntested": "未確認",
+      "hermesGatewayUrl": "ゲートウェイ URL（任意）",
+      "hermesTestConnection": "接続をテスト",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Hybrid (korta svar som standard)",
+      "hermesDirect": "Direkt",
+      "hermesOff": "Av",
+      "hermesConnected": "Ansluten",
+      "hermesUnavailable": "Inte tillgänglig",
+      "hermesUntested": "Inte testad",
+      "hermesGatewayUrl": "Gateway-URL (valfritt)",
+      "hermesTestConnection": "Testa anslutning",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

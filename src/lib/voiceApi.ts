@@ -5,6 +5,14 @@ export type VoiceModeKind =
   | "pair_programming"
   | "background_companion";
 
+export type HermesMode = "hybrid" | "direct" | "off";
+
+export interface HermesHealthStatus {
+  ok: boolean;
+  version: string | null;
+  error: string | null;
+}
+
 export type VoiceAecMode = "web_rtc_aec3" | "bypass";
 
 export interface VoiceTaskDto {
@@ -46,6 +54,10 @@ export interface VoiceUiState {
   provider_id: string | null;
   model: string | null;
   t3_thread_id: string | null;
+  hermes_mode: HermesMode;
+  hermes_connected: boolean;
+  saved_hermes_mode: HermesMode;
+  saved_hermes_url: string | null;
   saved_mode: VoiceModeKind;
   saved_aec_mode: VoiceAecMode;
   saved_t3_thread_id: string | null;
@@ -68,6 +80,8 @@ export interface VoiceUiState {
 }
 
 export interface VoiceStartArgs {
+  hermes_mode?: HermesMode;
+  hermes_url?: string;
   mode?: VoiceModeKind | null;
   t3_thread_id?: string | null;
   provider_id?: string | null;
@@ -79,6 +93,8 @@ export interface VoiceStartArgs {
 }
 
 export const voiceApi = {
+  checkHermesStatus: (hermesUrl: string) =>
+    invoke<HermesHealthStatus>("voice_check_hermes_status", { hermesUrl }),
   getState: () => invoke<VoiceUiState>("voice_get_state"),
   startConversation: (args: VoiceStartArgs) =>
     invoke<VoiceUiState>("voice_start_conversation", { args }),

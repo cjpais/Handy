@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "混合（預設簡短回覆）",
+      "hermesDirect": "直連",
+      "hermesOff": "關閉",
+      "hermesConnected": "已連線",
+      "hermesUnavailable": "無法使用",
+      "hermesUntested": "尚未測試",
+      "hermesGatewayUrl": "閘道 URL（選填）",
+      "hermesTestConnection": "測試連線",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

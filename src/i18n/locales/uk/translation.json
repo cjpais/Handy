@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Гібридний (короткі відповіді за замовчуванням)",
+      "hermesDirect": "Прямий",
+      "hermesOff": "Вимкнено",
+      "hermesConnected": "Підключено",
+      "hermesUnavailable": "Недоступно",
+      "hermesUntested": "Не перевірено",
+      "hermesGatewayUrl": "URL шлюзу (необов’язково)",
+      "hermesTestConnection": "Перевірити з’єднання",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

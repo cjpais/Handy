@@ -61,6 +61,7 @@ pub(crate) enum Operation {
     Cancel,
     ReeditLast,
     VoiceSpeak,
+    VoiceDrawDiagram,
     VoiceStop,
     VoicePause,
     VoiceResume,
@@ -268,6 +269,26 @@ impl Control {
                     .map_err(ApiError::bad)?;
                 serialize(status)
             }
+            VoiceDrawDiagram => {
+                #[derive(Deserialize)]
+                struct DiagramArgs {
+                    id: Option<String>,
+                    title: String,
+                    mermaid: String,
+                }
+                let args: DiagramArgs = decode(arguments)?;
+                if args.title.trim().is_empty() || args.mermaid.trim().is_empty() {
+                    return Err(ApiError::bad(
+                        "Diagram title and Mermaid source must not be empty",
+                    ));
+                }
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                serialize(convo.upsert_diagram(args.id, args.title, args.mermaid))
+            }
             VoiceStop => {
                 let tts = app
                     .try_state::<Arc<crate::voice::TtsManager>>()
@@ -311,9 +332,19 @@ impl Control {
                     .ok_or_else(|| ApiError(503, "Voice session manager unavailable".into()))?
                     .inner()
                     .clone();
-                let status = tokio::task::spawn_blocking(move || session.stop())
-                    .await
-                    .map_err(ApiError::internal)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .map(|convo| convo.inner().clone());
+                let status = tokio::task::spawn_blocking(move || {
+                    if let Some(convo) = convo {
+                        convo.stop();
+                        session.status()
+                    } else {
+                        session.stop()
+                    }
+                })
+                .await
+                .map_err(ApiError::internal)?;
                 serialize(status)
             }
             VoiceSessionStatus => {
@@ -349,9 +380,9 @@ impl Control {
                     .ok_or_else(|| ApiError(503, "Voice conversation manager unavailable".into()))?
                     .inner()
                     .clone();
-                let status = tokio::task::spawn_blocking(move || convo.start(request))
+                let status = convo
+                    .start(request)
                     .await
-                    .map_err(ApiError::internal)?
                     .map_err(|error| ApiError(409, error))?;
                 serialize(status)
             }

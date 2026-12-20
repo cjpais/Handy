@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Гибридный (короткие ответы по умолчанию)",
+      "hermesDirect": "Прямой",
+      "hermesOff": "Выключен",
+      "hermesConnected": "Подключён",
+      "hermesUnavailable": "Недоступен",
+      "hermesUntested": "Не проверен",
+      "hermesGatewayUrl": "URL шлюза (необязательно)",
+      "hermesTestConnection": "Проверить подключение",
       "sessionGroup": "Голосовая сессия",
       "statusLabel": "Статус",
       "statusDescription": "Полнодуплексный голосовой диалог с AEC3 barge-in и локальным Piper TTS.",

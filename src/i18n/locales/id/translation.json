@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Hibrida (jawaban singkat secara default)",
+      "hermesDirect": "Langsung",
+      "hermesOff": "Nonaktif",
+      "hermesConnected": "Terhubung",
+      "hermesUnavailable": "Tidak tersedia",
+      "hermesUntested": "Belum diuji",
+      "hermesGatewayUrl": "URL gateway (opsional)",
+      "hermesTestConnection": "Uji koneksi",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

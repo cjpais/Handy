@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{get_settings, write_settings};
 use crate::voice::{
+    hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     AecMode, ConversationMode, SpeakRequest, StartConversationRequest, TtsManager,
     VoiceConversationManager,
@@ -55,6 +56,10 @@ pub struct VoiceUiState {
     pub provider_id: Option<String>,
     pub model: Option<String>,
     pub t3_thread_id: Option<String>,
+    pub hermes_mode: HermesMode,
+    pub hermes_connected: bool,
+    pub saved_hermes_mode: HermesMode,
+    pub saved_hermes_url: Option<String>,
     pub saved_mode: String,
     pub saved_aec_mode: String,
     pub saved_t3_thread_id: Option<String>,
@@ -78,6 +83,8 @@ pub struct VoiceUiState {
 
 #[derive(Clone, Debug, Deserialize, Type)]
 pub struct VoiceStartArgs {
+    pub hermes_mode: Option<HermesMode>,
+    pub hermes_url: Option<String>,
     pub mode: Option<String>,
     pub t3_thread_id: Option<String>,
     pub provider_id: Option<String>,
@@ -165,6 +172,10 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
         provider_id: status.provider_id,
         model: status.model,
         t3_thread_id: status.t3_thread_id,
+        hermes_mode: status.hermes_mode,
+        hermes_connected: status.hermes_connected,
+        saved_hermes_mode: settings.voice_hermes_mode,
+        saved_hermes_url: settings.voice_hermes_url,
         saved_mode,
         saved_aec_mode,
         saved_t3_thread_id: settings.voice_t3_thread_id,
@@ -212,7 +223,7 @@ pub fn voice_get_state(app: AppHandle) -> Result<VoiceUiState, String> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn voice_start_conversation(
+pub async fn voice_start_conversation(
     app: AppHandle,
     args: VoiceStartArgs,
 ) -> Result<VoiceUiState, String> {
@@ -241,6 +252,8 @@ pub fn voice_start_conversation(
 
     let request = StartConversationRequest {
         mode: parsed_mode,
+        hermes_mode: args.hermes_mode,
+        hermes_url: args.hermes_url.clone(),
         t3_thread_id: t3_thread_id.clone(),
         provider_id: provider_id.clone(),
         model: model.clone(),
@@ -250,10 +263,11 @@ pub fn voice_start_conversation(
         aec_mode: parsed_aec_mode,
         ..Default::default()
     };
-    convo.start(request)?;
+    convo.inner().start(request).await?;
 
     let mut settings = get_settings(&app);
     settings.voice_mode_kind = parsed_mode;
+    save_voice_mode_defaults(&mut settings, args.hermes_mode, args.hermes_url);
     if let Some(aec) = parsed_aec_mode {
         settings.voice_aec_mode = aec;
     }
@@ -264,6 +278,40 @@ pub fn voice_start_conversation(
     write_settings(&app, settings);
 
     build_ui_state(&app)
+}
+
+fn save_voice_mode_defaults(
+    settings: &mut crate::settings::AppSettings,
+    hermes_mode: Option<HermesMode>,
+    hermes_url: Option<String>,
+) {
+    if let Some(mode) = hermes_mode {
+        settings.voice_hermes_mode = mode;
+    }
+    if let Some(url) = hermes_url {
+        let url = url.trim();
+        settings.voice_hermes_url = (!url.is_empty()).then(|| url.to_owned());
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_check_hermes_status(
+    app: AppHandle,
+    hermes_url: Option<String>,
+) -> HermesHealthStatus {
+    let settings = get_settings(&app);
+    let url = hermes_url
+        .as_deref()
+        .or(settings.voice_hermes_url.as_deref());
+    match resolve_hermes_connection(url, None).and_then(HermesBridge::new) {
+        Ok(bridge) => bridge.check_connection().await,
+        Err(error) => HermesHealthStatus {
+            ok: false,
+            version: None,
+            error: Some(error),
+        },
+    }
 }
 
 #[tauri::command]

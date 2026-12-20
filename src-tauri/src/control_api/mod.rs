@@ -231,6 +231,7 @@ fn rest_operation(
         ("POST", "/v1/control/cancel") => Cancel,
         ("POST", "/v1/control/reedit-last") => ReeditLast,
         ("POST", "/v1/voice/speak") => VoiceSpeak,
+        ("POST", "/v1/voice/diagram") => VoiceDrawDiagram,
         ("POST", "/v1/voice/stop") => VoiceStop,
         ("POST", "/v1/voice/pause") => VoicePause,
         ("POST", "/v1/voice/resume") => VoiceResume,
@@ -370,6 +371,12 @@ mod tests {
         let (operation, args) = rest_operation(&request, "/v1/voice/speak", "").unwrap();
         assert_eq!(operation, Operation::VoiceSpeak);
         assert_eq!(args, json!({"text":"Привет","interrupt":true}));
+
+        let diagram = json!({"id":"example","title":"Flow","mermaid":"flowchart LR; A --> B"});
+        request.body = serde_json::to_vec(&diagram).unwrap();
+        let (operation, args) = rest_operation(&request, "/v1/voice/diagram", "").unwrap();
+        assert_eq!(operation, Operation::VoiceDrawDiagram);
+        assert_eq!(args, diagram);
 
         request.body.clear();
         for (method, path, expected_op) in [

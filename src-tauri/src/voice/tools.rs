@@ -3,13 +3,14 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
 };
 
 use serde_json::{json, Value};
 
 use super::{
     convo::VoiceConversationManager,
+    hermes_bridge::{HermesBridge, SPOKEN_PROMPT},
     t3_bridge::{resolve_t3_connection, T3Bridge},
 };
 
@@ -19,13 +20,19 @@ const MAX_READ_LINES: usize = 120;
 /// Context passed into each Voice Brain tool invocation.
 pub struct VoiceToolContext {
     pub convo: Option<Arc<VoiceConversationManager>>,
+    pub hermes_bridge: Option<Arc<HermesBridge>>,
+    pub cancel: Arc<AtomicBool>,
     pub t3_bridge: Option<Arc<T3Bridge>>,
     pub bound_t3_thread_id: Option<String>,
     pub workspace_path: Option<PathBuf>,
 }
 
 /// OpenAI-format tool definitions provided to the fast conversational Voice Brain.
-pub fn voice_tool_definitions(has_workspace: bool, has_t3_thread: bool) -> Vec<Value> {
+pub fn voice_tool_definitions(
+    has_workspace: bool,
+    has_t3_thread: bool,
+    has_hermes: bool,
+) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "type": "function",
@@ -119,6 +126,26 @@ pub fn voice_tool_definitions(has_workspace: bool, has_t3_thread: bool) -> Vec<V
         }),
     ];
 
+    if has_hermes {
+        tools.extend([
+            json!({"type":"function","function":{
+                "name":"ask_hermes",
+                "description":"Ask Hermes a quick question about personal memory or the knowledge base, or request a quick skill or action.",
+                "parameters":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}
+            }}),
+            json!({"type":"function","function":{
+                "name":"delegate_hermes_task",
+                "description":"Start longer Hermes work in the background. Handy announces the result when it finishes.",
+                "parameters":{"type":"object","properties":{"task":{"type":"string"},"label":{"type":"string"}},"required":["task"]}
+            }}),
+            json!({"type":"function","function":{
+                "name":"hermes_status",
+                "description":"Check Hermes Gateway health and list active Hermes background tasks.",
+                "parameters":{"type":"object","properties":{}}
+            }}),
+        ]);
+    }
+
     if has_workspace {
         tools.push(json!({
             "type": "function",
@@ -204,6 +231,9 @@ fn get_or_create_bridge(ctx: &VoiceToolContext) -> Result<Arc<T3Bridge>, String>
 pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) -> String {
     let args: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| json!({}));
     let result: Result<String, String> = match name {
+        "ask_hermes" | "delegate_hermes_task" | "hermes_status" => {
+            execute_hermes_tool(name, &args, ctx).await
+        }
         "draw_diagram" => {
             let id = args
                 .get("id")
@@ -396,6 +426,67 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
     }
 }
 
+async fn execute_hermes_tool(
+    name: &str,
+    args: &Value,
+    ctx: &VoiceToolContext,
+) -> Result<String, String> {
+    let bridge = ctx
+        .hermes_bridge
+        .as_ref()
+        .ok_or("Hermes Gateway is unavailable")?;
+    let field = |key| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    match name {
+        "ask_hermes" => {
+            let prompt = field("prompt");
+            if prompt.is_empty() {
+                return Err("prompt must not be empty".into());
+            }
+            bridge
+                .ask_turn(
+                    prompt,
+                    Some(SPOKEN_PROMPT),
+                    super::hermes_bridge::HYBRID_SESSION_KEY,
+                    &ctx.cancel,
+                )
+                .await
+        }
+        "delegate_hermes_task" => {
+            let convo = ctx
+                .convo
+                .as_ref()
+                .ok_or("Voice conversation manager unavailable")?;
+            let record = convo
+                .delegate_hermes_task(
+                    bridge.clone(),
+                    field("task"),
+                    Some(field("label")),
+                    &ctx.cancel,
+                )
+                .await?;
+            Ok(format!(
+                "Delegated Hermes task '{}' (id={}).",
+                record.label, record.task_id
+            ))
+        }
+        "hermes_status" => {
+            let health = bridge.health_check().await;
+            let tasks = ctx
+                .convo
+                .as_ref()
+                .map(|convo| convo.active_hermes_tasks())
+                .unwrap_or_default();
+            Ok(json!({"health": health, "active_tasks": tasks}).to_string())
+        }
+        _ => Err("Unknown Hermes tool".into()),
+    }
+}
+
 fn run_search_workspace(root: &Path, subpath: &str, query: &str) -> Result<String, String> {
     let target = resolve_workspace_path(root, subpath)?;
     let output = Command::new("rg")
@@ -496,9 +587,25 @@ mod tests {
 
     #[test]
     fn tool_definitions_include_workspace_tools_only_when_configured() {
-        let without_ws = voice_tool_definitions(false, true);
-        let with_ws = voice_tool_definitions(true, true);
+        let without_ws = voice_tool_definitions(false, true, false);
+        let with_ws = voice_tool_definitions(true, true, false);
         assert_eq!(without_ws.len(), 6);
         assert_eq!(with_ws.len(), 9);
+    }
+    #[test]
+    fn hermes_tools_coexist_with_t3_tools_only_when_connected() {
+        let names = |connected| {
+            voice_tool_definitions(false, true, connected)
+                .into_iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let connected = names(true);
+        let disconnected = names(false);
+        assert!(connected.iter().any(|name| name == "delegate_t3_task"));
+        for name in ["ask_hermes", "delegate_hermes_task", "hermes_status"] {
+            assert!(connected.iter().any(|tool| tool == name));
+            assert!(!disconnected.iter().any(|tool| tool == name));
+        }
     }
 }

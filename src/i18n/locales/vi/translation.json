@@ -970,6 +970,15 @@
       }
     },
     "voiceMode": {
+      "hermesAgent": "Hermes Agent",
+      "hermesHybrid": "Kết hợp (mặc định trả lời ngắn)",
+      "hermesDirect": "Trực tiếp",
+      "hermesOff": "Tắt",
+      "hermesConnected": "Đã kết nối",
+      "hermesUnavailable": "Không khả dụng",
+      "hermesUntested": "Chưa kiểm tra",
+      "hermesGatewayUrl": "URL cổng kết nối (tùy chọn)",
+      "hermesTestConnection": "Kiểm tra kết nối",
       "sessionGroup": "Voice Conversation Session",
       "statusLabel": "Status",
       "statusDescription": "Full-duplex hands-free voice loop with AEC3 barge-in and local Piper TTS.",

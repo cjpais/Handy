@@ -2,6 +2,7 @@ pub mod aec;
 pub mod commands;
 pub mod convo;
 pub mod endpointing;
+pub mod hermes_bridge;
 pub mod piper;
 pub mod plan;
 pub mod session;
