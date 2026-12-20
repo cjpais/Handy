@@ -100,6 +100,16 @@ fn tools() -> Vec<Tool> {
         ("handy_voice_t3_threads", "List active T3 Code threads reachable over T3's local MCP endpoint.", VoiceT3Threads, json!({
             "limit":{"type":"integer","minimum":1,"maximum":50}
         }), &[]),
+        ("handy_voice_get_plan", "Read the current Voice Brainstorm Mode living plan (structured JSON and rendered markdown).", VoiceGetPlan, json!({}), &[]),
+        ("handy_voice_update_plan", "Apply a structured patch (goal, decisions, architecture, open questions, next steps) to the living plan markdown file.", VoiceUpdatePlan, json!({
+            "title":{"type":"string"},
+            "goal":{"type":"string"},
+            "add_decisions":{"type":"array","items":{"type":"string"}},
+            "add_architecture":{"type":"array","items":{"type":"string"}},
+            "add_open_questions":{"type":"array","items":{"type":"string"}},
+            "resolve_open_questions":{"type":"array","items":{"type":"string"}},
+            "add_next_steps":{"type":"array","items":{"type":"string"}}
+        }), &[]),
     ]
     .into_iter()
     .map(|(name, description, operation, properties, required)| Tool { name, description, operation, properties, required })
@@ -274,6 +284,8 @@ mod tests {
                 "handy_voice_convo_status",
                 "handy_voice_convo_send",
                 "handy_voice_t3_threads",
+                "handy_voice_get_plan",
+                "handy_voice_update_plan",
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
@@ -367,6 +379,12 @@ mod tests {
                 "handy_voice_t3_threads",
                 Operation::VoiceT3Threads,
                 json!({"limit":10}),
+            ),
+            ("handy_voice_get_plan", Operation::VoiceGetPlan, json!({})),
+            (
+                "handy_voice_update_plan",
+                Operation::VoiceUpdatePlan,
+                json!({"add_decisions":["Per-location pricing"]}),
             ),
         ] {
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{

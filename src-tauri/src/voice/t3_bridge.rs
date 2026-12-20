@@ -140,6 +140,7 @@ pub struct T3Bridge {
     config: T3ConnectionConfig,
     http: Client,
     next_id: AtomicU64,
+    session_id: tokio::sync::Mutex<Option<String>>,
 }
 
 impl T3Bridge {
@@ -154,6 +155,7 @@ impl T3Bridge {
             config,
             http,
             next_id: AtomicU64::new(1),
+            session_id: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -223,6 +225,7 @@ impl T3Bridge {
     }
 
     async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
+        let sid = self.ensure_session().await?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let payload = json!({
             "jsonrpc": "2.0",
@@ -234,13 +237,17 @@ impl T3Bridge {
             }
         });
 
-        let response = self
+        let mut req = self
             .http
             .post(&self.config.url)
             .bearer_auth(&self.config.bearer_token)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+            .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+        if let Some(sid) = sid {
+            req = req.header("Mcp-Session-Id", sid);
+        }
+        let response = req
             .json(&payload)
             .send()
             .await

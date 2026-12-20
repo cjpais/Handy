@@ -244,6 +244,8 @@ fn rest_operation(
         ("GET", "/v1/voice/convo/status") => VoiceConvoStatus,
         ("POST", "/v1/voice/convo/send") => VoiceConvoSend,
         ("GET", "/v1/voice/t3/threads") => VoiceT3Threads,
+        ("GET", "/v1/voice/plan") => VoiceGetPlan,
+        ("POST", "/v1/voice/plan") => VoiceUpdatePlan,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
@@ -299,7 +301,7 @@ fn rest_operation(
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
         | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
         | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus | VoiceConvoStop
-        | VoiceConvoStatus | VoiceT3Threads => json!({}),
+        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan => json!({}),
         Toggle | VoiceSessionStart | VoiceConvoStart if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)

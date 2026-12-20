@@ -4,6 +4,7 @@
 
 use super::{
     aec::AecMode,
+    plan::{default_plan_path, extract_plan_updates, LivingPlanDocument, PlanPatch},
     session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     tts::{SpeakRequest, TtsManager},
@@ -24,11 +25,42 @@ use tokio::sync::broadcast;
 const MAX_HISTORY_TURNS: usize = 24;
 
 pub const DEFAULT_VOICE_SYSTEM_PROMPT: &str = "\
-You are a live voice engineering collaborator inside Handy and T3 Code. \
+You are a live voice engineering collaborator inside Handy and T3 Code in Brainstorm Mode. \
 Reply in the same language the user speaks (Russian or English). \
 Keep every spoken reply concise (1 to 3 short sentences), natural, and direct. \
-Ask at most one focused question at a time. \
-Never output markdown code fences, tables, bullet lists, or URLs because your reply is spoken aloud immediately.";
+Ask at most one focused question at a time, challenge weak assumptions, and do not start coding until asked. \
+Never output markdown code fences, tables, bullet lists, or URLs in your spoken reply. \
+Whenever a concrete decision, architecture note, open question, or next step is agreed, append a single \
+<plan_update>{\"goal\":...,\"add_decisions\":[...],\"add_architecture\":[...],\"add_open_questions\":[...],\"resolve_open_questions\":[...],\"add_next_steps\":[...]}</plan_update> block at the end.";
+
+pub const PAIR_PROGRAMMING_SYSTEM_PROMPT: &str = "\
+You are a live voice pair-programming partner inside Handy and T3 Code. \
+Reply in the same language the user speaks (Russian or English) in 1 to 3 concise spoken sentences. \
+Explain code and errors clearly, announce blockers or completed tasks briefly, and incorporate mid-sentence corrections immediately. \
+Never output markdown code fences, tables, or URLs in your spoken reply.";
+
+pub const BACKGROUND_COMPANION_SYSTEM_PROMPT: &str = "\
+You are a quiet background engineering companion inside Handy and T3 Code. \
+Stay brief (1 to 2 spoken sentences). Speak only to answer direct questions, request a decision, or announce a completed task.";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationMode {
+    #[default]
+    Brainstorm,
+    PairProgramming,
+    BackgroundCompanion,
+}
+
+impl ConversationMode {
+    pub fn default_prompt(self) -> &'static str {
+        match self {
+            Self::Brainstorm => DEFAULT_VOICE_SYSTEM_PROMPT,
+            Self::PairProgramming => PAIR_PROGRAMMING_SYSTEM_PROMPT,
+            Self::BackgroundCompanion => BACKGROUND_COMPANION_SYSTEM_PROMPT,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +74,9 @@ pub enum ConversationState {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct StartConversationRequest {
+    pub mode: Option<ConversationMode>,
+    pub plan_path: Option<String>,
+    pub plan_title: Option<String>,
     pub system_prompt: Option<String>,
     pub provider_id: Option<String>,
     pub model: Option<String>,
@@ -56,12 +91,14 @@ pub struct StartConversationRequest {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ConversationStatus {
     pub state: ConversationState,
+    pub mode: ConversationMode,
     pub active: bool,
     pub epoch: u64,
     pub turn_count: usize,
     pub provider_id: Option<String>,
     pub model: Option<String>,
     pub t3_thread_id: Option<String>,
+    pub plan_path: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -224,11 +261,14 @@ impl ConversationHistory {
 
 struct ConvoInner {
     state: ConversationState,
+    mode: ConversationMode,
     system_prompt: String,
     provider_id: Option<String>,
     model: Option<String>,
     t3_thread_id: Option<String>,
     t3_bridge: Option<Arc<T3Bridge>>,
+    plan_path: Option<PathBuf>,
+    plan: LivingPlanDocument,
     history: ConversationHistory,
     last_error: Option<String>,
 }
@@ -237,11 +277,14 @@ impl Default for ConvoInner {
     fn default() -> Self {
         Self {
             state: ConversationState::Off,
+            mode: ConversationMode::Brainstorm,
             system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT.to_string(),
             provider_id: None,
             model: None,
             t3_thread_id: None,
             t3_bridge: None,
+            plan_path: None,
+            plan: LivingPlanDocument::new("Voice Brainstorm Plan"),
             history: ConversationHistory::default(),
             last_error: None,
         }
@@ -302,14 +345,24 @@ impl VoiceConversationManager {
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.state = ConversationState::Listening;
+            inner.mode = mode;
             inner.system_prompt = request
                 .system_prompt
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| DEFAULT_VOICE_SYSTEM_PROMPT.to_string());
+                .unwrap_or_else(|| mode.default_prompt().to_string());
             inner.provider_id = provider_id.clone();
             inner.model = model.clone();
             inner.t3_thread_id = t3_thread_id.clone();
             inner.t3_bridge = t3_bridge;
+            inner.plan_path = plan_path;
+            inner.plan = LivingPlanDocument::new(
+                request
+                    .plan_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Voice Brainstorm Plan"),
+            );
             inner.history.clear();
             inner.last_error = None;
         }
@@ -365,12 +418,14 @@ impl VoiceConversationManager {
     fn status_locked(&self, inner: &ConvoInner) -> ConversationStatus {
         ConversationStatus {
             state: inner.state,
+            mode: inner.mode,
             active: inner.state != ConversationState::Off,
             epoch: self.epoch.load(Ordering::Acquire),
             turn_count: inner.history.len(),
             provider_id: inner.provider_id.clone(),
             model: inner.model.clone(),
             t3_thread_id: inner.t3_thread_id.clone(),
+            plan_path: inner.plan_path.as_ref().map(|p| p.display().to_string()),
             last_error: inner.last_error.clone(),
         }
     }
@@ -576,17 +631,21 @@ fn run_turn_async(
             }
             match bridge.read_latest_assistant_message(&thread_id).await {
                 Ok(Some(reply)) => {
-                    if let Err(err) = tts.speak(SpeakRequest {
-                        text: reply.clone(),
-                        interrupt: true,
-                        max_sentences: Some(4),
-                        length_scale: None,
-                        model_path: None,
-                    }) {
-                        warn!("Voice T3 reply TTS enqueue failed: {err}");
+                    let (spoken, patches) = extract_plan_updates(&reply);
+                    if !spoken.is_empty() {
+                        if let Err(err) = tts.speak(SpeakRequest {
+                            text: spoken.clone(),
+                            interrupt: true,
+                            max_sentences: Some(4),
+                            length_scale: None,
+                            model_path: None,
+                        }) {
+                            warn!("Voice T3 reply TTS enqueue failed: {err}");
+                        }
                     }
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    st.history.record_assistant_turn(reply, false);
+                    apply_plan_patches_locked(&mut st, patches);
+                    st.history.record_assistant_turn(spoken, false);
                     if epoch.load(Ordering::Acquire) == turn_epoch
                         && st.state != ConversationState::Off
                         && st.state != ConversationState::Paused
@@ -706,8 +765,10 @@ fn run_turn_async(
 
         match result {
             Ok(full_text) => {
+                let (spoken, patches) = extract_plan_updates(&full_text);
                 let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                st.history.record_assistant_turn(full_text, cancelled);
+                apply_plan_patches_locked(&mut st, patches);
+                st.history.record_assistant_turn(spoken, cancelled);
                 if epoch.load(Ordering::Acquire) == turn_epoch
                     && st.state != ConversationState::Off
                     && st.state != ConversationState::Paused
@@ -722,6 +783,20 @@ fn run_turn_async(
             }
         }
     });
+}
+
+fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
+    let mut changed = false;
+    for patch in patches {
+        changed |= st.plan.apply_patch(patch);
+    }
+    if changed {
+        if let Some(path) = &st.plan_path {
+            if let Err(err) = st.plan.save_atomic(path) {
+                warn!("Failed saving living plan: {err}");
+            }
+        }
+    }
 }
 
 fn set_error(inner: &Mutex<ConvoInner>, epoch: &AtomicU64, turn_epoch: u64, error: String) {

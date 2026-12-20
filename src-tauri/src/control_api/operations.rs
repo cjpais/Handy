@@ -74,6 +74,8 @@ pub(crate) enum Operation {
     VoiceConvoStatus,
     VoiceConvoSend,
     VoiceT3Threads,
+    VoiceGetPlan,
+    VoiceUpdatePlan,
 }
 
 impl Operation {
@@ -402,6 +404,34 @@ impl Control {
                     .list_threads(args.limit.unwrap_or(20))
                     .await
                     .map_err(|e| ApiError(502, e))
+            }
+            VoiceGetPlan => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let (path, plan, markdown) = convo.get_plan();
+                Ok(json!({
+                    "plan_path": path,
+                    "plan": plan,
+                    "markdown": markdown,
+                }))
+            }
+            VoiceUpdatePlan => {
+                let patch: crate::voice::PlanPatch = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let (path, plan, markdown) =
+                    convo.update_plan(patch).map_err(ApiError::internal)?;
+                Ok(json!({
+                    "plan_path": path,
+                    "plan": plan,
+                    "markdown": markdown,
+                }))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement
