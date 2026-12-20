@@ -860,7 +860,7 @@ where
     }
 
     let mut stream = response.bytes_stream();
-    let mut line_buf = String::new();
+    let mut byte_buf: Vec<u8> = Vec::new();
     let mut full_text = String::new();
 
     while let Some(chunk_res) = stream.next().await {
@@ -869,12 +869,12 @@ where
         }
         let chunk = chunk_res
             .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
-        let text = String::from_utf8_lossy(&chunk);
-        line_buf.push_str(&text);
+        byte_buf.extend_from_slice(&chunk);
 
-        while let Some(newline_idx) = line_buf.find('\n') {
-            let line = line_buf[..newline_idx].trim_end_matches('\r').to_string();
-            line_buf.drain(..=newline_idx);
+        while let Some(newline_idx) = byte_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=newline_idx).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let line = line.trim_end_matches(['\r', '\n']);
 
             if let Some(data) = line.strip_prefix("data:") {
                 if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
@@ -888,7 +888,8 @@ where
     }
 
     // Flush any final SSE line or non-SSE JSON body that arrived without a trailing newline.
-    let trailing = line_buf.trim();
+    let trailing_owned = String::from_utf8_lossy(&byte_buf);
+    let trailing = trailing_owned.trim();
     if !trailing.is_empty() && !cancel.load(Ordering::Acquire) {
         if let Some(data) = trailing.strip_prefix("data:") {
             if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
@@ -1109,7 +1110,7 @@ where
     }
 
     let mut stream = response.bytes_stream();
-    let mut line_buf = String::new();
+    let mut byte_buf: Vec<u8> = Vec::new();
     let mut result = StreamTurnResult::default();
 
     while let Some(chunk_res) = stream.next().await {
@@ -1118,12 +1119,12 @@ where
         }
         let chunk = chunk_res
             .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
-        let text = String::from_utf8_lossy(&chunk);
-        line_buf.push_str(&text);
+        byte_buf.extend_from_slice(&chunk);
 
-        while let Some(newline_idx) = line_buf.find('\n') {
-            let line = line_buf[..newline_idx].trim_end_matches('\r').to_string();
-            line_buf.drain(..=newline_idx);
+        while let Some(newline_idx) = byte_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=newline_idx).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let line = line.trim_end_matches(['\r', '\n']);
 
             if let Some(data) = line.strip_prefix("data:") {
                 let trimmed = data.trim();
@@ -1145,6 +1146,30 @@ where
                         if cancel.load(Ordering::Acquire) || !on_delta(delta) {
                             return Ok(result);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if !byte_buf.is_empty() && !cancel.load(Ordering::Acquire) {
+        let trailing = String::from_utf8_lossy(&byte_buf);
+        if let Some(data) = trailing.trim().strip_prefix("data:") {
+            let trimmed = data.trim();
+            if !trimmed.is_empty() && trimmed != "[DONE]" {
+                if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                    merge_openai_tool_call_deltas(&mut result.tool_calls, &value);
+                    if let Some(delta) = value
+                        .get("choices")
+                        .and_then(|c| c.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|choice| choice.get("delta"))
+                        .and_then(|delta| delta.get("content"))
+                        .and_then(|content| content.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        result.text.push_str(delta);
+                        let _ = on_delta(delta);
                     }
                 }
             }

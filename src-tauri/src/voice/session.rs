@@ -473,6 +473,14 @@ impl VoiceSessionManager {
             }
             Err(error) => {
                 warn!("Failed to resume voice session after dictation: {error}");
+                crate::notices::raise(
+                    app,
+                    crate::notices::Notice::new(
+                        crate::notices::NoticeCode::RecordingFailed,
+                        crate::notices::NoticeSource::Dictation,
+                    )
+                    .with_detail(error.clone()),
+                );
                 let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.last_error = Some(error.clone());
                 inner.state = VoiceSessionState::Off;

@@ -132,6 +132,73 @@ pub struct ConversationTurnRecord {
     pub interrupted: bool,
 }
 
+/// Incrementally strips `<plan_update>...</plan_update>` blocks from streamed LLM deltas
+/// so structured JSON metadata is never spoken aloud by TTS, even when tags split across chunks.
+#[derive(Default)]
+struct PlanTagFilter {
+    pending: String,
+    in_tag: bool,
+}
+
+impl PlanTagFilter {
+    const OPEN_TAG: &'static str = "<plan_update>";
+    const CLOSE_TAG: &'static str = "</plan_update>";
+
+    fn push(&mut self, delta: &str) -> String {
+        self.pending.push_str(delta);
+        let mut out = String::new();
+        loop {
+            if self.in_tag {
+                if let Some(end_idx) = self.pending.find(Self::CLOSE_TAG) {
+                    self.pending.drain(..end_idx + Self::CLOSE_TAG.len());
+                    self.in_tag = false;
+                } else {
+                    let keep = Self::CLOSE_TAG.len().saturating_sub(1);
+                    if self.pending.len() > keep {
+                        let cut = self.pending.len() - keep;
+                        let cut = self.pending.ceil_char_boundary(cut);
+                        self.pending.drain(..cut);
+                    }
+                    break;
+                }
+            } else if let Some(start_idx) = self.pending.find(Self::OPEN_TAG) {
+                out.push_str(&self.pending[..start_idx]);
+                self.pending.drain(..start_idx + Self::OPEN_TAG.len());
+                self.in_tag = true;
+            } else {
+                let mut hold_from = self.pending.len();
+                for (byte_idx, ch) in self.pending.char_indices().rev() {
+                    if ch == '<' {
+                        let suffix = &self.pending[byte_idx..];
+                        if Self::OPEN_TAG.starts_with(suffix) {
+                            hold_from = byte_idx;
+                        }
+                        break;
+                    }
+                    if self.pending.len() - byte_idx >= Self::OPEN_TAG.len() {
+                        break;
+                    }
+                }
+                if hold_from > 0 {
+                    out.push_str(&self.pending[..hold_from]);
+                    self.pending.drain(..hold_from);
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        if self.in_tag {
+            self.pending.clear();
+            String::new()
+        } else {
+            std::mem::take(&mut self.pending)
+        }
+    }
+}
+
 /// Incremental clause/sentence chunker for low-latency streaming TTS.
 /// Flushes the first clause early on comma/colon/dash after >= 8 words so
 /// Piper begins speaking as soon as the first natural phrase arrives.
@@ -1044,6 +1111,13 @@ impl VoiceConversationManager {
                         }
                         VoiceEventKind::Command { command } => {
                             use super::commands::VoiceCommand;
+                            if matches!(command, VoiceCommand::PauseConversation) {
+                                if let Some(flag) =
+                                    cancel_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                                {
+                                    flag.store(true, Ordering::Release);
+                                }
+                            }
                             let payload = {
                                 let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
                                 match command {
@@ -1057,6 +1131,17 @@ impl VoiceConversationManager {
                                         st.state = ConversationState::Listening;
                                     }
                                     _ => {}
+                                }
+                                overlay_payload_locked(&st, running.load(Ordering::Acquire))
+                            };
+                            crate::overlay::update_voice_overlay(&app, payload);
+                        }
+                        VoiceEventKind::Error { message } => {
+                            let payload = {
+                                let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                st.last_error = Some(message);
+                                if st.state != ConversationState::Off {
+                                    st.state = ConversationState::Listening;
                                 }
                                 overlay_payload_locked(&st, running.load(Ordering::Acquire))
                             };
@@ -1447,6 +1532,7 @@ fn run_turn_async(
             workspace_path: workspace_path.clone(),
         };
 
+        let mut plan_filter = PlanTagFilter::default();
         let mut chunker = ClauseChunker::new();
         let mut first_clause = true;
         let mut combined_text = String::new();
@@ -1478,7 +1564,18 @@ fn run_turn_async(
                     if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
                         return false;
                     }
-                    for clause in chunker.push_delta(delta) {
+                    let is_paused_or_off = {
+                        let st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
+                        matches!(st.state, ConversationState::Paused | ConversationState::Off)
+                    };
+                    if is_paused_or_off {
+                        return false;
+                    }
+                    let clean_delta = plan_filter.push(delta);
+                    if clean_delta.is_empty() {
+                        return true;
+                    }
+                    for clause in chunker.push_delta(&clean_delta) {
                         if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
                             return false;
                         }
@@ -1571,8 +1668,26 @@ fn run_turn_async(
 
         let cancelled =
             cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch;
+        let is_paused_or_off = {
+            let st = inner.lock().unwrap_or_else(|e| e.into_inner());
+            matches!(st.state, ConversationState::Paused | ConversationState::Off)
+        };
 
-        if !cancelled {
+        if !cancelled && !is_paused_or_off {
+            let filter_tail = plan_filter.finish();
+            if !filter_tail.is_empty() {
+                for clause in chunker.push_delta(&filter_tail) {
+                    let interrupt = first_clause;
+                    first_clause = false;
+                    let _ = tts.speak(SpeakRequest {
+                        text: clause,
+                        interrupt,
+                        max_sentences: None,
+                        length_scale: None,
+                        model_path: None,
+                    });
+                }
+            }
             if let Some(tail) = chunker.finish() {
                 let _ = tts.speak(SpeakRequest {
                     text: tail,
@@ -1584,6 +1699,10 @@ fn run_turn_async(
             }
         }
 
+        if cancelled || epoch.load(Ordering::Acquire) != turn_epoch {
+            return;
+        }
+
         let result = match final_err {
             Some(err) => Err(err),
             None => Ok(combined_text),
@@ -1591,7 +1710,7 @@ fn run_turn_async(
 
         match result {
             Ok(full_text) => {
-                if !cancelled && full_text.trim().is_empty() {
+                if full_text.trim().is_empty() {
                     set_error(
                         &app,
                         &inner,
@@ -1607,15 +1726,17 @@ fn run_turn_async(
                 let (spoken, patches) = extract_plan_updates(&full_text);
                 let payload = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    apply_plan_patches_locked(&mut st, patches);
-                    st.history.record_assistant_turn(spoken.clone(), cancelled);
-                    if !spoken.trim().is_empty() {
-                        push_transcript_locked(&mut st, "assistant", spoken, cancelled, tools_used);
-                    }
-                    if epoch.load(Ordering::Acquire) == turn_epoch
-                        && st.state != ConversationState::Off
-                        && st.state != ConversationState::Paused
+                    if epoch.load(Ordering::Acquire) != turn_epoch
+                        || st.state == ConversationState::Off
                     {
+                        return;
+                    }
+                    apply_plan_patches_locked(&mut st, patches);
+                    st.history.record_assistant_turn(spoken.clone(), false);
+                    if !spoken.trim().is_empty() {
+                        push_transcript_locked(&mut st, "assistant", spoken, false, tools_used);
+                    }
+                    if st.state != ConversationState::Paused {
                         st.state = ConversationState::Listening;
                     }
                     overlay_payload_locked(&st, true)
@@ -1623,9 +1744,7 @@ fn run_turn_async(
                 crate::overlay::update_voice_overlay(&app, payload);
             }
             Err(error) => {
-                if !cancelled {
-                    set_error(&app, &inner, &epoch, turn_epoch, error);
-                }
+                set_error(&app, &inner, &epoch, turn_epoch, error);
             }
         }
     });
@@ -1891,5 +2010,22 @@ mod tests {
             .unwrap(),
             Some("Понял".to_string())
         );
+    }
+
+    #[test]
+    fn plan_tag_filter_strips_split_plan_update_tags() {
+        let mut filter = PlanTagFilter::default();
+        let mut out = String::new();
+        for chunk in [
+            "Отлично, делаем по локациям. ",
+            "<plan_",
+            "update>{\"goal\":\"Per-location ",
+            "pricing\"}</plan_",
+            "update> Продолжим?",
+        ] {
+            out.push_str(&filter.push(chunk));
+        }
+        out.push_str(&filter.finish());
+        assert_eq!(out, "Отлично, делаем по локациям.  Продолжим?");
     }
 }
