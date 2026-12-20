@@ -260,6 +260,16 @@ impl ConversationHistory {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DelegatedTaskRecord {
+    pub task_id: String,
+    pub label: String,
+    pub child_thread_id: Option<String>,
+    pub work_state: String,
+    pub summary: Option<String>,
+    pub announced: bool,
+}
+
 struct ConvoInner {
     state: ConversationState,
     mode: ConversationMode,
@@ -270,6 +280,7 @@ struct ConvoInner {
     t3_bridge: Option<Arc<T3Bridge>>,
     plan_path: Option<PathBuf>,
     plan: LivingPlanDocument,
+    delegated_tasks: Vec<DelegatedTaskRecord>,
     history: ConversationHistory,
     last_error: Option<String>,
 }
@@ -286,6 +297,7 @@ impl Default for ConvoInner {
             t3_bridge: None,
             plan_path: None,
             plan: LivingPlanDocument::new("Voice Brainstorm Plan"),
+            delegated_tasks: Vec::new(),
             history: ConversationHistory::default(),
             last_error: None,
         }

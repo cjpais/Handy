@@ -246,6 +246,9 @@ fn rest_operation(
         ("GET", "/v1/voice/t3/threads") => VoiceT3Threads,
         ("GET", "/v1/voice/plan") => VoiceGetPlan,
         ("POST", "/v1/voice/plan") => VoiceUpdatePlan,
+        ("POST", "/v1/voice/delegate") => VoiceDelegateTask,
+        ("GET", "/v1/voice/tasks") => VoiceListTasks,
+        ("POST", "/v1/voice/tasks/cancel") => VoiceCancelTask,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),

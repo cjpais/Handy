@@ -23,6 +23,21 @@ pub struct T3ConnectionConfig {
     pub bearer_token: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DelegatedTaskHandle {
+    pub task_id: String,
+    pub child_thread_id: Option<String>,
+    pub raw: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DelegatedTaskStatus {
+    pub task_id: String,
+    pub work_state: String,
+    pub summary: Option<String>,
+    pub is_terminal: bool,
+}
+
 static CACHED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn cached_token_slot() -> &'static Mutex<Option<String>> {
@@ -243,6 +258,54 @@ impl T3Bridge {
         .await
     }
 
+    pub async fn delegate_task(
+        &self,
+        task: &str,
+        title: Option<&str>,
+        isolation: Option<&str>,
+    ) -> Result<DelegatedTaskHandle, String> {
+        let mut args = json!({
+            "task": task,
+        });
+        if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            args["title"] = json!(t);
+        }
+        if let Some(iso) = isolation.map(str::trim).filter(|s| !s.is_empty()) {
+            args["isolation"] = json!(iso);
+        }
+        let raw = self.call_tool("delegate_task", args).await?;
+        let task_id = raw
+            .get("taskId")
+            .or_else(|| raw.get("task_id"))
+            .or_else(|| raw.get("id"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| format!("T3 delegate_task response missing taskId: {raw}"))?;
+        let child_thread_id = raw
+            .get("childThreadId")
+            .or_else(|| raw.get("child_thread_id"))
+            .or_else(|| raw.get("threadId"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        Ok(DelegatedTaskHandle {
+            task_id,
+            child_thread_id,
+            raw,
+        })
+    }
+
+    pub async fn task_status(&self, task_id: &str) -> Result<DelegatedTaskStatus, String> {
+        let raw = self
+            .call_tool("task_status", json!({ "taskId": task_id }))
+            .await?;
+        Ok(parse_delegated_task_status(task_id, &raw))
+    }
+
+    pub async fn task_cancel(&self, task_id: &str) -> Result<Value, String> {
+        self.call_tool("task_cancel", json!({ "taskId": task_id }))
+            .await
+    }
+
     pub async fn wait_for_thread(&self, thread_id: &str) -> Result<Value, String> {
         self.call_tool(
             "t3_thread_wait",
@@ -363,6 +426,35 @@ pub fn parse_mcp_tool_result(raw: &str) -> Result<Value, String> {
     Ok(result.clone())
 }
 
+pub fn parse_delegated_task_status(task_id: &str, raw: &Value) -> DelegatedTaskStatus {
+    let work_state = raw
+        .get("workState")
+        .or_else(|| raw.get("work_state"))
+        .or_else(|| raw.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let summary = raw
+        .get("result")
+        .and_then(Value::as_str)
+        .or_else(|| raw.get("summary").and_then(Value::as_str))
+        .or_else(|| raw.get("error").and_then(Value::as_str))
+        .or_else(|| raw.get("lastMessage").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let is_terminal = matches!(
+        work_state.as_str(),
+        "result_available" | "completed" | "failed" | "cancelled" | "canceled" | "error"
+    );
+    DelegatedTaskStatus {
+        task_id: task_id.to_string(),
+        work_state,
+        summary,
+        is_terminal,
+    }
+}
+
 /// Extract the newest assistant message text from a `t3_thread_read` payload.
 pub fn extract_latest_assistant_text(payload: &Value) -> Option<String> {
     let messages = payload
@@ -416,5 +508,19 @@ mod tests {
             extract_latest_assistant_text(&payload),
             Some("Инфраструктура уже готова, нужно поменять расчёт прав.".to_string())
         );
+    }
+
+    #[test]
+    fn parses_delegated_task_status_and_terminal_states() {
+        let working = parse_delegated_task_status("t1", &json!({"workState": "working"}));
+        assert!(!working.is_terminal);
+        assert_eq!(working.work_state, "working");
+
+        let done = parse_delegated_task_status(
+            "t2",
+            &json!({"workState": "result_available", "summary": "PR #42 ready"}),
+        );
+        assert!(done.is_terminal);
+        assert_eq!(done.summary.as_deref(), Some("PR #42 ready"));
     }
 }

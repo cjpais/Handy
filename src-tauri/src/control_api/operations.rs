@@ -76,6 +76,9 @@ pub(crate) enum Operation {
     VoiceT3Threads,
     VoiceGetPlan,
     VoiceUpdatePlan,
+    VoiceDelegateTask,
+    VoiceListTasks,
+    VoiceCancelTask,
 }
 
 impl Operation {
@@ -432,6 +435,50 @@ impl Control {
                     "plan": plan,
                     "markdown": markdown,
                 }))
+            }
+            VoiceDelegateTask => {
+                #[derive(Deserialize)]
+                struct DelegateArgs {
+                    task: String,
+                    label: Option<String>,
+                    isolation: Option<String>,
+                }
+                let args: DelegateArgs = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                let record = convo
+                    .delegate_task(args.task, args.label, args.isolation)
+                    .await
+                    .map_err(|e| ApiError(502, e))?;
+                serialize(record)
+            }
+            VoiceListTasks => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                Ok(json!({ "tasks": convo.list_delegated_tasks() }))
+            }
+            VoiceCancelTask => {
+                #[derive(Deserialize)]
+                struct CancelTaskArgs {
+                    task_id: String,
+                }
+                let args: CancelTaskArgs = decode(arguments)?;
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                convo
+                    .cancel_delegated_task(&args.task_id)
+                    .await
+                    .map_err(|e| ApiError(502, e))?;
+                Ok(json!({ "cancelled": true, "task_id": args.task_id }))
             }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement

@@ -110,6 +110,15 @@ fn tools() -> Vec<Tool> {
             "resolve_open_questions":{"type":"array","items":{"type":"string"}},
             "add_next_steps":{"type":"array","items":{"type":"string"}}
         }), &[]),
+        ("handy_voice_delegate_task", "Delegate a background coding task to a T3 Code child agent without blocking the voice conversation; announces completion via TTS.", VoiceDelegateTask, json!({
+            "task":{"type":"string"},
+            "label":{"type":"string"},
+            "isolation":{"type":"string"}
+        }), &["task"]),
+        ("handy_voice_list_tasks", "List background coding tasks delegated during this voice session and their current work_state.", VoiceListTasks, json!({}), &[]),
+        ("handy_voice_cancel_task", "Cancel a running delegated T3 Code background task by task_id.", VoiceCancelTask, json!({
+            "task_id":{"type":"string"}
+        }), &["task_id"]),
     ]
     .into_iter()
     .map(|(name, description, operation, properties, required)| Tool { name, description, operation, properties, required })
@@ -286,6 +295,9 @@ mod tests {
                 "handy_voice_t3_threads",
                 "handy_voice_get_plan",
                 "handy_voice_update_plan",
+                "handy_voice_delegate_task",
+                "handy_voice_list_tasks",
+                "handy_voice_cancel_task",
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
