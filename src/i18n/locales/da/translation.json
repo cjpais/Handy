@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "Transskriberer...",
     "processing": "Behandler...",
-    "loadingModel": "Indlæser model..."
+    "loadingModel": "Indlæser model...",
+    "voiceListening": "Listening",
+    "voiceThinking": "Thinking...",
+    "voiceSpeaking": "Speaking",
+    "voicePaused": "Paused",
+    "voicePause": "Pause voice mode",
+    "voiceResume": "Resume voice mode",
+    "voiceInterrupt": "Interrupt speech",
+    "voiceStop": "Stop voice mode",
+    "voiceOpen": "Open Handy Voice Mode",
+    "voiceTasksActive": "{{count}} agent running"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} blokerer muligvis 1 genvej",

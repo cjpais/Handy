@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "מתמלל...",
     "processing": "מעבד...",
-    "loadingModel": "טוען מודל..."
+    "loadingModel": "טוען מודל...",
+    "voiceListening": "Listening",
+    "voiceThinking": "Thinking...",
+    "voiceSpeaking": "Speaking",
+    "voicePaused": "Paused",
+    "voicePause": "Pause voice mode",
+    "voiceResume": "Resume voice mode",
+    "voiceInterrupt": "Interrupt speech",
+    "voiceStop": "Stop voice mode",
+    "voiceOpen": "Open Handy Voice Mode",
+    "voiceTasksActive": "{{count}} agent running"
   },
   "secureInput": {
     "blockedWithCulprit_one": "ייתכן ש-{{name}} חוסם קיצור דרך אחד",

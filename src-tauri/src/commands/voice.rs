@@ -208,6 +208,32 @@ pub fn voice_stop_speaking(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn voice_pause_conversation(app: AppHandle) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.pause();
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_resume_conversation(app: AppHandle) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.resume();
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_open_main_window(app: AppHandle) {
+    crate::show_main_window(&app);
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn voice_list_t3_threads(limit: Option<u32>) -> Result<Vec<VoiceT3ThreadDto>, String> {
     let conn = resolve_t3_connection(None, None)?;
     let bridge = T3Bridge::new(conn)?;

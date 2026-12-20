@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "Transkribe ediliyor...",
     "processing": "İşleniyor...",
-    "loadingModel": "Model yükleniyor..."
+    "loadingModel": "Model yükleniyor...",
+    "voiceListening": "Listening",
+    "voiceThinking": "Thinking...",
+    "voiceSpeaking": "Speaking",
+    "voicePaused": "Paused",
+    "voicePause": "Pause voice mode",
+    "voiceResume": "Resume voice mode",
+    "voiceInterrupt": "Interrupt speech",
+    "voiceStop": "Stop voice mode",
+    "voiceOpen": "Open Handy Voice Mode",
+    "voiceTasksActive": "{{count}} agent running"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} 1 kısayolu engelliyor olabilir",

@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "Trascrizione...",
     "processing": "Elaborazione...",
-    "loadingModel": "Caricamento del modello..."
+    "loadingModel": "Caricamento del modello...",
+    "voiceListening": "Listening",
+    "voiceThinking": "Thinking...",
+    "voiceSpeaking": "Speaking",
+    "voicePaused": "Paused",
+    "voicePause": "Pause voice mode",
+    "voiceResume": "Resume voice mode",
+    "voiceInterrupt": "Interrupt speech",
+    "voiceStop": "Stop voice mode",
+    "voiceOpen": "Open Handy Voice Mode",
+    "voiceTasksActive": "{{count}} agent running"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} potrebbe bloccare 1 scorciatoia",

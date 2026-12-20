@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "文字起こし中…",
     "processing": "処理中…",
-    "loadingModel": "モデルを読み込み中…"
+    "loadingModel": "モデルを読み込み中…",
+    "voiceListening": "Listening",
+    "voiceThinking": "Thinking...",
+    "voiceSpeaking": "Speaking",
+    "voicePaused": "Paused",
+    "voicePause": "Pause voice mode",
+    "voiceResume": "Resume voice mode",
+    "voiceInterrupt": "Interrupt speech",
+    "voiceStop": "Stop voice mode",
+    "voiceOpen": "Open Handy Voice Mode",
+    "voiceTasksActive": "{{count}} agent running"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} が1個のショートカットをブロックしている可能性があります",

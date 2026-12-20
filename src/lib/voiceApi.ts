@@ -55,6 +55,9 @@ export const voiceApi = {
   startConversation: (args: VoiceStartArgs) =>
     invoke<VoiceUiState>("voice_start_conversation", { args }),
   stopConversation: () => invoke<VoiceUiState>("voice_stop_conversation"),
+  pauseConversation: () => invoke<VoiceUiState>("voice_pause_conversation"),
+  resumeConversation: () => invoke<VoiceUiState>("voice_resume_conversation"),
+  openMainWindow: () => invoke<void>("voice_open_main_window"),
   sendTurn: (text: string) => invoke<VoiceUiState>("voice_send_turn", { text }),
   speakTest: (text: string) => invoke<void>("voice_speak_test", { text }),
   stopSpeaking: () => invoke<void>("voice_stop_speaking"),

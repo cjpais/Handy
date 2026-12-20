@@ -399,7 +399,7 @@ impl VoiceConversationManager {
         info!(
             "Voice conversation loop started (provider={provider_id:?}, model={model:?}, t3_thread={t3_thread_id:?}, epoch={epoch})"
         );
-        Ok(self.status())
+        Ok(status)
     }
 
     pub fn stop(&self) -> ConversationStatus {
@@ -409,9 +409,45 @@ impl VoiceConversationManager {
         let _ = self.tts.stop_now("convo_stop");
         let _ = self.session.stop();
 
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.state = ConversationState::Off;
-        self.status_locked(&inner)
+        let status = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.state = ConversationState::Off;
+            self.status_locked(&inner)
+        };
+        crate::overlay::hide_voice_overlay(&self.app);
+        status
+    }
+
+    pub fn pause(&self) -> ConversationStatus {
+        self.cancel_active_llm();
+        let _ = self.tts.stop_now("convo_pause");
+        let (status, payload) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.state != ConversationState::Off {
+                inner.state = ConversationState::Paused;
+            }
+            (
+                self.status_locked(&inner),
+                overlay_payload_locked(&inner, self.running.load(Ordering::Acquire)),
+            )
+        };
+        crate::overlay::update_voice_overlay(&self.app, payload);
+        status
+    }
+
+    pub fn resume(&self) -> ConversationStatus {
+        let (status, payload) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.state == ConversationState::Paused {
+                inner.state = ConversationState::Listening;
+            }
+            (
+                self.status_locked(&inner),
+                overlay_payload_locked(&inner, self.running.load(Ordering::Acquire)),
+            )
+        };
+        crate::overlay::update_voice_overlay(&self.app, payload);
+        status
     }
 
     /// Submit a text turn directly into the active conversation loop (useful for
@@ -571,12 +607,15 @@ impl VoiceConversationManager {
             announced: false,
         };
 
-        {
+        let payload = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.delegated_tasks.push(record.clone());
-        }
+            overlay_payload_locked(&st, self.running.load(Ordering::Acquire))
+        };
+        crate::overlay::update_voice_overlay(&self.app, payload);
 
         // Background companion monitor: polls task_status and announces completion via TTS
+        let app_for_monitor = self.app.clone();
         let inner = Arc::clone(&self.inner);
         let running = Arc::clone(&self.running);
         let tts = Arc::clone(&self.tts);
@@ -587,7 +626,7 @@ impl VoiceConversationManager {
                 let Ok(status) = bridge.task_status(&task_id).await else {
                     continue;
                 };
-                let should_announce = {
+                let (should_announce, payload) = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(entry) =
                         st.delegated_tasks.iter_mut().find(|t| t.task_id == task_id)
@@ -606,6 +645,7 @@ impl VoiceConversationManager {
                         false
                     }
                 };
+                crate::overlay::update_voice_overlay(&app_for_monitor, payload);
 
                 if status.is_terminal {
                     if should_announce && running.load(Ordering::Acquire) {
@@ -693,13 +733,9 @@ impl VoiceConversationManager {
                                 VoiceCommand::PauseConversation => {
                                     st.state = ConversationState::Paused;
                                 }
-                                VoiceCommand::ResumeConversation | VoiceCommand::StopSpeaking
-                                    if st.state != ConversationState::Off =>
-                                {
-                                    st.state = ConversationState::Listening;
-                                }
-                                _ => {}
-                            }
+                                overlay_payload_locked(&st, running.load(Ordering::Acquire))
+                            };
+                            crate::overlay::update_voice_overlay(&app, payload);
                         }
                         VoiceEventKind::UserTurn {
                             text,
@@ -741,9 +777,12 @@ impl VoiceConversationManager {
                             }
                         }
                         VoiceEventKind::SessionStopped => {
-                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                            st.state = ConversationState::Off;
+                            {
+                                let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                st.state = ConversationState::Off;
+                            }
                             running.store(false, Ordering::Release);
+                            crate::overlay::hide_voice_overlay(&app);
                             break;
                         }
                         _ => {}
@@ -790,7 +829,7 @@ fn run_turn_async(
     let cancel = Arc::new(AtomicBool::new(false));
     *cancel_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&cancel));
 
-    let (system_prompt, turns, provider_id_opt, model_opt, t3_target) = {
+    let (system_prompt, turns, provider_id_opt, model_opt, t3_target, thinking_payload) = {
         let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
         st.history
             .record_user_turn(user_text.clone(), interrupted_spoken_text);
@@ -802,8 +841,10 @@ fn run_turn_async(
             st.provider_id.clone(),
             st.model.clone(),
             st.t3_bridge.clone().zip(st.t3_thread_id.clone()),
+            overlay_payload_locked(&st, true),
         )
     };
+    crate::overlay::update_voice_overlay(&app, thinking_payload);
 
     tauri::async_runtime::spawn(async move {
         // Bound to a T3 Code thread: dispatch turn to T3, wait for reply, speak digest.
@@ -835,23 +876,31 @@ fn run_turn_async(
                             warn!("Voice T3 reply TTS enqueue failed: {err}");
                         }
                     }
-                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    apply_plan_patches_locked(&mut st, patches);
-                    st.history.record_assistant_turn(spoken, false);
-                    if epoch.load(Ordering::Acquire) == turn_epoch
-                        && st.state != ConversationState::Off
-                        && st.state != ConversationState::Paused
-                    {
-                        st.state = ConversationState::Listening;
-                    }
+                    let payload = {
+                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        apply_plan_patches_locked(&mut st, patches);
+                        st.history.record_assistant_turn(spoken, false);
+                        if epoch.load(Ordering::Acquire) == turn_epoch
+                            && st.state != ConversationState::Off
+                            && st.state != ConversationState::Paused
+                        {
+                            st.state = ConversationState::Listening;
+                        }
+                        overlay_payload_locked(&st, true)
+                    };
+                    crate::overlay::update_voice_overlay(&app, payload);
                 }
                 Ok(None) => {
-                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    if epoch.load(Ordering::Acquire) == turn_epoch
-                        && st.state == ConversationState::Thinking
-                    {
-                        st.state = ConversationState::Listening;
-                    }
+                    let payload = {
+                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if epoch.load(Ordering::Acquire) == turn_epoch
+                            && st.state == ConversationState::Thinking
+                        {
+                            st.state = ConversationState::Listening;
+                        }
+                        overlay_payload_locked(&st, true)
+                    };
+                    crate::overlay::update_voice_overlay(&app, payload);
                 }
                 Err(err) => set_error(&inner, &epoch, turn_epoch, err),
             }
@@ -902,6 +951,7 @@ fn run_turn_async(
         let tts_for_stream = Arc::clone(&tts);
         let inner_for_stream = Arc::clone(&inner);
         let epoch_for_stream = Arc::clone(&epoch);
+        let app_for_stream = app.clone();
 
         let result = send_chat_completion_stream(
             &provider,
@@ -929,9 +979,17 @@ fn run_turn_async(
                     }) {
                         warn!("Voice conversation TTS enqueue failed: {err}");
                     } else {
-                        let mut st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
-                        if st.state == ConversationState::Thinking {
-                            st.state = ConversationState::Speaking;
+                        let payload = {
+                            let mut st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
+                            if st.state == ConversationState::Thinking {
+                                st.state = ConversationState::Speaking;
+                                Some(overlay_payload_locked(&st, true))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(payload) = payload {
+                            crate::overlay::update_voice_overlay(&app_for_stream, payload);
                         }
                     }
                 }
@@ -958,15 +1016,19 @@ fn run_turn_async(
         match result {
             Ok(full_text) => {
                 let (spoken, patches) = extract_plan_updates(&full_text);
-                let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                apply_plan_patches_locked(&mut st, patches);
-                st.history.record_assistant_turn(spoken, cancelled);
-                if epoch.load(Ordering::Acquire) == turn_epoch
-                    && st.state != ConversationState::Off
-                    && st.state != ConversationState::Paused
-                {
-                    st.state = ConversationState::Listening;
-                }
+                let payload = {
+                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    apply_plan_patches_locked(&mut st, patches);
+                    st.history.record_assistant_turn(spoken, cancelled);
+                    if epoch.load(Ordering::Acquire) == turn_epoch
+                        && st.state != ConversationState::Off
+                        && st.state != ConversationState::Paused
+                    {
+                        st.state = ConversationState::Listening;
+                    }
+                    overlay_payload_locked(&st, true)
+                };
+                crate::overlay::update_voice_overlay(&app, payload);
             }
             Err(error) => {
                 if !cancelled {
@@ -988,6 +1050,22 @@ fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
                 warn!("Failed saving living plan: {err}");
             }
         }
+    }
+}
+
+fn overlay_payload_locked(inner: &ConvoInner, active: bool) -> crate::overlay::VoiceOverlayPayload {
+    let active_tasks = inner
+        .delegated_tasks
+        .iter()
+        .filter(|t| t.work_state == "working" || t.work_state == "waiting_for_children")
+        .count();
+    crate::overlay::VoiceOverlayPayload {
+        active,
+        state: inner.state,
+        mode: inner.mode,
+        turn_count: inner.history.len(),
+        active_tasks,
+        t3_bound: inner.t3_thread_id.is_some(),
     }
 }
 

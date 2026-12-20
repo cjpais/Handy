@@ -13,6 +13,7 @@ import type {
 import { NoticeBadgeIcon } from "@/components/icons/NoticeBadgeIcon";
 import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { noticeDisplay } from "@/lib/notices";
+import { voiceApi } from "@/lib/voiceApi";
 import type { ModelStateEvent } from "@/lib/types/events";
 import { getLanguageDirection } from "@/lib/utils/rtl";
 
@@ -22,7 +23,17 @@ type OverlayState =
   | "transcribing"
   | "processing"
   | "notice"
-  | "live_notice";
+  | "live_notice"
+  | "voice_mode";
+
+interface VoiceOverlayPayload {
+  active: boolean;
+  state: "off" | "listening" | "thinking" | "speaking" | "paused";
+  mode: "brainstorm" | "pair_programming" | "background_companion";
+  turn_count: number;
+  active_tasks: number;
+  t3_bound: boolean;
+}
 
 const isNoticeState = (state: OverlayState) =>
   state === "notice" || state === "live_notice";
@@ -88,6 +99,14 @@ const RecordingOverlay: React.FC = () => {
   const [overflowing, setOverflowing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [noticeWidth, setNoticeWidth] = useState<number>();
+  const [voiceOverlay, setVoiceOverlay] = useState<VoiceOverlayPayload>({
+    active: false,
+    state: "listening",
+    mode: "brainstorm",
+    turn_count: 0,
+    active_tasks: 0,
+    t3_bound: false,
+  });
   const noticeProbeRef = useRef<HTMLSpanElement>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
@@ -105,6 +124,13 @@ const RecordingOverlay: React.FC = () => {
         clearTimeout(fadeTimerRef.current);
         setNotice(event.payload);
       });
+
+      const unlistenVoiceState = await listen<VoiceOverlayPayload>(
+        "voice-overlay-state",
+        (event) => {
+          setVoiceOverlay(event.payload);
+        },
+      );
 
       const unlistenShow = await listen("show-overlay", async (event) => {
         const overlayState = event.payload as OverlayState;
@@ -135,6 +161,27 @@ const RecordingOverlay: React.FC = () => {
           // Keep the previous/default placement if settings can't be read.
         }
         setState(overlayState);
+        if (overlayState === "voice_mode") {
+          try {
+            const snapshot = await voiceApi.getState();
+            const activeTasks = snapshot.tasks.filter(
+              (task) =>
+                task.work_state === "working" ||
+                task.work_state === "waiting_for_children",
+            ).length;
+            setVoiceOverlay({
+              active: snapshot.active,
+              state:
+                snapshot.conversation_state as VoiceOverlayPayload["state"],
+              mode: snapshot.mode,
+              turn_count: snapshot.turn_count,
+              active_tasks: activeTasks,
+              t3_bound: Boolean(snapshot.t3_thread_id),
+            });
+          } catch {
+            // Live voice-overlay-state events still hydrate the orb.
+          }
+        }
         if (overlayState === "streaming") {
           setPhase("listening");
           setWorkKind("transcribing");
@@ -221,6 +268,7 @@ const RecordingOverlay: React.FC = () => {
 
       return () => {
         unlistenNotice();
+        unlistenVoiceState();
         unlistenShow();
         unlistenHide();
         unlistenReady();
@@ -369,6 +417,162 @@ const RecordingOverlay: React.FC = () => {
   const dismissNotice = shownNotice
     ? () => commands.dismissOverlayNotice()
     : undefined;
+
+  // ---- Floating Voice Mode Companion Orb (ChatGPT-style interactive pill) ----
+  if (state === "voice_mode") {
+    const vState = voiceOverlay.state;
+    const isSpeaking = vState === "speaking";
+    const isPaused = vState === "paused";
+    const isThinking = vState === "thinking";
+    const avgLevel =
+      levels.reduce((sum, v) => sum + v, 0) / Math.max(1, levels.length);
+    const orbEnergy = isPaused ? 0 : Math.min(1, avgLevel * 2.4);
+
+    const stateLabel = isSpeaking
+      ? t("overlay.voiceSpeaking")
+      : isThinking
+        ? t("overlay.voiceThinking")
+        : isPaused
+          ? t("overlay.voicePaused")
+          : t("overlay.voiceListening");
+
+    const handleOrbClick = () => {
+      if (isSpeaking) {
+        void voiceApi.stopSpeaking();
+      } else if (isPaused) {
+        void voiceApi.resumeConversation();
+      } else {
+        void voiceApi.pauseConversation();
+      }
+    };
+
+    const handlePauseResume = () => {
+      if (isPaused) {
+        void voiceApi.resumeConversation();
+      } else {
+        void voiceApi.pauseConversation();
+      }
+    };
+
+    return (
+      <div
+        dir={direction}
+        className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
+      >
+        <div
+          className={`vorb-pill state-${vState}`}
+          style={{ ["--orb-energy" as string]: orbEnergy.toFixed(3) }}
+        >
+          <button
+            type="button"
+            className={`vorb-sphere state-${vState}`}
+            aria-label={
+              isSpeaking
+                ? t("overlay.voiceInterrupt")
+                : isPaused
+                  ? t("overlay.voiceResume")
+                  : t("overlay.voicePause")
+            }
+            onClick={handleOrbClick}
+          >
+            <span className="vorb-halo" aria-hidden="true" />
+            <span className="vorb-core" aria-hidden="true" />
+            <span className="vorb-glint" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="vorb-meta"
+            aria-label={t("overlay.voiceOpen")}
+            onClick={() => void voiceApi.openMainWindow()}
+          >
+            <span className="vorb-status">{stateLabel}</span>
+            <span className="vorb-sub">
+              {voiceOverlay.active_tasks > 0
+                ? t("overlay.voiceTasksActive", {
+                    count: voiceOverlay.active_tasks,
+                  })
+                : voiceOverlay.t3_bound
+                  ? "T3"
+                  : t("sidebar.voiceMode")}
+            </span>
+          </button>
+
+          <div className="vorb-actions">
+            {isSpeaking ? (
+              <button
+                type="button"
+                className="vorb-btn"
+                aria-label={t("overlay.voiceInterrupt")}
+                onClick={() => void voiceApi.stopSpeaking()}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <rect
+                    x="4"
+                    y="4"
+                    width="8"
+                    height="8"
+                    rx="1.5"
+                    fill="currentColor"
+                  />
+                </svg>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="vorb-btn"
+                aria-label={
+                  isPaused ? t("overlay.voiceResume") : t("overlay.voicePause")
+                }
+                onClick={handlePauseResume}
+              >
+                {isPaused ? (
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5 3.5 L12.5 8 L5 12.5 Z" fill="currentColor" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <rect
+                      x="4.2"
+                      y="3.5"
+                      width="2.6"
+                      height="9"
+                      rx="0.9"
+                      fill="currentColor"
+                    />
+                    <rect
+                      x="9.2"
+                      y="3.5"
+                      width="2.6"
+                      height="9"
+                      rx="0.9"
+                      fill="currentColor"
+                    />
+                  </svg>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="vorb-btn vorb-stop"
+              aria-label={t("overlay.voiceStop")}
+              onClick={() => void voiceApi.stopConversation()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4 4 L12 12 M12 4 L4 12"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // ---- Live overlay: a pill that sculpts open into a panel ----
   const liveNotice = state === "live_notice" ? shownNotice : null;

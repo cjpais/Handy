@@ -55,8 +55,13 @@ const OVERLAY_HEIGHT: f64 = 50.0;
 const OVERLAY_STREAM_WIDTH: f64 = 400.0;
 const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
 
+// Floating Voice Mode orb pill (ChatGPT-style always-on-top indicator + controls)
+const OVERLAY_VOICE_WIDTH: f64 = 296.0;
+const OVERLAY_VOICE_HEIGHT: f64 = 58.0;
+
 const NOTICE_STATE: &str = "notice";
 const LIVE_NOTICE_STATE: &str = "live_notice";
+const VOICE_MODE_STATE: &str = "voice_mode";
 
 /// How long a notice holds before the overlay fades it.
 const NOTICE_HOLD: Duration = Duration::from_secs(4);
@@ -79,9 +84,21 @@ fn notice_state(session_is_live: bool) -> &'static str {
 fn overlay_dimensions(state: &str) -> (f64, f64) {
     if is_live_state(state) {
         (OVERLAY_STREAM_WIDTH, OVERLAY_STREAM_HEIGHT)
+    } else if state == VOICE_MODE_STATE {
+        (OVERLAY_VOICE_WIDTH, OVERLAY_VOICE_HEIGHT)
     } else {
         (OVERLAY_WIDTH, OVERLAY_HEIGHT)
     }
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VoiceOverlayPayload {
+    pub active: bool,
+    pub state: crate::voice::ConversationState,
+    pub mode: crate::voice::ConversationMode,
+    pub turn_count: usize,
+    pub active_tasks: usize,
+    pub t3_bound: bool,
 }
 
 static LAST_MIC_LEVEL_EMIT: AtomicU64 = AtomicU64::new(0);
@@ -670,6 +687,38 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
 }
 
+/// Shows the always-on-top floating Voice Mode orb pill and pushes its initial state.
+/// Always shows regardless of dictation `overlay_style` so active Voice Mode is visibly indicated.
+pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    VOICE_OVERLAY_ACTIVE.store(true, Ordering::SeqCst);
+    OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
+    OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
+
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        show_overlay_state_on_main(&handle, VOICE_MODE_STATE);
+        let _ = handle.emit_to("recording_overlay", "voice-overlay-state", payload);
+    });
+}
+
+/// Pushes an updated Voice Mode state (listening/thinking/speaking/paused/tasks)
+/// to the visible floating orb without re-running window geometry placement.
+pub fn update_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    if !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let _ = handle.emit_to("recording_overlay", "voice-overlay-state", payload);
+    });
+}
+
+/// Hides the floating Voice Mode orb pill.
+pub fn hide_voice_overlay(app_handle: &AppHandle) {
+    VOICE_OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
+    hide_recording_overlay(app_handle);
+}
+
 /// Shows `notice` in place of the session's overlay and fades it after
 /// [`NOTICE_HOLD`] unless something newer has shown. With the overlay off, it
 /// still hides the session's overlay in case the setting changed mid-session.
@@ -809,6 +858,9 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
 // populates the cache from initial settings.
 static OVERLAY_ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Set while Voice Conversation Mode owns the always-on-top floating orb overlay.
+static VOICE_OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// Tracks whether gtk-layer-shell was successfully initialized (Linux only).
 /// Used to skip layer-shell calls when the window is a regular fallback.
 #[cfg(target_os = "linux")]
@@ -830,7 +882,7 @@ pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
     // directly characterized; see issue #1279 for the investigation).
     // For users with `overlay_style: none` (the Linux default) this skip
     // eliminates the upstream driver of that accumulation.
-    if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
+    if !OVERLAY_ENABLED.load(Ordering::Relaxed) && !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
 

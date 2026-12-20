@@ -1099,7 +1099,17 @@
   "overlay": {
     "transcribing": "Расшифровка...",
     "processing": "Обработка...",
-    "loadingModel": "Загрузка модели..."
+    "loadingModel": "Загрузка модели...",
+    "voiceListening": "Слушаю",
+    "voiceThinking": "Думаю...",
+    "voiceSpeaking": "Говорю",
+    "voicePaused": "Пауза",
+    "voicePause": "Пауза голосового режима",
+    "voiceResume": "Возобновить голосовой режим",
+    "voiceInterrupt": "Прервать речь",
+    "voiceStop": "Остановить голосовой режим",
+    "voiceOpen": "Открыть голосовой режим Handy",
+    "voiceTasksActive": "Агентов в работе: {{count}}"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} может блокировать 1 сочетание клавиш",
