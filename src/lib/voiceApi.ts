@@ -1,0 +1,74 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type VoiceModeKind =
+  | "brainstorm"
+  | "pair_programming"
+  | "background_companion";
+
+export type VoiceAecMode = "web_rtc_aec3" | "bypass";
+
+export interface VoiceTaskDto {
+  task_id: string;
+  label: string;
+  child_thread_id: string | null;
+  work_state: string;
+  summary: string | null;
+  announced: boolean;
+}
+
+export interface VoiceT3ThreadDto {
+  id: string;
+  title: string;
+  project: string | null;
+}
+
+export interface VoiceUiState {
+  active: boolean;
+  conversation_state: string;
+  mode: VoiceModeKind;
+  turn_count: number;
+  provider_id: string | null;
+  model: string | null;
+  t3_thread_id: string | null;
+  tts_state: string;
+  tts_speaking: boolean;
+  piper_available: boolean;
+  tts_model_path: string | null;
+  plan_title: string;
+  plan_goal: string;
+  plan_markdown: string;
+  plan_path: string | null;
+  tasks: VoiceTaskDto[];
+  last_error: string | null;
+}
+
+export interface VoiceStartArgs {
+  mode?: VoiceModeKind | null;
+  t3_thread_id?: string | null;
+  plan_path?: string | null;
+  plan_title?: string | null;
+  aec_mode?: VoiceAecMode | null;
+}
+
+export const voiceApi = {
+  getState: () => invoke<VoiceUiState>("voice_get_state"),
+  startConversation: (args: VoiceStartArgs) =>
+    invoke<VoiceUiState>("voice_start_conversation", { args }),
+  stopConversation: () => invoke<VoiceUiState>("voice_stop_conversation"),
+  sendTurn: (text: string) => invoke<VoiceUiState>("voice_send_turn", { text }),
+  speakTest: (text: string) => invoke<void>("voice_speak_test", { text }),
+  stopSpeaking: () => invoke<void>("voice_stop_speaking"),
+  listT3Threads: (limit = 15) =>
+    invoke<VoiceT3ThreadDto[]>("voice_list_t3_threads", { limit }),
+  delegateTask: (
+    task: string,
+    label?: string | null,
+    isolation?: string | null,
+  ) =>
+    invoke<VoiceTaskDto>("voice_delegate_task", {
+      task,
+      label: label ?? null,
+      isolation: isolation ?? null,
+    }),
+  cancelTask: (taskId: string) => invoke<void>("voice_cancel_task", { taskId }),
+};
