@@ -30,6 +30,11 @@ export interface VoiceUiState {
   provider_id: string | null;
   model: string | null;
   t3_thread_id: string | null;
+  saved_mode: VoiceModeKind;
+  saved_aec_mode: VoiceAecMode;
+  saved_t3_thread_id: string | null;
+  saved_provider_id: string | null;
+  saved_model: string | null;
   tts_state: string;
   tts_speaking: boolean;
   piper_available: boolean;
@@ -45,6 +50,8 @@ export interface VoiceUiState {
 export interface VoiceStartArgs {
   mode?: VoiceModeKind | null;
   t3_thread_id?: string | null;
+  provider_id?: string | null;
+  model?: string | null;
   plan_path?: string | null;
   plan_title?: string | null;
   aec_mode?: VoiceAecMode | null;

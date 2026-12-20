@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager};
 
+use crate::settings::{get_settings, write_settings};
 use crate::voice::{
     t3_bridge::{resolve_t3_connection, T3Bridge},
     AecMode, ConversationMode, SpeakRequest, StartConversationRequest, TtsManager,
@@ -36,6 +37,11 @@ pub struct VoiceUiState {
     pub provider_id: Option<String>,
     pub model: Option<String>,
     pub t3_thread_id: Option<String>,
+    pub saved_mode: String,
+    pub saved_aec_mode: String,
+    pub saved_t3_thread_id: Option<String>,
+    pub saved_provider_id: Option<String>,
+    pub saved_model: Option<String>,
     pub tts_state: String,
     pub tts_speaking: bool,
     pub piper_available: bool,
@@ -52,6 +58,8 @@ pub struct VoiceUiState {
 pub struct VoiceStartArgs {
     pub mode: Option<String>,
     pub t3_thread_id: Option<String>,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
     pub plan_path: Option<String>,
     pub plan_title: Option<String>,
     pub aec_mode: Option<String>,
@@ -93,6 +101,15 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
         .ok()
         .and_then(|v| v.as_str().map(ToOwned::to_owned))
         .unwrap_or_else(|| "idle".to_string());
+    let settings = get_settings(app);
+    let saved_mode = serde_json::to_value(settings.voice_mode_kind.unwrap_or_default())
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "brainstorm".to_string());
+    let saved_aec_mode = serde_json::to_value(settings.voice_aec_mode)
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "web_rtc_aec3".to_string());
 
     Ok(VoiceUiState {
         active: status.active,
@@ -102,6 +119,11 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
         provider_id: status.provider_id,
         model: status.model,
         t3_thread_id: status.t3_thread_id,
+        saved_mode,
+        saved_aec_mode,
+        saved_t3_thread_id: settings.voice_t3_thread_id,
+        saved_provider_id: settings.voice_llm_provider_id,
+        saved_model: settings.voice_llm_model,
         tts_state,
         tts_speaking: tts_status.speaking,
         piper_available: tts_status.piper_available,
@@ -148,15 +170,43 @@ pub fn voice_start_conversation(
         .try_state::<Arc<VoiceConversationManager>>()
         .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
 
+    let parsed_mode = parse_mode(args.mode.as_deref());
+    let parsed_aec_mode = parse_aec_mode(args.aec_mode.as_deref());
+    let t3_thread_id = args
+        .t3_thread_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let provider_id = args
+        .provider_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let model = args
+        .model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let request = StartConversationRequest {
-        mode: parse_mode(args.mode.as_deref()),
-        t3_thread_id: args.t3_thread_id.filter(|s| !s.trim().is_empty()),
+        mode: parsed_mode,
+        t3_thread_id: t3_thread_id.clone(),
+        provider_id: provider_id.clone(),
+        model: model.clone(),
         plan_path: args.plan_path.filter(|s| !s.trim().is_empty()),
         plan_title: args.plan_title.filter(|s| !s.trim().is_empty()),
-        aec_mode: parse_aec_mode(args.aec_mode.as_deref()),
+        aec_mode: parsed_aec_mode,
         ..Default::default()
     };
     convo.start(request)?;
+
+    let mut settings = get_settings(&app);
+    settings.voice_mode_kind = parsed_mode;
+    if let Some(aec) = parsed_aec_mode {
+        settings.voice_aec_mode = aec;
+    }
+    settings.voice_t3_thread_id = t3_thread_id;
+    settings.voice_llm_provider_id = provider_id;
+    settings.voice_llm_model = model;
+    write_settings(&app, settings);
+
     build_ui_state(&app)
 }
 

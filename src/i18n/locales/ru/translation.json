@@ -1016,7 +1016,11 @@
       "delegateButton": "Делегировать",
       "cancelTaskButton": "Отменить",
       "noTasks": "Пока нет делегированных фоновых задач.",
-      "actionFailed": "Ошибка голосового режима"
+      "actionFailed": "Ошибка голосового режима",
+      "llmProviderLabel": "LLM-провайдер для голоса",
+      "llmProviderDescription": "Отдельный чат-провайдер, если не выбран поток T3 Code. По умолчанию используется провайдер постобработки.",
+      "llmProviderDefault": "По умолчанию (провайдер постобработки)",
+      "llmModelPlaceholder": "Модель (необязательно)"
     }
   },
   "footer": {

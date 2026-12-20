@@ -691,6 +691,14 @@ pub struct AppSettings {
     pub voice_tts_volume: f32,
     #[serde(default)]
     pub voice_aec_mode: crate::voice::AecMode,
+    #[serde(default)]
+    pub voice_mode_kind: Option<crate::voice::ConversationMode>,
+    #[serde(default)]
+    pub voice_t3_thread_id: Option<String>,
+    #[serde(default)]
+    pub voice_llm_provider_id: Option<String>,
+    #[serde(default)]
+    pub voice_llm_model: Option<String>,
     #[serde(default = "default_voice_fast_silence_ms")]
     pub voice_fast_silence_ms: u64,
     #[serde(default = "default_voice_incomplete_silence_ms")]
@@ -1302,6 +1310,10 @@ pub fn get_default_settings() -> AppSettings {
         voice_tts_length_scale: default_voice_tts_length_scale(),
         voice_tts_volume: default_voice_tts_volume(),
         voice_aec_mode: crate::voice::AecMode::default(),
+        voice_mode_kind: None,
+        voice_t3_thread_id: None,
+        voice_llm_provider_id: None,
+        voice_llm_model: None,
         voice_fast_silence_ms: default_voice_fast_silence_ms(),
         voice_incomplete_silence_ms: default_voice_incomplete_silence_ms(),
     }

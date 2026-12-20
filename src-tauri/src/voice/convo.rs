@@ -44,7 +44,7 @@ pub const BACKGROUND_COMPANION_SYSTEM_PROMPT: &str = "\
 You are a quiet background engineering companion inside Handy and T3 Code. \
 Stay brief (1 to 2 spoken sentences). Speak only to answer direct questions, request a decision, or announce a completed task.";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationMode {
     #[default]
@@ -411,6 +411,80 @@ impl VoiceConversationManager {
         Ok(status)
     }
 
+    /// Start Voice Mode using persisted preferences. If neither a T3 thread nor
+    /// a dedicated Voice Mode LLM provider has been saved, automatically binds
+    /// to the most recent T3 Code thread when T3 Code is reachable.
+    pub fn start_with_saved_defaults(self: &Arc<Self>) {
+        let settings = get_settings(&self.app);
+        let base_request = StartConversationRequest {
+            mode: settings.voice_mode_kind,
+            aec_mode: Some(settings.voice_aec_mode),
+            t3_thread_id: settings
+                .voice_t3_thread_id
+                .clone()
+                .filter(|s| !s.trim().is_empty()),
+            provider_id: settings
+                .voice_llm_provider_id
+                .clone()
+                .filter(|s| !s.trim().is_empty()),
+            model: settings
+                .voice_llm_model
+                .clone()
+                .filter(|s| !s.trim().is_empty()),
+            ..Default::default()
+        };
+
+        if base_request.t3_thread_id.is_some() || base_request.provider_id.is_some() {
+            if let Err(err) = self.start(base_request) {
+                warn!("Failed to start Voice Mode from shortcut: {err}");
+            }
+            return;
+        }
+
+        let convo = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let mut request = base_request;
+            if let Ok(conn) = resolve_t3_connection(None, None) {
+                if let Ok(bridge) = T3Bridge::new(conn) {
+                    if let Ok(Ok(raw)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        bridge.list_threads(1),
+                    )
+                    .await
+                    {
+                        if let Some(latest) = raw
+                            .get("threads")
+                            .and_then(|v| v.as_array())
+                            .and_then(|arr| arr.first())
+                        {
+                            if let Some(id) = latest
+                                .get("id")
+                                .or_else(|| latest.get("threadId"))
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                let title = latest
+                                    .get("title")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("Untitled thread");
+                                info!(
+                                    "Voice Mode shortcut auto-bound to latest T3 thread '{}' ({})",
+                                    title, id
+                                );
+                                request.t3_thread_id = Some(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if !convo.status().active {
+                if let Err(err) = convo.start(request) {
+                    warn!("Failed to start Voice Mode from shortcut: {err}");
+                }
+            }
+        });
+    }
+
     pub fn stop(&self) -> ConversationStatus {
         self.running.store(false, Ordering::Release);
         self.epoch.fetch_add(1, Ordering::AcqRel);
@@ -545,6 +619,12 @@ impl VoiceConversationManager {
         let settings = get_settings(&self.app);
         let provider_id = override_provider
             .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                settings
+                    .voice_llm_provider_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or(&settings.post_process_provider_id);
         let provider = settings
             .post_process_providers
@@ -560,6 +640,13 @@ impl VoiceConversationManager {
         let model = override_model
             .filter(|s| !s.trim().is_empty())
             .map(ToOwned::to_owned)
+            .or_else(|| {
+                settings
+                    .voice_llm_model
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToOwned::to_owned)
+            })
             .or_else(|| {
                 settings
                     .post_process_models
@@ -876,12 +963,12 @@ fn run_turn_async(
         // Bound to a T3 Code thread: dispatch turn to T3, wait for reply, speak digest.
         if let Some((bridge, thread_id)) = t3_target {
             if let Err(err) = bridge.send_message(&thread_id, &user_text, "auto").await {
-                set_error(&inner, &epoch, turn_epoch, err);
+                set_error(&app, &inner, &epoch, turn_epoch, err);
                 return;
             }
             if let Err(err) = bridge.wait_for_thread(&thread_id).await {
                 if !cancel.load(Ordering::Acquire) {
-                    set_error(&inner, &epoch, turn_epoch, err);
+                    set_error(&app, &inner, &epoch, turn_epoch, err);
                 }
                 return;
             }
@@ -928,7 +1015,7 @@ fn run_turn_async(
                     };
                     crate::overlay::update_voice_overlay(&app, payload);
                 }
-                Err(err) => set_error(&inner, &epoch, turn_epoch, err),
+                Err(err) => set_error(&app, &inner, &epoch, turn_epoch, err),
             }
             return;
         }
@@ -936,6 +1023,13 @@ fn run_turn_async(
         let settings = get_settings(&app);
         let provider_id = provider_id_opt
             .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                settings
+                    .voice_llm_provider_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or(&settings.post_process_provider_id);
         let Some(provider) = settings
             .post_process_providers
@@ -944,6 +1038,7 @@ fn run_turn_async(
             .cloned()
         else {
             set_error(
+                &app,
                 &inner,
                 &epoch,
                 turn_epoch,
@@ -956,14 +1051,25 @@ fn run_turn_async(
             .get(&provider.id)
             .cloned()
             .unwrap_or_default();
-        let Some(model) = model_opt.or_else(|| {
-            settings
-                .post_process_models
-                .get(&provider.id)
-                .filter(|m| !m.trim().is_empty())
-                .cloned()
-        }) else {
+        let Some(model) = model_opt
+            .filter(|m| !m.trim().is_empty())
+            .or_else(|| {
+                settings
+                    .voice_llm_model
+                    .as_deref()
+                    .filter(|m| !m.trim().is_empty())
+                    .map(ToOwned::to_owned)
+            })
+            .or_else(|| {
+                settings
+                    .post_process_models
+                    .get(&provider.id)
+                    .filter(|m| !m.trim().is_empty())
+                    .cloned()
+            })
+        else {
             set_error(
+                &app,
                 &inner,
                 &epoch,
                 turn_epoch,
@@ -1041,6 +1147,19 @@ fn run_turn_async(
 
         match result {
             Ok(full_text) => {
+                if !cancelled && full_text.trim().is_empty() {
+                    set_error(
+                        &app,
+                        &inner,
+                        &epoch,
+                        turn_epoch,
+                        format!(
+                            "Provider '{}' returned an empty response. Select a T3 Code thread or configure a chat LLM provider in Voice Mode settings.",
+                            provider.id
+                        ),
+                    );
+                    return;
+                }
                 let (spoken, patches) = extract_plan_updates(&full_text);
                 let payload = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1058,7 +1177,7 @@ fn run_turn_async(
             }
             Err(error) => {
                 if !cancelled {
-                    set_error(&inner, &epoch, turn_epoch, error);
+                    set_error(&app, &inner, &epoch, turn_epoch, error);
                 }
             }
         }
@@ -1095,13 +1214,23 @@ fn overlay_payload_locked(inner: &ConvoInner, active: bool) -> crate::overlay::V
     }
 }
 
-fn set_error(inner: &Mutex<ConvoInner>, epoch: &AtomicU64, turn_epoch: u64, error: String) {
+fn set_error(
+    app: &AppHandle,
+    inner: &Mutex<ConvoInner>,
+    epoch: &AtomicU64,
+    turn_epoch: u64,
+    error: String,
+) {
     warn!("Voice conversation error: {error}");
-    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-    st.last_error = Some(error);
-    if epoch.load(Ordering::Acquire) == turn_epoch && st.state != ConversationState::Off {
-        st.state = ConversationState::Listening;
-    }
+    let payload = {
+        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+        st.last_error = Some(error);
+        if epoch.load(Ordering::Acquire) == turn_epoch && st.state != ConversationState::Off {
+            st.state = ConversationState::Listening;
+        }
+        overlay_payload_locked(&st, st.state != ConversationState::Off)
+    };
+    crate::overlay::update_voice_overlay(app, payload);
 }
 
 #[cfg(test)]

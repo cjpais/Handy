@@ -2079,8 +2079,8 @@ impl ShortcutAction for VoiceModeToggleAction {
         };
         if convo.status().active {
             convo.stop();
-        } else if let Err(err) = convo.start(crate::voice::StartConversationRequest::default()) {
-            warn!("Failed to start Voice Mode from shortcut: {err}");
+        } else {
+            convo.start_with_saved_defaults();
         }
     }
 

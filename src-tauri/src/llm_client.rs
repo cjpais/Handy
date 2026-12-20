@@ -816,6 +816,36 @@ where
         ));
     }
 
+    // Some OpenAI-compatible servers (including local proxies) ignore `stream: true`
+    // and return a regular `application/json` completion response. Handle that cleanly
+    // instead of silently returning empty text.
+    let is_plain_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+    if is_plain_json {
+        let text = match provider.api_format {
+            PostProcessApiFormat::OpenAi => {
+                let completion: ChatCompletionResponse = read_json_response(response).await?;
+                completion
+                    .choices
+                    .into_iter()
+                    .next()
+                    .and_then(|c| c.message.content)
+                    .unwrap_or_default()
+            }
+            PostProcessApiFormat::Anthropic => {
+                let message: AnthropicMessagesResponse = read_json_response(response).await?;
+                message.into_text().unwrap_or_default()
+            }
+        };
+        if !text.is_empty() && !cancel.load(Ordering::Acquire) {
+            let _ = on_delta(&text);
+        }
+        return Ok(text);
+    }
+
     let mut stream = response.bytes_stream();
     let mut line_buf = String::new();
     let mut full_text = String::new();
@@ -840,6 +870,35 @@ where
                         return Ok(full_text);
                     }
                 }
+            }
+        }
+    }
+
+    // Flush any final SSE line or non-SSE JSON body that arrived without a trailing newline.
+    let trailing = line_buf.trim();
+    if !trailing.is_empty() && !cancel.load(Ordering::Acquire) {
+        if let Some(data) = trailing.strip_prefix("data:") {
+            if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
+                full_text.push_str(&delta);
+                let _ = on_delta(&delta);
+            }
+        } else if full_text.is_empty() && trailing.starts_with('{') {
+            let parsed = match provider.api_format {
+                PostProcessApiFormat::OpenAi => {
+                    serde_json::from_str::<ChatCompletionResponse>(trailing)
+                        .ok()
+                        .and_then(|c| c.choices.into_iter().next())
+                        .and_then(|c| c.message.content)
+                }
+                PostProcessApiFormat::Anthropic => {
+                    serde_json::from_str::<AnthropicMessagesResponse>(trailing)
+                        .ok()
+                        .and_then(|m| m.into_text())
+                }
+            };
+            if let Some(text) = parsed.filter(|s| !s.is_empty()) {
+                full_text.push_str(&text);
+                let _ = on_delta(&text);
             }
         }
     }
@@ -1325,5 +1384,34 @@ mod tests {
         )
         .await;
         assert!(result.unwrap_err().contains("truncated"));
+    }
+
+    #[tokio::test]
+    async fn streaming_completion_falls_back_to_plain_json_response() {
+        let base_url = serve_one_response(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"Привет! Чем помочь?"}}]}"#,
+        )
+        .await;
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut received = String::new();
+        let result = send_chat_completion_stream(
+            &provider("custom", &base_url),
+            "key".to_string(),
+            "test-model",
+            "Be concise.".to_string(),
+            vec![ChatTurn {
+                role: "user".to_string(),
+                content: "Привет".to_string(),
+            }],
+            &cancel,
+            |delta| {
+                received.push_str(delta);
+                true
+            },
+        )
+        .await;
+        assert_eq!(result, Ok("Привет! Чем помочь?".to_string()));
+        assert_eq!(received, "Привет! Чем помочь?");
     }
 }

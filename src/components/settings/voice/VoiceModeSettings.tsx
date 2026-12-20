@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Square, Play, Send, Volume2 } from "lucide-react";
 import { SettingsGroup, SettingContainer, Textarea } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ShortcutInput } from "../ShortcutInput";
+import { useSettings } from "@/hooks/useSettings";
 import { notify } from "@/stores/noticeStore";
 import {
   voiceApi,
@@ -18,15 +19,19 @@ const k = (name: string) => `settings.voiceMode.${name}`;
 
 export const VoiceModeSettings: React.FC = () => {
   const { t } = useTranslation();
+  const { settings } = useSettings();
   const [state, setState] = useState<VoiceUiState | null>(null);
   const [mode, setMode] = useState<VoiceModeKind>("brainstorm");
   const [aecMode, setAecMode] = useState<VoiceAecMode>("web_rtc_aec3");
   const [t3ThreadId, setT3ThreadId] = useState("");
+  const [providerId, setProviderId] = useState("");
+  const [model, setModel] = useState("");
   const [planPath, setPlanPath] = useState("");
   const [planTitle, setPlanTitle] = useState("");
   const [threads, setThreads] = useState<VoiceT3ThreadDto[]>([]);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [busy, setBusy] = useState(false);
+  const hydratedRef = useRef(false);
 
   const [turnInput, setTurnInput] = useState("");
   const [ttsSample, setTtsSample] = useState("");
@@ -38,31 +43,45 @@ export const VoiceModeSettings: React.FC = () => {
     try {
       const next = await voiceApi.getState();
       setState(next);
+      if (!hydratedRef.current) {
+        hydratedRef.current = true;
+        setMode(next.saved_mode);
+        setAecMode(next.saved_aec_mode);
+        setT3ThreadId(next.saved_t3_thread_id ?? "");
+        setProviderId(next.saved_provider_id ?? "");
+        setModel(next.saved_model ?? "");
+      }
     } catch (error) {
       console.error("Failed to fetch voice state", error);
     }
   }, []);
 
-  const refreshThreads = useCallback(async () => {
-    setLoadingThreads(true);
-    try {
-      const list = await voiceApi.listT3Threads(20);
-      setThreads(list);
-    } catch (error) {
-      console.error("Failed to list T3 threads", error);
-      notify({ title: t(k("t3LoadFailed")), detail: String(error) });
-    } finally {
-      setLoadingThreads(false);
-    }
-  }, [t]);
+  const refreshThreads = useCallback(
+    async (silent = false) => {
+      setLoadingThreads(true);
+      try {
+        const list = await voiceApi.listT3Threads(20);
+        setThreads(list);
+      } catch (error) {
+        console.error("Failed to list T3 threads", error);
+        if (!silent) {
+          notify({ title: t(k("t3LoadFailed")), detail: String(error) });
+        }
+      } finally {
+        setLoadingThreads(false);
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     void refresh();
+    void refreshThreads(true);
     const timer = window.setInterval(() => {
       void refresh();
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, refreshThreads]);
 
   const handleToggleConversation = async () => {
     setBusy(true);
@@ -73,6 +92,8 @@ export const VoiceModeSettings: React.FC = () => {
             mode,
             aec_mode: aecMode,
             t3_thread_id: t3ThreadId.trim() || null,
+            provider_id: providerId.trim() || null,
+            model: model.trim() || null,
             plan_path: planPath.trim() || null,
             plan_title: planTitle.trim() || null,
           });
@@ -243,7 +264,7 @@ export const VoiceModeSettings: React.FC = () => {
               variant="secondary"
               size="sm"
               disabled={loadingThreads || isActive}
-              onClick={refreshThreads}
+              onClick={() => refreshThreads(false)}
             >
               <span className="inline-flex items-center gap-1.5">
                 <RefreshCw
@@ -255,6 +276,37 @@ export const VoiceModeSettings: React.FC = () => {
             </Button>
           </div>
         </SettingContainer>
+
+        {!t3ThreadId && (
+          <SettingContainer
+            title={t(k("llmProviderLabel"))}
+            description={t(k("llmProviderDescription"))}
+            layout="stacked"
+            grouped
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={providerId}
+                disabled={isActive}
+                onChange={(e) => setProviderId(e.target.value)}
+                className="rounded-md border border-line-strong bg-wash px-2.5 py-1.5 text-sm"
+              >
+                <option value="">{t(k("llmProviderDefault"))}</option>
+                {(settings?.post_process_providers ?? []).map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.label}
+                  </option>
+                ))}
+              </select>
+              <Input
+                value={model}
+                disabled={isActive}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder={t(k("llmModelPlaceholder"))}
+              />
+            </div>
+          </SettingContainer>
+        )}
 
         <SettingContainer
           title={t(k("planConfigLabel"))}

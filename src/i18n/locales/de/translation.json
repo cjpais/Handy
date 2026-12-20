@@ -1016,7 +1016,11 @@
       "delegateButton": "Delegate Task",
       "cancelTaskButton": "Cancel",
       "noTasks": "No delegated background tasks yet.",
-      "actionFailed": "Voice Mode action failed"
+      "actionFailed": "Voice Mode action failed",
+      "llmProviderLabel": "Voice LLM Provider",
+      "llmProviderDescription": "Optional chat LLM override when not bound to a T3 Code thread. Leave on default to use your post-processing provider.",
+      "llmProviderDefault": "Default (Post-processing provider)",
+      "llmModelPlaceholder": "Model override (optional)"
     }
   },
   "footer": {
