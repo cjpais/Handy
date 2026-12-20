@@ -411,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "Sneltoets voor naverwerking",
             "description": "Optioneel: Een specifieke sneltoets die altijd AI-naverwerking toepast op je transcriptie."
+          },
+          "voice_mode": {
+            "name": "Voice Mode Shortcut",
+            "description": "Global keyboard shortcut to toggle full-duplex Voice Conversation Mode on or off."
           }
         },
         "errors": {

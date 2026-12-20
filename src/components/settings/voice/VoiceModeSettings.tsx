@@ -4,6 +4,7 @@ import { RefreshCw, Square, Play, Send, Volume2 } from "lucide-react";
 import { SettingsGroup, SettingContainer, Textarea } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ShortcutInput } from "../ShortcutInput";
 import { notify } from "@/stores/noticeStore";
 import {
   voiceApi,
@@ -153,6 +154,7 @@ export const VoiceModeSettings: React.FC = () => {
   return (
     <div className="max-w-3xl w-full mx-auto space-y-6">
       <SettingsGroup title={t(k("sessionGroup"))}>
+        <ShortcutInput shortcutId="voice_mode" grouped={true} />
         <SettingContainer
           title={t(k("statusLabel"))}
           description={t(k("statusDescription"))}

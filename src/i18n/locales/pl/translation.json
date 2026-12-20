@@ -411,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "Skrót postprocessingu",
             "description": "Opcjonalnie: Dedykowany skrót klawiszowy, który zawsze stosuje postprocessing AI do transkrypcji."
+          },
+          "voice_mode": {
+            "name": "Voice Mode Shortcut",
+            "description": "Global keyboard shortcut to toggle full-duplex Voice Conversation Mode on or off."
           }
         },
         "errors": {

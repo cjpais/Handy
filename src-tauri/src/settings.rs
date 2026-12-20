@@ -1179,6 +1179,23 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: String::new(),
         },
     );
+    #[cfg(target_os = "macos")]
+    let default_voice_mode_shortcut = "option+shift+v";
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let default_voice_mode_shortcut = "ctrl+alt+v";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let default_voice_mode_shortcut = "alt+shift+v";
+
+    bindings.insert(
+        "voice_mode".to_string(),
+        ShortcutBinding {
+            id: "voice_mode".to_string(),
+            name: "Voice Mode".to_string(),
+            description: "Toggle full-duplex Voice Conversation Mode on or off.".to_string(),
+            default_binding: default_voice_mode_shortcut.to_string(),
+            current_binding: default_voice_mode_shortcut.to_string(),
+        },
+    );
     bindings.insert(
         "cancel".to_string(),
         ShortcutBinding {

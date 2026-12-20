@@ -2069,6 +2069,24 @@ impl ShortcutAction for ReeditLastAction {
     fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str, _: Instant) {}
 }
 
+struct VoiceModeToggleAction;
+
+impl ShortcutAction for VoiceModeToggleAction {
+    fn start(&self, app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
+        let Some(convo) = app.try_state::<Arc<crate::voice::VoiceConversationManager>>() else {
+            warn!("VoiceConversationManager unavailable for voice_mode shortcut");
+            return;
+        };
+        if convo.status().active {
+            convo.stop();
+        } else if let Err(err) = convo.start(crate::voice::StartConversationRequest::default()) {
+            warn!("Failed to start Voice Mode from shortcut: {err}");
+        }
+    }
+
+    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str, _: Instant) {}
+}
+
 struct CancelAction;
 
 impl ShortcutAction for CancelAction {
@@ -2126,6 +2144,10 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map.insert(
         "reedit_last".to_string(),
         Arc::new(ReeditLastAction) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "voice_mode".to_string(),
+        Arc::new(VoiceModeToggleAction) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "cancel".to_string(),

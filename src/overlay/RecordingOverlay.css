@@ -511,6 +511,13 @@
   user-select: none;
   -webkit-user-select: none;
   margin-bottom: 4px;
+  cursor: grab;
+  touch-action: none;
+  transition: transform 120ms ease;
+}
+.vorb-pill.dragging {
+  cursor: grabbing;
+  transform: scale(1.02);
 }
 .ov-stage.top .vorb-pill {
   margin-bottom: 0;

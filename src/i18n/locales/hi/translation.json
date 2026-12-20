@@ -411,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "पोस्ट-प्रोसेसिंग हॉटकी",
             "description": "वैकल्पिक: एक अलग हॉटकी जो आपके ट्रांसक्रिप्शन पर हमेशा AI पोस्ट-प्रोसेसिंग लागू करती है."
+          },
+          "voice_mode": {
+            "name": "Voice Mode Shortcut",
+            "description": "Global keyboard shortcut to toggle full-duplex Voice Conversation Mode on or off."
           }
         },
         "errors": {

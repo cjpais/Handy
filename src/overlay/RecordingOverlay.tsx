@@ -109,6 +109,20 @@ const RecordingOverlay: React.FC = () => {
   });
   const noticeProbeRef = useRef<HTMLSpanElement>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const [orbDragging, setOrbDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startScreenX: number;
+    startScreenY: number;
+    originX: number;
+    originY: number;
+    ready: boolean;
+    dragging: boolean;
+    rafId: number | null;
+    nextX: number;
+    nextY: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
 
   const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
   // Live-text scroll-back: the text region "sticks" to the newest line while the
@@ -437,6 +451,7 @@ const RecordingOverlay: React.FC = () => {
           : t("overlay.voiceListening");
 
     const handleOrbClick = () => {
+      if (suppressClickRef.current) return;
       if (isSpeaking) {
         void voiceApi.stopSpeaking();
       } else if (isPaused) {
@@ -447,10 +462,87 @@ const RecordingOverlay: React.FC = () => {
     };
 
     const handlePauseResume = () => {
+      if (suppressClickRef.current) return;
       if (isPaused) {
         void voiceApi.resumeConversation();
       } else {
         void voiceApi.pauseConversation();
+      }
+    };
+
+    const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      suppressClickRef.current = false;
+      const pointerId = e.pointerId;
+      const startScreenX = e.screenX;
+      const startScreenY = e.screenY;
+      dragRef.current = {
+        pointerId,
+        startScreenX,
+        startScreenY,
+        originX: 0,
+        originY: 0,
+        ready: false,
+        dragging: false,
+        rafId: null,
+        nextX: 0,
+        nextY: 0,
+      };
+      void voiceApi.getOverlayPosition().then((pos) => {
+        if (!pos || !dragRef.current || dragRef.current.pointerId !== pointerId)
+          return;
+        dragRef.current.originX = pos.x;
+        dragRef.current.originY = pos.y;
+        dragRef.current.ready = true;
+      });
+    };
+
+    const handlePillPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId || !drag.ready) return;
+      const dx = e.screenX - drag.startScreenX;
+      const dy = e.screenY - drag.startScreenY;
+      if (!drag.dragging) {
+        if (Math.hypot(dx, dy) < 4) return;
+        drag.dragging = true;
+        suppressClickRef.current = true;
+        setOrbDragging(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture may not be supported in some webview states.
+        }
+      }
+      drag.nextX = drag.originX + dx;
+      drag.nextY = drag.originY + dy;
+      if (drag.rafId === null) {
+        drag.rafId = window.requestAnimationFrame(() => {
+          const active = dragRef.current;
+          if (!active) return;
+          active.rafId = null;
+          void voiceApi.moveOverlay(active.nextX, active.nextY);
+        });
+      }
+    };
+
+    const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      if (drag.rafId !== null) {
+        window.cancelAnimationFrame(drag.rafId);
+      }
+      const wasDragging = drag.dragging;
+      dragRef.current = null;
+      if (wasDragging) {
+        setOrbDragging(false);
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore if already released.
+        }
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 50);
       }
     };
 
@@ -460,8 +552,12 @@ const RecordingOverlay: React.FC = () => {
         className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
       >
         <div
-          className={`vorb-pill state-${vState}`}
+          className={`vorb-pill state-${vState} ${orbDragging ? "dragging" : ""}`}
           style={{ ["--orb-energy" as string]: orbEnergy.toFixed(3) }}
+          onPointerDown={handlePillPointerDown}
+          onPointerMove={handlePillPointerMove}
+          onPointerUp={finishDrag}
+          onPointerCancel={finishDrag}
         >
           <button
             type="button"
@@ -484,7 +580,14 @@ const RecordingOverlay: React.FC = () => {
             type="button"
             className="vorb-meta"
             aria-label={t("overlay.voiceOpen")}
-            onClick={() => void voiceApi.openMainWindow()}
+            onClick={() => {
+              if (suppressClickRef.current) return;
+              void voiceApi.openMainWindow();
+            }}
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              void voiceApi.resetOverlayPosition();
+            }}
           >
             <span className="vorb-status">{stateLabel}</span>
             <span className="vorb-sub">
@@ -504,7 +607,10 @@ const RecordingOverlay: React.FC = () => {
                 type="button"
                 className="vorb-btn"
                 aria-label={t("overlay.voiceInterrupt")}
-                onClick={() => void voiceApi.stopSpeaking()}
+                onClick={() => {
+                  if (suppressClickRef.current) return;
+                  void voiceApi.stopSpeaking();
+                }}
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <rect
@@ -557,7 +663,10 @@ const RecordingOverlay: React.FC = () => {
               type="button"
               className="vorb-btn vorb-stop"
               aria-label={t("overlay.voiceStop")}
-              onClick={() => void voiceApi.stopConversation()}
+              onClick={() => {
+                if (suppressClickRef.current) return;
+                void voiceApi.stopConversation();
+              }}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <path

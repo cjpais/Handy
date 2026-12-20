@@ -411,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "Tecla de post procesamiento",
             "description": "Opcional: Una tecla de acceso rápido dedicada que siempre aplica post procesamiento con IA a tu transcripción."
+          },
+          "voice_mode": {
+            "name": "Voice Mode Shortcut",
+            "description": "Global keyboard shortcut to toggle full-duplex Voice Conversation Mode on or off."
           }
         },
         "errors": {

@@ -411,6 +411,10 @@
           "transcribe_with_post_process": {
             "name": "Гаряча клавіша постобробки",
             "description": "Необов'язково: Спеціальна гаряча клавіша, яка завжди застосовує AI-постобробку до вашої транскрипції."
+          },
+          "voice_mode": {
+            "name": "Voice Mode Shortcut",
+            "description": "Global keyboard shortcut to toggle full-duplex Voice Conversation Mode on or off."
           }
         },
         "errors": {

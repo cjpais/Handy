@@ -232,6 +232,30 @@ pub fn voice_open_main_window(app: AppHandle) {
     crate::show_main_window(&app);
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceOverlayPosition {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_get_overlay_position(app: AppHandle) -> Option<VoiceOverlayPosition> {
+    crate::overlay::get_voice_overlay_position(&app).map(|(x, y)| VoiceOverlayPosition { x, y })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_move_overlay(app: AppHandle, x: f64, y: f64) {
+    crate::overlay::move_voice_overlay(&app, x, y);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_reset_overlay_position(app: AppHandle) {
+    crate::overlay::reset_voice_overlay_position(&app);
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn voice_list_t3_threads(limit: Option<u32>) -> Result<Vec<VoiceT3ThreadDto>, String> {

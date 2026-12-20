@@ -600,15 +600,25 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
 
             let pos_started = std::time::Instant::now();
             #[cfg(not(target_os = "windows"))]
-            let set_pos_elapsed =
-                if let Some((x, y)) = calculate_overlay_position(app_handle, width, height) {
+            let set_pos_elapsed = {
+                let custom = if state == VOICE_MODE_STATE {
+                    *VOICE_OVERLAY_CUSTOM_POS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                } else {
+                    None
+                };
+                if let Some((x, y)) =
+                    custom.or_else(|| calculate_overlay_position(app_handle, width, height))
+                {
                     let set_pos_started = std::time::Instant::now();
                     let _ = overlay_window
                         .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
                     set_pos_started.elapsed()
                 } else {
                     std::time::Duration::ZERO
-                };
+                }
+            };
             #[cfg(target_os = "windows")]
             let set_pos_elapsed = {
                 let set_pos_started = std::time::Instant::now();
@@ -717,6 +727,41 @@ pub fn update_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload
 pub fn hide_voice_overlay(app_handle: &AppHandle) {
     VOICE_OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
     hide_recording_overlay(app_handle);
+}
+
+/// Returns the current logical `(x, y)` origin of the floating overlay window.
+pub fn get_voice_overlay_position(app_handle: &AppHandle) -> Option<(f64, f64)> {
+    let overlay_window = app_handle.get_webview_window("recording_overlay")?;
+    let scale = overlay_window.scale_factor().unwrap_or(1.0);
+    let pos = overlay_window.outer_position().ok()?;
+    let logical: tauri::LogicalPosition<f64> = pos.to_logical(scale);
+    Some((logical.x, logical.y))
+}
+
+/// Moves the floating Voice Mode orb pill to `(x, y)` logical coordinates and remembers it.
+pub fn move_voice_overlay(app_handle: &AppHandle, x: f64, y: f64) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    *VOICE_OVERLAY_CUSTOM_POS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((x, y));
+
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        if let Some(overlay_window) = handle.get_webview_window("recording_overlay") {
+            let _ = overlay_window
+                .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
+        }
+    });
+}
+
+/// Clears any dragged custom position and snaps the Voice Mode orb back to its default edge.
+pub fn reset_voice_overlay_position(app_handle: &AppHandle) {
+    *VOICE_OVERLAY_CUSTOM_POS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    update_overlay_position(app_handle);
 }
 
 /// Shows `notice` in place of the session's overlay and fades it after

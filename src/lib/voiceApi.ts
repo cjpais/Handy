@@ -58,6 +58,11 @@ export const voiceApi = {
   pauseConversation: () => invoke<VoiceUiState>("voice_pause_conversation"),
   resumeConversation: () => invoke<VoiceUiState>("voice_resume_conversation"),
   openMainWindow: () => invoke<void>("voice_open_main_window"),
+  getOverlayPosition: () =>
+    invoke<{ x: number; y: number } | null>("voice_get_overlay_position"),
+  moveOverlay: (x: number, y: number) =>
+    invoke<void>("voice_move_overlay", { x, y }),
+  resetOverlayPosition: () => invoke<void>("voice_reset_overlay_position"),
   sendTurn: (text: string) => invoke<VoiceUiState>("voice_send_turn", { text }),
   speakTest: (text: string) => invoke<void>("voice_speak_test", { text }),
   stopSpeaking: () => invoke<void>("voice_stop_speaking"),
