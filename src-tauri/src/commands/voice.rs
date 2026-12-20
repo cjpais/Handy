@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{get_settings, write_settings};
 use crate::voice::{
+    convo::DelegatedTaskRecord,
     hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     AecMode, ConversationMode, SpeakRequest, StartConversationRequest, TtsManager,
@@ -20,6 +21,36 @@ pub struct VoiceTaskDto {
     pub work_state: String,
     pub summary: Option<String>,
     pub announced: bool,
+    pub progress: Option<String>,
+    pub pending_approval: Option<VoiceApprovalDto>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceApprovalDto {
+    pub description: String,
+    pub command: Option<String>,
+    pub choices: Vec<String>,
+    pub request_id: Option<String>,
+}
+
+impl From<DelegatedTaskRecord> for VoiceTaskDto {
+    fn from(record: DelegatedTaskRecord) -> Self {
+        Self {
+            task_id: record.task_id,
+            label: record.label,
+            child_thread_id: record.child_thread_id,
+            work_state: record.work_state,
+            summary: record.summary,
+            announced: record.announced,
+            progress: record.progress,
+            pending_approval: record.pending_approval.map(|approval| VoiceApprovalDto {
+                description: approval.description,
+                command: approval.command,
+                choices: approval.choices,
+                request_id: approval.request_id,
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -132,14 +163,7 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
     let tasks = convo
         .list_delegated_tasks()
         .into_iter()
-        .map(|t| VoiceTaskDto {
-            task_id: t.task_id,
-            label: t.label,
-            child_thread_id: t.child_thread_id,
-            work_state: t.work_state,
-            summary: t.summary,
-            announced: t.announced,
-        })
+        .map(VoiceTaskDto::from)
         .collect();
 
     let conversation_state = serde_json::to_value(status.state)
@@ -471,14 +495,38 @@ pub async fn voice_delegate_task(
         .try_state::<Arc<VoiceConversationManager>>()
         .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
     let record = convo.delegate_task(task, label, isolation).await?;
-    Ok(VoiceTaskDto {
-        task_id: record.task_id,
-        label: record.label,
-        child_thread_id: record.child_thread_id,
-        work_state: record.work_state,
-        summary: record.summary,
-        announced: record.announced,
-    })
+    Ok(record.into())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_steer_hermes_task(
+    app: AppHandle,
+    task_id: Option<String>,
+    instruction: String,
+) -> Result<(), String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo
+        .steer_hermes_task(task_id.as_deref(), &instruction)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_approve_hermes_task(
+    app: AppHandle,
+    task_id: Option<String>,
+    decision: String,
+    request_id: Option<String>,
+) -> Result<(), String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo
+        .approve_hermes_task(task_id.as_deref(), &decision, request_id.as_deref())
+        .await
 }
 
 #[tauri::command]

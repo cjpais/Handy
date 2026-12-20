@@ -2,10 +2,10 @@ use super::{
     chunking::ClauseChunker,
     convo::{
         apply_plan_patches_locked, is_local_editor_provider, overlay_payload_locked,
-        publish_voice_overlay_and_event, ConversationState, ConvoInner, VoiceConversationManager,
-        VOICE_STATE_CHANGED,
+        publish_voice_overlay_and_event, ConversationState, ConvoInner, DelegatedTaskRecord,
+        VoiceConversationManager, VOICE_STATE_CHANGED,
     },
-    hermes_bridge::HermesBridge,
+    hermes_bridge::{DelegatedApproval, HermesBridge, HermesRunEvent},
     plan::extract_plan_updates,
     t3_bridge::T3Bridge,
     tts::{SpeakRequest, TtsManager},
@@ -126,46 +126,171 @@ impl VoiceConversationManager {
         });
     }
 
+    fn update_hermes_task(
+        &self,
+        id: &str,
+        update: impl FnOnce(&mut DelegatedTaskRecord) -> bool,
+        announce_approval: bool,
+    ) {
+        let payload = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !st
+                .hermes_runs
+                .get(id)
+                .is_some_and(|run| run.stop_deadline.is_none())
+            {
+                return;
+            }
+            let Some(record) = st
+                .delegated_tasks
+                .iter_mut()
+                .find(|task| task.task_id == id)
+            else {
+                return;
+            };
+            if !update(record) {
+                return;
+            }
+            if announce_approval
+                && st.state == ConversationState::Listening
+                && !self.user_turn_in_progress()
+            {
+                let locale = get_settings(&self.app).app_language;
+                let text =
+                    crate::tray_i18n::get_tray_translations(Some(locale)).hermes_approval_required;
+                let _ = self.tts.speak(SpeakRequest {
+                    text,
+                    interrupt: false,
+                    max_sentences: Some(1),
+                    length_scale: None,
+                    model_path: None,
+                });
+            }
+            overlay_payload_locked(&st, self.running.load(Ordering::Acquire))
+        };
+        publish_voice_overlay_and_event(&self.app, payload, false);
+    }
+
+    fn set_hermes_approval(&self, id: &str, approval: Option<DelegatedApproval>) {
+        let announce = approval.is_some();
+        self.update_hermes_task(
+            id,
+            |record| {
+                if record.pending_approval == approval {
+                    return false;
+                }
+                record.pending_approval = approval;
+                true
+            },
+            announce,
+        );
+    }
+
     pub(crate) async fn monitor_hermes_run(
         &self,
         bridge: Arc<HermesBridge>,
         id: String,
         label: String,
         task: String,
+        stream_cancel: Arc<AtomicBool>,
     ) {
-        let (state, reply) = loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let deadline = {
-                let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(run) = st.hermes_runs.get(&id) else {
-                    return;
-                };
-                run.stop_deadline
-            };
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                warn!("Hermes did not confirm that run {id} stopped");
-                break ("unknown_outcome".to_owned(), None);
-            }
-            match bridge.run_status(&id).await {
-                Ok(status) => match status["status"].as_str() {
-                    Some(
-                        state @ ("completed" | "failed" | "cancelled" | "interrupted"
-                        | "unknown_outcome"),
-                    ) => {
-                        let reply = status["output"].as_str().filter(|s| !s.trim().is_empty());
-                        break (
-                            state.to_owned(),
-                            reply.map(|text| text.chars().take(6000).collect::<String>()),
-                        );
+        let mut terminal = None;
+        let mut pending_approvals = Vec::<DelegatedApproval>::new();
+        let stream = bridge
+            .stream_run_events(&id, &stream_cancel, |event| {
+                match event {
+                    HermesRunEvent::ToolProgress { label } => self.update_hermes_task(
+                        &id,
+                        |record| {
+                            if record.progress.as_ref() == Some(&label) {
+                                return false;
+                            }
+                            record.progress = Some(label);
+                            true
+                        },
+                        false,
+                    ),
+                    HermesRunEvent::ApprovalRequest(approval) => {
+                        if let Some(pending) = pending_approvals
+                            .iter_mut()
+                            .find(|pending| pending.request_id == approval.request_id)
+                        {
+                            *pending = approval;
+                        } else {
+                            pending_approvals.push(approval);
+                        }
+                        self.set_hermes_approval(&id, pending_approvals.first().cloned());
                     }
-                    _ => continue,
-                },
-                Err(err) => {
-                    debug!("Hermes run status unavailable: {err}");
-                    continue;
+                    HermesRunEvent::ApprovalSettled { request_id } => {
+                        if let Some(index) = pending_approvals.iter().position(|pending| {
+                            request_id.is_none() || pending.request_id == request_id
+                        }) {
+                            pending_approvals.remove(index);
+                            self.set_hermes_approval(&id, pending_approvals.first().cloned());
+                        }
+                    }
+                    HermesRunEvent::Terminal {
+                        state,
+                        summary,
+                        error,
+                    } => {
+                        terminal = Some((state, summary.or(error)));
+                        return false;
+                    }
                 }
+                true
+            })
+            .await;
+        if let Err(error) = stream {
+            debug!("Hermes run stream ended: {error}");
+        }
+
+        let (state, reply) = if let Some(terminal) = terminal {
+            terminal
+        } else {
+            loop {
+                let deadline = {
+                    let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(run) = st.hermes_runs.get(&id) else {
+                        return;
+                    };
+                    run.stop_deadline
+                };
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    warn!("Hermes did not confirm that run {id} stopped");
+                    break ("unknown_outcome".to_owned(), None);
+                }
+                match bridge.run_status(&id).await {
+                    Ok(status) => match status["status"].as_str() {
+                        Some(
+                            state @ ("completed" | "failed" | "cancelled" | "interrupted"
+                            | "unknown_outcome"),
+                        ) => {
+                            let reply = ["output", "error", "turn_exit_reason"]
+                                .into_iter()
+                                .find_map(|key| {
+                                    status[key].as_str().filter(|text| !text.trim().is_empty())
+                                });
+                            break (state.to_owned(), reply.map(str::to_owned));
+                        }
+                        Some("waiting_for_approval") => {
+                            let approval = status["pending_controls"]
+                                .as_array()
+                                .and_then(|prompts| {
+                                    prompts.iter().find(|prompt| prompt["kind"] == "approval")
+                                })
+                                .and_then(DelegatedApproval::from_wire)
+                                .or_else(|| DelegatedApproval::from_wire(&status["approval"]));
+                            self.set_hermes_approval(&id, approval);
+                        }
+                        _ => self.set_hermes_approval(&id, None),
+                    },
+                    Err(err) => debug!("Hermes run status unavailable: {err}"),
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         };
+        let reply = reply.map(|text| text.chars().take(6000).collect::<String>());
 
         let (stopping, payload) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -179,6 +304,8 @@ impl VoiceConversationManager {
             {
                 record.work_state = state.clone();
                 record.summary = reply.clone();
+                record.progress = None;
+                record.pending_approval = None;
             }
             (
                 run.stop_deadline.is_some(),

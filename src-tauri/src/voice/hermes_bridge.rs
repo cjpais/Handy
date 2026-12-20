@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 const DEFAULT_URL: &str = "http://127.0.0.1:8642";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const RUN_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+// Hermes sends an SSE keepalive every 10 seconds, including during approval waits.
+const RUN_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 
 pub const HYBRID_SESSION_KEY: &str = "handy-voice-hybrid";
 
@@ -148,6 +150,104 @@ pub fn resolve_hermes_connection(
     })
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DelegatedApproval {
+    pub description: String,
+    pub command: Option<String>,
+    pub choices: Vec<String>,
+    pub request_id: Option<String>,
+    #[serde(skip_serializing)]
+    execution_generation: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HermesRunEvent {
+    ToolProgress {
+        label: String,
+    },
+    ApprovalRequest(DelegatedApproval),
+    ApprovalSettled {
+        request_id: Option<String>,
+    },
+    Terminal {
+        state: String,
+        summary: Option<String>,
+        error: Option<String>,
+    },
+}
+
+impl DelegatedApproval {
+    pub(super) fn from_wire(value: &Value) -> Option<Self> {
+        Some(Self {
+            description: value["description"].as_str().unwrap_or_default().to_owned(),
+            command: wire_text(value, "command"),
+            choices: serde_json::from_value(value["choices"].clone()).ok()?,
+            request_id: wire_text(value, "prompt_id").or_else(|| wire_text(value, "request_id")),
+            execution_generation: value["execution_generation"].as_u64(),
+        })
+    }
+
+    fn response_body(&self, decision: &str) -> Result<Value, String> {
+        validate_approval_decision(decision)?;
+        if !self.choices.iter().any(|choice| choice == decision) {
+            return Err("Hermes did not offer that approval decision".into());
+        }
+        let mut body = json!({"choice": decision});
+        // Bind the decision to the displayed prompt, including its generation
+        // when Hermes uses the session authority.
+        if let Some(id) = &self.request_id {
+            body["request_id"] = json!(id);
+        } else {
+            return Err("Hermes approval has no request ID".into());
+        }
+        if let Some(generation) = self.execution_generation {
+            body["execution_generation"] = json!(generation);
+        }
+        Ok(body)
+    }
+}
+
+fn validate_approval_decision(decision: &str) -> Result<(), String> {
+    if matches!(decision, "once" | "session" | "always" | "deny") {
+        Ok(())
+    } else {
+        Err("Approval decision must be once, session, always, or deny".into())
+    }
+}
+
+fn wire_text(value: &Value, key: &str) -> Option<String> {
+    value[key].as_str().and_then(nonempty)
+}
+
+fn parse_run_event(data: &str) -> Result<Option<HermesRunEvent>, String> {
+    let value: Value =
+        serde_json::from_str(data).map_err(|_| "Invalid JSON in Hermes run stream")?;
+    let event = match value["event"].as_str() {
+        Some("tool.started" | "tool.completed") => {
+            wire_text(&value, "tool").map(|label| HermesRunEvent::ToolProgress { label })
+        }
+        Some("approval.request") => {
+            DelegatedApproval::from_wire(&value).map(HermesRunEvent::ApprovalRequest)
+        }
+        Some("approval.responded" | "approval.settled") => Some(HermesRunEvent::ApprovalSettled {
+            request_id: wire_text(&value, "prompt_id").or_else(|| wire_text(&value, "request_id")),
+        }),
+        Some(
+            name @ ("run.completed"
+            | "run.failed"
+            | "run.cancelled"
+            | "run.interrupted"
+            | "run.unknown_outcome"),
+        ) => Some(HermesRunEvent::Terminal {
+            state: name.trim_start_matches("run.").to_owned(),
+            summary: wire_text(&value, "output"),
+            error: wire_text(&value, "error").or_else(|| wire_text(&value, "turn_exit_reason")),
+        }),
+        _ => None,
+    };
+    Ok(event)
+}
+
 pub struct HermesBridge {
     config: HermesConnectionConfig,
     client: Client,
@@ -166,7 +266,6 @@ impl HermesBridge {
                 ],
             )
             .connect_timeout(HEALTH_TIMEOUT)
-            .timeout(Duration::from_secs(300))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "Could not initialize Hermes HTTP client".to_string())?;
@@ -253,6 +352,7 @@ impl HermesBridge {
         messages.push(json!({"role":"user", "content":prompt}));
         let request = self
             .request(Method::POST, "/v1/chat/completions")
+            .timeout(Duration::from_secs(300))
             .header("X-Hermes-Session-Key", session_key)
             .json(&json!({"model": self.config.model, "messages": messages, "stream": true}));
         if session_key == HYBRID_SESSION_KEY {
@@ -351,6 +451,61 @@ impl HermesBridge {
             })
             .map(ToOwned::to_owned)
             .ok_or_else(|| "Hermes Gateway did not return a valid run ID".to_string())
+    }
+
+    pub async fn stream_run_events(
+        &self,
+        run_id: &str,
+        cancel: &AtomicBool,
+        mut on_event: impl FnMut(HermesRunEvent) -> bool,
+    ) -> Result<(), String> {
+        cancellable(cancel, async {
+            let request = self
+                .request(Method::GET, &format!("/v1/runs/{run_id}/events"))
+                .header(reqwest::header::ACCEPT, "text/event-stream");
+            let mut response = tokio::time::timeout(RUN_REQUEST_TIMEOUT, send(request))
+                .await
+                .map_err(|_| "Hermes run stream connection timed out")??;
+            let mut parser = SseParser::default();
+            while let Some(chunk) = tokio::time::timeout(RUN_STREAM_IDLE_TIMEOUT, response.chunk())
+                .await
+                .map_err(|_| "Hermes run stream went idle")?
+                .map_err(request_error)?
+            {
+                for data in parser.push(&chunk)? {
+                    if let Some(event) = parse_run_event(&data)? {
+                        let terminal = matches!(event, HermesRunEvent::Terminal { .. });
+                        if !on_event(event) || terminal {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            Err("Hermes run stream ended before a terminal event".into())
+        })
+        .await
+    }
+
+    pub async fn steer_run(&self, run_id: &str, message: &str) -> Result<(), String> {
+        let message = nonempty(message).ok_or("Instruction must not be empty")?;
+        let request = self
+            .request(Method::POST, &format!("/v1/runs/{run_id}/steer"))
+            .timeout(RUN_REQUEST_TIMEOUT)
+            .json(&json!({"input": message}));
+        send(request).await.map(|_| ())
+    }
+
+    pub async fn respond_approval(
+        &self,
+        run_id: &str,
+        approval: &DelegatedApproval,
+        decision: &str,
+    ) -> Result<(), String> {
+        let request = self
+            .request(Method::POST, &format!("/v1/runs/{run_id}/approval"))
+            .timeout(RUN_REQUEST_TIMEOUT)
+            .json(&approval.response_body(decision)?);
+        send(request).await.map(|_| ())
     }
 
     pub async fn run_status(&self, id: &str) -> Result<Value, String> {
@@ -477,6 +632,73 @@ impl SseParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_run_sse_frames() {
+        let mut parser = SseParser::default();
+        assert!(parser.push(b": open\n\nid: 0\nda").unwrap().is_empty());
+        let events = parser.push(br#"ta: {"event":"tool.started","tool":"terminal","preview":"example","seq":0}
+
+id: 1
+data: {"event":"approval.request","prompt_id":"prompt-1","execution_generation":3,"description":"Run command","command":"example","choices":["once","deny"],"seq":1}
+
+id: 2
+data: {"event":"run.completed","output":"Finished","seq":2}
+
+"#).unwrap();
+        assert_eq!(
+            parse_run_event(&events[0]).unwrap(),
+            Some(HermesRunEvent::ToolProgress {
+                label: "terminal".into()
+            })
+        );
+        let Some(HermesRunEvent::ApprovalRequest(approval)) = parse_run_event(&events[1]).unwrap()
+        else {
+            panic!("expected an approval");
+        };
+        assert_eq!(approval.description, "Run command");
+        assert_eq!(approval.command.as_deref(), Some("example"));
+        assert_eq!(approval.choices, ["once", "deny"]);
+        assert_eq!(
+            approval.response_body("deny").unwrap(),
+            json!({"request_id":"prompt-1","execution_generation":3,"choice":"deny"})
+        );
+        assert!(approval.response_body("always").is_err());
+        assert_eq!(
+            parse_run_event(&events[2]).unwrap(),
+            Some(HermesRunEvent::Terminal {
+                state: "completed".into(),
+                summary: Some("Finished".into()),
+                error: None
+            })
+        );
+        assert_eq!(
+            parse_run_event(r#"{"event":"run.failed","error":"Failed"}"#).unwrap(),
+            Some(HermesRunEvent::Terminal {
+                state: "failed".into(),
+                summary: None,
+                error: Some("Failed".into())
+            })
+        );
+    }
+
+    #[test]
+    fn validates_approval_decisions_and_legacy_request_body() {
+        let approval = DelegatedApproval::from_wire(&json!({
+            "request_id": "legacy-1",
+            "choices": ["once", "session", "always", "deny"]
+        }))
+        .unwrap();
+        for decision in ["once", "session", "always", "deny"] {
+            assert_eq!(
+                approval.response_body(decision).unwrap(),
+                json!({"request_id":"legacy-1","choice":decision})
+            );
+        }
+        for decision in ["", "approve", "ONCE", " once"] {
+            assert!(validate_approval_decision(decision).is_err());
+        }
+    }
 
     #[test]
     fn parses_env_keys_without_echoing_comments() {

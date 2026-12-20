@@ -1,3 +1,4 @@
+import type { VoiceTaskDto } from "@/bindings";
 import { invoke } from "@tauri-apps/api/core";
 
 export type VoiceModeKind =
@@ -15,14 +16,9 @@ export interface HermesHealthStatus {
 
 export type VoiceAecMode = "web_rtc_aec3" | "bypass";
 
-export interface VoiceTaskDto {
-  task_id: string;
-  label: string;
-  child_thread_id: string | null;
-  work_state: string;
-  summary: string | null;
-  announced: boolean;
-}
+export type { VoiceTaskDto } from "@/bindings";
+
+export type HermesApprovalDecision = "once" | "session" | "always" | "deny";
 
 export interface VoiceT3ThreadDto {
   id: string;
@@ -124,5 +120,13 @@ export const voiceApi = {
       label: label ?? null,
       isolation: isolation ?? null,
     }),
+  steerHermesTask: (instruction: string, taskId: string | null = null) =>
+    invoke<void>("voice_steer_hermes_task", { instruction, taskId }),
+  approveHermesTask: (
+    decision: HermesApprovalDecision,
+    taskId: string | null = null,
+    requestId: string | null = null,
+  ) =>
+    invoke<void>("voice_approve_hermes_task", { decision, taskId, requestId }),
   cancelTask: (taskId: string) => invoke<void>("voice_cancel_task", { taskId }),
 };

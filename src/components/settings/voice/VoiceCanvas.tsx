@@ -45,6 +45,7 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
   const [turnInput, setTurnInput] = useState("");
   const [sending, setSending] = useState(false);
   const [sendingToT3, setSendingToT3] = useState(false);
+  const [sendingApproval, setSendingApproval] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const prevDiagramCountRef = useRef(0);
@@ -53,6 +54,10 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
   const convState = state?.conversation_state ?? "off";
   const diagrams = state?.diagrams ?? [];
   const transcript = state?.transcript ?? [];
+  const liveTasks = (state?.tasks ?? []).filter(
+    (task) =>
+      task.work_state === "working" && (task.progress || task.pending_approval),
+  );
 
   // Subscribe to live mic-level events so the shimmering orb breathes with your voice.
   useEffect(() => {
@@ -126,6 +131,22 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
       notify({ title: t(k("actionFailed")), detail: String(error) });
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleHermesApproval = async (
+    taskId: string,
+    requestId: string,
+    decision: "once" | "deny",
+  ) => {
+    setSendingApproval(true);
+    try {
+      await voiceApi.approveHermesTask(decision, taskId, requestId);
+      await onRefresh();
+    } catch (error) {
+      notify({ title: t(k("actionFailed")), detail: String(error) });
+    } finally {
+      setSendingApproval(false);
     }
   };
 
@@ -254,6 +275,77 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
           </Button>
         </div>
       </div>
+
+      {liveTasks.length > 0 && (
+        <ul className="space-y-2 border-b border-line-strong px-4 py-3">
+          {liveTasks.map(
+            ({
+              task_id: taskId,
+              label,
+              progress,
+              pending_approval: approval,
+            }) => {
+              const requestId = approval?.request_id;
+              return (
+                <li key={taskId} className="min-w-0 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium break-all">{label}</span>
+                    {progress && (
+                      <span className="text-text-secondary break-all">
+                        {progress}
+                      </span>
+                    )}
+                  </div>
+                  {approval && (
+                    <div className="space-y-2 rounded-md border border-line-strong bg-wash p-3">
+                      <p className="font-medium" role="status">
+                        {t(k("hermesApprovalRequired"))}
+                      </p>
+                      {approval.description && (
+                        <p className="break-words">{approval.description}</p>
+                      )}
+                      {approval.command &&
+                        approval.command !== approval.description && (
+                          <pre className="whitespace-pre-wrap break-all">
+                            {approval.command}
+                          </pre>
+                        )}
+                      {requestId && (
+                        <div className="flex gap-2">
+                          {approval.choices.includes("once") && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={sendingApproval}
+                              onClick={() =>
+                                handleHermesApproval(taskId, requestId, "once")
+                              }
+                            >
+                              {t(k("hermesApproveOnce"))}
+                            </Button>
+                          )}
+                          {approval.choices.includes("deny") && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={sendingApproval}
+                              onClick={() =>
+                                handleHermesApproval(taskId, requestId, "deny")
+                              }
+                            >
+                              {t(k("hermesDeny"))}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            },
+          )}
+        </ul>
+      )}
 
       {/* 2-Pane Interactive Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-line-strong">

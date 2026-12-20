@@ -62,6 +62,7 @@ fn tools() -> Vec<Tool> {
         ("handy_voice_speak", "Speak text through Handy's local Piper TTS player with instant shortcut interruption.", VoiceSpeak, json!({
             "text":{"type":"string"},
             "interrupt":{"type":"boolean","default":true},
+            "defer_if_busy":{"type":"boolean","default":false,"description":"Wait for dictation and Voice Mode to yield before enqueuing speech without interrupting."},
             "max_sentences":{"type":"integer","minimum":1},
             "length_scale":{"type":"number","minimum":0.5,"maximum":2.0},
             "model_path":{"type":"string"}

@@ -5,9 +5,11 @@
 use super::{
     aec::AecMode,
     chunking::PlanTagFilter,
-    hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesMode, SPOKEN_PROMPT},
+    hermes_bridge::{
+        resolve_hermes_connection, DelegatedApproval, HermesBridge, HermesMode, SPOKEN_PROMPT,
+    },
     plan::{default_plan_path, extract_plan_updates, LivingPlanDocument, PlanPatch},
-    session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
+    session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager, VoiceSessionState},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     tools::{execute_tool, voice_tool_definitions, VoiceToolContext},
     tts::{SpeakRequest, TtsManager},
@@ -216,6 +218,8 @@ pub struct DelegatedTaskRecord {
     pub child_thread_id: Option<String>,
     pub work_state: String,
     pub summary: Option<String>,
+    pub progress: Option<String>,
+    pub pending_approval: Option<DelegatedApproval>,
     pub announced: bool,
 }
 
@@ -290,6 +294,7 @@ impl Default for ConvoInner {
 pub(super) struct TrackedHermesRun {
     bridge: Arc<HermesBridge>,
     pub(super) stop_deadline: Option<Instant>,
+    stream_cancel: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -694,6 +699,13 @@ impl VoiceConversationManager {
         Ok(self.status())
     }
 
+    pub(super) fn user_turn_in_progress(&self) -> bool {
+        matches!(
+            self.session.status().state,
+            VoiceSessionState::UserSpeaking | VoiceSessionState::Transcribing
+        )
+    }
+
     pub fn status(&self) -> ConversationStatus {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.status_locked(&inner)
@@ -804,6 +816,8 @@ impl VoiceConversationManager {
             child_thread_id: handle.child_thread_id.clone(),
             work_state: "working".to_string(),
             summary: None,
+            progress: None,
+            pending_approval: None,
             announced: false,
         };
 
@@ -907,6 +921,7 @@ impl VoiceConversationManager {
             return Err("Hermes task cancelled".into());
         }
         let id = bridge.start_run(task).await?;
+        let stream_cancel = Arc::new(AtomicBool::new(false));
         let record = DelegatedTaskRecord {
             task_id: id.clone(),
             label: label
@@ -919,6 +934,8 @@ impl VoiceConversationManager {
             child_thread_id: None,
             work_state: "working".into(),
             summary: None,
+            progress: None,
+            pending_approval: None,
             announced: false,
         };
         let (cancelled, payload) = {
@@ -934,6 +951,7 @@ impl VoiceConversationManager {
                 TrackedHermesRun {
                     bridge: bridge.clone(),
                     stop_deadline: None,
+                    stream_cancel: stream_cancel.clone(),
                 },
             );
             st.delegated_tasks.push(record.clone());
@@ -951,12 +969,69 @@ impl VoiceConversationManager {
         let task = task.to_owned();
         let label = record.label.clone();
         tauri::async_runtime::spawn(async move {
-            convo.monitor_hermes_run(bridge, id, label, task).await;
+            convo
+                .monitor_hermes_run(bridge, id, label, task, stream_cancel)
+                .await;
         });
         if cancelled {
             return Err("Hermes task cancelled".into());
         }
         Ok(record)
+    }
+
+    fn hermes_task_for_control(
+        &self,
+        task_id: Option<&str>,
+        needs_approval: bool,
+    ) -> Result<(String, Arc<HermesBridge>, Option<DelegatedApproval>), String> {
+        let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        st.delegated_tasks
+            .iter()
+            .rev()
+            .find_map(|task| {
+                let run = st.hermes_runs.get(&task.task_id)?;
+                if run.stop_deadline.is_some()
+                    || task_id.is_some_and(|id| id != task.task_id)
+                    || (needs_approval && task.pending_approval.is_none())
+                {
+                    return None;
+                }
+                Some((
+                    task.task_id.clone(),
+                    run.bridge.clone(),
+                    task.pending_approval.clone(),
+                ))
+            })
+            .ok_or_else(|| {
+                if needs_approval {
+                    "No Hermes task is awaiting approval".into()
+                } else {
+                    "No active Hermes task found".into()
+                }
+            })
+    }
+
+    pub async fn steer_hermes_task(
+        &self,
+        task_id: Option<&str>,
+        instruction: &str,
+    ) -> Result<(), String> {
+        let (id, bridge, _) = self.hermes_task_for_control(task_id, false)?;
+        bridge.steer_run(&id, instruction).await
+    }
+
+    pub async fn approve_hermes_task(
+        &self,
+        task_id: Option<&str>,
+        decision: &str,
+        request_id: Option<&str>,
+    ) -> Result<(), String> {
+        let (id, bridge, approval) = self.hermes_task_for_control(task_id, true)?;
+        let approval = approval.ok_or("No Hermes task is awaiting approval")?;
+        if request_id.is_some_and(|expected| Some(expected) != approval.request_id.as_deref()) {
+            return Err("The Hermes approval request has changed".into());
+        }
+        bridge.respond_approval(&id, &approval, decision).await
     }
 
     pub fn list_delegated_tasks(&self) -> Vec<DelegatedTaskRecord> {
@@ -1392,12 +1467,15 @@ fn begin_hermes_stop(st: &mut ConvoInner, id: &str) -> Option<Arc<HermesBridge>>
         return None;
     }
     run.stop_deadline = Some(Instant::now() + HERMES_STOP_TIMEOUT);
+    run.stream_cancel.store(true, Ordering::Release);
     if let Some(record) = st
         .delegated_tasks
         .iter_mut()
         .find(|task| task.task_id == id)
     {
         record.work_state = "stopping".into();
+        record.progress = None;
+        record.pending_approval = None;
         record.announced = true;
     }
     Some(Arc::clone(&run.bridge))

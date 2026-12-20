@@ -746,6 +746,8 @@ pub fn run(cli_args: CliArgs) {
             commands::voice::voice_stop_speaking,
             commands::voice::voice_list_t3_threads,
             commands::voice::voice_delegate_task,
+            commands::voice::voice_steer_hermes_task,
+            commands::voice::voice_approve_hermes_task,
             commands::voice::voice_cancel_task,
             commands::voice::voice_pause_conversation,
             commands::voice::voice_resume_conversation,

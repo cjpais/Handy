@@ -20,13 +20,40 @@ use std::{
     collections::HashSet,
     path::PathBuf,
     sync::{atomic::Ordering, Arc, Mutex},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Semaphore;
 
 static SETTINGS_UPDATES: Mutex<()> = Mutex::new(());
+static DEFERRED_SPEECH: Semaphore = Semaphore::const_new(16);
 
 const REDACTED: &str = "[REDACTED]";
+
+fn voice_turn_busy(app: &AppHandle) -> bool {
+    use crate::voice::{
+        ConversationState, VoiceConversationManager, VoiceSessionManager, VoiceSessionState,
+    };
+
+    app.try_state::<Arc<AudioRecordingManager>>()
+        .is_some_and(|audio| audio.is_recording())
+        || app
+            .try_state::<Arc<VoiceSessionManager>>()
+            .is_some_and(|session| {
+                matches!(
+                    session.status().state,
+                    VoiceSessionState::UserSpeaking | VoiceSessionState::Transcribing
+                )
+            })
+        || app
+            .try_state::<Arc<VoiceConversationManager>>()
+            .is_some_and(|convo| {
+                matches!(
+                    convo.status().state,
+                    ConversationState::Thinking | ConversationState::Speaking
+                )
+            })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
@@ -257,12 +284,64 @@ impl Control {
                 Ok(json!({"ok": true}))
             }
             VoiceSpeak => {
-                let request: crate::voice::SpeakRequest = decode(arguments)?;
+                #[derive(Deserialize)]
+                struct SpeakArgs {
+                    #[serde(flatten)]
+                    request: crate::voice::SpeakRequest,
+                    #[serde(default)]
+                    defer_if_busy: bool,
+                }
+                let SpeakArgs {
+                    mut request,
+                    defer_if_busy,
+                } = decode(arguments)?;
                 let tts = app
                     .try_state::<Arc<crate::voice::TtsManager>>()
                     .ok_or_else(|| ApiError(503, "Voice TTS manager unavailable".into()))?
                     .inner()
                     .clone();
+                if defer_if_busy {
+                    request.interrupt = false;
+                    let slot = DEFERRED_SPEECH
+                        .try_acquire()
+                        .map_err(|_| ApiError(503, "Deferred speech queue is full".into()))?;
+                    let app = app.clone();
+                    let mut speech = tokio::spawn(async move {
+                        let _slot = slot;
+                        loop {
+                            if !voice_turn_busy(&app) {
+                                let app = app.clone();
+                                let tts = tts.clone();
+                                // Check again on the playback dispatch thread in case a turn
+                                // began while the blocking task was waiting to be scheduled.
+                                let ready = tokio::task::spawn_blocking(move || {
+                                    if voice_turn_busy(&app) {
+                                        return Ok(Err(request));
+                                    }
+                                    tts.speak(request).map(Ok).map_err(ApiError::bad)
+                                })
+                                .await
+                                .map_err(ApiError::internal)??;
+                                match ready {
+                                    Ok(status) => return serialize(status),
+                                    Err(pending) => request = pending,
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    });
+                    return match tokio::time::timeout(Duration::from_secs(8), &mut speech).await {
+                        Ok(result) => result.map_err(ApiError::internal)?,
+                        Err(_) => {
+                            tokio::spawn(async move {
+                                if !matches!(speech.await, Ok(Ok(_))) {
+                                    log::warn!("Could not play deferred voice speech");
+                                }
+                            });
+                            Ok(json!({"deferred": true, "queued": true}))
+                        }
+                    };
+                }
                 let status = tokio::task::spawn_blocking(move || tts.speak(request))
                     .await
                     .map_err(ApiError::internal)?
