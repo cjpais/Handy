@@ -699,6 +699,8 @@ pub struct AppSettings {
     pub voice_llm_provider_id: Option<String>,
     #[serde(default)]
     pub voice_llm_model: Option<String>,
+    #[serde(default)]
+    pub voice_workspace_path: Option<String>,
     #[serde(default = "default_voice_fast_silence_ms")]
     pub voice_fast_silence_ms: u64,
     #[serde(default = "default_voice_incomplete_silence_ms")]
@@ -1314,6 +1316,7 @@ pub fn get_default_settings() -> AppSettings {
         voice_t3_thread_id: None,
         voice_llm_provider_id: None,
         voice_llm_model: None,
+        voice_workspace_path: None,
         voice_fast_silence_ms: default_voice_fast_silence_ms(),
         voice_incomplete_silence_ms: default_voice_incomplete_silence_ms(),
     }

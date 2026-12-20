@@ -26,6 +26,7 @@ export const VoiceModeSettings: React.FC = () => {
   const [t3ThreadId, setT3ThreadId] = useState("");
   const [providerId, setProviderId] = useState("");
   const [model, setModel] = useState("");
+  const [workspacePath, setWorkspacePath] = useState("");
   const [planPath, setPlanPath] = useState("");
   const [planTitle, setPlanTitle] = useState("");
   const [threads, setThreads] = useState<VoiceT3ThreadDto[]>([]);
@@ -50,6 +51,7 @@ export const VoiceModeSettings: React.FC = () => {
         setT3ThreadId(next.saved_t3_thread_id ?? "");
         setProviderId(next.saved_provider_id ?? "");
         setModel(next.saved_model ?? "");
+        setWorkspacePath(next.saved_workspace_path ?? "");
       }
     } catch (error) {
       console.error("Failed to fetch voice state", error);
@@ -94,6 +96,7 @@ export const VoiceModeSettings: React.FC = () => {
             t3_thread_id: t3ThreadId.trim() || null,
             provider_id: providerId.trim() || null,
             model: model.trim() || null,
+            workspace_path: workspacePath.trim() || null,
             plan_path: planPath.trim() || null,
             plan_title: planTitle.trim() || null,
           });
@@ -307,6 +310,20 @@ export const VoiceModeSettings: React.FC = () => {
             </div>
           </SettingContainer>
         )}
+
+        <SettingContainer
+          title={t(k("workspaceLabel"))}
+          description={t(k("workspaceDescription"))}
+          layout="stacked"
+          grouped
+        >
+          <Input
+            value={workspacePath}
+            disabled={isActive}
+            onChange={(e) => setWorkspacePath(e.target.value)}
+            placeholder={t(k("workspacePlaceholder"))}
+          />
+        </SettingContainer>
 
         <SettingContainer
           title={t(k("planConfigLabel"))}

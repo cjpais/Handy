@@ -42,6 +42,7 @@ pub struct VoiceUiState {
     pub saved_t3_thread_id: Option<String>,
     pub saved_provider_id: Option<String>,
     pub saved_model: Option<String>,
+    pub saved_workspace_path: Option<String>,
     pub tts_state: String,
     pub tts_speaking: bool,
     pub piper_available: bool,
@@ -60,6 +61,7 @@ pub struct VoiceStartArgs {
     pub t3_thread_id: Option<String>,
     pub provider_id: Option<String>,
     pub model: Option<String>,
+    pub workspace_path: Option<String>,
     pub plan_path: Option<String>,
     pub plan_title: Option<String>,
     pub aec_mode: Option<String>,
@@ -124,6 +126,7 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
         saved_t3_thread_id: settings.voice_t3_thread_id,
         saved_provider_id: settings.voice_llm_provider_id,
         saved_model: settings.voice_llm_model,
+        saved_workspace_path: settings.voice_workspace_path,
         tts_state,
         tts_speaking: tts_status.speaking,
         piper_available: tts_status.piper_available,
@@ -184,12 +187,17 @@ pub fn voice_start_conversation(
         .model
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let workspace_path = args
+        .workspace_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let request = StartConversationRequest {
         mode: parsed_mode,
         t3_thread_id: t3_thread_id.clone(),
         provider_id: provider_id.clone(),
         model: model.clone(),
+        workspace_path: workspace_path.clone(),
         plan_path: args.plan_path.filter(|s| !s.trim().is_empty()),
         plan_title: args.plan_title.filter(|s| !s.trim().is_empty()),
         aec_mode: parsed_aec_mode,
@@ -205,6 +213,7 @@ pub fn voice_start_conversation(
     settings.voice_t3_thread_id = t3_thread_id;
     settings.voice_llm_provider_id = provider_id;
     settings.voice_llm_model = model;
+    settings.voice_workspace_path = workspace_path;
     write_settings(&app, settings);
 
     build_ui_state(&app)

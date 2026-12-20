@@ -7,23 +7,26 @@ use super::{
     plan::{default_plan_path, extract_plan_updates, LivingPlanDocument, PlanPatch},
     session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
     t3_bridge::{resolve_t3_connection, T3Bridge},
+    tools::{execute_tool, voice_tool_definitions, VoiceToolContext},
     tts::{SpeakRequest, TtsManager},
 };
 use crate::{
-    llm_client::{send_chat_completion_stream, ChatTurn},
+    llm_client::{send_chat_completion_stream, send_chat_completion_stream_with_tools, ChatTurn},
     settings::{get_settings, PostProcessProvider},
 };
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::sync::broadcast;
 
 const MAX_HISTORY_TURNS: usize = 24;
+const MAX_TOOL_ROUNDS: usize = 4;
 
 pub const DEFAULT_VOICE_SYSTEM_PROMPT: &str = "\
 You are a live voice engineering collaborator inside Handy and T3 Code in Brainstorm Mode. \
@@ -98,6 +101,7 @@ pub struct StartConversationRequest {
     pub t3_thread_id: Option<String>,
     pub t3_mcp_url: Option<String>,
     pub t3_mcp_token: Option<String>,
+    pub workspace_path: Option<String>,
     pub aec_mode: Option<AecMode>,
     pub fast_silence_ms: Option<u64>,
     pub incomplete_silence_ms: Option<u64>,
@@ -292,6 +296,7 @@ struct ConvoInner {
     model: Option<String>,
     t3_thread_id: Option<String>,
     t3_bridge: Option<Arc<T3Bridge>>,
+    workspace_path: Option<PathBuf>,
     plan_path: Option<PathBuf>,
     plan: LivingPlanDocument,
     delegated_tasks: Vec<DelegatedTaskRecord>,
@@ -309,6 +314,7 @@ impl Default for ConvoInner {
             model: None,
             t3_thread_id: None,
             t3_bridge: None,
+            workspace_path: None,
             plan_path: None,
             plan: LivingPlanDocument::new("Voice Brainstorm Plan"),
             delegated_tasks: Vec::new(),
@@ -349,18 +355,40 @@ impl VoiceConversationManager {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
 
+        let llm_resolved =
+            self.resolve_llm(request.provider_id.as_deref(), request.model.as_deref());
         let (provider_id, model, t3_bridge) = if t3_thread_id.is_some() {
             let conn = resolve_t3_connection(
                 request.t3_mcp_url.as_deref(),
                 request.t3_mcp_token.as_deref(),
             )?;
             let bridge = Arc::new(T3Bridge::new(conn)?);
-            (Some("t3_code".to_string()), None, Some(bridge))
+            // Hybrid mode: keep the fast Voice LLM active alongside T3 when available,
+            // so the Voice Brain can chat in <1s and call T3 tools + summarize T3 replies.
+            match llm_resolved {
+                Ok((provider, _api_key, model)) => (Some(provider.id), Some(model), Some(bridge)),
+                Err(_) => (Some("t3_code".to_string()), None, Some(bridge)),
+            }
         } else {
-            let (provider, _api_key, model) =
-                self.resolve_llm(request.provider_id.as_deref(), request.model.as_deref())?;
+            let (provider, _api_key, model) = llm_resolved?;
             (Some(provider.id), Some(model), None)
         };
+
+        let settings = get_settings(&self.app);
+        let workspace_path = request
+            .workspace_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                settings
+                    .voice_workspace_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            });
 
         self.session.start(StartSessionRequest {
             aec_mode: request.aec_mode,
@@ -391,7 +419,8 @@ impl VoiceConversationManager {
             inner.provider_id = provider_id.clone();
             inner.model = model.clone();
             inner.t3_thread_id = t3_thread_id.clone();
-            inner.t3_bridge = t3_bridge;
+            inner.t3_bridge = t3_bridge.clone();
+            inner.workspace_path = workspace_path;
             inner.plan_path = plan_path;
             inner.plan = LivingPlanDocument::new(
                 request
@@ -408,6 +437,10 @@ impl VoiceConversationManager {
         if !self.running.swap(true, Ordering::AcqRel) {
             let rx = self.session.subscribe_events();
             self.spawn_event_loop(rx);
+        }
+
+        if let (Some(bridge), Some(thread_id)) = (t3_bridge, t3_thread_id.clone()) {
+            self.spawn_t3_thread_watcher(bridge, thread_id, epoch);
         }
 
         let (status, payload) = {
@@ -443,6 +476,10 @@ impl VoiceConversationManager {
                 .filter(|s| !s.trim().is_empty()),
             model: settings
                 .voice_llm_model
+                .clone()
+                .filter(|s| !s.trim().is_empty()),
+            workspace_path: settings
+                .voice_workspace_path
                 .clone()
                 .filter(|s| !s.trim().is_empty()),
             ..Default::default()
@@ -928,6 +965,95 @@ impl VoiceConversationManager {
         });
     }
 
+    fn spawn_t3_thread_watcher(&self, bridge: Arc<T3Bridge>, thread_id: String, start_epoch: u64) {
+        let app = self.app.clone();
+        let tts = Arc::clone(&self.tts);
+        let inner = Arc::clone(&self.inner);
+        let epoch = Arc::clone(&self.epoch);
+        let running = Arc::clone(&self.running);
+
+        tauri::async_runtime::spawn(async move {
+            let mut last_seen = bridge
+                .read_latest_assistant_message(&thread_id)
+                .await
+                .ok()
+                .flatten();
+
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if !running.load(Ordering::Acquire) {
+                    break;
+                }
+                let still_bound = {
+                    let st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    st.t3_thread_id.as_deref() == Some(thread_id.as_str())
+                        && st.state != ConversationState::Off
+                };
+                if !still_bound {
+                    break;
+                }
+                let Ok(Some(latest)) = bridge.read_latest_assistant_message(&thread_id).await
+                else {
+                    continue;
+                };
+                if last_seen.as_deref() == Some(latest.as_str()) {
+                    continue;
+                }
+                last_seen = Some(latest.clone());
+
+                // Skip announcing if user is paused or another turn is actively thinking/speaking.
+                let can_announce = {
+                    let st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    st.state == ConversationState::Listening
+                };
+                if !can_announce {
+                    continue;
+                }
+
+                let (raw_reply, patches) = extract_plan_updates(&latest);
+                if raw_reply.trim().is_empty() {
+                    continue;
+                }
+                let watch_cancel = Arc::new(AtomicBool::new(false));
+                let cur_epoch = epoch.load(Ordering::Acquire).max(start_epoch);
+                let spoken = if let Some(summary) = summarize_t3_reply_for_speech(
+                    &app,
+                    &tts,
+                    &inner,
+                    &epoch,
+                    cur_epoch,
+                    &watch_cancel,
+                    "Summarize the latest update from the T3 Code thread.",
+                    &raw_reply,
+                )
+                .await
+                {
+                    summary
+                } else {
+                    let _ = tts.speak(SpeakRequest {
+                        text: raw_reply.clone(),
+                        interrupt: false,
+                        max_sentences: Some(3),
+                        length_scale: None,
+                        model_path: None,
+                    });
+                    raw_reply
+                };
+
+                let payload = {
+                    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    apply_plan_patches_locked(&mut st, patches);
+                    st.history.record_assistant_turn(spoken, false);
+                    if st.state == ConversationState::Speaking {
+                        st.state = ConversationState::Listening;
+                    }
+                    overlay_payload_locked(&st, running.load(Ordering::Acquire))
+                };
+                crate::overlay::update_voice_overlay(&app, payload);
+            }
+        });
+    }
+
     fn dispatch_turn(
         &self,
         text: String,
@@ -961,7 +1087,15 @@ fn run_turn_async(
     let cancel = Arc::new(AtomicBool::new(false));
     *cancel_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&cancel));
 
-    let (system_prompt, turns, provider_id_opt, model_opt, t3_target, thinking_payload) = {
+    let (
+        system_prompt,
+        turns,
+        provider_id_opt,
+        model_opt,
+        t3_target,
+        workspace_path,
+        thinking_payload,
+    ) = {
         let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
         st.history
             .record_user_turn(user_text.clone(), interrupted_spoken_text);
@@ -973,79 +1107,82 @@ fn run_turn_async(
             st.provider_id.clone(),
             st.model.clone(),
             st.t3_bridge.clone().zip(st.t3_thread_id.clone()),
+            st.workspace_path.clone(),
             overlay_payload_locked(&st, true),
         )
     };
     crate::overlay::update_voice_overlay(&app, thinking_payload);
 
     tauri::async_runtime::spawn(async move {
-        // Bound to a T3 Code thread: dispatch turn to T3, wait for reply, speak digest.
-        if let Some((bridge, thread_id)) = t3_target {
-            if let Err(err) = bridge.send_message(&thread_id, &user_text, "auto").await {
-                set_error(&app, &inner, &epoch, turn_epoch, err);
-                return;
-            }
-            if let Err(err) = bridge.wait_for_thread(&thread_id).await {
-                if !cancel.load(Ordering::Acquire) {
+        // Pure T3 mode (no fast Voice LLM configured): forward turn directly to T3 thread.
+        if provider_id_opt.as_deref() == Some("t3_code") {
+            if let Some((bridge, thread_id)) = t3_target {
+                if let Err(err) = bridge.send_message(&thread_id, &user_text, "auto").await {
                     set_error(&app, &inner, &epoch, turn_epoch, err);
+                    return;
+                }
+                if let Err(err) = bridge.wait_for_thread(&thread_id).await {
+                    if !cancel.load(Ordering::Acquire) {
+                        set_error(&app, &inner, &epoch, turn_epoch, err);
+                    }
+                    return;
+                }
+                if cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch {
+                    return;
+                }
+                match bridge.read_latest_assistant_message(&thread_id).await {
+                    Ok(Some(reply)) => {
+                        let (raw_reply, patches) = extract_plan_updates(&reply);
+                        let spoken = if raw_reply.is_empty() {
+                            String::new()
+                        } else if let Some(summary) = summarize_t3_reply_for_speech(
+                            &app, &tts, &inner, &epoch, turn_epoch, &cancel, &user_text, &raw_reply,
+                        )
+                        .await
+                        {
+                            summary
+                        } else {
+                            if let Err(err) = tts.speak(SpeakRequest {
+                                text: raw_reply.clone(),
+                                interrupt: true,
+                                max_sentences: Some(3),
+                                length_scale: None,
+                                model_path: None,
+                            }) {
+                                warn!("Voice T3 reply TTS enqueue failed: {err}");
+                            }
+                            raw_reply
+                        };
+                        let payload = {
+                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                            apply_plan_patches_locked(&mut st, patches);
+                            st.history.record_assistant_turn(spoken, false);
+                            if epoch.load(Ordering::Acquire) == turn_epoch
+                                && st.state != ConversationState::Off
+                                && st.state != ConversationState::Paused
+                            {
+                                st.state = ConversationState::Listening;
+                            }
+                            overlay_payload_locked(&st, true)
+                        };
+                        crate::overlay::update_voice_overlay(&app, payload);
+                    }
+                    Ok(None) => {
+                        let payload = {
+                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                            if epoch.load(Ordering::Acquire) == turn_epoch
+                                && st.state == ConversationState::Thinking
+                            {
+                                st.state = ConversationState::Listening;
+                            }
+                            overlay_payload_locked(&st, true)
+                        };
+                        crate::overlay::update_voice_overlay(&app, payload);
+                    }
+                    Err(err) => set_error(&app, &inner, &epoch, turn_epoch, err),
                 }
                 return;
             }
-            if cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch {
-                return;
-            }
-            match bridge.read_latest_assistant_message(&thread_id).await {
-                Ok(Some(reply)) => {
-                    let (raw_reply, patches) = extract_plan_updates(&reply);
-                    let spoken = if raw_reply.is_empty() {
-                        String::new()
-                    } else if let Some(summary) = summarize_t3_reply_for_speech(
-                        &app, &tts, &inner, &epoch, turn_epoch, &cancel, &user_text, &raw_reply,
-                    )
-                    .await
-                    {
-                        summary
-                    } else {
-                        if let Err(err) = tts.speak(SpeakRequest {
-                            text: raw_reply.clone(),
-                            interrupt: true,
-                            max_sentences: Some(3),
-                            length_scale: None,
-                            model_path: None,
-                        }) {
-                            warn!("Voice T3 reply TTS enqueue failed: {err}");
-                        }
-                        raw_reply
-                    };
-                    let payload = {
-                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        apply_plan_patches_locked(&mut st, patches);
-                        st.history.record_assistant_turn(spoken, false);
-                        if epoch.load(Ordering::Acquire) == turn_epoch
-                            && st.state != ConversationState::Off
-                            && st.state != ConversationState::Paused
-                        {
-                            st.state = ConversationState::Listening;
-                        }
-                        overlay_payload_locked(&st, true)
-                    };
-                    crate::overlay::update_voice_overlay(&app, payload);
-                }
-                Ok(None) => {
-                    let payload = {
-                        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        if epoch.load(Ordering::Acquire) == turn_epoch
-                            && st.state == ConversationState::Thinking
-                        {
-                            st.state = ConversationState::Listening;
-                        }
-                        overlay_payload_locked(&st, true)
-                    };
-                    crate::overlay::update_voice_overlay(&app, payload);
-                }
-                Err(err) => set_error(&app, &inner, &epoch, turn_epoch, err),
-            }
-            return;
         }
 
         let settings = get_settings(&app);
@@ -1116,57 +1253,160 @@ fn run_turn_async(
             return;
         };
 
+        let mut effective_system = system_prompt;
+        if let Some((_, ref tid)) = t3_target {
+            effective_system.push_str(&format!(
+                "\nYou are connected to active T3 Code thread '{tid}'. Use `read_t3_thread` to inspect the chat, `send_to_t3_thread` to send coding tasks/prompts asynchronously, and `delegate_t3_task` for background agents. Always summarize tool results in 1 to 3 short spoken sentences."
+            ));
+        }
+        if let Some(ref ws) = workspace_path {
+            effective_system.push_str(&format!(
+                "\nYou have read-only access to the local project workspace at '{}'. Use `search_workspace`, `read_workspace_file`, and `git_status` when the user asks about the code, and answer concisely in spoken language.",
+                ws.display()
+            ));
+        }
+
+        let mut messages: Vec<serde_json::Value> = Vec::with_capacity(turns.len() + 1);
+        if !effective_system.trim().is_empty() {
+            messages.push(json!({
+                "role": "system",
+                "content": effective_system,
+            }));
+        }
+        for turn in turns {
+            messages.push(json!({
+                "role": turn.role,
+                "content": turn.content,
+            }));
+        }
+
+        let tool_defs = voice_tool_definitions(workspace_path.is_some(), t3_target.is_some());
+        let tool_ctx = VoiceToolContext {
+            convo: app
+                .try_state::<Arc<VoiceConversationManager>>()
+                .map(|s| Arc::clone(s.inner())),
+            t3_bridge: t3_target.as_ref().map(|(b, _)| Arc::clone(b)),
+            bound_t3_thread_id: t3_target.as_ref().map(|(_, tid)| tid.clone()),
+            workspace_path: workspace_path.clone(),
+        };
+
         let mut chunker = ClauseChunker::new();
         let mut first_clause = true;
-        let tts_for_stream = Arc::clone(&tts);
-        let inner_for_stream = Arc::clone(&inner);
-        let epoch_for_stream = Arc::clone(&epoch);
-        let app_for_stream = app.clone();
+        let mut combined_text = String::new();
+        let mut final_err: Option<String> = None;
 
-        let result = send_chat_completion_stream(
-            &provider,
-            api_key,
-            &model,
-            system_prompt,
-            turns,
-            &cancel,
-            |delta| {
-                if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
-                    return false;
-                }
-                for clause in chunker.push_delta(delta) {
+        for round in 0..MAX_TOOL_ROUNDS {
+            if cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch {
+                break;
+            }
+            let tts_for_stream = Arc::clone(&tts);
+            let inner_for_stream = Arc::clone(&inner);
+            let epoch_for_stream = Arc::clone(&epoch);
+            let app_for_stream = app.clone();
+            let round_tools = if round + 1 < MAX_TOOL_ROUNDS {
+                Some(tool_defs.clone())
+            } else {
+                None
+            };
+
+            let step = send_chat_completion_stream_with_tools(
+                &provider,
+                api_key.clone(),
+                &model,
+                messages.clone(),
+                round_tools,
+                &cancel,
+                |delta| {
                     if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
                         return false;
                     }
-                    let interrupt = first_clause;
-                    first_clause = false;
-                    if let Err(err) = tts_for_stream.speak(SpeakRequest {
-                        text: clause,
-                        interrupt,
-                        max_sentences: None,
-                        length_scale: None,
-                        model_path: None,
-                    }) {
-                        warn!("Voice conversation TTS enqueue failed: {err}");
-                    } else {
-                        let payload = {
-                            let mut st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
-                            if st.state == ConversationState::Thinking {
-                                st.state = ConversationState::Speaking;
-                                Some(overlay_payload_locked(&st, true))
-                            } else {
-                                None
+                    for clause in chunker.push_delta(delta) {
+                        if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
+                            return false;
+                        }
+                        let interrupt = first_clause;
+                        first_clause = false;
+                        if let Err(err) = tts_for_stream.speak(SpeakRequest {
+                            text: clause,
+                            interrupt,
+                            max_sentences: None,
+                            length_scale: None,
+                            model_path: None,
+                        }) {
+                            warn!("Voice conversation TTS enqueue failed: {err}");
+                        } else {
+                            let payload = {
+                                let mut st =
+                                    inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
+                                if st.state == ConversationState::Thinking {
+                                    st.state = ConversationState::Speaking;
+                                    Some(overlay_payload_locked(&st, true))
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(payload) = payload {
+                                crate::overlay::update_voice_overlay(&app_for_stream, payload);
                             }
-                        };
-                        if let Some(payload) = payload {
-                            crate::overlay::update_voice_overlay(&app_for_stream, payload);
                         }
                     }
+                    true
+                },
+            )
+            .await;
+
+            match step {
+                Ok(turn_res) => {
+                    if !turn_res.text.is_empty() {
+                        if !combined_text.is_empty() {
+                            combined_text.push(' ');
+                        }
+                        combined_text.push_str(&turn_res.text);
+                    }
+                    if turn_res.tool_calls.is_empty() {
+                        break;
+                    }
+                    let assistant_tool_calls: Vec<serde_json::Value> = turn_res
+                        .tool_calls
+                        .iter()
+                        .map(|tc| {
+                            json!({
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.name,
+                                    "arguments": tc.arguments,
+                                }
+                            })
+                        })
+                        .collect();
+                    messages.push(json!({
+                        "role": "assistant",
+                        "content": if turn_res.text.is_empty() { serde_json::Value::Null } else { json!(turn_res.text) },
+                        "tool_calls": assistant_tool_calls,
+                    }));
+
+                    for tc in &turn_res.tool_calls {
+                        if cancel.load(Ordering::Acquire)
+                            || epoch.load(Ordering::Acquire) != turn_epoch
+                        {
+                            break;
+                        }
+                        debug!("Voice Brain calling tool '{}'", tc.name);
+                        let tool_out = execute_tool(&tc.name, &tc.arguments, &tool_ctx).await;
+                        messages.push(json!({
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": tool_out,
+                        }));
+                    }
                 }
-                true
-            },
-        )
-        .await;
+                Err(err) => {
+                    final_err = Some(err);
+                    break;
+                }
+            }
+        }
 
         let cancelled =
             cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch;
@@ -1182,6 +1422,11 @@ fn run_turn_async(
                 });
             }
         }
+
+        let result = match final_err {
+            Some(err) => Err(err),
+            None => Ok(combined_text),
+        };
 
         match result {
             Ok(full_text) => {

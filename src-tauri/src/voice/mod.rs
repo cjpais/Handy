@@ -7,6 +7,7 @@ pub mod plan;
 pub mod session;
 pub mod t3_bridge;
 pub mod text;
+pub mod tools;
 pub mod tts;
 
 pub use aec::AecMode;

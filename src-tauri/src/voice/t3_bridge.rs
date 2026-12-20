@@ -44,6 +44,12 @@ fn cached_token_slot() -> &'static Mutex<Option<String>> {
     CACHED_TOKEN.get_or_init(|| Mutex::new(None))
 }
 
+pub fn clear_cached_t3_token() {
+    *cached_token_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn find_t3_cli() -> Option<String> {
     if let Ok(path) = std::env::var("T3CODE_CLI_PATH") {
         if !path.trim().is_empty() && std::path::Path::new(&path).is_file() {
@@ -51,9 +57,13 @@ fn find_t3_cli() -> Option<String> {
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        let local = format!("{home}/.local/bin/t3");
-        if std::path::Path::new(&local).is_file() {
-            return Some(local);
+        for candidate in [
+            format!("{home}/.t3/bin/t3"),
+            format!("{home}/.local/bin/t3"),
+        ] {
+            if std::path::Path::new(&candidate).is_file() {
+                return Some(candidate);
+            }
         }
     }
     Some("t3".to_string())
@@ -211,6 +221,9 @@ impl T3Bridge {
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
         if !status.is_success() {
+            if status.as_u16() == 401 {
+                clear_cached_t3_token();
+            }
             return Err(format!(
                 "T3 MCP initialize returned HTTP {}",
                 status.as_u16()

@@ -14,6 +14,19 @@ pub struct ChatTurn {
     pub content: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamTurnResult {
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+}
+
 #[derive(Debug, Serialize)]
 struct ChatMessage {
     role: String,
@@ -906,6 +919,242 @@ where
     Ok(full_text)
 }
 
+fn merge_openai_tool_call_deltas(acc: &mut Vec<ToolCall>, value: &Value) {
+    let Some(deltas) = value
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|choice| choice.get("delta"))
+        .and_then(|delta| delta.get("tool_calls"))
+        .and_then(|tc| tc.as_array())
+    else {
+        return;
+    };
+
+    for item in deltas {
+        let idx = item
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(acc.len());
+        while acc.len() <= idx {
+            acc.push(ToolCall {
+                id: String::new(),
+                name: String::new(),
+                arguments: String::new(),
+            });
+        }
+        let slot = &mut acc[idx];
+        if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+            if !id.is_empty() {
+                slot.id = id.to_string();
+            }
+        }
+        if let Some(func) = item.get("function") {
+            if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
+                slot.name.push_str(name);
+            }
+            if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
+                slot.arguments.push_str(args);
+            }
+        }
+    }
+}
+
+/// Stream a chat completion with optional OpenAI-format function calling tools.
+/// Streams any spoken text deltas via `on_delta` while accumulating any tool calls.
+pub async fn send_chat_completion_stream_with_tools<F>(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    messages: Vec<Value>,
+    tools: Option<Vec<Value>>,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_delta: F,
+) -> Result<StreamTurnResult, String>
+where
+    F: FnMut(&str) -> bool,
+{
+    use futures_util::StreamExt;
+    use std::sync::atomic::Ordering;
+
+    if provider.api_format != PostProcessApiFormat::OpenAi {
+        // Fallback for non-OpenAI formats: extract system + turns and run regular stream.
+        let mut system_prompt = String::new();
+        let mut turns = Vec::new();
+        for msg in messages {
+            let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("user");
+            let content = msg
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if role == "system" {
+                system_prompt = content;
+            } else if !content.is_empty() {
+                turns.push(ChatTurn {
+                    role: if role == "tool" {
+                        "user".to_string()
+                    } else {
+                        role.to_string()
+                    },
+                    content,
+                });
+            }
+        }
+        let text = send_chat_completion_stream(
+            provider,
+            api_key,
+            model,
+            system_prompt,
+            turns,
+            cancel,
+            on_delta,
+        )
+        .await?;
+        return Ok(StreamTurnResult {
+            text,
+            tool_calls: Vec::new(),
+        });
+    }
+
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!("{base_url}/chat/completions");
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+    });
+    if let Some(tool_defs) = tools.filter(|t| !t.is_empty()) {
+        body["tools"] = Value::Array(tool_defs);
+        body["tool_choice"] = Value::String("auto".to_string());
+    }
+
+    let response = create_client(provider, &api_key)?
+        .post(&url)
+        .header("Accept", "text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| report_reqwest_error("Streaming tool-calling HTTP request failed", &e))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "Streaming API request failed with HTTP status {}",
+            status.as_u16()
+        ));
+    }
+
+    let is_plain_json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+    if is_plain_json {
+        let raw_bytes = read_bounded_response(
+            response,
+            |e| report_reqwest_error("Failed reading JSON response", &e),
+            || "Response exceeded maximum size".to_string(),
+        )
+        .await?;
+        let val: Value = serde_json::from_slice(&raw_bytes)
+            .map_err(|e| format!("Invalid JSON completion response: {e}"))?;
+        let msg = val
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|c| c.get("message"));
+        let text = msg
+            .and_then(|m| m.get("content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let mut tool_calls = Vec::new();
+        if let Some(arr) = msg
+            .and_then(|m| m.get("tool_calls"))
+            .and_then(|v| v.as_array())
+        {
+            for item in arr {
+                let id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let name = item
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let arguments = item
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}")
+                    .to_string();
+                if !name.is_empty() {
+                    tool_calls.push(ToolCall {
+                        id,
+                        name,
+                        arguments,
+                    });
+                }
+            }
+        }
+        if !text.is_empty() && !cancel.load(Ordering::Acquire) {
+            let _ = on_delta(&text);
+        }
+        return Ok(StreamTurnResult { text, tool_calls });
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut line_buf = String::new();
+    let mut result = StreamTurnResult::default();
+
+    while let Some(chunk_res) = stream.next().await {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        let chunk = chunk_res
+            .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
+        let text = String::from_utf8_lossy(&chunk);
+        line_buf.push_str(&text);
+
+        while let Some(newline_idx) = line_buf.find('\n') {
+            let line = line_buf[..newline_idx].trim_end_matches('\r').to_string();
+            line_buf.drain(..=newline_idx);
+
+            if let Some(data) = line.strip_prefix("data:") {
+                let trimmed = data.trim();
+                if trimmed.is_empty() || trimmed == "[DONE]" {
+                    continue;
+                }
+                if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                    merge_openai_tool_call_deltas(&mut result.tool_calls, &value);
+                    if let Some(delta) = value
+                        .get("choices")
+                        .and_then(|c| c.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|choice| choice.get("delta"))
+                        .and_then(|delta| delta.get("content"))
+                        .and_then(|content| content.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        result.text.push_str(delta);
+                        if cancel.load(Ordering::Acquire) || !on_delta(delta) {
+                            return Ok(result);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    result.tool_calls.retain(|tc| !tc.name.is_empty());
+    Ok(result)
+}
+
 /// Fetch available models from an OpenAI-compatible API
 /// Returns a list of model IDs
 pub async fn fetch_models(
@@ -1413,5 +1662,41 @@ mod tests {
         .await;
         assert_eq!(result, Ok("Привет! Чем помочь?".to_string()));
         assert_eq!(received, "Привет! Чем помочь?");
+    }
+
+    #[test]
+    fn merges_streaming_openai_tool_call_deltas() {
+        let mut acc = Vec::new();
+        let chunk1: Value = serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_123",
+                        "function": { "name": "read_workspace_file", "arguments": "{\"path\":" }
+                    }]
+                }
+            }]
+        });
+        let chunk2: Value = serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "function": { "arguments": "\"src/lib.rs\"}" }
+                    }]
+                }
+            }]
+        });
+        merge_openai_tool_call_deltas(&mut acc, &chunk1);
+        merge_openai_tool_call_deltas(&mut acc, &chunk2);
+        assert_eq!(
+            acc,
+            vec![ToolCall {
+                id: "call_123".to_string(),
+                name: "read_workspace_file".to_string(),
+                arguments: "{\"path\":\"src/lib.rs\"}".to_string(),
+            }]
+        );
     }
 }
