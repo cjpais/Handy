@@ -1,0 +1,274 @@
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager};
+
+use crate::voice::{
+    t3_bridge::{resolve_t3_connection, T3Bridge},
+    AecMode, ConversationMode, SpeakRequest, StartConversationRequest, TtsManager,
+    VoiceConversationManager,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceTaskDto {
+    pub task_id: String,
+    pub label: String,
+    pub child_thread_id: Option<String>,
+    pub work_state: String,
+    pub summary: Option<String>,
+    pub announced: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceT3ThreadDto {
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct VoiceUiState {
+    pub active: bool,
+    pub conversation_state: String,
+    pub mode: String,
+    pub turn_count: u32,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub t3_thread_id: Option<String>,
+    pub tts_state: String,
+    pub tts_speaking: bool,
+    pub piper_available: bool,
+    pub tts_model_path: Option<String>,
+    pub plan_title: String,
+    pub plan_goal: String,
+    pub plan_markdown: String,
+    pub plan_path: Option<String>,
+    pub tasks: Vec<VoiceTaskDto>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Type)]
+pub struct VoiceStartArgs {
+    pub mode: Option<String>,
+    pub t3_thread_id: Option<String>,
+    pub plan_path: Option<String>,
+    pub plan_title: Option<String>,
+    pub aec_mode: Option<String>,
+}
+
+fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    let tts = app
+        .try_state::<Arc<TtsManager>>()
+        .ok_or_else(|| "TTS manager unavailable".to_string())?;
+
+    let status = convo.status();
+    let tts_status = tts.status();
+    let (plan_path, plan, plan_markdown) = convo.get_plan();
+    let tasks = convo
+        .list_delegated_tasks()
+        .into_iter()
+        .map(|t| VoiceTaskDto {
+            task_id: t.task_id,
+            label: t.label,
+            child_thread_id: t.child_thread_id,
+            work_state: t.work_state,
+            summary: t.summary,
+            announced: t.announced,
+        })
+        .collect();
+
+    let conversation_state = serde_json::to_value(status.state)
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "off".to_string());
+    let mode = serde_json::to_value(status.mode)
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "brainstorm".to_string());
+    let tts_state = serde_json::to_value(tts_status.state)
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "idle".to_string());
+
+    Ok(VoiceUiState {
+        active: status.active,
+        conversation_state,
+        mode,
+        turn_count: status.turn_count as u32,
+        provider_id: status.provider_id,
+        model: status.model,
+        t3_thread_id: status.t3_thread_id,
+        tts_state,
+        tts_speaking: tts_status.speaking,
+        piper_available: tts_status.piper_available,
+        tts_model_path: tts_status.model_path,
+        plan_title: plan.title,
+        plan_goal: plan.goal,
+        plan_markdown,
+        plan_path,
+        tasks,
+        last_error: status.last_error.or(tts_status.last_error),
+    })
+}
+
+fn parse_mode(raw: Option<&str>) -> Option<ConversationMode> {
+    match raw.map(str::trim) {
+        Some("brainstorm") => Some(ConversationMode::Brainstorm),
+        Some("pair_programming") => Some(ConversationMode::PairProgramming),
+        Some("background_companion") => Some(ConversationMode::BackgroundCompanion),
+        _ => None,
+    }
+}
+
+fn parse_aec_mode(raw: Option<&str>) -> Option<AecMode> {
+    match raw.map(str::trim) {
+        Some("web_rtc_aec3") => Some(AecMode::WebRtcAec3),
+        Some("bypass") => Some(AecMode::Bypass),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_get_state(app: AppHandle) -> Result<VoiceUiState, String> {
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_start_conversation(
+    app: AppHandle,
+    args: VoiceStartArgs,
+) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+
+    let request = StartConversationRequest {
+        mode: parse_mode(args.mode.as_deref()),
+        t3_thread_id: args.t3_thread_id.filter(|s| !s.trim().is_empty()),
+        plan_path: args.plan_path.filter(|s| !s.trim().is_empty()),
+        plan_title: args.plan_title.filter(|s| !s.trim().is_empty()),
+        aec_mode: parse_aec_mode(args.aec_mode.as_deref()),
+        ..Default::default()
+    };
+    convo.start(request)?;
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_stop_conversation(app: AppHandle) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.stop();
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_send_turn(app: AppHandle, text: String) -> Result<VoiceUiState, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.send_text_turn(text)?;
+    build_ui_state(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_speak_test(app: AppHandle, text: String) -> Result<(), String> {
+    let tts = app
+        .try_state::<Arc<TtsManager>>()
+        .ok_or_else(|| "TTS manager unavailable".to_string())?;
+    tts.speak(SpeakRequest {
+        text,
+        interrupt: true,
+        max_sentences: None,
+        length_scale: None,
+        model_path: None,
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_stop_speaking(app: AppHandle) -> Result<(), String> {
+    let tts = app
+        .try_state::<Arc<TtsManager>>()
+        .ok_or_else(|| "TTS manager unavailable".to_string())?;
+    tts.stop_now("ui_stop");
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_list_t3_threads(limit: Option<u32>) -> Result<Vec<VoiceT3ThreadDto>, String> {
+    let conn = resolve_t3_connection(None, None)?;
+    let bridge = T3Bridge::new(conn)?;
+    let raw = bridge
+        .list_threads(limit.unwrap_or(15).clamp(1, 50) as usize)
+        .await?;
+    let threads = raw
+        .get("threads")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    Ok(threads
+        .into_iter()
+        .filter_map(|item| {
+            let id = item
+                .get("id")
+                .or_else(|| item.get("threadId"))
+                .and_then(|v| v.as_str())?
+                .to_string();
+            let title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Untitled thread")
+                .to_string();
+            let project = item
+                .get("projectTitle")
+                .or_else(|| item.get("project"))
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned);
+            Some(VoiceT3ThreadDto { id, title, project })
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_delegate_task(
+    app: AppHandle,
+    task: String,
+    label: Option<String>,
+    isolation: Option<String>,
+) -> Result<VoiceTaskDto, String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    let record = convo.delegate_task(task, label, isolation).await?;
+    Ok(VoiceTaskDto {
+        task_id: record.task_id,
+        label: record.label,
+        child_thread_id: record.child_thread_id,
+        work_state: record.work_state,
+        summary: record.summary,
+        announced: record.announced,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_cancel_task(app: AppHandle, task_id: String) -> Result<(), String> {
+    let convo = app
+        .try_state::<Arc<VoiceConversationManager>>()
+        .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
+    convo.cancel_delegated_task(&task_id).await
+}
