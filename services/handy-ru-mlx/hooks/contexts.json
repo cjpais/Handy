@@ -1,0 +1,20 @@
+{
+  "apps": {
+    "com.t3tools.t3code": "code",
+    "com.microsoft.vscode": "code",
+    "com.todesktop.230313mzl4w4u92": "code",
+    "com.apple.terminal": "code",
+    "com.googlecode.iterm2": "code",
+    "dev.zed.zed": "code",
+    "com.apple.dt.xcode": "code",
+    "com.google.chrome": "mixed",
+    "com.openai.codex": "mixed",
+    "com.tinyspeck.slackmacgap": "mixed",
+    "md.obsidian": "mixed",
+    "com.mitchellh.ghostty": "code",
+    "com.google.antigravity": "code",
+    "ru.keepcoder.telegram": "general"
+  },
+  "default": "general",
+  "blocked": ["ещё", "еще", "ищу", "мархи", "хайку", "линер", "настойки"]
+}

@@ -911,6 +911,31 @@ class Handler(BaseHTTPRequestHandler):
         global last
         received = time.monotonic()
 
+        if self.path == '/memory/event':
+            if not self.auth():
+                return
+            size = self._parse_len()
+            if not 0 < size <= 16384:
+                return self.reply({}, 400)
+            try:
+                event = json.loads(_read_exact(self.rfile, size) or b'')
+            except (ValueError, UnicodeError):
+                return self.reply({}, 400)
+            if personal is None or not hasattr(personal, 'metrics'):
+                return self.reply({}, 503)
+            if event == {'clear': True}:
+                return self.reply({'event': personal.metrics.exchange(event)})
+            if (not isinstance(event, dict) or not isinstance(event.get('digest'), str)
+                    or not re.fullmatch(r'[a-f0-9]{64}', event['digest'])):
+                return self.reply({}, 400)
+            if 'hits' in event:
+                hits = event['hits']
+                if (event.get('profile') not in ('general', 'code') or not isinstance(hits, list)
+                        or not all(isinstance(pair, list) and len(pair) == 2
+                                   and all(isinstance(word, str) for word in pair) for pair in hits)):
+                    return self.reply({}, 400)
+            return self.reply({'event': personal.metrics.exchange(event)})
+
         if self.path in ('/voice/original', '/voice/original_meta', '/voice/context'):
             origin = self.headers.get('Origin')
             size = self._parse_len()

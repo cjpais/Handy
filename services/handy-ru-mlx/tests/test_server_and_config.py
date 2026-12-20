@@ -81,6 +81,55 @@ class ServerAndLocalDefaultsTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_memory_event_requires_auth_and_consumes_a_match_once(self) -> None:
+        port = self._start_server({"token": "test-token", "ticket_dir": str(self.tmp_path)})
+        key = {"digest": hashlib.sha256(b"test").hexdigest()}
+        hits = [["тест", "test"]]
+        event = dict(key, profile="code", hits=hits)
+
+        def send(payload, token="test-token"):
+            status, _, data = self._request(port, "POST", "/memory/event", json.dumps(payload).encode(),
+                                            {"Authorization": "Bearer " + token})
+            return status, json.loads(data)
+
+        self.assertEqual(send(event, "wrong")[0], 401)
+        self.assertEqual(send(dict(event, hits=[1]))[0], 400)
+        self.assertEqual(send(event), (200, {"event": None}))
+        self.assertEqual(send({"digest": "0" * 64}), (200, {"event": None}))
+        self.assertEqual(send(key), (200, {"event": ["code", hits]}))
+        self.assertEqual(send(key), (200, {"event": None}))
+
+    def test_short_paste_invalidates_the_previous_match_without_disk_writes(self) -> None:
+        metrics = server.personal.metrics
+        with mock.patch.object(metrics, "root", self.tmp_path), mock.patch.object(metrics, "request", metrics.exchange):
+            metrics.record("a short phrase", "code", [["test", "word"]])
+            metrics.record("next", "general", [])
+            self.assertIsNone(metrics.correction("a short phrase"))
+            with metrics.connect() as db:
+                self.assertEqual(db.execute("SELECT * FROM counts").fetchall(), [])
+            self.assertFalse((self.tmp_path / "metrics.db").exists())
+
+    def test_repeated_edits_do_not_rewrite_future_quantities(self) -> None:
+        for profile in ("general", "code"):
+            state = {"enabled": True, "rules": []}
+            with mock.patch.object(server.personal.metrics, "correction", return_value=(profile, [])):
+                for _ in range(3):
+                    server.personal.observe("send forty items", "send fifty items", state)
+            self.assertEqual(state["rules"][0]["state"], "pending")
+            self.assertEqual(server.personal.apply("send forty items", state, profile)[0], "send forty items")
+
+    def test_context_profiles_and_scoped_rules(self) -> None:
+        metrics = server.personal.metrics
+        with mock.patch.object(metrics.subprocess, "check_output", return_value='bundleID="com.google.Chrome"'):
+            self.assertEqual(metrics.profile("обсудим планы"), "general")
+            self.assertEqual(metrics.profile("проверь git"), "code")
+        state = {"enabled": True, "rules": [
+            {"a": "пример", "b": "Example", "scope": "code", "state": "active"},
+        ]}
+        self.assertEqual(server.personal.apply("пример", state, "general")[0], "пример")
+        self.assertEqual(server.personal.apply("пример", state, "code")[0], "Example")
+        self.assertEqual(server.personal.apply("пример.py", state, "code")[0], "пример.py")
+
     def test_voice_translate_waits_for_content_before_returning_success(self) -> None:
         port = self._start_server({"ticket_dir": str(self.tmp_path)})
         for deltas, expected in [([], 502), ([""], 502), (["", "Про", "верка"], 200)]:

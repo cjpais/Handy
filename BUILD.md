@@ -91,6 +91,8 @@ bun run install:local
 The editor installer downloads GigaAM and Qwen and registers a per-user LaunchAgent.
 The app installer builds, signs and launches `/Applications/Handy.app`.
 Use `bun run install:local` alone for later app rebuilds.
+After changes to the editor or hooks, run `bun run install:editor` too.
+See [Set up dictation contexts and live translation](services/handy-ru-mlx/README.md).
 This fork has no signed update feed, so it skips automatic updates.
 
 The editor and transcription hook come from [handy-ru-mlx at 89e52cf](https://github.com/dadg-tech/handy-ru-mlx/tree/89e52cf5d3a238d86e513c7d68a7b10ba9748683).

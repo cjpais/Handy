@@ -107,6 +107,11 @@ class InstallStagingAndUpgradeTests(unittest.TestCase):
         self.assertIn(str(self.tmp_home), plist_text)
         self.assertNotIn("__HOME__", plist_text)
 
+        # Make the profile deterministic even on a developer desktop.
+        self.assertTrue((self.hooks_dir / "metrics.py").is_file())
+        contexts = self.hooks_dir / "contexts.json"
+        self.assertEqual(json.loads(contexts.read_text())["apps"]["com.t3tools.t3code"], "code")
+        contexts.write_text(json.dumps({"apps": {}, "default": "code", "blocked": []}))
         # Smoke-test staged transcription hook
         hook_run = subprocess.run(
             [str(hook_bin)],

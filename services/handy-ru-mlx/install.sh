@@ -105,7 +105,7 @@ report_status() {
 }
 
 echo "[hooks] Installing transcription hook and RU IT dictionary..."
-for f in personal.py ru.json; do
+for f in contexts.json metrics.py personal.py ru.json; do
   st="$("$PYTHON_BIN" "$HELPERS" install-file \
     --src "$ROOT_DIR/hooks/$f" \
     --dst "$HOOKS_DIR/$f" \
