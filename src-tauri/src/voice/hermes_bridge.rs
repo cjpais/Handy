@@ -182,7 +182,7 @@ impl DelegatedApproval {
             description: value["description"].as_str().unwrap_or_default().to_owned(),
             command: wire_text(value, "command"),
             choices: serde_json::from_value(value["choices"].clone()).ok()?,
-            request_id: wire_text(value, "prompt_id").or_else(|| wire_text(value, "request_id")),
+            request_id: approval_request_id(value),
             execution_generation: value["execution_generation"].as_u64(),
         })
     }
@@ -219,6 +219,12 @@ fn wire_text(value: &Value, key: &str) -> Option<String> {
     value[key].as_str().and_then(nonempty)
 }
 
+fn approval_request_id(value: &Value) -> Option<String> {
+    wire_text(value, "prompt_id")
+        .or_else(|| wire_text(value, "request_id"))
+        .or_else(|| wire_text(value, "approval_id"))
+}
+
 fn parse_run_event(data: &str) -> Result<Option<HermesRunEvent>, String> {
     let value: Value =
         serde_json::from_str(data).map_err(|_| "Invalid JSON in Hermes run stream")?;
@@ -230,7 +236,7 @@ fn parse_run_event(data: &str) -> Result<Option<HermesRunEvent>, String> {
             DelegatedApproval::from_wire(&value).map(HermesRunEvent::ApprovalRequest)
         }
         Some("approval.responded" | "approval.settled") => Some(HermesRunEvent::ApprovalSettled {
-            request_id: wire_text(&value, "prompt_id").or_else(|| wire_text(&value, "request_id")),
+            request_id: approval_request_id(&value),
         }),
         Some(
             name @ ("run.completed"
@@ -424,19 +430,27 @@ impl HermesBridge {
         .await
     }
 
-    pub async fn start_run(&self, input: &str) -> Result<String, String> {
+    pub async fn start_run(
+        &self,
+        input: &str,
+        instructions: Option<&str>,
+    ) -> Result<String, String> {
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| "Could not generate Hermes run idempotency key")?;
         let key = format!("{:032x}", u128::from_be_bytes(bytes));
         let request = || async {
-            let response = self
+            let mut body = json!({"model": self.config.model, "input": input});
+            let request = self
                 .request(Method::POST, "/v1/runs")
                 .timeout(RUN_REQUEST_TIMEOUT)
-                .header("Idempotency-Key", &key)
-                .header("X-Hermes-Session-Key", HYBRID_SESSION_KEY)
-                .json(&json!({"model": self.config.model, "input": input}))
-                .send()
-                .await?;
+                .header("Idempotency-Key", &key);
+            let request = if let Some(instructions) = instructions {
+                body["instructions"] = json!(instructions);
+                request
+            } else {
+                request.header("X-Hermes-Session-Key", HYBRID_SESSION_KEY)
+            };
+            let response = request.json(&body).send().await?;
             response.error_for_status()?.json::<Value>().await
         };
         let response = match request().await {

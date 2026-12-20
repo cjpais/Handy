@@ -349,15 +349,19 @@ pub fn resolve_piper_model_for_text(
             SpeechLanguage::Russian => ["ru_", "ru-"],
             SpeechLanguage::English => ["en_", "en-"],
         };
+        let matches_language = |path: &Path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+        };
+        if let Some(model) = configured_model.filter(|path| matches_language(path)) {
+            return Some(model.to_path_buf());
+        }
         if let Some(model) = [piper_dir, configured_dir]
             .into_iter()
             .flatten()
             .flat_map(installed_piper_models)
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
-            })
+            .filter(|path| matches_language(path))
             .min()
         {
             return Some(model);
@@ -491,6 +495,22 @@ mod tests {
             resolve_piper_model_for_text(Some(app_dir.path()), None, "42"),
             Some(russian)
         );
+    }
+
+    #[test]
+    fn prefers_configured_voice_for_its_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let configured = dir.path().join("en_US-z.onnx");
+        let earlier_english = dir.path().join("en_US-a.onnx");
+        let russian = dir.path().join("ru_RU-a.onnx");
+        for path in [&configured, &earlier_english, &russian] {
+            fs::write(path, b"model").unwrap();
+        }
+        let resolve =
+            |text| resolve_piper_model_for_text(Some(dir.path()), Some(&configured), text);
+
+        assert_eq!(resolve("Hello"), Some(configured.clone()));
+        assert_eq!(resolve("Привет"), Some(russian));
     }
 
     #[test]

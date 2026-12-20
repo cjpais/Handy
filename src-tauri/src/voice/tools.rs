@@ -157,11 +157,6 @@ pub fn voice_tool_definitions(
                 "parameters":{"type":"object","properties":{"task_id":{"type":"string"},"instruction":{"type":"string"}},"required":["instruction"]}
             }}),
             json!({"type":"function","function":{
-                "name":"approve_hermes_task",
-                "description":"Respond to a pending Hermes approval only when the user explicitly authorizes the displayed action and scope or asks to deny it. Use hermes_status to inspect the pending request. Omit task_id to select the latest task awaiting approval.",
-                "parameters":{"type":"object","properties":{"task_id":{"type":"string"},"request_id":{"type":"string","description":"The pending approval's request ID from hermes_status, if known."},"decision":{"type":"string","enum":["once","session","always","deny"]}},"required":["decision"]}
-            }}),
-            json!({"type":"function","function":{
                 "name":"hermes_status",
                 "description":"Check Hermes Gateway health and list active Hermes background tasks.",
                 "parameters":{"type":"object","properties":{}}
@@ -254,11 +249,9 @@ fn get_or_create_bridge(ctx: &VoiceToolContext) -> Result<Arc<T3Bridge>, String>
 pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) -> String {
     let args: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| json!({}));
     let result: Result<String, String> = match name {
-        "ask_hermes"
-        | "delegate_hermes_task"
-        | "steer_hermes_task"
-        | "approve_hermes_task"
-        | "hermes_status" => execute_hermes_tool(name, &args, ctx).await,
+        "ask_hermes" | "delegate_hermes_task" | "steer_hermes_task" | "hermes_status" => {
+            execute_hermes_tool(name, &args, ctx).await
+        }
         "save_voice_record" => save_voice_record(raw_args, ctx).await,
         "draw_diagram" => {
             let id = args
@@ -474,8 +467,8 @@ async fn save_voice_record(raw_args: &str, ctx: &VoiceToolContext) -> Result<Str
             .await
             .map(|record| {
                 format!(
-                    "Started Hermes task '{}' (id={}).",
-                    record.label, record.task_id
+                    "Voice session promotion '{}' is {}. See the Voice Mode task list for review (id={}).",
+                    record.label, record.work_state, record.task_id
                 )
             }),
         _ => Err("Save target must be archive, kb, or wiki".into()),
@@ -530,7 +523,7 @@ async fn execute_hermes_tool(
                 record.label, record.task_id
             ))
         }
-        "steer_hermes_task" | "approve_hermes_task" => {
+        "steer_hermes_task" => {
             let convo = ctx
                 .convo
                 .as_ref()
@@ -539,16 +532,9 @@ async fn execute_hermes_tool(
                 return Err("Hermes control cancelled".into());
             }
             let task_id = args.get("task_id").and_then(Value::as_str);
-            if name == "steer_hermes_task" {
-                convo
-                    .steer_hermes_task(task_id, field("instruction"))
-                    .await?;
-            } else {
-                let request_id = args.get("request_id").and_then(Value::as_str);
-                convo
-                    .approve_hermes_task(task_id, field("decision"), request_id)
-                    .await?;
-            }
+            convo
+                .steer_hermes_task(task_id, field("instruction"))
+                .await?;
             Ok(json!({"ok": true}).to_string())
         }
         "hermes_status" => {
@@ -687,12 +673,12 @@ mod tests {
         let connected = names(true);
         let disconnected = names(false);
         assert!(connected.iter().any(|name| name == "delegate_t3_task"));
+        assert!(!connected.iter().any(|name| name == "approve_hermes_task"));
         for name in [
             "ask_hermes",
             "delegate_hermes_task",
             "hermes_status",
             "steer_hermes_task",
-            "approve_hermes_task",
         ] {
             assert!(connected.iter().any(|tool| tool == name));
             assert!(!disconnected.iter().any(|tool| tool == name));

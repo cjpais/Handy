@@ -714,7 +714,7 @@ export const VoiceModeSettings: React.FC = () => {
                     {task.label} · <span>{task.work_state}</span>
                   </div>
                   {task.summary && (
-                    <div className="text-text-secondary break-words">
+                    <div className="text-text-secondary whitespace-pre-wrap break-words">
                       {task.summary}
                     </div>
                   )}

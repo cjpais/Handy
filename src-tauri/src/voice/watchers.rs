@@ -248,6 +248,7 @@ impl VoiceConversationManager {
         let (state, reply) = if let Some(terminal) = terminal {
             terminal
         } else {
+            let mut poll_failures = 0;
             loop {
                 let deadline = {
                     let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -258,34 +259,49 @@ impl VoiceConversationManager {
                 };
                 if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                     warn!("Hermes did not confirm that run {id} stopped");
-                    break ("unknown_outcome".to_owned(), None);
+                    break (
+                        "unknown_outcome".into(),
+                        Some("Hermes did not confirm that the run stopped.".into()),
+                    );
                 }
                 match bridge.run_status(&id).await {
-                    Ok(status) => match status["status"].as_str() {
-                        Some(
-                            state @ ("completed" | "failed" | "cancelled" | "interrupted"
-                            | "unknown_outcome"),
-                        ) => {
-                            let reply = ["output", "error", "turn_exit_reason"]
-                                .into_iter()
-                                .find_map(|key| {
-                                    status[key].as_str().filter(|text| !text.trim().is_empty())
-                                });
-                            break (state.to_owned(), reply.map(str::to_owned));
+                    Ok(status) => {
+                        poll_failures = 0;
+                        match status["status"].as_str() {
+                            Some(
+                                state @ ("completed" | "failed" | "cancelled" | "interrupted"
+                                | "unknown_outcome"),
+                            ) => {
+                                let reply = ["output", "error", "turn_exit_reason"]
+                                    .into_iter()
+                                    .find_map(|key| {
+                                        status[key].as_str().filter(|text| !text.trim().is_empty())
+                                    });
+                                break (state.to_owned(), reply.map(str::to_owned));
+                            }
+                            Some("waiting_for_approval") => {
+                                let approval = status["pending_controls"]
+                                    .as_array()
+                                    .and_then(|prompts| {
+                                        prompts.iter().find(|prompt| prompt["kind"] == "approval")
+                                    })
+                                    .and_then(DelegatedApproval::from_wire)
+                                    .or_else(|| DelegatedApproval::from_wire(&status["approval"]));
+                                self.set_hermes_approval(&id, approval);
+                            }
+                            _ => self.set_hermes_approval(&id, None),
                         }
-                        Some("waiting_for_approval") => {
-                            let approval = status["pending_controls"]
-                                .as_array()
-                                .and_then(|prompts| {
-                                    prompts.iter().find(|prompt| prompt["kind"] == "approval")
-                                })
-                                .and_then(DelegatedApproval::from_wire)
-                                .or_else(|| DelegatedApproval::from_wire(&status["approval"]));
-                            self.set_hermes_approval(&id, approval);
+                    }
+                    Err(err) => {
+                        poll_failures += 1;
+                        debug!("Hermes run status unavailable: {err}");
+                        if err == "Hermes Gateway returned HTTP 404" || poll_failures >= 6 {
+                            break (
+                                "unknown_outcome".into(),
+                                Some(format!("Could not confirm Hermes run outcome: {err}")),
+                            );
                         }
-                        _ => self.set_hermes_approval(&id, None),
-                    },
-                    Err(err) => debug!("Hermes run status unavailable: {err}"),
+                    }
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
@@ -314,7 +330,7 @@ impl VoiceConversationManager {
         };
         publish_voice_overlay_and_event(&self.app, payload, false);
 
-        if stopping {
+        if stopping || state == "unknown_outcome" {
             return;
         }
         let announcement_epoch = loop {

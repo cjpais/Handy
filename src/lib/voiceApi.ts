@@ -142,9 +142,9 @@ export const voiceApi = {
     invoke<void>("voice_steer_hermes_task", { instruction, taskId }),
   approveHermesTask: (
     decision: HermesApprovalDecision,
-    taskId: string | null = null,
-    requestId: string | null = null,
+    taskId: string,
+    approvalId: string,
   ) =>
-    invoke<void>("voice_approve_hermes_task", { decision, taskId, requestId }),
+    invoke<void>("voice_approve_hermes_task", { decision, taskId, approvalId }),
   cancelTask: (taskId: string) => invoke<void>("voice_cancel_task", { taskId }),
 };

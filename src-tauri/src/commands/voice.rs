@@ -589,15 +589,15 @@ pub async fn voice_steer_hermes_task(
 #[specta::specta]
 pub async fn voice_approve_hermes_task(
     app: AppHandle,
-    task_id: Option<String>,
+    task_id: String,
     decision: String,
-    request_id: Option<String>,
+    approval_id: String,
 ) -> Result<(), String> {
     let convo = app
         .try_state::<Arc<VoiceConversationManager>>()
         .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
     convo
-        .approve_hermes_task(task_id.as_deref(), &decision, request_id.as_deref())
+        .approve_hermes_task(&task_id, &decision, &approval_id)
         .await
 }
 

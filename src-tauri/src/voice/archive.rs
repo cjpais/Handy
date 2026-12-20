@@ -189,6 +189,35 @@ fn write_record(
     unreachable!("archive filename sequence exhausted")
 }
 
+pub fn create_immutable_snapshot(dir: &Path, source_path: &Path) -> Result<PathBuf, String> {
+    let copy = || -> io::Result<PathBuf> {
+        let stem = source_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Invalid archive filename")
+            })?;
+        let snapshots = dir.join("snapshots");
+        fs::create_dir_all(&snapshots)?;
+        let snapshots = snapshots.canonicalize()?;
+        let mut source = fs::File::open(source_path)?;
+        let mut snapshot = tempfile::NamedTempFile::new_in(&snapshots)?;
+        io::copy(&mut source, &mut snapshot)?;
+        for timestamp_ms in Utc::now().timestamp_millis().. {
+            let path = snapshots.join(format!("{stem}-{timestamp_ms}.md"));
+            match snapshot.persist_noclobber(&path) {
+                Ok(_) => return Ok(path),
+                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                    snapshot = error.file;
+                }
+                Err(error) => return Err(error.error),
+            }
+        }
+        unreachable!("snapshot timestamp sequence exhausted")
+    };
+    copy().map_err(|err| format!("Could not snapshot the voice archive: {err}"))
+}
+
 fn render_body(snapshot: &VoiceSessionSnapshot<'_>) -> String {
     use std::fmt::Write as _;
     let mut body = format!(
@@ -489,6 +518,35 @@ mod tests {
             find_session_record(dir.path(), &later.id).unwrap().title,
             new_plan.title
         );
+    }
+
+    #[test]
+    fn snapshots_survive_live_archive_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let original_plan = LivingPlanDocument::new("Original plan");
+        let record = save_session_record(dir.path(), &snapshot(&original_plan, &[], &[])).unwrap();
+        let source = Path::new(&record.path);
+        let original = fs::read(source).unwrap();
+        let first = create_immutable_snapshot(dir.path(), source).unwrap();
+
+        let revised_plan = LivingPlanDocument::new("Revised plan");
+        update_session_record(dir.path(), &snapshot(&revised_plan, &[], &[]), &record).unwrap();
+        let second = create_immutable_snapshot(dir.path(), source).unwrap();
+
+        assert_eq!(
+            first.parent(),
+            Some(
+                dir.path()
+                    .canonicalize()
+                    .unwrap()
+                    .join("snapshots")
+                    .as_path()
+            )
+        );
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first).unwrap(), original);
+        assert_eq!(fs::read(second).unwrap(), fs::read(source).unwrap());
+        assert_eq!(list_session_records(dir.path(), 10).len(), 1);
     }
 
     #[test]

@@ -181,12 +181,12 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
 
   const handleHermesApproval = async (
     taskId: string,
-    requestId: string,
+    approvalId: string,
     decision: "once" | "deny",
   ) => {
     setSendingApproval(true);
     try {
-      await voiceApi.approveHermesTask(decision, taskId, requestId);
+      await voiceApi.approveHermesTask(decision, taskId, approvalId);
       await onRefresh();
     } catch (error) {
       notify({ title: t(k("actionFailed")), detail: String(error) });
@@ -367,7 +367,7 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
               progress,
               pending_approval: approval,
             }) => {
-              const requestId = approval?.request_id;
+              const approvalId = approval?.request_id;
               return (
                 <li key={taskId} className="min-w-0 space-y-2 text-xs">
                   <div className="flex flex-wrap items-baseline gap-x-2">
@@ -392,7 +392,7 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
                             {approval.command}
                           </pre>
                         )}
-                      {requestId && (
+                      {approvalId && (
                         <div className="flex gap-2">
                           {approval.choices.includes("once") && (
                             <Button
@@ -400,7 +400,7 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
                               variant="secondary"
                               disabled={sendingApproval}
                               onClick={() =>
-                                handleHermesApproval(taskId, requestId, "once")
+                                handleHermesApproval(taskId, approvalId, "once")
                               }
                             >
                               {t(k("hermesApproveOnce"))}
@@ -412,7 +412,7 @@ export const VoiceCanvas: React.FC<VoiceCanvasProps> = ({
                               variant="secondary"
                               disabled={sendingApproval}
                               onClick={() =>
-                                handleHermesApproval(taskId, requestId, "deny")
+                                handleHermesApproval(taskId, approvalId, "deny")
                               }
                             >
                               {t(k("hermesDeny"))}

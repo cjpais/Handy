@@ -35,8 +35,11 @@ fn voice_turn_busy(app: &AppHandle) -> bool {
         ConversationState, VoiceConversationManager, VoiceSessionManager, VoiceSessionState,
     };
 
-    app.try_state::<Arc<AudioRecordingManager>>()
-        .is_some_and(|audio| audio.is_recording())
+    app.try_state::<crate::TranscriptionCoordinator>()
+        .is_some_and(|coordinator| coordinator.is_busy())
+        || app
+            .try_state::<Arc<AudioRecordingManager>>()
+            .is_some_and(|audio| audio.is_recording())
         || app
             .try_state::<Arc<VoiceSessionManager>>()
             .is_some_and(|session| {

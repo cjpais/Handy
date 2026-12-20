@@ -3,6 +3,7 @@
 //! far-end PCM tap ready for Phase 2 echo cancellation.
 
 use super::{
+    convo::VOICE_STATE_CHANGED,
     piper::{
         detect_speech_language, find_piper_binary, find_piper_model, read_model_sample_rate,
         resolve_piper_config, resolve_piper_model_for_text, CancelToken, PcmChunk, PiperConfig,
@@ -29,7 +30,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 fn split_bilingual_clauses(sentence: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
@@ -314,6 +315,7 @@ impl Default for VoiceState {
 }
 
 struct Shared {
+    app: Option<AppHandle>,
     state: Mutex<VoiceState>,
     wake: Condvar,
     /// Lock-free mirror of `state.playback_state != PlaybackState::Idle`
@@ -327,6 +329,12 @@ struct Shared {
 }
 
 impl Shared {
+    fn emit_state_changed(&self) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(VOICE_STATE_CHANGED, ());
+        }
+    }
+
     fn stop_active_handles(&self) {
         if let Some(cancel) = self
             .active_cancel
@@ -348,7 +356,6 @@ impl Shared {
 }
 
 pub struct TtsManager {
-    app: Option<AppHandle>,
     shared: Arc<Shared>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -365,6 +372,7 @@ impl TtsManager {
 
     fn with_output(app: Option<AppHandle>, output: Arc<dyn AudioOutput>) -> Self {
         let shared = Arc::new(Shared {
+            app,
             state: Mutex::new(VoiceState::default()),
             wake: Condvar::new(),
             active: AtomicBool::new(false),
@@ -382,7 +390,6 @@ impl TtsManager {
             .expect("spawn voice-tts-worker");
 
         Self {
-            app,
             shared,
             worker: Mutex::new(Some(handle)),
         }
@@ -405,6 +412,7 @@ impl TtsManager {
     /// Enqueue spoken output using the local Piper voices.
     pub fn speak(&self, request: SpeakRequest) -> Result<VoiceStatus, String> {
         let app = self
+            .shared
             .app
             .as_ref()
             .ok_or_else(|| "TtsManager has no AppHandle".to_string())?;
@@ -494,7 +502,7 @@ impl TtsManager {
             state.epoch
         };
 
-        state.last_error = None;
+        let cleared_error = state.last_error.take().is_some();
         for (sentence, synthesizer) in utterances {
             state.pending.push_back(QueuedUtterance {
                 sentence,
@@ -505,7 +513,8 @@ impl TtsManager {
             });
         }
 
-        if state.playback_state == PlaybackState::Idle {
+        let started = state.playback_state == PlaybackState::Idle;
+        if started {
             state.playback_state = PlaybackState::Speaking;
             self.shared.active.store(true, Ordering::Release);
         }
@@ -513,6 +522,9 @@ impl TtsManager {
         let snapshot = self.snapshot_locked(&state);
         drop(state);
         self.shared.wake.notify_all();
+        if started || cleared_error {
+            self.shared.emit_state_changed();
+        }
         Ok(snapshot)
     }
 
@@ -540,6 +552,7 @@ impl TtsManager {
         self.shared.wake.notify_all();
 
         if was_active {
+            self.shared.emit_state_changed();
             info!(
                 "Voice TTS interrupted (reason={reason}, epoch={new_epoch}, latency={latency_us}us)"
             );
@@ -565,12 +578,16 @@ impl TtsManager {
             playback.pause();
         }
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.playback_state == PlaybackState::Speaking {
+        let changed = state.playback_state == PlaybackState::Speaking;
+        if changed {
             state.playback_state = PlaybackState::Paused;
         }
         let snapshot = self.snapshot_locked(&state);
         drop(state);
         self.shared.wake.notify_all();
+        if changed {
+            self.shared.emit_state_changed();
+        }
         snapshot
     }
 
@@ -586,13 +603,17 @@ impl TtsManager {
             playback.resume();
         }
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.playback_state == PlaybackState::Paused {
+        let changed = state.playback_state == PlaybackState::Paused;
+        if changed {
             state.playback_state = PlaybackState::Speaking;
             self.shared.active.store(true, Ordering::Release);
         }
         let snapshot = self.snapshot_locked(&state);
         drop(state);
         self.shared.wake.notify_all();
+        if changed {
+            self.shared.emit_state_changed();
+        }
         snapshot
     }
 
@@ -617,7 +638,7 @@ impl TtsManager {
     }
 
     fn probe_piper(&self) -> (bool, Option<PathBuf>) {
-        let Some(app) = &self.app else {
+        let Some(app) = &self.shared.app else {
             return (false, None);
         };
         let settings = get_settings(app);
@@ -693,6 +714,10 @@ fn run_worker(shared: Arc<Shared>) {
                     state.playback_state = PlaybackState::Idle;
                     state.current_sentence = None;
                     shared.active.store(false, Ordering::Release);
+                    drop(state);
+                    shared.emit_state_changed();
+                    state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                    continue;
                 }
                 state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
             }
@@ -726,6 +751,8 @@ fn run_worker(shared: Arc<Shared>) {
                         state.pending.clear();
                         state.playback_state = PlaybackState::Idle;
                         shared.active.store(false, Ordering::Release);
+                        drop(state);
+                        shared.emit_state_changed();
                     }
                     *shared
                         .active_cancel
@@ -791,6 +818,8 @@ fn run_worker(shared: Arc<Shared>) {
                     state.pending.clear();
                     state.playback_state = PlaybackState::Idle;
                     shared.active.store(false, Ordering::Release);
+                    drop(state);
+                    shared.emit_state_changed();
                 }
             }
             *shared
@@ -834,6 +863,8 @@ fn run_worker(shared: Arc<Shared>) {
             if state.pending.is_empty() {
                 state.playback_state = PlaybackState::Idle;
                 shared.active.store(false, Ordering::Release);
+                drop(state);
+                shared.emit_state_changed();
             }
         }
     }

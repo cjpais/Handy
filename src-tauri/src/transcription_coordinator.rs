@@ -4,6 +4,7 @@ use crate::settings::ShortcutActivation;
 use log::{debug, error, warn};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -585,6 +586,7 @@ impl CoordinatorState {
 /// returned [`Effect`]s.
 pub struct TranscriptionCoordinator {
     tx: Sender<Command>,
+    busy: Arc<AtomicBool>,
 }
 
 pub fn is_transcribe_binding(id: &str) -> bool {
@@ -597,6 +599,8 @@ pub fn is_transcribe_binding(id: &str) -> bool {
 impl TranscriptionCoordinator {
     pub fn new(app: AppHandle) -> Self {
         let (tx, rx) = mpsc::channel();
+        let busy = Arc::new(AtomicBool::new(false));
+        let worker_busy = Arc::clone(&busy);
 
         thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -609,11 +613,13 @@ impl TranscriptionCoordinator {
                             Err(mpsc::RecvTimeoutError::Timeout) => {
                                 let was_locked = state.is_recording_locked();
                                 if let Some(effect) = state.on_grace_expired() {
-                                    run_effect(&app, &mut state, effect);
+                                    run_effect(&app, &mut state, effect, &worker_busy);
                                 }
                                 if !was_locked && state.is_recording_locked() {
                                     emit_recording_phase(&app, RecordingPhase::Locked);
                                 }
+                                worker_busy
+                                    .store(!matches!(state.stage, Stage::Idle), Ordering::Release);
                                 continue;
                             }
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -634,7 +640,7 @@ impl TranscriptionCoordinator {
                             // tap into a hold (#2089).
                             let now = input.received_at;
                             if let Some(effect) = state.on_input(input, now) {
-                                run_effect(&app, &mut state, effect);
+                                run_effect(&app, &mut state, effect, &worker_busy);
                             }
                         }
                         Command::Cancel {
@@ -651,13 +657,14 @@ impl TranscriptionCoordinator {
                         }
                         Command::ProcessingFinished => {
                             if let Some(effect) = state.on_processing_finished() {
-                                run_effect(&app, &mut state, effect);
+                                run_effect(&app, &mut state, effect, &worker_busy);
                             }
                         }
                     }
                     if !was_locked && state.is_recording_locked() {
                         emit_recording_phase(&app, RecordingPhase::Locked);
                     }
+                    worker_busy.store(!matches!(state.stage, Stage::Idle), Ordering::Release);
                     if matches!(state.stage, Stage::Idle) {
                         if let Some(session) =
                             app.try_state::<std::sync::Arc<crate::voice::VoiceSessionManager>>()
@@ -668,12 +675,17 @@ impl TranscriptionCoordinator {
                 }
                 debug!("Transcription coordinator exited");
             }));
+            worker_busy.store(false, Ordering::Release);
             if let Err(e) = result {
                 error!("Transcription coordinator panicked: {e:?}");
             }
         });
 
-        Self { tx }
+        Self { tx, busy }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
     }
 
     /// Send a keyboard input event for a transcribe binding. `hold_threshold`
@@ -754,7 +766,9 @@ impl TranscriptionCoordinator {
     }
 }
 
-fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect) {
+fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect, busy: &AtomicBool) {
+    // Mark busy before the effect touches the microphone or starts the paste pipeline.
+    busy.store(true, Ordering::Release);
     match effect {
         Effect::Start {
             binding_id,

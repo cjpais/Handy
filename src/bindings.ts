@@ -104,9 +104,9 @@ async voiceSteerHermesTask(taskId: string | null, instruction: string) : Promise
     else return { status: "error", error: e  as any };
 }
 },
-async voiceApproveHermesTask(taskId: string | null, decision: string, requestId: string | null) : Promise<Result<null, string>> {
+async voiceApproveHermesTask(taskId: string, decision: string, approvalId: string) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("voice_approve_hermes_task", { taskId, decision, requestId }) };
+    return { status: "ok", data: await TAURI_INVOKE("voice_approve_hermes_task", { taskId, decision, approvalId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
