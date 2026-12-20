@@ -8,6 +8,12 @@ use std::error::Error as StdError;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Serialize)]
 struct ChatMessage {
     role: String,
@@ -690,6 +696,155 @@ async fn send_anthropic_message(
     }
 
     Ok(message.into_text())
+}
+
+/// Parse a single SSE `data:` payload line into a text delta for OpenAI or Anthropic streams.
+/// Returns `Ok(Some(text))` for a content delta, `Ok(None)` for keepalives/metadata/`[DONE]`.
+pub fn parse_sse_delta(
+    api_format: PostProcessApiFormat,
+    data: &str,
+) -> Result<Option<String>, String> {
+    let trimmed = data.trim();
+    if trimmed.is_empty() || trimmed == "[DONE]" {
+        return Ok(None);
+    }
+    let value: Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("Invalid SSE JSON chunk: {e}"))?;
+    match api_format {
+        PostProcessApiFormat::OpenAi => Ok(value
+            .get("choices")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|choice| choice.get("delta"))
+            .and_then(|delta| delta.get("content"))
+            .and_then(|content| content.as_str())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)),
+        PostProcessApiFormat::Anthropic => {
+            if value.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
+                Ok(value
+                    .get("delta")
+                    .and_then(|delta| delta.get("text"))
+                    .and_then(|text| text.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Stream a multi-turn chat completion over SSE, invoking `on_delta` for each text chunk.
+/// Stops immediately when `cancel` becomes true or `on_delta` returns false.
+pub async fn send_chat_completion_stream<F>(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    system_prompt: String,
+    turns: Vec<ChatTurn>,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_delta: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str) -> bool,
+{
+    use futures_util::StreamExt;
+    use std::sync::atomic::Ordering;
+
+    let base_url = provider.base_url.trim_end_matches('/');
+    let (url, body) = match provider.api_format {
+        PostProcessApiFormat::OpenAi => {
+            let mut messages = Vec::with_capacity(turns.len() + 1);
+            if !system_prompt.trim().is_empty() {
+                messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": system_prompt,
+                }));
+            }
+            for turn in turns {
+                messages.push(serde_json::json!({
+                    "role": turn.role,
+                    "content": turn.content,
+                }));
+            }
+            (
+                format!("{base_url}/chat/completions"),
+                serde_json::json!({
+                    "model": model,
+                    "messages": messages,
+                    "stream": true,
+                }),
+            )
+        }
+        PostProcessApiFormat::Anthropic => {
+            let messages: Vec<Value> = turns
+                .into_iter()
+                .map(|turn| {
+                    serde_json::json!({
+                        "role": turn.role,
+                        "content": turn.content,
+                    })
+                })
+                .collect();
+            (
+                format!("{base_url}/messages"),
+                serde_json::json!({
+                    "model": model,
+                    "max_tokens": 1024,
+                    "system": system_prompt,
+                    "messages": messages,
+                    "stream": true,
+                }),
+            )
+        }
+    };
+
+    let response = create_client(provider, &api_key)?
+        .post(&url)
+        .header("Accept", "text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| report_reqwest_error("Streaming HTTP request failed", &e))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "Streaming API request failed with HTTP status {}",
+            status.as_u16()
+        ));
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut line_buf = String::new();
+    let mut full_text = String::new();
+
+    while let Some(chunk_res) = stream.next().await {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        let chunk = chunk_res
+            .map_err(|e| report_reqwest_error("Failed reading streaming response chunk", &e))?;
+        let text = String::from_utf8_lossy(&chunk);
+        line_buf.push_str(&text);
+
+        while let Some(newline_idx) = line_buf.find('\n') {
+            let line = line_buf[..newline_idx].trim_end_matches('\r').to_string();
+            line_buf.drain(..=newline_idx);
+
+            if let Some(data) = line.strip_prefix("data:") {
+                if let Ok(Some(delta)) = parse_sse_delta(provider.api_format, data) {
+                    full_text.push_str(&delta);
+                    if cancel.load(Ordering::Acquire) || !on_delta(&delta) {
+                        return Ok(full_text);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(full_text)
 }
 
 /// Fetch available models from an OpenAI-compatible API

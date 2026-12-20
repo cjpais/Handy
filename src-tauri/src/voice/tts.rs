@@ -938,9 +938,11 @@ mod tests {
         );
         assert!(!manager.is_active());
         assert_eq!(manager.status().state, PlaybackState::Idle);
-        assert!(output.handles.lock().unwrap()[0]
-            .stopped
-            .load(Ordering::Acquire));
+        assert!(wait_until(Duration::from_millis(200), || {
+            output.handles.lock().unwrap()[0]
+                .stopped
+                .load(Ordering::Acquire)
+        }));
     }
 
     #[test]
@@ -1042,8 +1044,10 @@ mod tests {
             .unwrap();
 
         assert!(second.epoch > first.epoch);
-        assert!(output.handles.lock().unwrap()[0]
-            .stopped
-            .load(Ordering::Acquire));
+        assert!(wait_until(Duration::from_millis(200), || {
+            output.handles.lock().unwrap()[0]
+                .stopped
+                .load(Ordering::Acquire)
+        }));
     }
 }

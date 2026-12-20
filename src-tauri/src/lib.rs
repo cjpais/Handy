@@ -239,8 +239,14 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         app_handle.clone(),
         tts_manager.clone(),
     ));
+    let voice_convo = Arc::new(voice::VoiceConversationManager::new(
+        app_handle.clone(),
+        voice_session.clone(),
+        tts_manager.clone(),
+    ));
     app_handle.manage(tts_manager);
     app_handle.manage(voice_session);
+    app_handle.manage(voice_convo);
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -1250,6 +1256,9 @@ pub fn run(cli_args: CliArgs) {
 
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
+            if let Some(convo) = app.try_state::<Arc<voice::VoiceConversationManager>>() {
+                let _ = convo.stop();
+            }
             if let Some(session) = app.try_state::<Arc<voice::VoiceSessionManager>>() {
                 let _ = session.stop();
             }

@@ -1,0 +1,706 @@
+//! Phase 3 streaming conversational loop:
+//! VoiceSessionManager events -> ConversationHistory -> streaming LLM SSE
+//! -> ClauseChunker -> TtsManager sentence queue.
+
+use super::{
+    aec::AecMode,
+    session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager},
+    tts::{SpeakRequest, TtsManager},
+};
+use crate::{
+    llm_client::{send_chat_completion_stream, ChatTurn},
+    settings::{get_settings, PostProcessProvider},
+};
+use log::{debug, info, warn};
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex,
+};
+use tauri::AppHandle;
+use tokio::sync::broadcast;
+
+const MAX_HISTORY_TURNS: usize = 24;
+
+pub const DEFAULT_VOICE_SYSTEM_PROMPT: &str = "\
+You are a live voice engineering collaborator inside Handy and T3 Code. \
+Reply in the same language the user speaks (Russian or English). \
+Keep every spoken reply concise (1 to 3 short sentences), natural, and direct. \
+Ask at most one focused question at a time. \
+Never output markdown code fences, tables, bullet lists, or URLs because your reply is spoken aloud immediately.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationState {
+    Off,
+    Listening,
+    Thinking,
+    Speaking,
+    Paused,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct StartConversationRequest {
+    pub system_prompt: Option<String>,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub aec_mode: Option<AecMode>,
+    pub fast_silence_ms: Option<u64>,
+    pub incomplete_silence_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ConversationStatus {
+    pub state: ConversationState,
+    pub active: bool,
+    pub epoch: u64,
+    pub turn_count: usize,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ConversationTurnRecord {
+    pub role: String,
+    pub content: String,
+    pub interrupted: bool,
+}
+
+/// Incremental clause/sentence chunker for low-latency streaming TTS.
+/// Flushes the first clause early on comma/colon/dash after >= 8 words so
+/// Piper begins speaking as soon as the first natural phrase arrives.
+#[derive(Default)]
+pub struct ClauseChunker {
+    buf: String,
+    emitted_count: usize,
+}
+
+impl ClauseChunker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push_delta(&mut self, delta: &str) -> Vec<String> {
+        self.buf.push_str(delta);
+        let mut out = Vec::new();
+        while let Some(cut) = self.find_cut_index() {
+            let chunk = self.buf[..cut].trim().to_string();
+            self.buf.drain(..cut);
+            let trimmed_start = self.buf.trim_start().len();
+            let lead = self.buf.len() - trimmed_start;
+            if lead > 0 {
+                self.buf.drain(..lead);
+            }
+            if !chunk.is_empty() {
+                self.emitted_count += 1;
+                out.push(chunk);
+            }
+        }
+        out
+    }
+
+    pub fn finish(&mut self) -> Option<String> {
+        let tail = self.buf.trim().to_string();
+        self.buf.clear();
+        if tail.is_empty() {
+            None
+        } else {
+            self.emitted_count += 1;
+            Some(tail)
+        }
+    }
+
+    fn find_cut_index(&self) -> Option<usize> {
+        let chars: Vec<(usize, char)> = self.buf.char_indices().collect();
+        for (i, &(byte_idx, ch)) in chars.iter().enumerate() {
+            if ch == '\n' {
+                return Some(byte_idx + ch.len_utf8());
+            }
+            if matches!(ch, '.' | '!' | '?' | '…') {
+                // Keep decimal numbers like `1.5` intact.
+                if ch == '.'
+                    && i > 0
+                    && i + 1 < chars.len()
+                    && chars[i - 1].1.is_ascii_digit()
+                    && chars[i + 1].1.is_ascii_digit()
+                {
+                    continue;
+                }
+                let next_is_space = i + 1 < chars.len() && chars[i + 1].1.is_whitespace();
+                if next_is_space {
+                    return Some(byte_idx + ch.len_utf8());
+                }
+            }
+            // Early first-clause flush on comma/semicolon/colon/em-dash after >= 8 words.
+            if self.emitted_count == 0 && matches!(ch, ',' | ';' | ':' | '—') {
+                let next_is_space = i + 1 < chars.len() && chars[i + 1].1.is_whitespace();
+                if next_is_space {
+                    let prefix = &self.buf[..byte_idx];
+                    if prefix.split_whitespace().count() >= 8 {
+                        return Some(byte_idx + ch.len_utf8());
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Bounded multi-turn conversation history with accurate truncation when the
+/// user interrupts an assistant response mid-speech.
+#[derive(Default)]
+pub struct ConversationHistory {
+    turns: Vec<ConversationTurnRecord>,
+}
+
+impl ConversationHistory {
+    pub fn record_user_turn(&mut self, text: String, interrupted_spoken_text: Option<String>) {
+        if let Some(spoken) = interrupted_spoken_text.filter(|s| !s.trim().is_empty()) {
+            if let Some(last) = self.turns.last_mut().filter(|t| t.role == "assistant") {
+                last.content = format!("{} [interrupted by user]", spoken.trim());
+                last.interrupted = true;
+            }
+        }
+        self.turns.push(ConversationTurnRecord {
+            role: "user".to_string(),
+            content: text,
+            interrupted: false,
+        });
+        self.trim();
+    }
+
+    pub fn record_assistant_turn(&mut self, text: String, interrupted: bool) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.turns.push(ConversationTurnRecord {
+            role: "assistant".to_string(),
+            content: if interrupted {
+                format!("{trimmed} [interrupted by user]")
+            } else {
+                trimmed.to_string()
+            },
+            interrupted,
+        });
+        self.trim();
+    }
+
+    pub fn as_chat_turns(&self) -> Vec<ChatTurn> {
+        self.turns
+            .iter()
+            .map(|t| ChatTurn {
+                role: t.role.clone(),
+                content: t.content.clone(),
+            })
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.turns.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.turns.clear();
+    }
+
+    fn trim(&mut self) {
+        if self.turns.len() > MAX_HISTORY_TURNS {
+            let drop_n = self.turns.len() - MAX_HISTORY_TURNS;
+            self.turns.drain(..drop_n);
+        }
+    }
+}
+
+struct ConvoInner {
+    state: ConversationState,
+    system_prompt: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+    history: ConversationHistory,
+    last_error: Option<String>,
+}
+
+impl Default for ConvoInner {
+    fn default() -> Self {
+        Self {
+            state: ConversationState::Off,
+            system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT.to_string(),
+            provider_id: None,
+            model: None,
+            history: ConversationHistory::default(),
+            last_error: None,
+        }
+    }
+}
+
+pub struct VoiceConversationManager {
+    app: AppHandle,
+    session: Arc<VoiceSessionManager>,
+    tts: Arc<TtsManager>,
+    inner: Arc<Mutex<ConvoInner>>,
+    epoch: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+    active_llm_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+impl VoiceConversationManager {
+    pub fn new(app: AppHandle, session: Arc<VoiceSessionManager>, tts: Arc<TtsManager>) -> Self {
+        Self {
+            app,
+            session,
+            tts,
+            inner: Arc::new(Mutex::new(ConvoInner::default())),
+            epoch: Arc::new(AtomicU64::new(0)),
+            running: Arc::new(AtomicBool::new(false)),
+            active_llm_cancel: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn start(&self, request: StartConversationRequest) -> Result<ConversationStatus, String> {
+        let (provider, _api_key, model) =
+            self.resolve_llm(request.provider_id.as_deref(), request.model.as_deref())?;
+
+        self.session.start(StartSessionRequest {
+            aec_mode: request.aec_mode,
+            fast_silence_ms: request.fast_silence_ms,
+            incomplete_silence_ms: request.incomplete_silence_ms,
+        })?;
+
+        let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.state = ConversationState::Listening;
+            inner.system_prompt = request
+                .system_prompt
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_VOICE_SYSTEM_PROMPT.to_string());
+            inner.provider_id = Some(provider.id.clone());
+            inner.model = Some(model.clone());
+            inner.history.clear();
+            inner.last_error = None;
+        }
+
+        if !self.running.swap(true, Ordering::AcqRel) {
+            let rx = self.session.subscribe_events();
+            self.spawn_event_loop(rx);
+        }
+
+        info!(
+            "Voice conversation loop started (provider={}, model={}, epoch={epoch})",
+            provider.id, model
+        );
+        Ok(self.status())
+    }
+
+    pub fn stop(&self) -> ConversationStatus {
+        self.running.store(false, Ordering::Release);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.cancel_active_llm();
+        let _ = self.tts.stop_now("convo_stop");
+        let _ = self.session.stop();
+
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.state = ConversationState::Off;
+        self.status_locked(&inner)
+    }
+
+    /// Submit a text turn directly into the active conversation loop (useful for
+    /// hybrid text+voice control or automated verification).
+    pub fn send_text_turn(&self, text: String) -> Result<ConversationStatus, String> {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("Message text cannot be empty".to_string());
+        }
+        let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.cancel_active_llm();
+        let interrupted_spoken = if self.tts.is_active() {
+            let summary = self.tts.spoken_summary();
+            let _ = self.tts.stop_now("convo_text_turn");
+            summary
+        } else {
+            None
+        };
+        self.dispatch_turn(trimmed, interrupted_spoken, epoch);
+        Ok(self.status())
+    }
+
+    pub fn status(&self) -> ConversationStatus {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.status_locked(&inner)
+    }
+
+    fn status_locked(&self, inner: &ConvoInner) -> ConversationStatus {
+        ConversationStatus {
+            state: inner.state,
+            active: inner.state != ConversationState::Off,
+            epoch: self.epoch.load(Ordering::Acquire),
+            turn_count: inner.history.len(),
+            provider_id: inner.provider_id.clone(),
+            model: inner.model.clone(),
+            last_error: inner.last_error.clone(),
+        }
+    }
+
+    fn cancel_active_llm(&self) {
+        if let Some(flag) = self
+            .active_llm_cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    fn resolve_llm(
+        &self,
+        override_provider: Option<&str>,
+        override_model: Option<&str>,
+    ) -> Result<(PostProcessProvider, String, String), String> {
+        let settings = get_settings(&self.app);
+        let provider_id = override_provider
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&settings.post_process_provider_id);
+        let provider = settings
+            .post_process_providers
+            .iter()
+            .find(|p| p.id == provider_id)
+            .cloned()
+            .ok_or_else(|| format!("LLM provider '{provider_id}' not found in settings"))?;
+        let api_key = settings
+            .post_process_api_keys
+            .get(&provider.id)
+            .cloned()
+            .unwrap_or_default();
+        let model = override_model
+            .filter(|s| !s.trim().is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                settings
+                    .post_process_models
+                    .get(&provider.id)
+                    .filter(|m| !m.trim().is_empty())
+                    .cloned()
+            })
+            .ok_or_else(|| format!("No model configured for LLM provider '{}'", provider.id))?;
+        Ok((provider, api_key, model))
+    }
+
+    fn spawn_event_loop(&self, mut rx: broadcast::Receiver<super::session::VoiceEvent>) {
+        let running = Arc::clone(&self.running);
+        let epoch = Arc::clone(&self.epoch);
+        let inner = Arc::clone(&self.inner);
+        let cancel_slot = Arc::clone(&self.active_llm_cancel);
+        let app = self.app.clone();
+        let tts = Arc::clone(&self.tts);
+
+        tauri::async_runtime::spawn(async move {
+            while running.load(Ordering::Acquire) {
+                match rx.recv().await {
+                    Ok(event) => match event.kind {
+                        VoiceEventKind::BargeIn { .. } => {
+                            if let Some(flag) =
+                                cancel_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                flag.store(true, Ordering::Release);
+                            }
+                        }
+                        VoiceEventKind::Command { command } => {
+                            use super::commands::VoiceCommand;
+                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                            match command {
+                                VoiceCommand::PauseConversation => {
+                                    st.state = ConversationState::Paused;
+                                }
+                                VoiceCommand::ResumeConversation | VoiceCommand::StopSpeaking
+                                    if st.state != ConversationState::Off =>
+                                {
+                                    st.state = ConversationState::Listening;
+                                }
+                                _ => {}
+                            }
+                        }
+                        VoiceEventKind::UserTurn {
+                            text,
+                            interrupted_spoken_text,
+                            ..
+                        } => {
+                            let turn_epoch = epoch.fetch_add(1, Ordering::AcqRel) + 1;
+                            if let Some(flag) =
+                                cancel_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                flag.store(true, Ordering::Release);
+                            }
+                            run_turn_async(
+                                app.clone(),
+                                Arc::clone(&tts),
+                                Arc::clone(&inner),
+                                Arc::clone(&epoch),
+                                Arc::clone(&cancel_slot),
+                                text,
+                                interrupted_spoken_text,
+                                turn_epoch,
+                            );
+                        }
+                        VoiceEventKind::SessionStopped => {
+                            let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                            st.state = ConversationState::Off;
+                            running.store(false, Ordering::Release);
+                            break;
+                        }
+                        _ => {}
+                    },
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        debug!("Voice conversation loop lagged by {n} events");
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    fn dispatch_turn(
+        &self,
+        text: String,
+        interrupted_spoken_text: Option<String>,
+        turn_epoch: u64,
+    ) {
+        run_turn_async(
+            self.app.clone(),
+            Arc::clone(&self.tts),
+            Arc::clone(&self.inner),
+            Arc::clone(&self.epoch),
+            Arc::clone(&self.active_llm_cancel),
+            text,
+            interrupted_spoken_text,
+            turn_epoch,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_turn_async(
+    app: AppHandle,
+    tts: Arc<TtsManager>,
+    inner: Arc<Mutex<ConvoInner>>,
+    epoch: Arc<AtomicU64>,
+    cancel_slot: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    user_text: String,
+    interrupted_spoken_text: Option<String>,
+    turn_epoch: u64,
+) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    *cancel_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&cancel));
+
+    let (system_prompt, turns, provider_id_opt, model_opt) = {
+        let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+        st.history
+            .record_user_turn(user_text, interrupted_spoken_text);
+        st.state = ConversationState::Thinking;
+        st.last_error = None;
+        (
+            st.system_prompt.clone(),
+            st.history.as_chat_turns(),
+            st.provider_id.clone(),
+            st.model.clone(),
+        )
+    };
+
+    tauri::async_runtime::spawn(async move {
+        let settings = get_settings(&app);
+        let provider_id = provider_id_opt
+            .as_deref()
+            .unwrap_or(&settings.post_process_provider_id);
+        let Some(provider) = settings
+            .post_process_providers
+            .iter()
+            .find(|p| p.id == provider_id)
+            .cloned()
+        else {
+            set_error(
+                &inner,
+                &epoch,
+                turn_epoch,
+                format!("Provider '{provider_id}' not found"),
+            );
+            return;
+        };
+        let api_key = settings
+            .post_process_api_keys
+            .get(&provider.id)
+            .cloned()
+            .unwrap_or_default();
+        let Some(model) = model_opt.or_else(|| {
+            settings
+                .post_process_models
+                .get(&provider.id)
+                .filter(|m| !m.trim().is_empty())
+                .cloned()
+        }) else {
+            set_error(
+                &inner,
+                &epoch,
+                turn_epoch,
+                format!("No model configured for '{}'", provider.id),
+            );
+            return;
+        };
+
+        let mut chunker = ClauseChunker::new();
+        let mut first_clause = true;
+        let tts_for_stream = Arc::clone(&tts);
+        let inner_for_stream = Arc::clone(&inner);
+        let epoch_for_stream = Arc::clone(&epoch);
+
+        let result = send_chat_completion_stream(
+            &provider,
+            api_key,
+            &model,
+            system_prompt,
+            turns,
+            &cancel,
+            |delta| {
+                if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
+                    return false;
+                }
+                for clause in chunker.push_delta(delta) {
+                    if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
+                        return false;
+                    }
+                    let interrupt = first_clause;
+                    first_clause = false;
+                    if let Err(err) = tts_for_stream.speak(SpeakRequest {
+                        text: clause,
+                        interrupt,
+                        max_sentences: None,
+                        length_scale: None,
+                        model_path: None,
+                    }) {
+                        warn!("Voice conversation TTS enqueue failed: {err}");
+                    } else {
+                        let mut st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
+                        if st.state == ConversationState::Thinking {
+                            st.state = ConversationState::Speaking;
+                        }
+                    }
+                }
+                true
+            },
+        )
+        .await;
+
+        let cancelled =
+            cancel.load(Ordering::Acquire) || epoch.load(Ordering::Acquire) != turn_epoch;
+
+        if !cancelled {
+            if let Some(tail) = chunker.finish() {
+                let _ = tts.speak(SpeakRequest {
+                    text: tail,
+                    interrupt: first_clause,
+                    max_sentences: None,
+                    length_scale: None,
+                    model_path: None,
+                });
+            }
+        }
+
+        match result {
+            Ok(full_text) => {
+                let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                st.history.record_assistant_turn(full_text, cancelled);
+                if epoch.load(Ordering::Acquire) == turn_epoch
+                    && st.state != ConversationState::Off
+                    && st.state != ConversationState::Paused
+                {
+                    st.state = ConversationState::Listening;
+                }
+            }
+            Err(error) => {
+                if !cancelled {
+                    set_error(&inner, &epoch, turn_epoch, error);
+                }
+            }
+        }
+    });
+}
+
+fn set_error(inner: &Mutex<ConvoInner>, epoch: &AtomicU64, turn_epoch: u64, error: String) {
+    warn!("Voice conversation error: {error}");
+    let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
+    st.last_error = Some(error);
+    if epoch.load(Ordering::Acquire) == turn_epoch && st.state != ConversationState::Off {
+        st.state = ConversationState::Listening;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm_client::parse_sse_delta;
+    use crate::settings::PostProcessApiFormat;
+
+    #[test]
+    fn clause_chunker_flushes_first_long_clause_early_and_preserves_decimals() {
+        let mut chunker = ClauseChunker::new();
+        let c1 =
+            chunker.push_delta("Мы можем сделать три тарифа для бизнеса с оплатой по локациям, ");
+        assert_eq!(
+            c1,
+            vec!["Мы можем сделать три тарифа для бизнеса с оплатой по локациям,"]
+        );
+        let c2 = chunker.push_delta("цена около 1.5 тысяч. Проверим биллинг? ");
+        assert_eq!(c2, vec!["цена около 1.5 тысяч.", "Проверим биллинг?"]);
+        assert_eq!(chunker.finish(), None);
+    }
+
+    #[test]
+    fn conversation_history_truncates_interrupted_assistant_turn() {
+        let mut history = ConversationHistory::default();
+        history.record_user_turn("Добавим подписки.".into(), None);
+        history.record_assistant_turn(
+            "Можем считать по сотрудникам, первый тариф до десяти человек.".into(),
+            false,
+        );
+        history.record_user_turn(
+            "Нет, давай по локациям.".into(),
+            Some("Можем считать по сотрудникам,".into()),
+        );
+        let turns = history.as_chat_turns();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(
+            turns[1].content,
+            "Можем считать по сотрудникам, [interrupted by user]"
+        );
+        assert_eq!(turns[2].content, "Нет, давай по локациям.");
+    }
+
+    #[test]
+    fn sse_parser_handles_openai_and_anthropic_deltas() {
+        assert_eq!(
+            parse_sse_delta(
+                PostProcessApiFormat::OpenAi,
+                r#"{"choices":[{"delta":{"content":"Привет"}}]}"#
+            )
+            .unwrap(),
+            Some("Привет".to_string())
+        );
+        assert_eq!(
+            parse_sse_delta(PostProcessApiFormat::OpenAi, "[DONE]").unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_sse_delta(
+                PostProcessApiFormat::Anthropic,
+                r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Понял"}}"#
+            )
+            .unwrap(),
+            Some("Понял".to_string())
+        );
+    }
+}

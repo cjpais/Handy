@@ -81,6 +81,19 @@ fn tools() -> Vec<Tool> {
             "since":{"type":"integer","minimum":0},
             "limit":{"type":"integer","minimum":1,"maximum":200}
         }), &[]),
+        ("handy_voice_convo_start", "Start full-duplex streaming Voice Conversation Mode (mic -> AEC3 -> VAD -> streaming LLM SSE -> Piper TTS).", VoiceConvoStart, json!({
+            "system_prompt":{"type":"string"},
+            "provider_id":{"type":"string"},
+            "model":{"type":"string"},
+            "aec_mode":{"type":"string","enum":["web_rtc_aec3","bypass"]},
+            "fast_silence_ms":{"type":"integer","minimum":350,"maximum":1500},
+            "incomplete_silence_ms":{"type":"integer","minimum":1200,"maximum":4000}
+        }), &[]),
+        ("handy_voice_convo_stop", "Stop streaming Voice Conversation Mode, cancel any active LLM stream, and stop TTS.", VoiceConvoStop, json!({}), &[]),
+        ("handy_voice_convo_status", "Inspect streaming Voice Conversation Mode state, turn count, provider, and model.", VoiceConvoStatus, json!({}), &[]),
+        ("handy_voice_convo_send", "Send a text turn directly into the active streaming Voice Conversation loop.", VoiceConvoSend, json!({
+            "text":{"type":"string"}
+        }), &["text"]),
     ]
     .into_iter()
     .map(|(name, description, operation, properties, required)| Tool { name, description, operation, properties, required })
@@ -250,6 +263,10 @@ mod tests {
                 "handy_voice_session_stop",
                 "handy_voice_session_status",
                 "handy_voice_poll_events",
+                "handy_voice_convo_start",
+                "handy_voice_convo_stop",
+                "handy_voice_convo_status",
+                "handy_voice_convo_send",
             ]
         );
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["patch"]));
@@ -318,6 +335,26 @@ mod tests {
                 "handy_voice_poll_events",
                 Operation::VoicePollEvents,
                 json!({"since":0,"limit":10}),
+            ),
+            (
+                "handy_voice_convo_start",
+                Operation::VoiceConvoStart,
+                json!({"aec_mode":"web_rtc_aec3"}),
+            ),
+            (
+                "handy_voice_convo_stop",
+                Operation::VoiceConvoStop,
+                json!({}),
+            ),
+            (
+                "handy_voice_convo_status",
+                Operation::VoiceConvoStatus,
+                json!({}),
+            ),
+            (
+                "handy_voice_convo_send",
+                Operation::VoiceConvoSend,
+                json!({"text":"Привет!"}),
             ),
         ] {
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{

@@ -1,5 +1,6 @@
 pub mod aec;
 pub mod commands;
+pub mod convo;
 pub mod endpointing;
 pub mod piper;
 pub mod session;
@@ -7,6 +8,9 @@ pub mod text;
 pub mod tts;
 
 pub use aec::AecMode;
+pub use convo::{
+    ConversationState, ConversationStatus, StartConversationRequest, VoiceConversationManager,
+};
 pub use session::{
     StartSessionRequest, VoiceEvent, VoiceEventKind, VoiceSessionManager, VoiceSessionState,
     VoiceSessionStatus,

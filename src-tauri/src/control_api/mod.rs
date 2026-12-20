@@ -239,6 +239,10 @@ fn rest_operation(
         ("POST", "/v1/voice/session/stop") => VoiceSessionStop,
         ("GET", "/v1/voice/session/status") => VoiceSessionStatus,
         ("GET", "/v1/voice/events") => VoicePollEvents,
+        ("POST", "/v1/voice/convo/start") => VoiceConvoStart,
+        ("POST", "/v1/voice/convo/stop") => VoiceConvoStop,
+        ("GET", "/v1/voice/convo/status") => VoiceConvoStatus,
+        ("POST", "/v1/voice/convo/send") => VoiceConvoSend,
         ("DELETE", path) => {
             let (operation, id) = [
                 (DeletePrompt, "/v1/prompts/"),
@@ -293,8 +297,9 @@ fn rest_operation(
         }
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
         | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
-        | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus => json!({}),
-        Toggle | VoiceSessionStart if request.body.is_empty() => json!({}),
+        | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus | VoiceConvoStop
+        | VoiceConvoStatus => json!({}),
+        Toggle | VoiceSessionStart | VoiceConvoStart if request.body.is_empty() => json!({}),
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
                 .map_err(|_| ApiError::bad("Invalid JSON body"))?;
