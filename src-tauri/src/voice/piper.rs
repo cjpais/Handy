@@ -1,6 +1,7 @@
 //! Local Piper TTS binary/model resolution and raw-PCM streaming synthesizer.
 
 use crate::settings::AppSettings;
+use regex::Regex;
 use std::{
     fs,
     io::{Read, Write},
@@ -8,7 +9,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        LazyLock, Mutex,
     },
 };
 
@@ -298,6 +299,76 @@ pub fn find_piper_binary(configured: Option<&str>) -> Option<PathBuf> {
     fallbacks.into_iter().find(|path| path.is_file())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechLanguage {
+    Russian,
+    English,
+}
+
+pub fn detect_speech_language(text: &str) -> Option<SpeechLanguage> {
+    static CYRILLIC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Cyrillic}&&\p{Alphabetic}]").expect("valid Cyrillic alphabet regex")
+    });
+    static LATIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Latin}&&\p{Alphabetic}]").expect("valid Latin alphabet regex")
+    });
+
+    let cyrillic = CYRILLIC.find_iter(text).count();
+    let latin = LATIN.find_iter(text).count();
+    match (cyrillic, latin) {
+        (0, 0) => None,
+        _ if cyrillic >= latin => Some(SpeechLanguage::Russian),
+        _ => Some(SpeechLanguage::English),
+    }
+}
+
+fn installed_piper_models(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "onnx") && path.is_file())
+}
+
+pub fn resolve_piper_model_for_text(
+    piper_dir: Option<&Path>,
+    configured_model: Option<&Path>,
+    text: &str,
+) -> Option<PathBuf> {
+    let configured_model = configured_model.filter(|model| model.is_file());
+    let configured_dir = configured_model.and_then(Path::parent).map(|dir| {
+        if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        }
+    });
+
+    if let Some(language) = detect_speech_language(text) {
+        let prefixes = match language {
+            SpeechLanguage::Russian => ["ru_", "ru-"],
+            SpeechLanguage::English => ["en_", "en-"],
+        };
+        if let Some(model) = [piper_dir, configured_dir]
+            .into_iter()
+            .flatten()
+            .flat_map(installed_piper_models)
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+            })
+            .min()
+        {
+            return Some(model);
+        }
+    }
+
+    configured_model
+        .map(Path::to_path_buf)
+        .or_else(|| piper_dir.and_then(|dir| installed_piper_models(dir).min()))
+}
+
 pub fn find_piper_model(
     app_data_dir: Option<&Path>,
     configured: Option<&str>,
@@ -336,14 +407,7 @@ pub fn find_piper_model(
         }
     }
 
-    let dir = piper_dir?;
-    let mut models: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "onnx"))
-        .collect();
-    models.sort();
-    models.into_iter().next()
+    installed_piper_models(&piper_dir?).min()
 }
 
 pub fn resolve_piper_config(
@@ -387,6 +451,47 @@ pub fn resolve_piper_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_the_dominant_alphabet() {
+        use SpeechLanguage::{English, Russian};
+
+        assert_eq!(detect_speech_language("Привет, ёж!"), Some(Russian));
+        assert_eq!(detect_speech_language("Hello, café!"), Some(English));
+        assert_eq!(detect_speech_language("Проверяем Piper"), Some(Russian));
+        assert_eq!(
+            detect_speech_language("Hello from London, да!"),
+            Some(English)
+        );
+        assert_eq!(detect_speech_language("aя"), Some(Russian));
+        assert_eq!(detect_speech_language("123.45!?"), None);
+        assert_eq!(detect_speech_language("日本語"), None);
+    }
+
+    #[test]
+    fn matches_installed_models_and_preserves_fallbacks() {
+        let app_dir = tempfile::tempdir().unwrap();
+        let configured_dir = tempfile::tempdir().unwrap();
+        let configured = configured_dir.path().join("custom.onnx");
+        let english = configured_dir.path().join("en_US-voice.onnx");
+        let russian = app_dir.path().join("ru-voice.onnx");
+        let other_russian = app_dir.path().join("ru_RU-voice.onnx");
+        for path in [&configured, &english, &russian, &other_russian] {
+            fs::write(path, b"model").unwrap();
+        }
+        let resolve =
+            |text| resolve_piper_model_for_text(Some(app_dir.path()), Some(&configured), text);
+
+        assert_eq!(resolve("Привет"), Some(russian.clone()));
+        assert_eq!(resolve("Hello"), Some(english.clone()));
+        fs::remove_file(english).unwrap();
+        assert_eq!(resolve("Hello"), Some(configured.clone()));
+        assert_eq!(resolve("42"), Some(configured.clone()));
+        assert_eq!(
+            resolve_piper_model_for_text(Some(app_dir.path()), None, "42"),
+            Some(russian)
+        );
+    }
 
     #[test]
     fn decode_i16_le_pcm_preserves_odd_byte_across_chunks() {

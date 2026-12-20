@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Etkin mikrofon",
+      "defaultMicrophone": "Varsayılan sistem mikrofonu",
+      "inputLevel": "Giriş seviyesi",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hibrit (varsayılan olarak kısa yanıtlar)",
       "hermesDirect": "Doğrudan",

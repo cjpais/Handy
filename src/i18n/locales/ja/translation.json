@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "使用中のマイク",
+      "defaultMicrophone": "システム既定のマイク",
+      "inputLevel": "入力レベル",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "ハイブリッド（既定で短い応答）",
       "hermesDirect": "ダイレクト",

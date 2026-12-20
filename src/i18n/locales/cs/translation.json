@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Aktivní mikrofon",
+      "defaultMicrophone": "Výchozí mikrofon systému",
+      "inputLevel": "Vstupní úroveň",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hybridní (výchozí krátké odpovědi)",
       "hermesDirect": "Přímý",

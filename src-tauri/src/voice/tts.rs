@@ -4,8 +4,9 @@
 
 use super::{
     piper::{
-        find_piper_binary, find_piper_model, resolve_piper_config, CancelToken, PcmChunk,
-        PiperConfig, PiperSynthesizer, SpeechSynthesizer,
+        detect_speech_language, find_piper_binary, find_piper_model, read_model_sample_rate,
+        resolve_piper_config, resolve_piper_model_for_text, CancelToken, PcmChunk, PiperConfig,
+        PiperSynthesizer, SpeechSynthesizer,
     },
     text::prepare_spoken_sentences,
 };
@@ -29,6 +30,26 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::AppHandle;
+
+fn split_bilingual_clauses(sentence: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut language = None;
+    let mut offset = 0;
+
+    for clause in sentence.split_inclusive([',', ';', ':', '—', '–']) {
+        if let Some(next_language) = detect_speech_language(clause) {
+            if language.is_some_and(|current| current != next_language) {
+                chunks.push(sentence[start..offset].trim());
+                start = offset;
+            }
+            language = Some(next_language);
+        }
+        offset += clause.len();
+    }
+    chunks.push(sentence[start..].trim());
+    chunks
+}
 
 /// Optional observer receiving far-end PCM chunks just before speaker playback.
 /// Phase 2 acoustic echo cancellation subscribes here.
@@ -381,7 +402,7 @@ impl TtsManager {
             .unwrap_or_else(|e| e.into_inner()) = tap;
     }
 
-    /// Enqueue spoken output using the configured local Piper voice.
+    /// Enqueue spoken output using the local Piper voices.
     pub fn speak(&self, request: SpeakRequest) -> Result<VoiceStatus, String> {
         let app = self
             .app
@@ -396,8 +417,37 @@ impl TtsManager {
             request.length_scale,
         )?;
         let selected_device = settings.selected_output_device.clone();
-        let synth: Arc<dyn SpeechSynthesizer> = Arc::new(PiperSynthesizer::new(config.clone()));
-        self.speak_with_synthesizer(request, synth, selected_device, config.volume)
+        let volume = config.volume;
+        if request.model_path.is_some() {
+            return self.speak_with_synthesizer(
+                request,
+                Arc::new(PiperSynthesizer::new(config)),
+                selected_device,
+                volume,
+            );
+        }
+
+        let sentences = prepare_spoken_sentences(&request.text, request.max_sentences);
+        let piper_dir = app_data_dir.map(|dir| dir.join("tts/piper"));
+        let chunks = sentences
+            .iter()
+            .flat_map(|sentence| split_bilingual_clauses(sentence))
+            .map(|chunk| {
+                let mut voice = config.clone();
+                if let Some(model) =
+                    resolve_piper_model_for_text(piper_dir.as_deref(), Some(&config.model), chunk)
+                {
+                    if model != voice.model {
+                        voice.sample_rate = read_model_sample_rate(&model);
+                        voice.model = model;
+                    }
+                }
+                (
+                    chunk.to_owned(),
+                    Arc::new(PiperSynthesizer::new(voice)) as Arc<dyn SpeechSynthesizer>,
+                )
+            });
+        self.enqueue_speech(request.interrupt, chunks, selected_device, volume)
     }
 
     pub fn speak_with_synthesizer(
@@ -408,16 +458,34 @@ impl TtsManager {
         volume: f32,
     ) -> Result<VoiceStatus, String> {
         let sentences = prepare_spoken_sentences(&request.text, request.max_sentences);
-        if sentences.is_empty() {
+        self.enqueue_speech(
+            request.interrupt,
+            sentences
+                .into_iter()
+                .map(|sentence| (sentence, Arc::clone(&synthesizer))),
+            selected_device,
+            volume,
+        )
+    }
+
+    fn enqueue_speech(
+        &self,
+        interrupt: bool,
+        utterances: impl Iterator<Item = (String, Arc<dyn SpeechSynthesizer>)>,
+        selected_device: Option<String>,
+        volume: f32,
+    ) -> Result<VoiceStatus, String> {
+        let utterances: Vec<_> = utterances.collect();
+        if utterances.is_empty() {
             return Err("No speakable text provided".to_string());
         }
 
-        if request.interrupt {
+        if interrupt {
             self.stop_now("new_utterance");
         }
 
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        let epoch = if request.interrupt || state.playback_state == PlaybackState::Idle {
+        let epoch = if interrupt || state.playback_state == PlaybackState::Idle {
             let next = self.shared.epoch.fetch_add(1, Ordering::AcqRel) + 1;
             state.epoch = next;
             state.spoken_sentences.clear();
@@ -427,11 +495,11 @@ impl TtsManager {
         };
 
         state.last_error = None;
-        for sentence in sentences {
+        for (sentence, synthesizer) in utterances {
             state.pending.push_back(QueuedUtterance {
                 sentence,
                 epoch,
-                synthesizer: Arc::clone(&synthesizer),
+                synthesizer,
                 selected_device: selected_device.clone(),
                 volume,
             });
@@ -899,6 +967,18 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         pred()
+    }
+
+    #[test]
+    fn splits_clauses_at_language_changes() {
+        assert_eq!(
+            split_bilingual_clauses("Привет, как дела?; I'm fine, thanks — и ты?"),
+            ["Привет, как дела?;", "I'm fine, thanks —", "и ты?"]
+        );
+        assert_eq!(
+            split_bilingual_clauses("Стоит 1,25 рубля."),
+            ["Стоит 1,25 рубля."]
+        );
     }
 
     #[test]

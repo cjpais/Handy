@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Actieve microfoon",
+      "defaultMicrophone": "Standaardmicrofoon van het systeem",
+      "inputLevel": "Ingangsniveau",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hybride (standaard korte antwoorden)",
       "hermesDirect": "Direct",

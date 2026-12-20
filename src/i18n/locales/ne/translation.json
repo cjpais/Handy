@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "सक्रिय माइक्रोफोन",
+      "defaultMicrophone": "प्रणालीको पूर्वनिर्धारित माइक्रोफोन",
+      "inputLevel": "इनपुट स्तर",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "हाइब्रिड (पूर्वनिर्धारित रूपमा छोटो जवाफ)",
       "hermesDirect": "प्रत्यक्ष",

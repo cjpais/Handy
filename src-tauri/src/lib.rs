@@ -738,6 +738,7 @@ pub fn run(cli_args: CliArgs) {
             commands::automation::update_automation_setting,
             commands::automation::update_automation_item,
             commands::voice::voice_get_state,
+            commands::voice::voice_get_input_status,
             commands::voice::voice_check_hermes_status,
             commands::voice::voice_start_conversation,
             commands::voice::voice_stop_conversation,

@@ -11,7 +11,7 @@ use crate::voice::{
     hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
     t3_bridge::{resolve_t3_connection, T3Bridge},
     AecMode, ConversationMode, SpeakRequest, StartConversationRequest, TtsManager,
-    VoiceConversationManager,
+    VoiceConversationManager, VoiceSessionManager,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -82,6 +82,8 @@ pub struct VoiceTranscriptItemDto {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct VoiceUiState {
     pub active: bool,
+    pub active_microphone: Option<String>,
+    pub input_level: f32,
     pub conversation_state: String,
     pub mode: String,
     pub turn_count: u32,
@@ -127,6 +129,25 @@ pub struct VoiceStartArgs {
     pub aec_mode: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct VoiceInputStatus {
+    pub active_microphone: Option<String>,
+    pub input_level: f32,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_get_input_status(app: AppHandle) -> Result<VoiceInputStatus, String> {
+    let session = app
+        .try_state::<Arc<VoiceSessionManager>>()
+        .ok_or_else(|| "Voice session manager unavailable".to_string())?;
+    let status = session.status();
+    Ok(VoiceInputStatus {
+        active_microphone: status.active_microphone,
+        input_level: status.input_level,
+    })
+}
+
 fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
     let convo = app
         .try_state::<Arc<VoiceConversationManager>>()
@@ -137,6 +158,7 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
 
     let status = convo.status();
     let tts_status = tts.status();
+    let input_status = voice_get_input_status(app.clone())?;
     let (plan_path, plan, plan_markdown) = convo.get_plan();
     let handoff_markdown = convo.format_handoff_markdown();
     let diagrams = convo
@@ -191,6 +213,8 @@ fn build_ui_state(app: &AppHandle) -> Result<VoiceUiState, String> {
 
     Ok(VoiceUiState {
         active: status.active,
+        active_microphone: input_status.active_microphone,
+        input_level: input_status.input_level,
         conversation_state,
         mode,
         turn_count: status.turn_count as u32,

@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "الميكروفون النشط",
+      "defaultMicrophone": "ميكروفون النظام الافتراضي",
+      "inputLevel": "مستوى الإدخال",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "هجين (ردود قصيرة افتراضيًا)",
       "hermesDirect": "مباشر",

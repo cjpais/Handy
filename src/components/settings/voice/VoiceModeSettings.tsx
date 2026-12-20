@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Square, Play, Send, Volume2 } from "lucide-react";
+import { Mic, RefreshCw, Square, Play, Send, Volume2 } from "lucide-react";
 import { SettingsGroup, SettingContainer, Textarea } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ShortcutInput } from "../ShortcutInput";
+import type { VoiceInputStatus } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
 import { notify } from "@/stores/noticeStore";
 import { VoiceCanvas } from "./VoiceCanvas";
@@ -20,6 +21,83 @@ import {
 } from "@/lib/voiceApi";
 
 const k = (name: string) => `settings.voiceMode.${name}`;
+
+const VoiceInputHud: React.FC<{
+  state: VoiceUiState | null;
+  selectedMicrophone?: string | null;
+}> = ({ state, selectedMicrophone }) => {
+  const { t } = useTranslation();
+  const [input, setInput] = useState<VoiceInputStatus>();
+  const isActive = state?.active ?? false;
+  const isPaused = state?.conversation_state === "paused";
+
+  useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
+    let disposed = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const next = await voiceApi.getInputStatus();
+        if (!disposed) setInput(next);
+      } catch {
+        if (!disposed) setInput(undefined);
+      } finally {
+        if (!disposed) timer = window.setTimeout(poll, 80);
+      }
+    };
+
+    void poll();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [isActive]);
+
+  const configuredMicrophone =
+    selectedMicrophone?.toLowerCase() === "default" ? null : selectedMicrophone;
+  const activeMicrophone = isActive
+    ? (input ?? state)?.active_microphone
+    : null;
+  const microphone = activeMicrophone || configuredMicrophone;
+  const label =
+    microphone && microphone.toLowerCase() !== "default"
+      ? microphone
+      : t(k("defaultMicrophone"));
+  const level =
+    isActive && !isPaused && activeMicrophone
+      ? ((input ?? state)?.input_level ?? 0)
+      : 0;
+
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-line-strong bg-wash px-2.5 py-1 text-xs">
+        <Mic aria-hidden="true" className="shrink-0" size={14} />
+        <span className="shrink-0 font-medium">{t(k("activeMicrophone"))}</span>
+        <span className="truncate" title={label}>
+          {label}
+        </span>
+      </span>
+      {isActive && (
+        <div
+          role="meter"
+          aria-label={t(k("inputLevel"))}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(level * 100)}
+          className="h-1.5 w-20 overflow-hidden rounded-full bg-wash"
+        >
+          <div
+            className="h-full origin-left rounded-full bg-accent transition-transform duration-100 motion-reduce:transition-none"
+            style={{ transform: `scaleX(${level})` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const VoiceModeSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -263,6 +341,12 @@ export const VoiceModeSettings: React.FC = () => {
         selectedT3ThreadId={t3ThreadId}
         onStartOrStop={handleToggleConversation}
         onRefresh={refresh}
+      />
+
+      <VoiceInputHud
+        key={String(isActive)}
+        state={state}
+        selectedMicrophone={settings?.selected_microphone}
       />
 
       <SettingsGroup title={t(k("sessionGroup"))}>

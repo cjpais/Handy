@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "सक्रिय माइक्रोफ़ोन",
+      "defaultMicrophone": "सिस्टम का डिफ़ॉल्ट माइक्रोफ़ोन",
+      "inputLevel": "इनपुट स्तर",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "हाइब्रिड (डिफ़ॉल्ट रूप से संक्षिप्त उत्तर)",
       "hermesDirect": "प्रत्यक्ष",

@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "当前麦克风",
+      "defaultMicrophone": "系统默认麦克风",
+      "inputLevel": "输入电平",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "混合（默认简短回答）",
       "hermesDirect": "直连",

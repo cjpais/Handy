@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Microphone actif",
+      "defaultMicrophone": "Microphone par défaut du système",
+      "inputLevel": "Niveau d’entrée",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hybride (réponses courtes par défaut)",
       "hermesDirect": "Direct",

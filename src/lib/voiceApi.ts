@@ -1,4 +1,8 @@
-import type { VoiceSessionRecordSummary, VoiceTaskDto } from "@/bindings";
+import type {
+  VoiceInputStatus,
+  VoiceSessionRecordSummary,
+  VoiceTaskDto,
+} from "@/bindings";
 import { invoke } from "@tauri-apps/api/core";
 
 export type VoiceModeKind =
@@ -44,6 +48,8 @@ export interface VoiceTranscriptItemDto {
 
 export interface VoiceUiState {
   active: boolean;
+  active_microphone: string | null;
+  input_level: number;
   conversation_state: string;
   mode: VoiceModeKind;
   turn_count: number;
@@ -102,6 +108,7 @@ export const voiceApi = {
     }),
   checkHermesStatus: (hermesUrl: string) =>
     invoke<HermesHealthStatus>("voice_check_hermes_status", { hermesUrl }),
+  getInputStatus: () => invoke<VoiceInputStatus>("voice_get_input_status"),
   getState: () => invoke<VoiceUiState>("voice_get_state"),
   startConversation: (args: VoiceStartArgs) =>
     invoke<VoiceUiState>("voice_start_conversation", { args }),

@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Активен микрофон",
+      "defaultMicrophone": "Системен микрофон по подразбиране",
+      "inputLevel": "Входно ниво",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Хибриден (кратки отговори по подразбиране)",
       "hermesDirect": "Директен",

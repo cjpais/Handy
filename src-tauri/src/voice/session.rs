@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
     },
     thread,
@@ -29,6 +29,8 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 const MAX_EVENT_HISTORY: usize = 256;
+// A NaN bit pattern keeps pause and callback updates on the same atomic.
+const PAUSED_INPUT_LEVEL: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,10 +50,12 @@ pub struct StartSessionRequest {
     pub incomplete_silence_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct VoiceSessionStatus {
     pub state: VoiceSessionState,
     pub active: bool,
+    pub active_microphone: Option<String>,
+    pub input_level: f32,
     pub epoch: u64,
     pub aec_mode: AecMode,
     pub latest_event_seq: u64,
@@ -140,7 +144,14 @@ enum DecodeWork {
     },
 }
 
+struct InputMeter {
+    microphone: String,
+    level: Arc<AtomicU32>,
+}
+
 struct SessionInner {
+    input_meter: Option<InputMeter>,
+    input_meter_paused: bool,
     state: VoiceSessionState,
     aec_mode: AecMode,
     endpoint_config: EndpointConfig,
@@ -156,6 +167,8 @@ struct SessionInner {
 impl Default for SessionInner {
     fn default() -> Self {
         Self {
+            input_meter: None,
+            input_meter_paused: false,
             state: VoiceSessionState::Off,
             aec_mode: AecMode::WebRtcAec3,
             endpoint_config: EndpointConfig::default(),
@@ -169,6 +182,20 @@ impl Default for SessionInner {
     }
 }
 
+impl SessionInner {
+    fn set_input_meter_paused(&mut self, paused: bool) {
+        self.input_meter_paused = paused;
+        if let Some(meter) = &self.input_meter {
+            let bits = if paused {
+                PAUSED_INPUT_LEVEL
+            } else {
+                0.0_f32.to_bits()
+            };
+            meter.level.store(bits, Ordering::Relaxed);
+        }
+    }
+}
+
 struct RunningCapture {
     recorder: Recorder<VoiceSink>,
     stop_worker: Arc<AtomicBool>,
@@ -176,6 +203,7 @@ struct RunningCapture {
 }
 
 struct VoiceSink {
+    input_level: Arc<AtomicU32>,
     aec: Box<dyn EchoCanceller>,
     vad: Box<dyn VoiceActivityDetector>,
     vad_frame_samples: usize,
@@ -215,6 +243,21 @@ impl Sink for VoiceSink {
         let real = &chunk.samples[..chunk.valid_frames];
         if real.is_empty() {
             return;
+        }
+
+        let previous_level = self.input_level.load(Ordering::Relaxed);
+        if previous_level != PAUSED_INPUT_LEVEL {
+            let sum_squares = real.iter().map(|sample| sample * sample).sum::<f32>();
+            let rms = (sum_squares / real.len() as f32).sqrt();
+            if rms.is_finite() {
+                let smoothed = f32::from_bits(previous_level) * 0.8 + rms.min(1.0) * 0.2;
+                let _ = self.input_level.compare_exchange(
+                    previous_level,
+                    smoothed.to_bits(),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
         }
 
         self.aec_out.clear();
@@ -378,11 +421,22 @@ impl VoiceSessionManager {
             ..EndpointConfig::default()
         };
 
-        // Stop any previous capture cleanly before opening a new one.
-        self.stop_capture_only();
+        let mut capture = self.capture.lock().unwrap_or_else(|e| e.into_inner());
+        self.stop_capture_only(&mut capture);
 
         let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let running = self.open_capture(app, aec_mode, endpoint_config, generation)?;
+        let (running, meter) = match self.open_capture(app, aec_mode, endpoint_config, generation) {
+            Ok(capture) => capture,
+            Err(error) => {
+                let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.state = VoiceSessionState::Off;
+                inner.desired_active = false;
+                inner.input_meter_paused = false;
+                inner.last_error = Some(error.clone());
+                self.tts.set_far_end_tap(None);
+                return Err(error);
+            }
+        };
 
         let far_end = Arc::clone(&self.far_end);
         far_end.clear();
@@ -391,10 +445,12 @@ impl VoiceSessionManager {
                 far_end.push_from_playback(samples, rate);
             })));
 
-        *self.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(running);
+        *capture = Some(running);
 
         let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.state = VoiceSessionState::Listening;
+        inner.input_meter = Some(meter);
+        inner.input_meter_paused = false;
         inner.aec_mode = aec_mode;
         inner.endpoint_config = endpoint_config;
         inner.desired_active = true;
@@ -410,15 +466,17 @@ impl VoiceSessionManager {
     }
 
     pub fn stop(&self) -> VoiceSessionStatus {
+        let mut capture = self.capture.lock().unwrap_or_else(|e| e.into_inner());
         self.tts.set_far_end_tap(None);
         self.far_end.clear();
-        self.stop_capture_only();
+        self.stop_capture_only(&mut capture);
         let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
 
         let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         let was_on = inner.state != VoiceSessionState::Off;
         inner.state = VoiceSessionState::Off;
         inner.desired_active = false;
+        inner.input_meter_paused = false;
         if was_on {
             self.shared
                 .emit_locked(&mut inner, generation, VoiceEventKind::SessionStopped);
@@ -429,6 +487,7 @@ impl VoiceSessionManager {
 
     /// Release the voice microphone cleanly while manual dictation owns the mic.
     pub fn suspend_for_dictation(&self) {
+        let mut capture = self.capture.lock().unwrap_or_else(|e| e.into_inner());
         let should_suspend = {
             let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.desired_active && inner.state != VoiceSessionState::SuspendedForDictation {
@@ -439,13 +498,14 @@ impl VoiceSessionManager {
             }
         };
         if should_suspend {
-            self.stop_capture_only();
+            self.stop_capture_only(&mut capture);
             debug!("Voice session suspended for manual dictation");
         }
     }
 
     /// Re-attach continuous listening after manual dictation returns to idle.
     pub fn resume_after_dictation(&self) {
+        let mut capture = self.capture.lock().unwrap_or_else(|e| e.into_inner());
         let resume_cfg = {
             let inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.desired_active && inner.state == VoiceSessionState::SuspendedForDictation {
@@ -463,9 +523,13 @@ impl VoiceSessionManager {
 
         let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
         match self.open_capture(app, aec_mode, endpoint_config, generation) {
-            Ok(running) => {
-                *self.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(running);
+            Ok((running, meter)) => {
+                *capture = Some(running);
                 let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if inner.input_meter_paused {
+                    meter.level.store(PAUSED_INPUT_LEVEL, Ordering::Relaxed);
+                }
+                inner.input_meter = Some(meter);
                 if inner.desired_active {
                     inner.state = VoiceSessionState::Listening;
                 }
@@ -494,6 +558,11 @@ impl VoiceSessionManager {
         }
     }
 
+    pub(super) fn set_input_meter_paused(&self, paused: bool) {
+        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.set_input_meter_paused(paused);
+    }
+
     pub fn status(&self) -> VoiceSessionStatus {
         let inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.status_locked(&inner)
@@ -518,6 +587,16 @@ impl VoiceSessionManager {
         VoiceSessionStatus {
             state: inner.state,
             active: inner.state != VoiceSessionState::Off,
+            active_microphone: inner
+                .input_meter
+                .as_ref()
+                .map(|meter| meter.microphone.clone()),
+            input_level: inner
+                .input_meter
+                .as_ref()
+                .map(|meter| meter.level.load(Ordering::Relaxed))
+                .filter(|bits| *bits != PAUSED_INPUT_LEVEL)
+                .map_or(0.0, f32::from_bits),
             epoch: self.shared.generation.load(Ordering::Acquire),
             aec_mode: inner.aec_mode,
             latest_event_seq: inner.next_seq.saturating_sub(1),
@@ -527,13 +606,13 @@ impl VoiceSessionManager {
         }
     }
 
-    fn stop_capture_only(&self) {
-        if let Some(mut running) = self
-            .capture
+    fn stop_capture_only(&self, capture: &mut Option<RunningCapture>) {
+        self.shared
+            .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+            .input_meter = None;
+        if let Some(mut running) = capture.take() {
             running.stop_worker.store(true, Ordering::Release);
             let _ = running.recorder.stop();
             let _ = running.recorder.close();
@@ -549,7 +628,7 @@ impl VoiceSessionManager {
         aec_mode: AecMode,
         endpoint_config: EndpointConfig,
         generation: u64,
-    ) -> Result<RunningCapture, String> {
+    ) -> Result<(RunningCapture, InputMeter), String> {
         let settings = get_settings(app);
         if let Some(tm) = app.try_state::<Arc<TranscriptionManager>>() {
             tm.initiate_model_load(true);
@@ -579,6 +658,20 @@ impl VoiceSessionManager {
         let recorder = Recorder::open(config)
             .map_err(|e| format!("Failed to open microphone for Voice Mode: {e}"))?;
 
+        let microphone = [
+            Some(recorder.info().device.name.as_str()),
+            settings.selected_microphone.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty() && !name.eq_ignore_ascii_case("default"))
+        .unwrap_or("Default");
+        let meter = InputMeter {
+            microphone: microphone.to_owned(),
+            level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+        };
+
         let (work_tx, work_rx) = mpsc::sync_channel::<DecodeWork>(4);
         let (directive_tx, directive_rx) = mpsc::channel::<TrackerDirective>();
         let stop_worker = Arc::new(AtomicBool::new(false));
@@ -604,6 +697,7 @@ impl VoiceSessionManager {
             .map_err(|e| format!("Failed to spawn voice STT worker: {e}"))?;
 
         let sink = VoiceSink {
+            input_level: Arc::clone(&meter.level),
             aec,
             vad,
             vad_frame_samples,
@@ -627,11 +721,14 @@ impl VoiceSessionManager {
         }
 
         let _ = VOICE_SAMPLE_RATE;
-        Ok(RunningCapture {
-            recorder,
-            stop_worker,
-            worker: Some(worker),
-        })
+        Ok((
+            RunningCapture {
+                recorder,
+                stop_worker,
+                worker: Some(worker),
+            },
+            meter,
+        ))
     }
 
     #[cfg(test)]
@@ -828,6 +925,7 @@ fn handle_decoded_text(
             let _ = tts.pause();
             let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.state = VoiceSessionState::Paused;
+            inner.set_input_meter_paused(true);
             shared.emit_locked(
                 &mut inner,
                 generation,
@@ -841,6 +939,7 @@ fn handle_decoded_text(
             let _ = tts.resume();
             let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.state = VoiceSessionState::Listening;
+            inner.set_input_meter_paused(false);
             shared.emit_locked(
                 &mut inner,
                 generation,
@@ -942,6 +1041,37 @@ mod tests {
         ) -> Result<Arc<dyn PlaybackHandle>, String> {
             Ok(Arc::new(DummyHandle))
         }
+    }
+
+    #[test]
+    fn input_status_clears_level_on_pause_and_device_on_stop() {
+        let tts = Arc::new(TtsManager::new_for_test(Arc::new(DummyOutput)));
+        let session = VoiceSessionManager::new_for_test(tts);
+        let level = Arc::new(AtomicU32::new(0.5_f32.to_bits()));
+        {
+            let mut inner = session.shared.inner.lock().unwrap();
+            inner.state = VoiceSessionState::Listening;
+            inner.input_meter = Some(InputMeter {
+                microphone: "USB microphone".into(),
+                level: Arc::clone(&level),
+            });
+        }
+
+        let status = session.status();
+        assert_eq!(status.active_microphone.as_deref(), Some("USB microphone"));
+        assert_eq!(status.input_level, 0.5);
+        session.process_decoded_for_test("Подожди", true, false);
+        assert_eq!(session.status().input_level, 0.0);
+        assert_eq!(level.load(Ordering::Relaxed), PAUSED_INPUT_LEVEL);
+
+        session.process_decoded_for_test("Продолжай", true, false);
+        assert_eq!(level.load(Ordering::Relaxed), 0.0_f32.to_bits());
+        level.store(0.25_f32.to_bits(), Ordering::Relaxed);
+        assert_eq!(session.status().input_level, 0.25);
+
+        let stopped = session.stop();
+        assert_eq!(stopped.active_microphone, None);
+        assert_eq!(stopped.input_level, 0.0);
     }
 
     #[test]

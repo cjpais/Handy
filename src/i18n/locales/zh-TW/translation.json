@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "使用中的麥克風",
+      "defaultMicrophone": "系統預設麥克風",
+      "inputLevel": "輸入音量",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "混合（預設簡短回覆）",
       "hermesDirect": "直連",

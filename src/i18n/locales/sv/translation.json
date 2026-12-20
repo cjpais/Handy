@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Aktiv mikrofon",
+      "defaultMicrophone": "Systemets standardmikrofon",
+      "inputLevel": "Ingångsnivå",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hybrid (korta svar som standard)",
       "hermesDirect": "Direkt",

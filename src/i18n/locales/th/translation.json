@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "ไมโครโฟนที่ใช้งาน",
+      "defaultMicrophone": "ไมโครโฟนเริ่มต้นของระบบ",
+      "inputLevel": "ระดับสัญญาณเข้า",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "ไฮบริด (ตอบสั้นตามค่าเริ่มต้น)",
       "hermesDirect": "โดยตรง",

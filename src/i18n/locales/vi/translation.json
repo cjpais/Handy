@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Micrô đang dùng",
+      "defaultMicrophone": "Micrô mặc định của hệ thống",
+      "inputLevel": "Mức đầu vào",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Kết hợp (mặc định trả lời ngắn)",
       "hermesDirect": "Trực tiếp",

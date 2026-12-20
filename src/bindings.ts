@@ -29,6 +29,14 @@ async voiceGetState() : Promise<Result<VoiceUiState, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async voiceGetInputStatus() : Promise<Result<VoiceInputStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_get_input_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async voiceCheckHermesStatus(hermesUrl: string | null) : Promise<HermesHealthStatus> {
     return await TAURI_INVOKE("voice_check_hermes_status", { hermesUrl });
 },
@@ -1732,6 +1740,7 @@ export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "x
 export type VadBackend = "silero" | "earshot"
 export type VoiceApprovalDto = { description: string; command: string | null; choices: string[]; request_id: string | null }
 export type VoiceDiagramDto = { id: string; title: string; mermaid: string; updated_at_ms: number }
+export type VoiceInputStatus = { active_microphone: string | null; input_level: number }
 export type VoiceOverlayPosition = { x: number; y: number }
 export type VoiceSnippet = { id: string; trigger: string; expansion: string; enabled?: boolean }
 export type VoiceStartArgs = { hermes_mode: HermesMode | null; hermes_url: string | null; mode: string | null; t3_thread_id: string | null; provider_id: string | null; model: string | null; workspace_path: string | null; plan_path: string | null; plan_title: string | null; aec_mode: string | null }
@@ -1739,7 +1748,7 @@ export type VoiceT3ThreadDto = { id: string; title: string; project: string | nu
 export type VoiceSessionRecordSummary = { id: string; filename: string; path: string; title: string; created_at_ms: number; turn_count: number; diagram_count: number; mode: string }
 export type VoiceTaskDto = { task_id: string; label: string; child_thread_id: string | null; work_state: string; summary: string | null; announced: boolean; progress: string | null; pending_approval: VoiceApprovalDto | null }
 export type VoiceTranscriptItemDto = { id: number; role: string; content: string; interrupted: boolean; tools_used: string[]; timestamp_ms: number }
-export type VoiceUiState = { active: boolean; conversation_state: string; mode: string; turn_count: number; provider_id: string | null; model: string | null; t3_thread_id: string | null; hermes_mode: HermesMode; hermes_connected: boolean; saved_hermes_mode: HermesMode; saved_hermes_url: string | null; saved_mode: string; saved_aec_mode: string; saved_t3_thread_id: string | null; saved_provider_id: string | null; saved_model: string | null; saved_workspace_path: string | null; tts_state: string; tts_speaking: boolean; piper_available: boolean; tts_model_path: string | null; plan_title: string; plan_goal: string; plan_markdown: string; handoff_markdown: string; plan_path: string | null; tasks: VoiceTaskDto[]; diagrams: VoiceDiagramDto[]; transcript: VoiceTranscriptItemDto[]; last_error: string | null }
+export type VoiceUiState = { active: boolean; active_microphone: string | null; input_level: number; conversation_state: string; mode: string; turn_count: number; provider_id: string | null; model: string | null; t3_thread_id: string | null; hermes_mode: HermesMode; hermes_connected: boolean; saved_hermes_mode: HermesMode; saved_hermes_url: string | null; saved_mode: string; saved_aec_mode: string; saved_t3_thread_id: string | null; saved_provider_id: string | null; saved_model: string | null; saved_workspace_path: string | null; tts_state: string; tts_speaking: boolean; piper_available: boolean; tts_model_path: string | null; plan_title: string; plan_goal: string; plan_markdown: string; handoff_markdown: string; plan_path: string | null; tasks: VoiceTaskDto[]; diagrams: VoiceDiagramDto[]; transcript: VoiceTranscriptItemDto[]; last_error: string | null }
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/

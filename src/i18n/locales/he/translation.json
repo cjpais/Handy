@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "מיקרופון פעיל",
+      "defaultMicrophone": "מיקרופון ברירת המחדל של המערכת",
+      "inputLevel": "עוצמת קלט",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "משולב (תשובות קצרות כברירת מחדל)",
       "hermesDirect": "ישיר",

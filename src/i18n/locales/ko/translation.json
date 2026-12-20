@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "사용 중인 마이크",
+      "defaultMicrophone": "시스템 기본 마이크",
+      "inputLevel": "입력 레벨",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "하이브리드 (기본값: 짧은 응답)",
       "hermesDirect": "직접",

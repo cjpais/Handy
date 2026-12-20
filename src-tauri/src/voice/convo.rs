@@ -667,6 +667,7 @@ impl VoiceConversationManager {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.state != ConversationState::Off {
                 inner.state = ConversationState::Paused;
+                self.session.set_input_meter_paused(true);
             }
             (
                 self.status_locked(&inner),
@@ -682,6 +683,7 @@ impl VoiceConversationManager {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.state == ConversationState::Paused {
                 inner.state = ConversationState::Listening;
+                self.session.set_input_meter_paused(false);
             }
             (
                 self.status_locked(&inner),

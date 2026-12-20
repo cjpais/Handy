@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Ակտիվ խոսափող",
+      "defaultMicrophone": "Համակարգի լռելյայն խոսափող",
+      "inputLevel": "Մուտքային մակարդակ",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Հիբրիդային (լռելյայն կարճ պատասխաններ)",
       "hermesDirect": "Ուղիղ",

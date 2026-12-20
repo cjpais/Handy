@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Aktív mikrofon",
+      "defaultMicrophone": "A rendszer alapértelmezett mikrofonja",
+      "inputLevel": "Bemeneti szint",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hibrid (alapból rövid válaszok)",
       "hermesDirect": "Közvetlen",

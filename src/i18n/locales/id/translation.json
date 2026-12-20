@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Mikrofon aktif",
+      "defaultMicrophone": "Mikrofon bawaan sistem",
+      "inputLevel": "Level input",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Hibrida (jawaban singkat secara default)",
       "hermesDirect": "Langsung",

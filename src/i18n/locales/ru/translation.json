@@ -970,6 +970,9 @@
       }
     },
     "voiceMode": {
+      "activeMicrophone": "Активный микрофон",
+      "defaultMicrophone": "Системный микрофон по умолчанию",
+      "inputLevel": "Уровень входного сигнала",
       "hermesAgent": "Hermes Agent",
       "hermesHybrid": "Гибридный (короткие ответы по умолчанию)",
       "hermesDirect": "Прямой",
