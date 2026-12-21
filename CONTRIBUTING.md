@@ -2,11 +2,9 @@
 
 Thank you for your interest in contributing to Handy! This guide will help you get started with contributing to this open source speech-to-text application.
 
-## ⚠️ Feature Freeze
+## ℹ️ Fork Notes
 
-**Handy is currently undergoing a feature freeze.** If you are submitting a PR which is a new feature that the community has not asked for, it will be rejected. If the community has asked for it, or you have explicitly gathered support, it may still be considered.
-
-**Bug fixes are the top priority.** There are 60+ issues to fix. Please focus your contributions on fixing bugs and improving stability.
+This repository (`dadg-tech/Handy`) is a macOS 15+ native SwiftUI + Rust fork of [cjpais/Handy](https://github.com/cjpais/Handy). See [AGENTS.md](AGENTS.md) and [BUILD.md](BUILD.md) for the native architecture and build instructions.
 
 ## 📖 Philosophy
 
@@ -25,10 +23,10 @@ See [BUILD.md](BUILD.md) for the native macOS build and test workflow.
 
 ### Before Submitting a Bug Report
 
-1. **Search existing issues** at [github.com/cjpais/Handy/issues](https://github.com/cjpais/Handy/issues)
-2. **Check discussions** at [github.com/cjpais/Handy/discussions](https://github.com/cjpais/Handy/discussions)
-3. **Try the latest release** to see if the issue has been fixed
-4. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
+1. **Search existing issues** at [github.com/dadg-tech/Handy/issues](https://github.com/dadg-tech/Handy/issues)
+2. **Check existing pull requests** at [github.com/dadg-tech/Handy/pulls](https://github.com/dadg-tech/Handy/pulls)
+3. **Try the latest build** to see if the issue has been fixed
+4. **Enable debug mode** (`Cmd+Shift+D`) to gather diagnostic information
 
 ### Submitting a Bug Report
 
@@ -37,9 +35,8 @@ When creating a bug report, please include:
 **System Information:**
 
 - App version (found in settings or about section)
-- Operating System (e.g., macOS 15.1)
-- CPU (e.g., Apple M2, Intel i7-12700K, AMD Ryzen 7 5800X)
-- GPU (e.g., Apple M2 GPU, NVIDIA RTX 4080, Intel UHD Graphics)
+- macOS version (e.g., macOS 15.4)
+- Mac chip / CPU (e.g., Apple M3, Apple M1 Pro, Intel)
 
 **Bug Details:**
 
@@ -81,10 +78,10 @@ We use GitHub Discussions for feature requests rather than issues. This keeps is
 **This is critical:** Before writing any code, please do the following:
 
 1. **Search existing issues and PRs** - Check both open AND closed issues and pull requests. Someone may have already addressed this, or there may be a reason it was closed.
-   - [Open issues](https://github.com/cjpais/Handy/issues)
-   - [Closed issues](https://github.com/cjpais/Handy/issues?q=is%3Aissue+is%3Aclosed)
-   - [Open PRs](https://github.com/cjpais/Handy/pulls)
-   - [Closed PRs](https://github.com/cjpais/Handy/pulls?q=is%3Apr+is%3Aclosed)
+   - [Open issues](https://github.com/dadg-tech/Handy/issues)
+   - [Closed issues](https://github.com/dadg-tech/Handy/issues?q=is%3Aissue+is%3Aclosed)
+   - [Open PRs](https://github.com/dadg-tech/Handy/pulls)
+   - [Closed PRs](https://github.com/dadg-tech/Handy/pulls?q=is%3Apr+is%3Aclosed)
 
 2. **If something was previously closed** - If you want to revisit a closed issue or PR, you need to:
    - Provide a strong argument for why it should be reconsidered
@@ -148,18 +145,15 @@ Community feedback is essential to keeping Handy the best it can be for everyone
    ```
 
 7. **Create a Pull Request**:
-   - Go to the [Handy repository](https://github.com/cjpais/Handy)
+   - Go to the [dadg-tech/Handy repository](https://github.com/dadg-tech/Handy)
    - Click "New Pull Request"
-   - Select your fork and branch
+   - Select your branch
    - Fill out the PR template completely, including:
      - Clear description of changes
      - Links to related issues or discussions
-     - **Community feedback** (especially important for features)
      - How you tested the changes
      - Screenshots/videos if applicable
      - Breaking changes (if any)
-
-   **Remember:** PRs with community support are prioritized. If you haven't already, start a [discussion](https://github.com/cjpais/Handy/discussions) to gather feedback before or alongside your PR. It is not explicitly required to gather feedback, but it certainly helps your PR get merged faster.
 
 ### AI Assistance Disclosure
 
