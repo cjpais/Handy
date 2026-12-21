@@ -119,64 +119,63 @@ fn build_console_filter() -> env_filter::Filter {
 }
 
 /// Frontend readiness and any Voice Canvas navigation queued until React mounts.
+/// Both fields live under one mutex so a ready check cannot race a queued navigation.
+#[derive(Default)]
+struct MainWindowNavState {
+    ready: bool,
+    pending_navigation: Option<String>,
+}
+
 pub struct FrontendUiState {
-    pub ready: AtomicBool,
-    pub pending_navigation: std::sync::Mutex<Option<String>>,
+    inner: std::sync::Mutex<MainWindowNavState>,
 }
 
 impl Default for FrontendUiState {
     fn default() -> Self {
         Self {
-            ready: AtomicBool::new(false),
-            pending_navigation: std::sync::Mutex::new(None),
+            inner: std::sync::Mutex::new(MainWindowNavState::default()),
         }
     }
 }
 
-pub(crate) fn mark_frontend_unready(app: &AppHandle) {
-    if let Some(state) = app.try_state::<FrontendUiState>() {
-        state.ready.store(false, Ordering::SeqCst);
-    }
+fn lock_nav_state(state: &FrontendUiState) -> std::sync::MutexGuard<'_, MainWindowNavState> {
+    state.inner.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn frontend_is_ready(app: &AppHandle) -> bool {
-    app.try_state::<FrontendUiState>()
-        .map(|state| state.ready.load(Ordering::SeqCst))
-        .unwrap_or(false)
+pub(crate) fn mark_frontend_unready(app: &AppHandle) {
+    if let Some(state) = app.try_state::<FrontendUiState>() {
+        lock_nav_state(&state).ready = false;
+    }
 }
 
 /// Queue `navigate-voice-mode` until the settings frontend signals ready.
 pub(crate) fn request_voice_canvas_navigation(app: &AppHandle) {
-    if frontend_is_ready(app) && app.get_webview_window("main").is_some() {
-        let _ = app.emit("navigate-voice-mode", ());
+    let Some(state) = app.try_state::<FrontendUiState>() else {
         return;
-    }
-    if let Some(state) = app.try_state::<FrontendUiState>() {
-        *state
-            .pending_navigation
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some("navigate-voice-mode".into());
-    }
-}
-
-fn flush_pending_navigation(app: &AppHandle) {
-    let pending = app.try_state::<FrontendUiState>().and_then(|state| {
-        state
-            .pending_navigation
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    });
-    if pending.as_deref() == Some("navigate-voice-mode") {
+    };
+    let emit_now = {
+        let mut nav = lock_nav_state(&state);
+        if nav.ready && app.get_webview_window("main").is_some() {
+            true
+        } else {
+            nav.pending_navigation = Some("navigate-voice-mode".into());
+            false
+        }
+    };
+    if emit_now {
         let _ = app.emit("navigate-voice-mode", ());
     }
 }
 
 pub(crate) fn mark_frontend_ready(app: &AppHandle) {
-    if let Some(state) = app.try_state::<FrontendUiState>() {
-        state.ready.store(true, Ordering::SeqCst);
+    let pending = app.try_state::<FrontendUiState>().and_then(|state| {
+        let mut nav = lock_nav_state(&state);
+        nav.ready = true;
+        nav.pending_navigation.take()
+    });
+    if pending.as_deref() == Some("navigate-voice-mode") {
+        let _ = app.emit("navigate-voice-mode", ());
     }
-    flush_pending_navigation(app);
 }
 
 /// Create the settings `WKWebView` if it does not already exist.
@@ -240,6 +239,20 @@ pub(crate) fn create_main_window(app: &AppHandle) -> Result<tauri::WebviewWindow
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        show_main_window_on_main(&handle);
+        let _ = tx.send(());
+    }) {
+        log::error!("Failed to dispatch main window show onto the main thread: {error}");
+        return;
+    }
+    // `run_on_main_thread` runs inline on the main thread, so this never deadlocks.
+    let _ = rx.recv();
+}
+
+fn show_main_window_on_main(app: &AppHandle) {
     if app.get_webview_window("main").is_none() {
         if let Err(e) = create_main_window(app) {
             log::error!("Failed to create main window: {}", e);
@@ -280,6 +293,24 @@ fn accessibility_trusted() -> bool {
         fn AXIsProcessTrusted() -> i32;
     }
     unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// `Some(true)` when macOS reports microphone access denied or restricted.
+/// `None` when the status cannot be read.
+#[cfg(target_os = "macos")]
+fn macos_microphone_denied() -> Option<bool> {
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {}
+
+    use objc2::msg_send;
+    use objc2::runtime::AnyClass;
+    use objc2_foundation::NSString;
+
+    let class = AnyClass::get(c"AVCaptureDevice")?;
+    let media_type = NSString::from_str("soun");
+    // AVAuthorizationStatus: 1 restricted, 2 denied.
+    let status: isize = unsafe { msg_send![class, authorizationStatusForMediaType: &*media_type] };
+    Some(status == 1 || status == 2)
 }
 
 /// Initialize Enigo and global shortcuts from Rust when permissions already
@@ -354,6 +385,25 @@ fn should_force_show_permissions_window(app: &AppHandle) -> bool {
                 "Windows microphone permissions are denied; forcing main window visible for onboarding"
             );
             return true;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let settings = get_settings(app);
+        if settings.lazy_main_window {
+            if !accessibility_trusted() {
+                log::info!(
+                    "macOS Accessibility permission is missing; forcing main window visible for onboarding"
+                );
+                return true;
+            }
+            if macos_microphone_denied() == Some(true) {
+                log::info!(
+                    "macOS microphone permission is denied; forcing main window visible for onboarding"
+                );
+                return true;
+            }
         }
     }
 
@@ -593,8 +643,13 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         settings::get_settings(app_handle).autostart_enabled,
     );
 
-    // Create the recording overlay window (hidden by default)
-    utils::create_recording_overlay(app_handle);
+    // Native HUD owns drawing once the helper is configured; skip allocating
+    // the recording_overlay WebView until native HUD fails or is toggled off.
+    let settings = settings::get_settings(app_handle);
+    if !hud_supervisor::should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled)
+    {
+        utils::create_recording_overlay(app_handle);
+    }
 }
 
 #[tauri::command]

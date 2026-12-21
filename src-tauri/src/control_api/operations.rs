@@ -1082,6 +1082,11 @@ fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &App
     if !previous.control_api_enabled && current.control_api_enabled {
         super::start(app.clone(), current.control_api_port);
     }
+    if previous.control_api_enabled != current.control_api_enabled
+        || previous.hud_renderer != current.hud_renderer
+    {
+        crate::hud_supervisor::reconcile(app);
+    }
     let cli = app.state::<crate::cli::CliArgs>();
     let level: tauri_plugin_log::LogLevel = if cli.debug {
         crate::settings::LogLevel::Trace

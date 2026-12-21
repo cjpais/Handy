@@ -141,6 +141,9 @@ if [ "$SIGN_WITH_IDENTITY" -eq 1 ]; then
   codesign --force --options runtime --entitlements "$ENT_TMP" --sign "$IDENTITY" --timestamp=none "$APP_SRC"
 else
   echo "==> HANDY_ALLOW_ADHOC=1: certificate '$IDENTITY' not found; keeping ad-hoc signature."
+  echo "    re-sealing ad-hoc signatures after copying HandyUI"
+  codesign --force --sign - "$APP_SRC/Contents/Helpers/HandyUI"
+  codesign --force --sign - "$APP_SRC"
 fi
 
 echo "==> Staging $APP_SRC -> $APP_STAGE"
@@ -169,6 +172,7 @@ PY
 }
 
 HANDY_EXECUTABLE="/Applications/Handy.app/Contents/MacOS/handy"
+HANDY_UI_EXECUTABLE="/Applications/Handy.app/Contents/Helpers/HandyUI"
 
 # True when PID is the installed Handy desktop executable and NOT an `mcp-stdio` bridge.
 # Match argv[0] exactly so shells/debuggers that merely mention the path are never killed.
@@ -182,6 +186,16 @@ is_handy_process() {
   esac
   exe="${args%% *}"
   [ "$exe" = "$HANDY_EXECUTABLE" ]
+}
+
+# True when PID is the bundled HandyUI helper. Match argv[0] exactly.
+is_handy_ui_process() {
+  local pid="$1" args exe
+  [ -n "$pid" ] || return 1
+  args="$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" || return 1
+  [ -n "$args" ] || return 1
+  exe="${args%% *}"
+  [ "$exe" = "$HANDY_UI_EXECUTABLE" ]
 }
 
 # PIDs of the bundled Handy desktop binary, excluding `mcp-stdio` bridges.
@@ -198,13 +212,25 @@ handy_main_pids() {
   done
 }
 
+# PIDs of an orphaned or still-attached HandyUI helper.
+handy_ui_pids() {
+  ps -axo pid=,args= | while read -r pid args; do
+    [ -n "$pid" ] || continue
+    exe="${args%% *}"
+    if [ "$exe" = "$HANDY_UI_EXECUTABLE" ]; then
+      echo "$pid"
+    fi
+  done
+}
+
 stop_handy() {
   echo "==> Stopping running Handy..."
   osascript -e 'quit app "Handy"' 2>/dev/null || true
   sleep 1
 
   local -a candidates=()
-  local pid disc_pid unique p
+  local -a helper_candidates=()
+  local pid disc_pid
   disc_pid="$(discovery_pid)"
   if [ -n "$disc_pid" ] && is_handy_process "$disc_pid"; then
     candidates+=("$disc_pid")
@@ -214,26 +240,51 @@ stop_handy() {
       candidates+=("$pid")
     fi
   done < <(handy_main_pids || true)
+  while IFS= read -r pid; do
+    if [ -n "$pid" ]; then
+      helper_candidates+=("$pid")
+    fi
+  done < <(handy_ui_pids || true)
 
-  if [ "${#candidates[@]}" -eq 0 ]; then
-    return 0
+  if [ "${#candidates[@]}" -gt 0 ]; then
+    local unique p
+    unique="$(printf '%s\n' "${candidates[@]}" | sort -u | tr '\n' ' ')"
+    for p in $unique; do
+      [ "$p" = "$$" ] && continue
+      if is_handy_process "$p"; then
+        echo "    stopping Handy process $p"
+        kill "$p" 2>/dev/null || true
+      fi
+    done
+    sleep 0.5
+    for p in $unique; do
+      if kill -0 "$p" 2>/dev/null && is_handy_process "$p"; then
+        echo "    force-stopping Handy process $p"
+        kill -9 "$p" 2>/dev/null || true
+      fi
+    done
   fi
 
-  unique="$(printf '%s\n' "${candidates[@]}" | sort -u | tr '\n' ' ')"
-  for p in $unique; do
-    [ "$p" = "$$" ] && continue
-    if is_handy_process "$p"; then
-      echo "    stopping Handy process $p"
-      kill "$p" 2>/dev/null || true
-    fi
-  done
-  sleep 0.5
-  for p in $unique; do
-    if kill -0 "$p" 2>/dev/null && is_handy_process "$p"; then
-      echo "    force-stopping Handy process $p"
-      kill -9 "$p" 2>/dev/null || true
-    fi
-  done
+  # Stop HandyUI even when Handy already exited, so an orphaned helper cannot
+  # reconnect and render a duplicate HUD after the new bundle is installed.
+  if [ "${#helper_candidates[@]}" -gt 0 ]; then
+    local unique p
+    unique="$(printf '%s\n' "${helper_candidates[@]}" | sort -u | tr '\n' ' ')"
+    for p in $unique; do
+      [ "$p" = "$$" ] && continue
+      if is_handy_ui_process "$p"; then
+        echo "    stopping HandyUI process $p"
+        kill "$p" 2>/dev/null || true
+      fi
+    done
+    sleep 0.5
+    for p in $unique; do
+      if kill -0 "$p" 2>/dev/null && is_handy_ui_process "$p"; then
+        echo "    force-stopping HandyUI process $p"
+        kill -9 "$p" 2>/dev/null || true
+      fi
+    done
+  fi
 }
 
 stop_handy

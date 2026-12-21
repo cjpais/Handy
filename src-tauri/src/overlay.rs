@@ -720,6 +720,71 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
 }
 
+/// Recreate-and-show path used when native HUD falls back to the WebView.
+/// Replays the current `UiEventBus` snapshot so an in-flight session is visible.
+pub fn replay_active_overlay(app_handle: &AppHandle) {
+    let Some(bus) = app_handle.try_state::<std::sync::Arc<crate::events::UiEventBus>>() else {
+        return;
+    };
+    let snapshot = bus.snapshot();
+
+    if snapshot.voice_active {
+        show_voice_overlay(app_handle, voice_payload_from_snapshot(&snapshot));
+        return;
+    }
+
+    if !snapshot.notice_cleared && snapshot.notice_code.is_some() {
+        if let Some(notice) = notice_from_snapshot(&snapshot) {
+            show_overlay_notice(app_handle, &notice);
+            return;
+        }
+    }
+
+    match snapshot.phase.as_str() {
+        "idle" | "" => {}
+        "streaming" => show_streaming_overlay(app_handle),
+        "transcribing" => show_transcribing_overlay(app_handle),
+        "processing" => show_processing_overlay(app_handle),
+        _ => show_recording_overlay(app_handle),
+    }
+}
+
+fn voice_payload_from_snapshot(snapshot: &crate::events::UiSnapshot) -> VoiceOverlayPayload {
+    let mode = match snapshot.voice_mode.as_str() {
+        "pair_programming" => crate::voice::ConversationMode::PairProgramming,
+        "background_companion" => crate::voice::ConversationMode::BackgroundCompanion,
+        _ => crate::voice::ConversationMode::Brainstorm,
+    };
+    let state = match snapshot.voice_status.as_deref() {
+        Some("thinking") => crate::voice::ConversationState::Thinking,
+        Some("speaking") => crate::voice::ConversationState::Speaking,
+        Some("paused") => crate::voice::ConversationState::Paused,
+        Some("off") => crate::voice::ConversationState::Off,
+        _ if snapshot.voice_paused => crate::voice::ConversationState::Paused,
+        _ if snapshot.voice_speaking => crate::voice::ConversationState::Speaking,
+        _ => crate::voice::ConversationState::Listening,
+    };
+    VoiceOverlayPayload {
+        active: snapshot.voice_active,
+        state,
+        mode,
+        turn_count: 0,
+        active_tasks: 0,
+        t3_bound: false,
+    }
+}
+
+fn notice_from_snapshot(snapshot: &crate::events::UiSnapshot) -> Option<Notice> {
+    let code = snapshot.notice_code.as_deref()?;
+    let code: crate::notices::NoticeCode =
+        serde_json::from_value(serde_json::Value::String(code.to_string())).ok()?;
+    let mut notice = Notice::new(code, crate::notices::NoticeSource::Dictation);
+    if let Some(detail) = snapshot.notice_detail.clone() {
+        notice = notice.with_detail(detail);
+    }
+    Some(notice)
+}
+
 /// Shows the always-on-top floating Voice Mode orb pill and pushes its initial state.
 /// Always shows regardless of dictation `overlay_style` so active Voice Mode is visibly indicated.
 pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
@@ -797,9 +862,6 @@ pub fn reset_voice_overlay_position(app_handle: &AppHandle) {
 /// [`NOTICE_HOLD`] unless something newer has shown. With the overlay off, it
 /// still hides the session's overlay in case the setting changed mid-session.
 pub fn show_overlay_notice(app_handle: &AppHandle, notice: &Notice) {
-    if native_hud_owns_overlay(app_handle) {
-        return;
-    }
     if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
         hide_recording_overlay(app_handle);
         return;
@@ -807,6 +869,22 @@ pub fn show_overlay_notice(app_handle: &AppHandle, notice: &Notice) {
     OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
 
     let state = notice_state(OVERLAY_SESSION_LIVE.load(Ordering::SeqCst));
+    // Native HUD still needs the notice hold and the delayed idle publication.
+    // Skip only the WebView window work.
+    if native_hud_owns_overlay(app_handle) {
+        crate::events::publish_phase(app_handle, state, None, None, Some(state.to_string()));
+        let generation = OVERLAY_SHOW_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        OVERLAY_NOTICE_GENERATION.store(generation, Ordering::SeqCst);
+        let handle = app_handle.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(NOTICE_HOLD);
+            if OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst) == generation {
+                hide_recording_overlay(&handle);
+            }
+        });
+        return;
+    }
+
     let handle = app_handle.clone();
     let notice = notice.clone();
     // On the main thread for the same reason as show_overlay_state.
@@ -908,6 +986,10 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
     crate::events::publish_phase(app_handle, "idle", None, None, Some("hidden".into()));
     OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
+    // Native HUD already received idle on the event bus. Skip only the WebView hide.
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
     // Always hide the overlay regardless of settings - if setting was changed while recording,
     // we still want to hide it properly
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {

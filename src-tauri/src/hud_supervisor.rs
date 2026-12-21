@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use std::process::{Child, Command, Stdio};
 #[cfg(target_os = "macos")]
 use std::thread;
-#[cfg(target_os = "macos")]
 use tauri::{AppHandle, Manager};
 
 /// How long Handy waits for `HandyUI` to create the `--ready-file`.
@@ -189,7 +188,7 @@ impl Drop for HudSupervisor {
 
 /// Start the helper when settings ask for the native HUD and the Control API
 /// is enabled. No-ops otherwise and leaves [`is_native_hud_ready`] false.
-pub fn start_if_configured(app: &tauri::AppHandle) {
+pub fn start_if_configured(app: &AppHandle) {
     let settings = crate::settings::get_settings(app);
     if !should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled) {
         set_native_hud_ready(false);
@@ -210,8 +209,24 @@ pub fn start_if_configured(app: &tauri::AppHandle) {
     }
 }
 
+/// Apply the current `hud_renderer` / `control_api_enabled` pair at runtime.
+///
+/// Starts the helper when both native HUD and the Control API are on; otherwise
+/// stops `HandyUI`, clears [`is_native_hud_ready`], and restores the WebView
+/// overlay so a live settings patch cannot leave the HUD stranded.
+pub fn reconcile(app: &AppHandle) {
+    let settings = crate::settings::get_settings(app);
+    if should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled) {
+        start_if_configured(app);
+        return;
+    }
+
+    shutdown(app);
+    restore_webview_overlay(app);
+}
+
 /// Stop the helper if the supervisor is in Tauri state.
-pub fn shutdown(app: &tauri::AppHandle) {
+pub fn shutdown(app: &AppHandle) {
     if let Some(supervisor) = app.try_state::<HudSupervisor>() {
         supervisor.shutdown();
     } else {
@@ -227,16 +242,25 @@ fn start_macos(app: &AppHandle) {
     };
 
     {
-        let inner = supervisor.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.worker.is_some() {
+        let mut inner = supervisor.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
             log::debug!("Native HUD supervisor already running");
             return;
+        }
+        if let Some(worker) = inner.worker.take() {
+            drop(inner);
+            let _ = worker.join();
         }
     }
 
     let Some(binary) = resolve_handy_ui_binary() else {
         log::error!("HandyUI helper binary not found; keeping the WebView overlay");
         set_native_hud_ready(false);
+        restore_webview_overlay(app);
         return;
     };
 
@@ -258,6 +282,7 @@ fn start_macos(app: &AppHandle) {
     } else {
         log::error!("Failed to spawn native HUD supervisor thread");
         set_native_hud_ready(false);
+        restore_webview_overlay(app);
     }
 }
 
@@ -267,7 +292,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
     let mut attempt = 0u32;
 
     while !shutdown.load(Ordering::SeqCst) {
-        match spawn_and_handshake(&binary) {
+        match spawn_and_handshake(&binary, &shutdown) {
             Ok(child) => {
                 store_child(&app, child);
                 set_native_hud_ready(true);
@@ -318,7 +343,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_and_handshake(binary: &Path) -> Result<Child, String> {
+fn spawn_and_handshake(binary: &Path, shutdown: &AtomicBool) -> Result<Child, String> {
     let ready_file = std::env::temp_dir().join(format!(
         "handy-hud-ready-{}-{}",
         std::process::id(),
@@ -339,18 +364,59 @@ fn spawn_and_handshake(binary: &Path) -> Result<Child, String> {
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
 
-    if wait_for_ready_file(&ready_file, READY_TIMEOUT) {
-        let _ = std::fs::remove_file(&ready_file);
-        return Ok(child);
-    }
+    let deadline = Instant::now() + READY_TIMEOUT;
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            terminate_child(&mut child);
+            let _ = std::fs::remove_file(&ready_file);
+            return Err("shutdown requested during native HUD handshake".into());
+        }
 
-    terminate_child(&mut child);
-    let _ = std::fs::remove_file(&ready_file);
-    Err(format!(
-        "ready file {} did not appear within {:?}",
-        ready_file.display(),
-        READY_TIMEOUT
-    ))
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let _ = std::fs::remove_file(&ready_file);
+                return Err(format!("HandyUI exited before becoming ready ({status})"));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                terminate_child(&mut child);
+                let _ = std::fs::remove_file(&ready_file);
+                return Err(format!("failed to poll HandyUI: {error}"));
+            }
+        }
+
+        if ready_file.is_file() {
+            match child.try_wait() {
+                Ok(None) => {
+                    let _ = std::fs::remove_file(&ready_file);
+                    return Ok(child);
+                }
+                Ok(Some(status)) => {
+                    let _ = std::fs::remove_file(&ready_file);
+                    return Err(format!(
+                        "HandyUI wrote the ready file but already exited ({status})"
+                    ));
+                }
+                Err(error) => {
+                    terminate_child(&mut child);
+                    let _ = std::fs::remove_file(&ready_file);
+                    return Err(format!("failed to confirm HandyUI liveness: {error}"));
+                }
+            }
+        }
+
+        if Instant::now() >= deadline {
+            terminate_child(&mut child);
+            let _ = std::fs::remove_file(&ready_file);
+            return Err(format!(
+                "ready file {} did not appear within {:?}",
+                ready_file.display(),
+                READY_TIMEOUT
+            ));
+        }
+
+        thread::sleep(READY_POLL);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -412,16 +478,24 @@ fn terminate_child(child: &mut Child) {
 
 #[cfg(target_os = "macos")]
 fn hide_webview_overlay(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("recording_overlay") {
-        let _ = window.hide();
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window("recording_overlay") {
+            let _ = window.hide();
+        }
+    });
 }
 
-#[cfg(target_os = "macos")]
+/// Recreate the WebView overlay after native HUD is unavailable, then replay
+/// any in-flight dictation or Voice Mode so the user is not left without a HUD.
 fn restore_webview_overlay(app: &AppHandle) {
-    if app.get_webview_window("recording_overlay").is_none() {
-        crate::overlay::create_recording_overlay(app);
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if handle.get_webview_window("recording_overlay").is_none() {
+            crate::overlay::create_recording_overlay(&handle);
+        }
+        crate::overlay::replay_active_overlay(&handle);
+    });
 }
 
 #[cfg(test)]
