@@ -240,12 +240,25 @@ pub(crate) fn create_main_window(app: &AppHandle) -> Result<tauri::WebviewWindow
     Ok(main_window)
 }
 
+/// True when window opens should go to HandyUI rather than the legacy WebView.
+///
+/// `--legacy-webview` always keeps the WebView path, even if a native HUD is
+/// ready. Native desktop routing requires a live helper; a failed or exhausted
+/// supervisor falls back so Settings stays reachable.
+pub(crate) fn should_route_window_to_native_hud(
+    mode: crate::settings::DesktopUiMode,
+    native_hud_ready: bool,
+) -> bool {
+    mode == crate::settings::DesktopUiMode::NativeDesktop && native_hud_ready
+}
+
 /// Open settings or Voice Canvas. When the native HUD is ready, HandyUI owns
 /// the window and the request is stored durably until Swift acknowledges it.
 pub(crate) fn request_desktop_window(app: &AppHandle, target: &str) {
-    if crate::hud_supervisor::is_native_hud_ready(app)
-        || crate::settings::desktop_ui_mode(app) == crate::settings::DesktopUiMode::NativeDesktop
-    {
+    if should_route_window_to_native_hud(
+        crate::settings::desktop_ui_mode(app),
+        crate::hud_supervisor::is_native_hud_ready(app),
+    ) {
         crate::events::request_open_window(app, target);
         return;
     }
@@ -729,6 +742,36 @@ mod headless_guard_tests {
     #[test]
     fn converts_worker_panics_to_runtime_failures() {
         assert_eq!(run_headless_guarded(|| panic!("simulated failure")), 1);
+    }
+}
+
+#[cfg(test)]
+mod desktop_window_routing_tests {
+    use super::should_route_window_to_native_hud;
+    use crate::settings::DesktopUiMode;
+
+    #[test]
+    fn legacy_webview_never_routes_to_native_hud() {
+        assert!(!should_route_window_to_native_hud(
+            DesktopUiMode::LegacyWebview,
+            true
+        ));
+        assert!(!should_route_window_to_native_hud(
+            DesktopUiMode::LegacyWebview,
+            false
+        ));
+    }
+
+    #[test]
+    fn native_desktop_routes_only_when_hud_is_ready() {
+        assert!(should_route_window_to_native_hud(
+            DesktopUiMode::NativeDesktop,
+            true
+        ));
+        assert!(!should_route_window_to_native_hud(
+            DesktopUiMode::NativeDesktop,
+            false
+        ));
     }
 }
 
@@ -1239,7 +1282,9 @@ pub fn run(cli_args: CliArgs) {
                 // same way: raise the window and recreate a possibly vanished
                 // tray icon (#1948).
                 #[cfg(target_os = "macos")]
-                tray::recreate_tray_icon(app);
+                if !crate::control_api::is_menubar_ready() {
+                    tray::recreate_tray_icon(app);
+                }
                 request_desktop_window(app, "settings");
             }
         }));
@@ -1520,7 +1565,7 @@ pub fn run(cli_args: CliArgs) {
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
-            if !window_visible {
+            if !window_visible && !crate::control_api::is_menubar_ready() {
                 tray::recreate_tray_icon(app);
             }
             request_desktop_window(app, "settings");

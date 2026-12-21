@@ -18,7 +18,7 @@ use tokio::{
             error::{RecvError, TryRecvError},
             Receiver,
         },
-        OwnedSemaphorePermit, Semaphore,
+        watch, OwnedSemaphorePermit, Semaphore,
     },
     time::{interval, timeout, MissedTickBehavior},
 };
@@ -56,7 +56,7 @@ pub(super) async fn serve_events<S>(
 ) where
     S: AsyncWrite + Unpin,
 {
-    serve_events_with_policy(stream, control, bus, sse_permit, true).await;
+    serve_events_with_policy(stream, control, bus, sse_permit, true, None).await;
 }
 
 /// Private UI IPC stream: independent of `control_api_enabled`.
@@ -65,10 +65,11 @@ pub(super) async fn serve_ui_events<S>(
     control: &Control,
     bus: Arc<UiEventBus>,
     sse_permit: OwnedSemaphorePermit,
+    mut shutdown: watch::Receiver<bool>,
 ) where
     S: AsyncWrite + Unpin,
 {
-    serve_events_with_policy(stream, control, bus, sse_permit, false).await;
+    serve_events_with_policy(stream, control, bus, sse_permit, false, Some(&mut shutdown)).await;
 }
 
 async fn serve_events_with_policy<S>(
@@ -77,13 +78,17 @@ async fn serve_events_with_policy<S>(
     bus: Arc<UiEventBus>,
     _sse_permit: OwnedSemaphorePermit,
     honor_control_api_disable: bool,
+    mut ui_ipc_shutdown: Option<&mut watch::Receiver<bool>>,
 ) where
     S: AsyncWrite + Unpin,
 {
     let mut disable_epoch = super::subscribe_control_api_disable();
     let started_epoch = *disable_epoch.borrow();
     let stopped = |control: &Control| honor_control_api_disable && !control.enabled();
-    if stopped(control) {
+    let ui_ipc_stopped = |shutdown: &Option<&mut watch::Receiver<bool>>| {
+        shutdown.as_ref().is_some_and(|rx| *rx.borrow())
+    };
+    if stopped(control) || ui_ipc_stopped(&ui_ipc_shutdown) {
         return;
     }
     if write_all_timeout(stream, EVENT_STREAM_HEADERS.as_bytes())
@@ -97,7 +102,10 @@ async fn serve_events_with_policy<S>(
     let (mut events, mut mic_level) = bus.subscribe();
     let snapshot = bus.snapshot();
     let mut last_sent_revision = snapshot.revision;
-    if stopped(control) || write_snapshot(stream, &snapshot).await.is_err() {
+    if stopped(control)
+        || ui_ipc_stopped(&ui_ipc_shutdown)
+        || write_snapshot(stream, &snapshot).await.is_err()
+    {
         return;
     }
 
@@ -112,12 +120,23 @@ async fn serve_events_with_policy<S>(
 
     loop {
         if stopped(control)
+            || ui_ipc_stopped(&ui_ipc_shutdown)
             || (honor_control_api_disable && *disable_epoch.borrow() != started_epoch)
         {
             return;
         }
         let mic_wait = MIC_LEVEL_MIN_INTERVAL.saturating_sub(last_mic_sent.elapsed());
         tokio::select! {
+            changed = async {
+                match ui_ipc_shutdown.as_mut() {
+                    Some(rx) => rx.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if changed.is_err() || ui_ipc_stopped(&ui_ipc_shutdown) {
+                    return;
+                }
+            }
             changed = disable_epoch.changed() => {
                 if honor_control_api_disable
                     && (changed.is_err()

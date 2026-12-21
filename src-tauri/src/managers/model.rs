@@ -1854,6 +1854,12 @@ impl ModelManager {
         if model_present && detector.is_none() {
             self.update_download_status()?;
             let _ = self.app_handle.emit("model-download-complete", &model_id);
+            crate::events::publish_model_download_progress(
+                &self.app_handle,
+                &model_id,
+                1.0,
+                "completed",
+            );
             return Ok(());
         }
 
@@ -1934,6 +1940,12 @@ impl ModelManager {
         self.update_download_status()?;
         self.cancel_flags.lock().unwrap().remove(&model_id);
         let _ = self.app_handle.emit("model-download-complete", &model_id);
+        crate::events::publish_model_download_progress(
+            &self.app_handle,
+            &model_id,
+            1.0,
+            "completed",
+        );
         info!("HF model {} downloaded", model_id);
         Ok(())
     }
@@ -1976,6 +1988,12 @@ impl ModelManager {
             let _ = self
                 .app_handle
                 .emit("model-download-complete", LANGUAGE_DETECTOR_ID);
+            crate::events::publish_model_download_progress(
+                &self.app_handle,
+                LANGUAGE_DETECTOR_ID,
+                1.0,
+                "completed",
+            );
         }
         Ok(())
     }
@@ -2394,6 +2412,12 @@ impl ModelManager {
 
         // Emit completion event
         let _ = self.app_handle.emit("model-download-complete", model_id);
+        crate::events::publish_model_download_progress(
+            &self.app_handle,
+            model_id,
+            1.0,
+            "completed",
+        );
 
         info!(
             "Successfully downloaded model {} to {:?}",
@@ -2641,6 +2665,12 @@ impl ModelManager {
 
         // Emit cancellation event so all UI components can clear their state
         let _ = self.app_handle.emit("model-download-cancelled", model_id);
+        crate::events::publish_model_download_progress(
+            &self.app_handle,
+            model_id,
+            0.0,
+            "cancelled",
+        );
 
         info!("Download cancellation initiated for: {}", model_id);
         Ok(())

@@ -6,8 +6,8 @@ mod sse;
 mod ui_ipc;
 
 pub(crate) use ui_ipc::{
-    discovery_path as ui_ipc_discovery_path, reconcile as reconcile_ui_ipc, start as start_ui_ipc,
-    stop as stop_ui_ipc,
+    discovery_path as ui_ipc_discovery_path, is_menubar_ready, reconcile as reconcile_ui_ipc,
+    release_native_menubar, start as start_ui_ipc, stop as stop_ui_ipc,
 };
 
 use self::http::{ApiError, Request, Response};

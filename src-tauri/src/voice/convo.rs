@@ -2220,6 +2220,7 @@ pub(crate) fn publish_voice_overlay_and_event(
 fn emit_voice_state_changed(app: &AppHandle) {
     let _ = app.emit(VOICE_STATE_CHANGED, ());
     publish_convo_ui_events(app);
+    crate::events::publish_voice_ui_changed(app);
 }
 
 fn publish_convo_ui_events(app: &AppHandle) {

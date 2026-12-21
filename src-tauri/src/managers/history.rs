@@ -469,6 +469,7 @@ impl HistoryManager {
         if let Err(error) = (HistoryUpdatePayload::Added { entry }).emit(&self.app_handle) {
             error!("Failed to emit history-updated event: {error}");
         }
+        crate::events::publish_history_changed(&self.app_handle);
     }
 
     /// Update an existing history entry with new transcription results (used by retry).
@@ -523,6 +524,7 @@ impl HistoryManager {
         {
             error!("Failed to emit history-updated event: {}", e);
         }
+        crate::events::publish_history_changed(&self.app_handle);
 
         Ok(entry)
     }

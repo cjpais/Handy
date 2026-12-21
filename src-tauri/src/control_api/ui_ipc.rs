@@ -20,8 +20,8 @@ use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -39,11 +39,56 @@ const MAX_SUSPEND_SECS: u64 = 30;
 
 static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
 static MENUBAR_READY: AtomicBool = AtomicBool::new(false);
-static STOP_TX: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
-static SUSPEND_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SHUTDOWN_TX: std::sync::OnceLock<watch::Sender<bool>> = std::sync::OnceLock::new();
+static DISCOVERY_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+static SUSPEND_STATE: Mutex<SuspendState> = Mutex::new(SuspendState {
+    id: None,
+    generation: 0,
+});
 
-fn stop_tx() -> &'static watch::Sender<u64> {
-    STOP_TX.get_or_init(|| watch::channel(0).0)
+#[derive(Clone, Debug)]
+struct SuspendState {
+    id: Option<String>,
+    generation: u64,
+}
+
+fn shutdown_tx() -> &'static watch::Sender<bool> {
+    SHUTDOWN_TX.get_or_init(|| watch::channel(false).0)
+}
+
+fn discovery_path_slot() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
+    DISCOVERY_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn suspend_state() -> std::sync::MutexGuard<'static, SuspendState> {
+    SUSPEND_STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn remove_discovery_file(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != io::ErrorKind::NotFound {
+            log::warn!("Failed to remove UI IPC discovery file: {error}");
+        }
+    }
+}
+
+fn stored_discovery_path() -> Option<PathBuf> {
+    discovery_path_slot().clone()
+}
+
+/// True when HandyUI has claimed the native menu bar.
+pub(crate) fn is_menubar_ready() -> bool {
+    MENUBAR_READY.load(Ordering::SeqCst)
+}
+
+/// Drop native menu-bar ownership and restore the Tauri tray if it is enabled.
+pub(crate) fn release_native_menubar(app: &AppHandle) {
+    MENUBAR_READY.store(false, Ordering::SeqCst);
+    crate::tray::set_tray_visibility(app, crate::tray::tray_enabled_for(app));
 }
 
 #[derive(Serialize, Deserialize)]
@@ -130,6 +175,7 @@ pub(crate) fn start(app: AppHandle) {
     if LISTENER_RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
+    let _ = shutdown_tx().send(false);
     tauri::async_runtime::spawn(async move {
         if let Err(error) = serve(app).await {
             log::warn!("UI IPC stopped: {error}");
@@ -140,9 +186,10 @@ pub(crate) fn start(app: AppHandle) {
 
 pub(crate) fn stop() {
     MENUBAR_READY.store(false, Ordering::SeqCst);
-    let tx = stop_tx();
-    let next = tx.borrow().saturating_add(1);
-    let _ = tx.send(next);
+    let _ = shutdown_tx().send(true);
+    if let Some(path) = stored_discovery_path() {
+        remove_discovery_file(&path);
+    }
 }
 
 pub(crate) fn reconcile(app: &AppHandle) {
@@ -154,37 +201,74 @@ pub(crate) fn reconcile(app: &AppHandle) {
     }
 }
 
+struct DiscoveryGuard {
+    path: PathBuf,
+}
+
+impl Drop for DiscoveryGuard {
+    fn drop(&mut self) {
+        remove_discovery_file(&self.path);
+        let mut slot = discovery_path_slot();
+        if slot.as_ref() == Some(&self.path) {
+            *slot = None;
+        }
+    }
+}
+
 async fn serve(app: AppHandle) -> anyhow::Result<()> {
+    let dir = crate::portable::app_data_dir(&app)?;
+    let discovery_path = dir.join(DISCOVERY_FILE);
+    remove_discovery_file(&discovery_path);
+    *discovery_path_slot() = Some(discovery_path.clone());
+    let _guard = DiscoveryGuard {
+        path: discovery_path.clone(),
+    };
+
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let authority: Arc<str> = listener.local_addr()?.to_string().into();
-    let dir = crate::portable::app_data_dir(&app)?;
     let publish_authority = authority.clone();
+    let publish_dir = dir.clone();
     let (token, _) =
-        tokio::task::spawn_blocking(move || publish_discovery(&dir, &publish_authority)).await??;
+        tokio::task::spawn_blocking(move || publish_discovery(&publish_dir, &publish_authority))
+            .await??;
     let token: Arc<str> = token.into();
     log::info!("UI IPC listening at http://{authority}");
 
     let control = Arc::new(Control::new_ui(app));
     let connections = Arc::new(Semaphore::new(32));
     let sse_connections = Arc::new(Semaphore::new(SSE_CAPACITY));
-    let mut stop = stop_tx().subscribe();
-    let started = *stop.borrow();
+    let mut shutdown = shutdown_tx().subscribe();
+    if *shutdown.borrow() {
+        log::info!("UI IPC listener stopping");
+        return Ok(());
+    }
     loop {
         tokio::select! {
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() != started {
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
                     log::info!("UI IPC listener stopping");
                     return Ok(());
                 }
             }
             permit = connections.clone().acquire_owned() => {
                 let permit = permit?;
-                let (mut socket, _) = listener.accept().await?;
-                let (control, token, authority, sse_connections) = (
+                let accepted = tokio::select! {
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            log::info!("UI IPC listener stopping");
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    accepted = listener.accept() => accepted,
+                };
+                let (mut socket, _) = accepted?;
+                let (control, token, authority, sse_connections, shutdown) = (
                     control.clone(),
                     token.clone(),
                     authority.clone(),
                     sse_connections.clone(),
+                    shutdown.clone(),
                 );
                 tokio::spawn(async move {
                     let request = match timeout(
@@ -210,7 +294,8 @@ async fn serve(app: AppHandle) -> anyhow::Result<()> {
                     };
 
                     if is_events_request(&request) {
-                        handle_events(socket, permit, sse_connections, control, request).await;
+                        handle_events(socket, permit, sse_connections, control, request, shutdown)
+                            .await;
                         return;
                     }
 
@@ -240,6 +325,7 @@ async fn handle_events(
     sse_connections: Arc<Semaphore>,
     control: Arc<Control>,
     request: Request,
+    shutdown: watch::Receiver<bool>,
 ) {
     if request.method != "GET" {
         sse::write_error(&mut socket, ApiError(405, "Method Not Allowed".into())).await;
@@ -260,7 +346,7 @@ async fn handle_events(
             return;
         }
     };
-    sse::serve_ui_events(&mut socket, &control, bus, sse_permit).await;
+    sse::serve_ui_events(&mut socket, &control, bus, sse_permit, shutdown).await;
 }
 
 async fn route(control: &Control, request: Request) -> Response {
@@ -356,8 +442,8 @@ async fn dispatch_ui(
             Ok(json!({"ok": true}))
         }
         ("POST", "/v1/ui/complete-onboarding") => {
-            crate::commands::complete_onboarding(app.clone()).map_err(ApiError::internal)?;
             initialize_input(app)?;
+            crate::commands::complete_onboarding(app.clone()).map_err(ApiError::internal)?;
             Ok(json!({"ok": true, "onboarding_completed": true}))
         }
         ("POST", "/v1/ui/shortcuts/change") => {
@@ -401,7 +487,7 @@ async fn dispatch_ui(
                 id: String,
             }
             let args: Resume = parse_body(&request.body)?;
-            resume_shortcuts(app);
+            resume_shortcuts(app, &args.id);
             Ok(json!({"ok": true, "id": args.id}))
         }
         ("POST", "/v1/ui/system/open-folder") => {
@@ -456,21 +542,39 @@ pub(super) fn clamp_suspend_timeout(timeout_secs: Option<u64>) -> u64 {
         .clamp(1, MAX_SUSPEND_SECS)
 }
 
-fn suspend_shortcuts(app: &AppHandle, _id: &str, timeout_secs: Option<u64>) {
-    crate::shortcut::suspend_all_shortcuts(app);
-    let generation = SUSPEND_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+fn suspend_shortcuts(app: &AppHandle, id: &str, timeout_secs: Option<u64>) {
+    let generation = {
+        let mut state = suspend_state();
+        crate::shortcut::suspend_all_shortcuts(app);
+        state.generation = state.generation.saturating_add(1);
+        state.id = Some(id.to_string());
+        state.generation
+    };
     let timeout = Duration::from_secs(clamp_suspend_timeout(timeout_secs));
     let handle = app.clone();
+    let expected_id = id.to_string();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(timeout).await;
-        if SUSPEND_GENERATION.load(Ordering::SeqCst) == generation {
-            crate::shortcut::resume_all_shortcuts(&handle);
-        }
+        restore_shortcuts_if_current(&handle, &expected_id, generation);
     });
 }
 
-fn resume_shortcuts(app: &AppHandle) {
-    SUSPEND_GENERATION.fetch_add(1, Ordering::SeqCst);
+fn resume_shortcuts(app: &AppHandle, id: &str) {
+    let mut state = suspend_state();
+    if state.id.as_deref() != Some(id) {
+        return;
+    }
+    state.generation = state.generation.saturating_add(1);
+    state.id = None;
+    crate::shortcut::resume_all_shortcuts(app);
+}
+
+fn restore_shortcuts_if_current(app: &AppHandle, id: &str, generation: u64) {
+    let mut state = suspend_state();
+    if state.generation != generation || state.id.as_deref() != Some(id) {
+        return;
+    }
+    state.id = None;
     crate::shortcut::resume_all_shortcuts(app);
 }
 
@@ -657,7 +761,9 @@ fn tail_logs(app: &AppHandle, lines: usize) -> Result<Vec<String>, ApiError> {
 /// Test helper: apply a suspend generation bump the same way resume does.
 #[cfg(test)]
 fn bump_suspend_generation() -> u64 {
-    SUSPEND_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+    let mut state = suspend_state();
+    state.generation = state.generation.saturating_add(1);
+    state.generation
 }
 
 #[cfg(test)]
@@ -765,9 +871,21 @@ mod tests {
         let second = bump_suspend_generation();
         assert_ne!(first, second);
         tokio::time::sleep(Duration::from_millis(5)).await;
-        assert_eq!(SUSPEND_GENERATION.load(Ordering::SeqCst), second);
+        assert_eq!(suspend_state().generation, second);
         // A stale timer for `first` must not restore after a newer suspend/resume.
-        assert_ne!(SUSPEND_GENERATION.load(Ordering::SeqCst), first);
+        assert_ne!(suspend_state().generation, first);
+    }
+
+    #[test]
+    fn stale_discovery_file_is_removed_before_reuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DISCOVERY_FILE);
+        fs::write(&path, b"{\"pid\":1}").unwrap();
+        remove_discovery_file(&path);
+        assert!(!path.exists());
+        let (_, published) = publish_discovery(dir.path(), "127.0.0.1:9").unwrap();
+        let info: Discovery = serde_json::from_slice(&fs::read(&published).unwrap()).unwrap();
+        assert_eq!(info.pid, std::process::id());
     }
 
     #[tokio::test]

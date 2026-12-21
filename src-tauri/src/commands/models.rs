@@ -57,6 +57,7 @@ pub async fn download_model(
             "model-download-failed",
             serde_json::json!({ "model_id": &model_id, "error": error }),
         );
+        crate::events::publish_model_download_progress(&app_handle, &model_id, 0.0, "failed");
     }
 
     result
@@ -87,6 +88,12 @@ pub async fn download_language_detector(
         let _ = app_handle.emit(
             "model-download-failed",
             serde_json::json!({ "model_id": LANGUAGE_DETECTOR_ID, "error": error }),
+        );
+        crate::events::publish_model_download_progress(
+            &app_handle,
+            LANGUAGE_DETECTOR_ID,
+            0.0,
+            "failed",
         );
     }
     result

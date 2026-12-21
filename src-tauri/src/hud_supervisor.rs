@@ -187,6 +187,7 @@ pub fn start_if_configured(app: &AppHandle) {
     let settings = crate::settings::get_settings(app);
     if !should_spawn_native_hud(settings.hud_renderer) {
         set_native_hud_ready(false);
+        crate::control_api::release_native_menubar(app);
         log::debug!(
             "Native HUD supervisor idle (renderer={:?})",
             settings.hud_renderer
@@ -216,6 +217,7 @@ pub fn reconcile(app: &AppHandle) {
     }
 
     shutdown(app);
+    crate::control_api::release_native_menubar(app);
     restore_webview_overlay(app);
 }
 
@@ -226,6 +228,7 @@ pub fn shutdown(app: &AppHandle) {
     } else {
         set_native_hud_ready(false);
     }
+    crate::control_api::release_native_menubar(app);
 }
 
 #[cfg(target_os = "macos")]
@@ -254,6 +257,7 @@ fn start_macos(app: &AppHandle) {
     let Some(binary) = resolve_handy_ui_binary() else {
         log::error!("HandyUI helper binary not found; keeping the WebView overlay");
         set_native_hud_ready(false);
+        crate::control_api::release_native_menubar(app);
         restore_webview_overlay(app);
         return;
     };
@@ -276,6 +280,7 @@ fn start_macos(app: &AppHandle) {
     } else {
         log::error!("Failed to spawn native HUD supervisor thread");
         set_native_hud_ready(false);
+        crate::control_api::release_native_menubar(app);
         restore_webview_overlay(app);
     }
 }
@@ -296,6 +301,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
 
                 wait_for_child_exit(&app, &shutdown);
                 set_native_hud_ready(false);
+                crate::control_api::release_native_menubar(&app);
 
                 if shutdown.load(Ordering::SeqCst) {
                     break;
@@ -308,6 +314,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
                         budget.crash_count(),
                         RETRY_WINDOW
                     );
+                    crate::control_api::release_native_menubar(&app);
                     restore_webview_overlay(&app);
                     break;
                 }
@@ -316,6 +323,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
             }
             Err(error) => {
                 set_native_hud_ready(false);
+                crate::control_api::release_native_menubar(&app);
                 log::warn!("Native HUD helper failed to become ready: {error}");
                 if shutdown.load(Ordering::SeqCst) {
                     break;
@@ -324,6 +332,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
                     log::error!(
                         "Native HUD restart budget exhausted; falling back to the WebView overlay"
                     );
+                    crate::control_api::release_native_menubar(&app);
                     restore_webview_overlay(&app);
                     break;
                 }
@@ -334,6 +343,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
     }
 
     set_native_hud_ready(false);
+    crate::control_api::release_native_menubar(&app);
 }
 
 #[cfg(target_os = "macos")]
@@ -344,7 +354,7 @@ fn wait_for_ui_discovery(app: &AppHandle, shutdown: &AtomicBool) -> Result<PathB
             return Err("shutdown requested while waiting for UI IPC discovery".into());
         }
         if let Ok(path) = crate::control_api::ui_ipc_discovery_path(app) {
-            if path.is_file() {
+            if path.is_file() && ui_discovery_matches_pid(&path, std::process::id()) {
                 return Ok(path);
             }
         }
@@ -510,6 +520,17 @@ fn hide_webview_overlay(app: &AppHandle) {
     });
 }
 
+/// True when `ui_ipc.json` belongs to this Handy process.
+pub fn ui_discovery_matches_pid(path: &Path, pid: u32) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    value.get("pid").and_then(serde_json::Value::as_u64) == Some(u64::from(pid))
+}
+
 /// Recreate the WebView overlay after native HUD is unavailable, then replay
 /// any in-flight dictation or Voice Mode so the user is not left without a HUD.
 fn restore_webview_overlay(app: &AppHandle) {
@@ -610,5 +631,22 @@ mod tests {
         assert_eq!(restart_backoff(2), Duration::from_millis(500));
         assert_eq!(restart_backoff(3), Duration::from_millis(1000));
         assert_eq!(restart_backoff(8), Duration::from_millis(2000));
+    }
+
+    #[test]
+    fn discovery_pid_must_match_current_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui_ipc.json");
+        std::fs::write(&path, br#"{"pid":1,"url":"http://127.0.0.1:1"}"#).unwrap();
+        assert!(!ui_discovery_matches_pid(&path, std::process::id()));
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"pid":{},"url":"http://127.0.0.1:1"}}"#,
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        assert!(ui_discovery_matches_pid(&path, std::process::id()));
     }
 }

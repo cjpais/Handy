@@ -431,9 +431,12 @@ impl UiEventBus {
     }
 
     /// Clear the durable request when `id` matches. Returns whether it cleared.
+    ///
+    /// The id check and the clear share one snapshot mutex critical section so a
+    /// newer request that arrives concurrently is never discarded.
     pub fn ack_window_request(&self, id: u64) -> bool {
-        let matches = self
-            .lock()
+        let mut state = self.lock();
+        let matches = state
             .snapshot
             .pending_window_request
             .as_ref()
@@ -441,10 +444,15 @@ impl UiEventBus {
         if !matches {
             return false;
         }
-        self.commit(|snapshot| {
-            snapshot.pending_window_request = None;
-            UiEvent::Snapshot(snapshot.clone())
-        });
+        state.snapshot.pending_window_request = None;
+        state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+        let envelope = UiEventEnvelope {
+            instance_id: self.instance_id.clone(),
+            revision: state.snapshot.revision,
+            generation: state.snapshot.generation,
+            event: UiEvent::Snapshot(state.snapshot.clone()),
+        };
+        let _ = self.events.send(envelope);
         true
     }
 

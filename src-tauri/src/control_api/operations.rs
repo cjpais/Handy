@@ -30,6 +30,23 @@ static DEFERRED_SPEECH: Semaphore = Semaphore::const_new(16);
 
 const REDACTED: &str = "[REDACTED]";
 
+/// Map Control API approval decisions onto Hermes wire values.
+/// `"approve"` is accepted as a convenience alias for `"once"`.
+pub(super) fn normalize_hermes_approval_decision(decision: &str) -> Result<String, ApiError> {
+    let mapped = if decision == "approve" {
+        "once"
+    } else {
+        decision
+    };
+    if matches!(mapped, "once" | "session" | "always" | "deny") {
+        Ok(mapped.to_string())
+    } else {
+        Err(ApiError::bad(
+            "decision must be \"once\", \"session\", \"always\", \"deny\", or \"approve\"",
+        ))
+    }
+}
+
 fn voice_turn_busy(app: &AppHandle) -> bool {
     use crate::voice::{
         ConversationState, VoiceConversationManager, VoiceSessionManager, VoiceSessionState,
@@ -789,7 +806,13 @@ impl Control {
                     .await
                     .map_err(ApiError::internal)?
                     .ok_or_else(|| ApiError(404, "History entry not found".into()))?;
+                if entry.file_name.trim().is_empty() {
+                    return Err(ApiError(404, "History audio file not found".into()));
+                }
                 let path = history.get_audio_file_path(&entry.file_name);
+                if !path.is_file() {
+                    return Err(ApiError(404, "History audio file not found".into()));
+                }
                 Ok(json!({"path": path.to_string_lossy()}))
             }
             DeleteModel => {
@@ -871,7 +894,6 @@ impl Control {
             VoiceUiState => {
                 let state =
                     commands::voice::voice_get_state(app.clone()).map_err(ApiError::internal)?;
-                crate::events::publish_voice_ui_changed(app);
                 serialize(state)
             }
             VoiceHermesHealth => {
@@ -886,13 +908,11 @@ impl Control {
                     decision: String,
                 }
                 let args: ApprovalArgs = decode(arguments)?;
-                if args.decision != "approve" && args.decision != "deny" {
-                    return Err(ApiError::bad("decision must be \"approve\" or \"deny\""));
-                }
+                let decision = normalize_hermes_approval_decision(&args.decision)?;
                 commands::voice::voice_approve_hermes_task(
                     app.clone(),
                     args.task_id,
-                    args.decision,
+                    decision,
                     args.approval_id,
                 )
                 .await
@@ -1677,6 +1697,21 @@ fn delete_prompt(settings: &mut AppSettings, id: &str) -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hermes_approval_accepts_wire_decisions_and_approve_alias() {
+        for decision in ["once", "session", "always", "deny"] {
+            assert_eq!(
+                normalize_hermes_approval_decision(decision).unwrap(),
+                decision
+            );
+        }
+        assert_eq!(
+            normalize_hermes_approval_decision("approve").unwrap(),
+            "once"
+        );
+        assert!(normalize_hermes_approval_decision("maybe").is_err());
+    }
 
     #[test]
     fn toggle_honors_explicit_mode_and_legacy_flag() {
