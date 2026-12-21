@@ -178,6 +178,13 @@ struct MenuBarView: View {
                     .buttonStyle(MenuBarHoverButtonStyle())
                     .help("Open Voice Canvas")
                 }
+
+                Divider()
+                Button("Quit Handy") {
+                    Task { await quitHandy() }
+                }
+                .buttonStyle(MenuBarHoverButtonStyle())
+                .help("Quit Handy")
             }
         }
         .padding(12)
@@ -211,6 +218,14 @@ struct MenuBarView: View {
             onOpenWindow(target)
         } else {
             Task { _ = try? await client.openWindow(target: target) }
+        }
+    }
+
+    private func quitHandy() async {
+        do {
+            _ = try await client.quit()
+        } catch {
+            NSApp.terminate(nil)
         }
     }
 

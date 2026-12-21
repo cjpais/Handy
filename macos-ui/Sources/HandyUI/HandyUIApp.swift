@@ -110,6 +110,9 @@ final class AppRuntime {
                                 hud?.apply(settings: settings)
                                 menu?.settings = settings
                             }
+                            if showMenuBar, let client {
+                                _ = try? await client.menubarReady(true)
+                            }
                             if showMenuBar, let menu, let client {
                                 await menu.refresh(client: client)
                             }

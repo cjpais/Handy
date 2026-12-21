@@ -256,6 +256,7 @@ struct PhaseN2MainWindowTests {
         #expect(MainWindowSection.resolve(target: "debug") == .debug)
         #expect(MainWindowSection.resolve(target: "about") == .about)
         #expect(MainWindowSection.resolve(target: "unknown-target") == .general)
+        #expect(MainWindowSection.resolve(target: "onboarding") == .general)
 
         #expect(
             MainWindowSection.allCases.map(\.title) == [
@@ -270,6 +271,18 @@ struct PhaseN2MainWindowTests {
                 "About",
             ]
         )
+    }
+
+    @Test @MainActor func onboardingTargetPresentsPermissionsSheet() {
+        let model = MainWindowModel()
+        model.applyWindowTarget("onboarding")
+        #expect(model.selectedSection == .general)
+        #expect(model.showPermissionsOnboarding)
+
+        model.showPermissionsOnboarding = false
+        model.applyWindowTarget("settings")
+        #expect(model.selectedSection == .general)
+        #expect(!model.showPermissionsOnboarding)
     }
 }
 

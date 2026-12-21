@@ -1,0 +1,886 @@
+import SwiftUI
+
+enum AutomationTab: String, CaseIterable, Identifiable, Sendable {
+    case dictionary
+    case replacements
+    case snippets
+    case profiles
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dictionary: return "Dictionary"
+        case .replacements: return "Replacements"
+        case .snippets: return "Snippets"
+        case .profiles: return "App Profiles"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dictionary: return "character.book.closed"
+        case .replacements: return "arrow.left.arrow.right"
+        case .snippets: return "text.badge.plus"
+        case .profiles: return "app.badge"
+        }
+    }
+}
+
+/// Local state for the Automation section. Kept off SwiftUI `@State` macros so
+/// Command Line Tools builds keep working.
+@MainActor
+@Observable
+final class AutomationState {
+    var tab: AutomationTab = .dictionary
+    var dictionary: [String] = []
+    var replacements: [ReplacementRule] = []
+    var snippets: [VoiceSnippet] = []
+    var profiles: [AppProfile] = []
+    var prompts: [LLMPrompt] = []
+    var activeApp: ActiveAppResponse?
+    var appProfilesEnabled = true
+    var lastError: String?
+    var busy = false
+
+    // Dictionary draft
+    var newWord = ""
+
+    // Replacement draft
+    var newPattern = ""
+    var newReplacement = ""
+    var newIsRegex = false
+    var newCaseSensitive = false
+    var newReplacementEnabled = true
+
+    // Snippet draft
+    var newTrigger = ""
+    var newExpansion = ""
+
+    // Profile sheet
+    var profileSheetPresented = false
+    var profileNameDraft = ""
+    var profileBundleIdsDraft = ""
+    var profileAppPatternsDraft = ""
+    var profilePostProcessOverride = "inherit"
+    var profilePromptOverride = ""
+    var profileSheetError: String?
+
+    var matchedProfile: AppProfile? {
+        guard let id = activeApp?.matchedProfileId else { return nil }
+        return profiles.first { $0.id == id }
+    }
+
+    // MARK: - Loading
+
+    func refresh(client: ControlApiClient) async {
+        busy = true
+        defer { busy = false }
+        do {
+            async let dictionaryRequest = client.getDictionary()
+            async let replacementsRequest = client.getReplacements()
+            async let snippetsRequest = client.getSnippets()
+            async let profilesRequest = client.getProfiles()
+            async let promptsRequest = client.getPrompts()
+            async let activeAppRequest = client.getActiveApp()
+            async let settingsRequest = client.getPhaseN3Settings()
+
+            let dictionary = try await dictionaryRequest
+            let replacements = try await replacementsRequest
+            let snippets = try await snippetsRequest
+            let profiles = try await profilesRequest
+            let promptsResponse = try await promptsRequest
+            let activeApp = try await activeAppRequest
+            let settings = try await settingsRequest
+
+            self.dictionary = dictionary
+            self.replacements = replacements
+            self.snippets = snippets
+            self.profiles = profiles
+            self.prompts = promptsResponse.prompts
+            self.activeApp = activeApp
+            self.appProfilesEnabled = settings.appProfilesEnabled
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func refreshActiveApp(client: ControlApiClient) async {
+        if let active = try? await client.getActiveApp() {
+            activeApp = active
+        }
+    }
+
+    // MARK: - Dictionary
+
+    func addWord(client: ControlApiClient) async {
+        let word = newWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        do {
+            dictionary = try await client.updateDictionary(add: [word])
+            newWord = ""
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func removeWord(_ word: String, client: ControlApiClient) async {
+        do {
+            dictionary = try await client.updateDictionary(remove: [word])
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    // MARK: - Replacements
+
+    func addReplacement(client: ControlApiClient) async {
+        let pattern = newPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pattern.isEmpty else {
+            lastError = "Pattern cannot be empty."
+            return
+        }
+        let rule = ReplacementRule(
+            id: "replacement_\(UUID().uuidString.lowercased())",
+            pattern: pattern,
+            replacement: newReplacement,
+            isRegex: newIsRegex,
+            caseSensitive: newCaseSensitive,
+            enabled: newReplacementEnabled
+        )
+        do {
+            let saved = try await client.upsertReplacement(rule)
+            if let index = replacements.firstIndex(where: { $0.id == saved.id }) {
+                replacements[index] = saved
+            } else {
+                replacements.append(saved)
+            }
+            newPattern = ""
+            newReplacement = ""
+            newIsRegex = false
+            newCaseSensitive = false
+            newReplacementEnabled = true
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func setReplacementEnabled(_ rule: ReplacementRule, enabled: Bool, client: ControlApiClient) async {
+        var updated = rule
+        updated.enabled = enabled
+        do {
+            let saved = try await client.upsertReplacement(updated)
+            if let index = replacements.firstIndex(where: { $0.id == saved.id }) {
+                replacements[index] = saved
+            }
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func deleteReplacement(_ rule: ReplacementRule, client: ControlApiClient) async {
+        do {
+            replacements = try await client.deleteReplacement(id: rule.id)
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    // MARK: - Snippets
+
+    func addSnippet(client: ControlApiClient) async {
+        let trigger = newTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trigger.isEmpty else {
+            lastError = "Trigger cannot be empty."
+            return
+        }
+        let snippet = VoiceSnippet(
+            id: "snippet_\(UUID().uuidString.lowercased())",
+            trigger: trigger,
+            expansion: newExpansion,
+            enabled: true
+        )
+        do {
+            let saved = try await client.upsertSnippet(snippet)
+            if let index = snippets.firstIndex(where: { $0.id == saved.id }) {
+                snippets[index] = saved
+            } else {
+                snippets.append(saved)
+            }
+            newTrigger = ""
+            newExpansion = ""
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func setSnippetEnabled(_ snippet: VoiceSnippet, enabled: Bool, client: ControlApiClient) async {
+        var updated = snippet
+        updated.enabled = enabled
+        do {
+            let saved = try await client.upsertSnippet(updated)
+            if let index = snippets.firstIndex(where: { $0.id == saved.id }) {
+                snippets[index] = saved
+            }
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func deleteSnippet(_ snippet: VoiceSnippet, client: ControlApiClient) async {
+        do {
+            snippets = try await client.deleteSnippet(id: snippet.id)
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    // MARK: - Profiles
+
+    func setAppProfilesEnabled(_ enabled: Bool, client: ControlApiClient) async {
+        do {
+            let updated = try await client.patchPhaseN3Settings(
+                PhaseN3SettingsPatch(["app_profiles_enabled": .bool(enabled)])
+            )
+            appProfilesEnabled = updated.appProfilesEnabled
+            lastError = nil
+            await refreshActiveApp(client: client)
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func setProfileEnabled(_ profile: AppProfile, enabled: Bool, client: ControlApiClient) async {
+        var updated = profile
+        updated.enabled = enabled
+        do {
+            let saved = try await client.upsertProfile(updated)
+            upsertProfile(saved)
+            lastError = nil
+            await refreshActiveApp(client: client)
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func deleteProfile(_ profile: AppProfile, client: ControlApiClient) async {
+        do {
+            profiles = try await client.deleteProfile(id: profile.id)
+            lastError = nil
+            await refreshActiveApp(client: client)
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func beginAddingProfile() {
+        profileNameDraft = ""
+        profileBundleIdsDraft = ""
+        profileAppPatternsDraft = ""
+        profilePostProcessOverride = "inherit"
+        profilePromptOverride = ""
+        profileSheetError = nil
+        profileSheetPresented = true
+    }
+
+    func saveProfileDraft(client: ControlApiClient) async {
+        let name = profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            profileSheetError = "Name cannot be empty."
+            return
+        }
+        let bundles = Self.parseList(profileBundleIdsDraft)
+        let patterns = Self.parseList(profileAppPatternsDraft)
+        guard !bundles.isEmpty || !patterns.isEmpty else {
+            profileSheetError = "Add at least one bundle ID or app name pattern."
+            return
+        }
+        let postProcess: Bool?
+        switch profilePostProcessOverride {
+        case "on": postProcess = true
+        case "off": postProcess = false
+        default: postProcess = nil
+        }
+        let promptId = profilePromptOverride.isEmpty ? nil : profilePromptOverride
+        let request = ProfileCreateRequest(
+            id: "profile_\(UUID().uuidString.lowercased())",
+            name: name,
+            enabled: true,
+            appBundleIds: bundles,
+            appNamePatterns: patterns,
+            postProcessEnabled: postProcess,
+            postProcessPromptId: promptId
+        )
+        do {
+            let saved = try await client.createProfile(request)
+            upsertProfile(saved)
+            profileSheetPresented = false
+            profileSheetError = nil
+            lastError = nil
+            await refreshActiveApp(client: client)
+        } catch {
+            profileSheetError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    private func upsertProfile(_ profile: AppProfile) {
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[index] = profile
+        } else {
+            profiles.append(profile)
+        }
+    }
+
+    private static func parseList(_ raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    func promptName(for id: String?) -> String? {
+        guard let id, !id.isEmpty else { return nil }
+        if let prompt = prompts.first(where: { $0.id == id }) {
+            return prompt.name
+        }
+        return id
+    }
+}
+
+struct AutomationView: View {
+    @Bindable var model: MainWindowModel
+    let client: ControlApiClient
+    @Bindable var state: AutomationState
+
+    init(
+        model: MainWindowModel,
+        client: ControlApiClient,
+        state: AutomationState = AutomationState()
+    ) {
+        self.model = model
+        self.client = client
+        self.state = state
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if let error = state.lastError, !error.isEmpty {
+                errorBanner(error)
+                Divider()
+            }
+            switch state.tab {
+            case .dictionary:
+                dictionaryForm
+            case .replacements:
+                replacementsForm
+            case .snippets:
+                snippetsForm
+            case .profiles:
+                profilesForm
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: profileSheetBinding) {
+            ProfileEditorSheet(state: state, client: client)
+        }
+        .task {
+            await state.refresh(client: client)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if Task.isCancelled { break }
+                await state.refreshActiveApp(client: client)
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Picker("Automation Section", selection: $state.tab) {
+                ForEach(AutomationTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Spacer(minLength: 8)
+            Button {
+                Task { await state.refresh(client: client) }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
+            }
+            .controlSize(.small)
+            .disabled(state.busy)
+            .help("Refresh automation data")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Dictionary
+
+    private var dictionaryForm: some View {
+        Form {
+            Section {
+                HStack(spacing: 8) {
+                    TextField("Add a word or phrase", text: $state.newWord)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await state.addWord(client: client) } }
+                    Button("Add") {
+                        Task { await state.addWord(client: client) }
+                    }
+                    .disabled(state.newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            } header: {
+                Text("Add Custom Word")
+            } footer: {
+                Text("Custom words bias transcription toward names, jargon, and rare terms.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Custom Words") {
+                if state.dictionary.isEmpty {
+                    Text("No custom words yet.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.dictionary, id: \.self) { word in
+                        HStack(spacing: 8) {
+                            Image(systemName: "textformat")
+                                .foregroundStyle(.secondary)
+                            Text(word)
+                            Spacer(minLength: 8)
+                            Button(role: .destructive) {
+                                Task { await state.removeWord(word, client: client) }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove \(word)")
+                            .accessibilityLabel("Remove \(word)")
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Replacements
+
+    private var replacementsForm: some View {
+        Form {
+            Section {
+                TextField("Pattern", text: $state.newPattern)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Replacement", text: $state.newReplacement)
+                    .textFieldStyle(.roundedBorder)
+                Toggle("Regular Expression", isOn: $state.newIsRegex)
+                Toggle("Case Sensitive", isOn: $state.newCaseSensitive)
+                Toggle("Enabled", isOn: $state.newReplacementEnabled)
+                Button("Add Replacement") {
+                    Task { await state.addReplacement(client: client) }
+                }
+                .controlSize(.small)
+                .disabled(state.newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("New Replacement")
+            } footer: {
+                Text("Replacements apply to transcripts after transcription. Use regular expressions for pattern matching.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Replacements") {
+                if state.replacements.isEmpty {
+                    Text("No replacement rules yet.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.replacements) { rule in
+                        replacementRow(rule)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func replacementRow(_ rule: ReplacementRule) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("", isOn: Binding(
+                get: { rule.enabled },
+                set: { value in
+                    Task { await state.setReplacementEnabled(rule, enabled: value, client: client) }
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(rule.pattern)
+                        .font(.callout.monospaced())
+                    Image(systemName: "arrow.right")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(rule.replacement)
+                        .font(.callout)
+                }
+                HStack(spacing: 6) {
+                    if rule.isRegex {
+                        badge("Regex")
+                    }
+                    if rule.caseSensitive {
+                        badge("Case Sensitive")
+                    }
+                    if !rule.enabled {
+                        badge("Disabled")
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Button(role: .destructive) {
+                Task { await state.deleteReplacement(rule, client: client) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Delete replacement")
+            .accessibilityLabel("Delete replacement")
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - Snippets
+
+    private var snippetsForm: some View {
+        Form {
+            Section {
+                TextField("Trigger", text: $state.newTrigger)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Expansion", text: $state.newExpansion)
+                    .textFieldStyle(.roundedBorder)
+                Button("Add Snippet") {
+                    Task { await state.addSnippet(client: client) }
+                }
+                .controlSize(.small)
+                .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("New Snippet")
+            } footer: {
+                Text("Saying a trigger expands it to the full text in the transcript.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Snippets") {
+                if state.snippets.isEmpty {
+                    Text("No snippets yet.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.snippets) { snippet in
+                        snippetRow(snippet)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func snippetRow(_ snippet: VoiceSnippet) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("", isOn: Binding(
+                get: { snippet.enabled },
+                set: { value in
+                    Task { await state.setSnippetEnabled(snippet, enabled: value, client: client) }
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(snippet.trigger)
+                    .font(.callout.weight(.medium))
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.right")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(snippet.expansion)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(role: .destructive) {
+                Task { await state.deleteSnippet(snippet, client: client) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Delete snippet")
+            .accessibilityLabel("Delete snippet")
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - Profiles
+
+    private var profilesForm: some View {
+        Form {
+            Section {
+                activeAppRow
+                Toggle("Enable App Profiles", isOn: appProfilesEnabledBinding)
+            } header: {
+                Text("Active App")
+            } footer: {
+                Text("App Profiles override language, post-processing, and prompts based on the frontmost application.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Profiles") {
+                if state.profiles.isEmpty {
+                    Text("No app profiles yet.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(state.profiles) { profile in
+                        profileRow(profile)
+                    }
+                }
+                Button {
+                    state.beginAddingProfile()
+                } label: {
+                    Label("Add Profile", systemImage: "plus")
+                }
+                .controlSize(.small)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var activeAppRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "app.badge")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activeAppTitle)
+                    .font(.callout.weight(.medium))
+                if let bundleId = state.activeApp?.bundleId, !bundleId.isEmpty {
+                    Text(bundleId)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if let matched = state.matchedProfile {
+                badge("Matched: \(matched.name)", color: .green)
+            } else if let matchedId = state.activeApp?.matchedProfileId, !matchedId.isEmpty {
+                badge("Matched: \(matchedId)", color: .green)
+            } else {
+                badge("No Match", color: .secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var activeAppTitle: String {
+        guard let active = state.activeApp else { return "No foreground app" }
+        if let name = active.appName, !name.isEmpty { return name }
+        return "Foreground App"
+    }
+
+    private func profileRow(_ profile: AppProfile) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("", isOn: Binding(
+                get: { profile.enabled },
+                set: { value in
+                    Task { await state.setProfileEnabled(profile, enabled: value, client: client) }
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(profile.name)
+                    .font(.body.weight(.medium))
+                if !profile.appBundleIds.isEmpty {
+                    matchRow(label: "Bundle ID", value: profile.appBundleIds.joined(separator: ", "))
+                }
+                if !profile.appNamePatterns.isEmpty {
+                    matchRow(label: "App Match", value: profile.appNamePatterns.joined(separator: ", "))
+                }
+                HStack(spacing: 6) {
+                    badge(postProcessOverrideText(profile))
+                    badge(promptOverrideText(profile))
+                    if !profile.enabled {
+                        badge("Disabled")
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Button(role: .destructive) {
+                Task { await state.deleteProfile(profile, client: client) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Delete profile")
+            .accessibilityLabel("Delete profile")
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func matchRow(label: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Text("\(label):")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+    }
+
+    private func postProcessOverrideText(_ profile: AppProfile) -> String {
+        switch profile.postProcessEnabled {
+        case true?: return "Post-process: On"
+        case false?: return "Post-process: Off"
+        case nil: return "Post-process: Global"
+        }
+    }
+
+    private func promptOverrideText(_ profile: AppProfile) -> String {
+        if let name = state.promptName(for: profile.postProcessPromptId) {
+            return "Prompt: \(name)"
+        }
+        return "Prompt: Global"
+    }
+
+    private var appProfilesEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { state.appProfilesEnabled },
+            set: { value in
+                Task { await state.setAppProfilesEnabled(value, client: client) }
+            }
+        )
+    }
+
+    private var profileSheetBinding: Binding<Bool> {
+        Binding(
+            get: { state.profileSheetPresented },
+            set: { state.profileSheetPresented = $0 }
+        )
+    }
+
+    // MARK: - Shared
+
+    private func badge(_ text: String, color: Color = .secondary) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.primary.opacity(0.07)))
+    }
+
+    private func errorBanner(_ error: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(error)
+                .font(.callout)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Dismiss") {
+                state.lastError = nil
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.10))
+    }
+}
+
+private struct ProfileEditorSheet: View {
+    @Bindable var state: AutomationState
+    let client: ControlApiClient
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add App Profile")
+                .font(.headline)
+            Form {
+                TextField("Name", text: $state.profileNameDraft)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Bundle IDs (comma separated)", text: $state.profileBundleIdsDraft)
+                    .textFieldStyle(.roundedBorder)
+                TextField("App Name Patterns (comma separated)", text: $state.profileAppPatternsDraft)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Post-Processing Override", selection: $state.profilePostProcessOverride) {
+                    Text("Use Global").tag("inherit")
+                    Text("Always On").tag("on")
+                    Text("Always Off").tag("off")
+                }
+                .pickerStyle(.menu)
+                Picker("Prompt Override", selection: $state.profilePromptOverride) {
+                    Text("Use Global").tag("")
+                    ForEach(state.prompts) { prompt in
+                        Text(prompt.name).tag(prompt.id)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            .formStyle(.grouped)
+            .frame(minHeight: 240)
+            if let error = state.profileSheetError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    state.profileSheetPresented = false
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Add Profile") {
+                    Task { await state.saveProfileDraft(client: client) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(state.profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+    }
+}

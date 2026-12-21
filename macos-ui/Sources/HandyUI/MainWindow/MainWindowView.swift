@@ -14,6 +14,25 @@ struct MainWindowView: View {
             detail
         }
         .navigationTitle(model.selectedSection.title)
+        .sheet(isPresented: $model.showPermissionsOnboarding) {
+            PermissionsOnboardingView(client: client) {
+                model.showPermissionsOnboarding = false
+            }
+            .interactiveDismissDisabled()
+        }
+        .background {
+            Button("Settings") {
+                model.selectedSection = .general
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .task(id: model.connected) {
+            guard model.connected else { return }
+            await model.evaluateOnboardingPresentation(client: client)
+        }
     }
 
     private var sidebar: some View {
@@ -64,8 +83,18 @@ struct MainWindowView: View {
             HistoryView(model: model, client: client)
         case .models:
             ModelsView(model: model, client: client)
-        case .postProcessing, .automation, .voiceMode, .advanced, .debug, .about:
-            PlaceholderSectionView(section: model.selectedSection)
+        case .postProcessing:
+            PostProcessingView(model: model, client: client)
+        case .automation:
+            AutomationView(model: model, client: client)
+        case .voiceMode:
+            VoiceModeView(client: client)
+        case .advanced:
+            AdvancedSettingsView(model: model, client: client)
+        case .debug:
+            DebugSettingsView(model: model, client: client)
+        case .about:
+            AboutView(model: model, client: client)
         }
     }
 

@@ -242,22 +242,29 @@ pub(crate) fn create_main_window(app: &AppHandle) -> Result<tauri::WebviewWindow
 
 /// True when window opens should go to HandyUI rather than the legacy WebView.
 ///
-/// `--legacy-webview` always keeps the WebView path, even if a native HUD is
-/// ready. Native desktop routing requires a live helper; a failed or exhausted
-/// supervisor falls back so Settings stays reachable.
+/// `--legacy-webview` always keeps the WebView path. Native desktop queues
+/// requests even before the helper handshake so startup never allocates a
+/// `WKWebView`; a failed or exhausted supervisor falls back so Settings stays
+/// reachable.
 pub(crate) fn should_route_window_to_native_hud(
     mode: crate::settings::DesktopUiMode,
-    native_hud_ready: bool,
+    native_desktop_owns_ui: bool,
 ) -> bool {
-    mode == crate::settings::DesktopUiMode::NativeDesktop && native_hud_ready
+    mode == crate::settings::DesktopUiMode::NativeDesktop && native_desktop_owns_ui
 }
 
-/// Open settings or Voice Canvas. When the native HUD is ready, HandyUI owns
-/// the window and the request is stored durably until Swift acknowledges it.
+/// True when startup should allocate the settings and overlay `WKWebView`s.
+pub(crate) fn should_create_startup_webviews(mode: crate::settings::DesktopUiMode) -> bool {
+    mode != crate::settings::DesktopUiMode::NativeDesktop
+}
+
+/// Open settings or Voice Canvas. When native desktop still owns the UI,
+/// HandyUI owns the window and the request is stored durably until Swift
+/// acknowledges it.
 pub(crate) fn request_desktop_window(app: &AppHandle, target: &str) {
     if should_route_window_to_native_hud(
         crate::settings::desktop_ui_mode(app),
-        crate::hud_supervisor::is_native_hud_ready(app),
+        !crate::hud_supervisor::is_native_hud_fallback(),
     ) {
         crate::events::request_open_window(app, target);
         return;
@@ -673,10 +680,10 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         settings::get_settings(app_handle).autostart_enabled,
     );
 
-    // Native HUD owns drawing once the helper is configured; skip allocating
-    // the recording_overlay WebView until native HUD fails or is toggled off.
-    let settings = settings::get_settings(app_handle);
-    if !hud_supervisor::should_spawn_native_hud(settings.hud_renderer) {
+    // Native desktop owns drawing once the helper is configured; skip
+    // allocating the recording_overlay WebView until native HUD fails or
+    // `--legacy-webview` keeps the WebView path.
+    if should_create_startup_webviews(settings::desktop_ui_mode(app_handle)) {
         utils::create_recording_overlay(app_handle);
     }
 }
@@ -703,7 +710,7 @@ fn is_no_tray_flag_set(app: AppHandle) -> bool {
 #[tauri::command]
 #[specta::specta]
 fn show_main_window_command(app: AppHandle) -> Result<(), String> {
-    show_main_window(&app);
+    request_desktop_window(&app, "settings");
     Ok(())
 }
 
@@ -763,7 +770,7 @@ mod desktop_window_routing_tests {
     }
 
     #[test]
-    fn native_desktop_routes_only_when_hud_is_ready() {
+    fn native_desktop_routes_until_fallback() {
         assert!(should_route_window_to_native_hud(
             DesktopUiMode::NativeDesktop,
             true
@@ -772,6 +779,15 @@ mod desktop_window_routing_tests {
             DesktopUiMode::NativeDesktop,
             false
         ));
+    }
+
+    #[test]
+    fn native_desktop_skips_startup_webviews() {
+        use super::should_create_startup_webviews;
+        assert!(!should_create_startup_webviews(
+            DesktopUiMode::NativeDesktop
+        ));
+        assert!(should_create_startup_webviews(DesktopUiMode::LegacyWebview));
     }
 }
 
@@ -1383,8 +1399,10 @@ pub fn run(cli_args: CliArgs) {
             // for portable mode (redirects WebView2 cache to portable Data dir).
             // `lazy_main_window` defers that WebView until the first show.
             if !settings.lazy_main_window
-                && settings::desktop_ui_mode_from(settings.hud_renderer, cli_args.legacy_webview)
-                    != settings::DesktopUiMode::NativeDesktop
+                && should_create_startup_webviews(settings::desktop_ui_mode_from(
+                    settings.hud_renderer,
+                    cli_args.legacy_webview,
+                ))
             {
                 create_main_window(app.handle()).map_err(|e| {
                     Box::<dyn std::error::Error>::from(std::io::Error::other(e))
@@ -1464,9 +1482,28 @@ pub fn run(cli_args: CliArgs) {
                 let _ = crate::managers::transcription::get_available_accelerators(&tm);
             });
 
-            // Permission onboarding always opens the window.
+            // Permission onboarding always opens the window. Native desktop
+            // queues HandyUI instead of allocating a settings WKWebView.
             let should_force_show = should_force_show_permissions_window(&app_handle);
-            if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
+            let native_desktop = settings::desktop_ui_mode(&app_handle)
+                == settings::DesktopUiMode::NativeDesktop;
+            if native_desktop {
+                let needs_onboarding = !settings.onboarding_completed || {
+                    #[cfg(target_os = "macos")]
+                    {
+                        !accessibility_trusted()
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        false
+                    }
+                };
+                if needs_onboarding {
+                    crate::events::request_open_window(&app_handle, "onboarding");
+                } else if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
+                    request_desktop_window(&app_handle, "settings");
+                }
+            } else if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
                 request_desktop_window(&app_handle, "settings");
             }
 

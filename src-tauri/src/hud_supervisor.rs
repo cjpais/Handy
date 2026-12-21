@@ -27,6 +27,7 @@ pub const RETRY_WINDOW: Duration = Duration::from_secs(60);
 const READY_POLL: Duration = Duration::from_millis(50);
 
 static NATIVE_HUD_READY: AtomicBool = AtomicBool::new(false);
+static NATIVE_HUD_FALLBACK: AtomicBool = AtomicBool::new(false);
 
 /// True only after `HandyUI` completed the readiness handshake and is still
 /// considered the live HUD renderer.
@@ -38,10 +39,31 @@ fn set_native_hud_ready(ready: bool) {
     NATIVE_HUD_READY.store(ready, Ordering::SeqCst);
 }
 
+/// True after the native helper exhausted restarts or could not start, so
+/// window opens should recreate the legacy WebView.
+pub fn is_native_hud_fallback() -> bool {
+    NATIVE_HUD_FALLBACK.load(Ordering::SeqCst)
+}
+
+fn set_native_hud_fallback(fallback: bool) {
+    NATIVE_HUD_FALLBACK.store(fallback, Ordering::SeqCst);
+}
+
 /// Whether setup should spawn `HandyUI`. The helper talks to Handy over the
 /// private UI IPC listener, so the public Control API flag is irrelevant.
 pub fn should_spawn_native_hud(hud_renderer: crate::settings::HudRenderer) -> bool {
     cfg!(target_os = "macos") && hud_renderer == crate::settings::HudRenderer::NativeHud
+}
+
+/// Native desktop owns windows and the overlay only when the helper should
+/// spawn and `--legacy-webview` was not passed.
+pub fn should_run_native_desktop(app: &AppHandle) -> bool {
+    crate::settings::desktop_ui_mode(app) == crate::settings::DesktopUiMode::NativeDesktop
+}
+
+/// `--no-menubar` is passed unless HandyUI owns the native MenuBar popover.
+pub fn should_pass_no_menubar(mode: crate::settings::DesktopUiMode) -> bool {
+    mode != crate::settings::DesktopUiMode::NativeDesktop
 }
 
 /// Bounded crash-restart accounting. A restart is allowed when fewer than
@@ -185,8 +207,9 @@ impl Drop for HudSupervisor {
 /// is enabled. No-ops otherwise and leaves [`is_native_hud_ready`] false.
 pub fn start_if_configured(app: &AppHandle) {
     let settings = crate::settings::get_settings(app);
-    if !should_spawn_native_hud(settings.hud_renderer) {
+    if !should_run_native_desktop(app) {
         set_native_hud_ready(false);
+        set_native_hud_fallback(false);
         crate::control_api::release_native_menubar(app);
         log::debug!(
             "Native HUD supervisor idle (renderer={:?})",
@@ -210,8 +233,7 @@ pub fn start_if_configured(app: &AppHandle) {
 /// clears [`is_native_hud_ready`], and restores the WebView overlay so a live
 /// settings patch cannot leave the HUD stranded.
 pub fn reconcile(app: &AppHandle) {
-    let settings = crate::settings::get_settings(app);
-    if should_spawn_native_hud(settings.hud_renderer) {
+    if should_run_native_desktop(app) {
         start_if_configured(app);
         return;
     }
@@ -254,9 +276,12 @@ fn start_macos(app: &AppHandle) {
         }
     }
 
+    set_native_hud_fallback(false);
+
     let Some(binary) = resolve_handy_ui_binary() else {
         log::error!("HandyUI helper binary not found; keeping the WebView overlay");
         set_native_hud_ready(false);
+        set_native_hud_fallback(true);
         crate::control_api::release_native_menubar(app);
         restore_webview_overlay(app);
         return;
@@ -280,6 +305,7 @@ fn start_macos(app: &AppHandle) {
     } else {
         log::error!("Failed to spawn native HUD supervisor thread");
         set_native_hud_ready(false);
+        set_native_hud_fallback(true);
         crate::control_api::release_native_menubar(app);
         restore_webview_overlay(app);
     }
@@ -295,6 +321,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
             Ok(child) => {
                 store_child(&app, child);
                 set_native_hud_ready(true);
+                set_native_hud_fallback(false);
                 hide_webview_overlay(&app);
                 log::info!("Native HUD helper is ready");
                 attempt = 0;
@@ -314,6 +341,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
                         budget.crash_count(),
                         RETRY_WINDOW
                     );
+                    set_native_hud_fallback(true);
                     crate::control_api::release_native_menubar(&app);
                     restore_webview_overlay(&app);
                     break;
@@ -332,6 +360,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
                     log::error!(
                         "Native HUD restart budget exhausted; falling back to the WebView overlay"
                     );
+                    set_native_hud_fallback(true);
                     crate::control_api::release_native_menubar(&app);
                     restore_webview_overlay(&app);
                     break;
@@ -391,7 +420,7 @@ fn spawn_and_handshake(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if crate::settings::desktop_ui_mode(app) != crate::settings::DesktopUiMode::NativeDesktop {
+    if should_pass_no_menubar(crate::settings::desktop_ui_mode(app)) {
         command.arg("--no-menubar");
     }
     let mut child = command
@@ -605,6 +634,16 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         assert!(!should_spawn_native_hud(
             crate::settings::HudRenderer::NativeHud
+        ));
+    }
+
+    #[test]
+    fn no_menubar_only_outside_native_desktop() {
+        assert!(!should_pass_no_menubar(
+            crate::settings::DesktopUiMode::NativeDesktop
+        ));
+        assert!(should_pass_no_menubar(
+            crate::settings::DesktopUiMode::LegacyWebview
         ));
     }
 

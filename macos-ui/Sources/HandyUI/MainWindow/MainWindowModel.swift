@@ -144,6 +144,8 @@ final class MainWindowModel {
     var shortcutCapturePreview = ""
     var shortcutCaptureError: String?
     var lastError: String?
+    var showPermissionsOnboarding = false
+    private var didEvaluateOnboarding = false
 
     private var audioPlayer: AVAudioPlayer?
     private var playbackDelegate: HistoryPlaybackDelegate?
@@ -225,6 +227,32 @@ final class MainWindowModel {
             return DownloadProgress(progress: normalized, status: "downloading")
         }
         return nil
+    }
+
+    /// Apply a backend window target: select the matching sidebar section and
+    /// present the permissions sheet when the target is onboarding.
+    func applyWindowTarget(_ target: String) {
+        selectedSection = MainWindowSection.resolve(target: target)
+        let normalized = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "onboarding" {
+            showPermissionsOnboarding = true
+        }
+    }
+
+    /// On first window open, present onboarding when Handy still needs setup
+    /// or Accessibility access.
+    func evaluateOnboardingPresentation(client: ControlApiClient) async {
+        if showPermissionsOnboarding { return }
+        guard !didEvaluateOnboarding else { return }
+        do {
+            let status = try await client.getPermissions()
+            didEvaluateOnboarding = true
+            if !status.onboardingCompleted || !status.accessibility {
+                showPermissionsOnboarding = true
+            }
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
     }
 
     // MARK: - Refresh

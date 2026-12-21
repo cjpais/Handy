@@ -24,7 +24,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// Open/focus the main window on the section matching a backend target.
     func open(target: String) {
-        open(section: MainWindowSection.resolve(target: target))
+        if window == nil {
+            window = makeWindow()
+        }
+        model.applyWindowTarget(target)
+        presentWindow()
     }
 
     func open(section: MainWindowSection) {
@@ -32,6 +36,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             window = makeWindow()
         }
         model.selectedSection = section
+        presentWindow()
+    }
+
+    private func presentWindow() {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
