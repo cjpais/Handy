@@ -1,0 +1,23 @@
+[package]
+name = "handy-engine-supervisor"
+version = "0.11.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+libc = "0.2"
+log = "0.4.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+transcribe-cpp = { version = "0.6.0", default-features = false, features = [
+  "serde",
+] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["metal"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+transcribe-cpp = { version = "0.6.0", default-features = false }
+
+[dev-dependencies]
+hound = "3.5.1"

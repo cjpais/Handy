@@ -1235,9 +1235,7 @@ impl RecentTurns {
         if raw.is_empty() || out.is_empty() {
             return;
         }
-        if crate::editor::glossary::matches_secret(&raw)
-            || crate::editor::glossary::matches_secret(&out)
-        {
+        if crate::glossary::matches_secret(&raw) || crate::glossary::matches_secret(&out) {
             return;
         }
         let now = Instant::now();

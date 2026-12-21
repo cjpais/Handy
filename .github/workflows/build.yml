@@ -1,8 +1,16 @@
-name: macOS build
+name: macOS check
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - "sponsor-images/**"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - "sponsor-images/**"
   workflow_dispatch:
 
 permissions:
@@ -13,18 +21,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: macos-26
+  check:
+    runs-on: macos-15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: ./scripts/check.sh
-      - run: ./scripts/build-macos.sh
-      - run: ditto -c -k --keepParent backend/target/release/Handy.app Handy.zip
-      - uses: actions/upload-artifact@v4
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [[ -n "$xcode" ]]; then
+            sudo xcode-select -s "$xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+      - name: Compute cache keys
+        id: cache-keys
+        run: |
+          source scripts/transcribe-cache.sh
+          echo "HANDY_TRANSCRIBE_CACHE_DIR=$RUNNER_TEMP/transcribe-cpp-cache" >> "$GITHUB_ENV"
+          echo "transcribe=$(handy_transcribe_cache_key)" >> "$GITHUB_OUTPUT"
+          echo "swift=$(swift --version 2>&1 | shasum -a 256 | awk '{print substr($1, 1, 12)}')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
         with:
-          name: Handy-macOS-${{ runner.arch }}
-          path: Handy.zip
-          if-no-files-found: error
+          workspaces: backend
+          shared-key: check
+          cache-on-failure: true
+      - id: transcribe-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.HANDY_TRANSCRIBE_CACHE_DIR }}
+          key: transcribe-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.transcribe }}
+      - uses: actions/cache@v4
+        with:
+          path: macos-ui/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-${{ hashFiles('macos-ui/Package.swift') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-
+      - name: Ensure Ninja is installed
+        if: steps.transcribe-cache.outputs.cache-hit != 'true'
+        run: command -v ninja >/dev/null || brew install ninja
+      - run: ./scripts/check.sh

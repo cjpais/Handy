@@ -971,7 +971,7 @@ pub fn resolve_ticket_path(configured_dir: Option<&str>) -> Option<PathBuf> {
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     })?;
-    Some(crate::editor::context::expand_tilde(&dir).join("handy-ticket.json"))
+    Some(crate::context::expand_tilde(&dir).join("handy-ticket.json"))
 }
 
 fn write_ticket_file(path: &Path, nonce: &str) {
