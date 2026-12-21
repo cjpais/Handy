@@ -44,7 +44,7 @@ symphonia-adapter-libopus = "0.2.9"
 # Resamples a decoded file to 16 kHz; the version handy-recorder already uses.
 rubato = "5"
 handy-recorder = "0.1.2"
-reqwest = { version = "0.12", features = ["json", "multipart", "stream", "gzip", "brotli", "deflate"] }
+reqwest = { version = "0.12", features = ["json", "multipart", "stream", "gzip", "brotli", "deflate", "http2", "native-tls-alpn"] }
 futures-util = "0.3"
 rustfft = "6.4.0"
 aec3 = "0.5.0"

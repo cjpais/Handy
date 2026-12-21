@@ -150,7 +150,12 @@ struct PhaseN2MainWindowTests {
         let options = LaunchOptions.parse(["HandyUI"] + arguments)
         #expect(options.engineArguments == arguments)
         #expect(options.headless)
+        #expect(!options.execEngine)
         #expect(LaunchOptions.parse(["HandyUI", "--cancel"]).headless)
+        let mcp = LaunchOptions.parse(["HandyUI", "mcp-stdio"])
+        #expect(mcp.execEngine)
+        #expect(mcp.headless)
+        #expect(!LaunchOptions.parse(["HandyUI", "--transcribe-file", "mcp-stdio"]).execEngine)
         #expect(!LaunchOptions.parse(["HandyUI", "--toggle-transcription"]).headless)
     }
 

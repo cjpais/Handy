@@ -262,6 +262,10 @@ struct BackendStatus {
 impl OpenCodeBackend {
     pub fn new(config: OpenCodeConfig) -> Self {
         let client = reqwest::Client::builder()
+            .tcp_keepalive(Duration::from_secs(15))
+            .http2_keep_alive_interval(Duration::from_secs(20))
+            .http2_keep_alive_timeout(Duration::from_secs(10))
+            .http2_keep_alive_while_idle(true)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
