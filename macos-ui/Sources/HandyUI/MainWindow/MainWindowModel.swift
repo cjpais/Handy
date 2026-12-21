@@ -148,6 +148,7 @@ final class MainWindowModel {
     var modelLoadStatus: ModelLoadStatus?
     private var modelStatusRequest = 0
     let coordinator = SettingsCoordinator()
+    var onSettingsChanged: ((SettingsPayload) -> Void)?
 
     init(hud: HudState = HudState()) {
         self.hud = hud
@@ -155,6 +156,7 @@ final class MainWindowModel {
         coordinator.onChange = { [weak self] settings in
             guard let self else { return }
             self.hud.apply(settings: settings)
+            self.onSettingsChanged?(settings)
             if !self.debugMode && self.requestedSection == .debug { self.requestedSection = .general }
         }
     }

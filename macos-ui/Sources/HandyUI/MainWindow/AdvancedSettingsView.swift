@@ -247,7 +247,7 @@ struct AdvancedSettingsView: View {
         )
     }
 
-    // MARK: - Control API & Window
+    // MARK: - Control API
 
     private var controlAPISection: some View {
         RoseSectionCard {
@@ -276,27 +276,10 @@ struct AdvancedSettingsView: View {
             Text(t("Changing the Control API port takes effect after restarting Handy."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-
-            RoseMenuPickerRow(
-                t("HUD Renderer"),
-                selection: pickerBinding(
-                    key: "hud_renderer",
-                    current: state.settings?.hudRenderer ?? "native_hud"
-                )
-            ) {
-                Text(t("Native macOS HUD")).tag("native_hud")
-                Text(t("WebView Overlay")).tag("webview")
-            }
-
-            toggleRow(
-                t("Lazy Main Window"),
-                key: "lazy_main_window",
-                value: state.settings?.lazyMainWindow ?? false
-            )
         } header: {
-            Text(t("Control API & Window"))
+            Text(t("Control API"))
         } footer: {
-            Text(t("The Control API exposes the authenticated loopback automation endpoint. The HUD Renderer selects the native macOS HUD or the WebView overlay."))
+            Text(t("The Control API exposes the authenticated loopback automation endpoint."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

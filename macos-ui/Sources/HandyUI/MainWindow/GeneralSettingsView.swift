@@ -265,6 +265,11 @@ struct GeneralSettingsView: View {
                 value: model.settings?.autoSubmit ?? false
             )
             toggleRow(
+                t("Show in Menu Bar"),
+                key: "show_tray_icon",
+                value: model.settings?.showTrayIcon ?? true
+            )
+            toggleRow(
                 t("Start Hidden"),
                 key: "start_hidden",
                 value: model.settings?.startHidden ?? false
@@ -315,11 +320,6 @@ struct GeneralSettingsView: View {
 
     private var hudAndOverlaySection: some View {
         RoseSectionCard {
-            RoseMenuPickerRow(t("HUD Renderer"), selection: hudRendererBinding) {
-                Text(t("Native macOS HUD")).tag("native_hud")
-                Text(t("WebView Overlay")).tag("webview")
-            }
-
             RoseMenuPickerRow(t("Overlay Style"), selection: overlayStyleBinding) {
                 Text(t("Live")).tag("live")
                 Text(t("Compact")).tag("minimal")
@@ -330,12 +330,6 @@ struct GeneralSettingsView: View {
                 Text(t("Top")).tag("top")
                 Text(t("Bottom")).tag("bottom")
             }
-
-            toggleRow(
-                t("Lazy Main Window"),
-                key: "lazy_main_window",
-                value: model.settings?.lazyMainWindow ?? false
-            )
         } header: {
             Text(t("HUD & Overlay"))
         } footer: {
@@ -343,20 +337,6 @@ struct GeneralSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private var hudRendererBinding: Binding<String> {
-        Binding(
-            get: { model.settings?.hudRenderer == "webview" ? "webview" : "native_hud" },
-            set: { value in
-                Task {
-                    await model.updateSettings(
-                        SettingsPatch(["hud_renderer": .string(value)]),
-                        client: client
-                    )
-                }
-            }
-        )
     }
 
     private var overlayStyleBinding: Binding<String> {

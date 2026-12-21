@@ -15,7 +15,6 @@ struct SnapshotFixtures {
         advancedSettings.appendTrailingSpace = true
         advancedSettings.clipboardHandling = "copy_on_failure"
         advancedSettings.historyLimit = 250
-        advancedSettings.hudRenderer = "native_hud"
         advanced.settings = advancedSettings
         advanced.historyLimitDraft = String(advancedSettings.historyLimit)
         advanced.controlApiPortDraft = String(advancedSettings.controlApiPort)

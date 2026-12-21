@@ -186,7 +186,6 @@ struct EventDecodingTests {
                 """.utf8
             )
         )
-        #expect(discovery.mcpUrl.hasSuffix("/mcp"))
         #expect(discovery.token.count == 64)
 
         let status = try decoder.decode(

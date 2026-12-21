@@ -505,8 +505,6 @@ struct PhaseN3Settings: Codable, Equatable, Sendable {
     var redactSecretsBeforeLlm: Bool
     var controlApiEnabled: Bool
     var controlApiPort: Int
-    var hudRenderer: String
-    var lazyMainWindow: Bool
     var appProfilesEnabled: Bool
 
     enum CodingKeys: String, CodingKey {
@@ -533,8 +531,6 @@ struct PhaseN3Settings: Codable, Equatable, Sendable {
         case redactSecretsBeforeLlm = "redact_secrets_before_llm"
         case controlApiEnabled = "control_api_enabled"
         case controlApiPort = "control_api_port"
-        case hudRenderer = "hud_renderer"
-        case lazyMainWindow = "lazy_main_window"
         case appProfilesEnabled = "app_profiles_enabled"
     }
 
@@ -562,8 +558,6 @@ struct PhaseN3Settings: Codable, Equatable, Sendable {
         redactSecretsBeforeLlm = true
         controlApiEnabled = true
         controlApiPort = 18423
-        hudRenderer = "webview"
-        lazyMainWindow = false
         appProfilesEnabled = true
     }
 
@@ -592,8 +586,6 @@ struct PhaseN3Settings: Codable, Equatable, Sendable {
         redactSecretsBeforeLlm = try container.decodeIfPresent(Bool.self, forKey: .redactSecretsBeforeLlm) ?? true
         controlApiEnabled = try container.decodeIfPresent(Bool.self, forKey: .controlApiEnabled) ?? true
         controlApiPort = try container.decodeIfPresent(Int.self, forKey: .controlApiPort) ?? 18423
-        hudRenderer = try container.decodeIfPresent(String.self, forKey: .hudRenderer) ?? "webview"
-        lazyMainWindow = try container.decodeIfPresent(Bool.self, forKey: .lazyMainWindow) ?? false
         appProfilesEnabled = try container.decodeIfPresent(Bool.self, forKey: .appProfilesEnabled) ?? true
     }
 
