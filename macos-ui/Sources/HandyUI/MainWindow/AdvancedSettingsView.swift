@@ -89,12 +89,12 @@ struct AdvancedSettingsView: View {
                 errorBanner(error)
                 Divider()
             }
-            Form {
+            RoseSettingsPage {
                 audioSection
                 clipboardSection
                 controlAPISection
             }
-            .formStyle(.grouped)
+
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
@@ -105,7 +105,7 @@ struct AdvancedSettingsView: View {
     // MARK: - Transcription & Audio
 
     private var audioSection: some View {
-        Section {
+        RoseSectionCard {
             toggleRow(
                 t("Voice Activity Detection"),
                 key: "vad_enabled",
@@ -159,7 +159,7 @@ struct AdvancedSettingsView: View {
     // MARK: - Clipboard & Paste
 
     private var clipboardSection: some View {
-        Section {
+        RoseSectionCard {
             Picker(
                 t("Clipboard Handling"),
                 selection: pickerBinding(
@@ -252,7 +252,7 @@ struct AdvancedSettingsView: View {
     // MARK: - Control API & Window
 
     private var controlAPISection: some View {
-        Section {
+        RoseSectionCard {
             toggleRow(
                 t("Enable Control API"),
                 key: "control_api_enabled",

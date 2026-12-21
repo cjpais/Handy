@@ -36,17 +36,19 @@ struct GeneralSettingsView: View {
     let client: ControlApiClient
 
     var body: some View {
-        Form {
-            Section(t("Interface")) {
-                Picker(t("App Language"), selection: appLanguageBinding) {
-                    Text(t("Auto")).tag("auto")
-                    Text(t("English")).tag("en")
-                    Text(t("Russian")).tag("ru")
+        RoseSettingsPage {
+            RoseSectionCard(t("Interface")) {
+                RoseSettingRow(title: t("App Language")) {
+                    RoseSegmentedPill(title: t("App Language"), selection: appLanguageBinding,
+                                      options: ["auto", "en", "ru"]) {
+                        ["auto": t("Auto"), "en": "English", "ru": "Русский"][$0] ?? $0
+                    }
                 }
-                Picker(t("Appearance"), selection: themeBinding) {
-                    Text(t("System")).tag("system")
-                    Text(t("Light")).tag("light")
-                    Text(t("Dark")).tag("dark")
+                RoseSettingRow(title: t("Appearance")) {
+                    RoseSegmentedPill(title: t("Appearance"), selection: themeBinding,
+                                      options: ["system", "light", "dark"]) {
+                        ["system": t("System"), "light": t("Light"), "dark": t("Dark")][$0] ?? $0
+                    }
                 }
             }
             shortcutsSection
@@ -54,7 +56,7 @@ struct GeneralSettingsView: View {
             languageAndBehaviorSection
             hudAndOverlaySection
         }
-        .formStyle(.grouped)
+
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: shortcutSheetBinding) {
             ShortcutRecorderSheet(model: model, client: client)
@@ -79,7 +81,7 @@ struct GeneralSettingsView: View {
     // MARK: - Shortcuts
 
     private var shortcutsSection: some View {
-        Section {
+        RoseSectionCard {
             if model.shortcutBindings.isEmpty {
                 Text(t("Shortcuts appear once Handy connects."))
                     .font(.callout)
@@ -112,7 +114,7 @@ struct GeneralSettingsView: View {
     // MARK: - Audio
 
     private var audioSection: some View {
-        Section {
+        RoseSectionCard {
             Picker(t("Microphone"), selection: microphoneBinding) {
                 ForEach(microphoneOptions) { device in
                     Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
@@ -120,11 +122,8 @@ struct GeneralSettingsView: View {
             }
             .pickerStyle(.menu)
 
-            LabeledContent(t("Input Level")) {
-                ProgressView(value: Double(min(1, max(0, model.hud.micRMS * 3.4))))
-                    .progressViewStyle(.linear)
-                    .frame(maxWidth: 180)
-                    .accessibilityLabel(t("Input Level"))
+            RoseSettingRow(title: t("Input Level")) {
+                RoseWaveformMeter(level: model.hud.micRMS, title: t("Input Level"))
             }
 
             Picker(t("Output Device"), selection: outputDeviceBinding) {
@@ -233,7 +232,7 @@ struct GeneralSettingsView: View {
     // MARK: - Language & Behavior
 
     private var languageAndBehaviorSection: some View {
-        Section {
+        RoseSectionCard {
             Picker(t("Language"), selection: languageBinding) {
                 ForEach(LanguageCatalog.options(including: model.settings?.selectedLanguage), id: \.self) { code in
                     Text(LanguageCatalog.displayName(for: code, language: t.language)).tag(code)
@@ -247,6 +246,7 @@ struct GeneralSettingsView: View {
                 value: model.settings?.translateToEnglish ?? false
             )
             Toggle(t("Push-to-Talk"), isOn: pushToTalkBinding)
+                .toggleStyle(RoseSwitchStyle())
             toggleRow(
                 t("Auto-Submit"),
                 key: "auto_submit",
@@ -302,7 +302,7 @@ struct GeneralSettingsView: View {
     // MARK: - HUD & Overlay
 
     private var hudAndOverlaySection: some View {
-        Section {
+        RoseSectionCard {
             Picker(t("HUD Renderer"), selection: hudRendererBinding) {
                 Text(t("Native macOS HUD")).tag("native_hud")
                 Text(t("WebView Overlay")).tag("webview")
@@ -395,6 +395,7 @@ struct GeneralSettingsView: View {
                 }
             }
         ))
+        .toggleStyle(RoseSwitchStyle())
     }
 }
 

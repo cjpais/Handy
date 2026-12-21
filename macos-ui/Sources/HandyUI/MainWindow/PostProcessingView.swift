@@ -277,12 +277,12 @@ struct PostProcessingView: View {
                 errorBanner(error)
                 Divider()
             }
-            Form {
+            RoseSettingsPage {
                 postProcessingSection
                 promptsSection
                 nativeEditorSection
             }
-            .formStyle(.grouped)
+
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: promptSheetBinding) {
@@ -301,7 +301,7 @@ struct PostProcessingView: View {
     // MARK: - Post-Processing
 
     private var postProcessingSection: some View {
-        Section {
+        RoseSectionCard {
             Toggle(t("Enable Post-Processing"), isOn: postProcessEnabledBinding)
 
             Picker(t("Provider"), selection: providerBinding) {
@@ -437,7 +437,7 @@ struct PostProcessingView: View {
     // MARK: - Prompts
 
     private var promptsSection: some View {
-        Section {
+        RoseSectionCard {
             if state.prompts.isEmpty {
                 Text(t("No prompts loaded yet."))
                     .font(.callout)
@@ -509,7 +509,7 @@ struct PostProcessingView: View {
     // MARK: - Native Rust Editor
 
     private var nativeEditorSection: some View {
-        Section {
+        RoseSectionCard {
             Toggle(t("Use Native Rust Editor"), isOn: nativeEditorEnabledBinding)
 
             LabeledContent(t("Compat Port")) {

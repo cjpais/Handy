@@ -113,7 +113,6 @@ final class PermissionsOnboardingModel {
 
 struct PermissionsOnboardingView: View {
     @Environment(\.strings) private var t
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let client: ControlApiClient
     @Bindable var window: MainWindowModel
     @Bindable var model: PermissionsOnboardingModel
@@ -147,10 +146,11 @@ struct PermissionsOnboardingView: View {
                 .disabled(model.choosingModel && !window.hasSelectedDownload)
             }
         }
+        .buttonStyle(RosePillButtonStyle())
         .disabled(model.busy)
         .padding(24)
         .frame(width: 540)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard())
         .task {
             model.choosingModel = false
             await model.recheck(window: window, client: client)
@@ -275,9 +275,6 @@ struct PermissionsOnboardingView: View {
             .controlSize(.small)
         }
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .modifier(RoseGlassCard())
     }
 }

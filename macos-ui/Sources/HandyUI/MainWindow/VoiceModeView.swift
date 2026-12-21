@@ -238,23 +238,49 @@ final class VoiceModeModel {
 }
 
 /// Native SwiftUI Voice Mode: 2-pane Voice Canvas plus grouped Voice Settings.
+struct VoiceStudioToolbar: View {
+    @Environment(\.strings) private var t
+    @Bindable var model: VoiceModeModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoseSegmentedPill(title: t("Voice Mode"), selection: $model.pane,
+                              options: VoiceModePane.allCases) { t($0 == .canvas ? "Canvas" : "Voice Settings Tab") }
+            hermesBadge
+        }
+    }
+
+    private var hermesBadge: some View {
+        let connected = model.uiState.hermesConnected
+        let healthOk = model.hermesHealth?.ok
+        let label: String
+        if let healthOk {
+            label = healthOk ? t("Hermes OK") : t("Hermes Down")
+        } else {
+            label = connected ? t("Hermes Connected") : t("Hermes Idle")
+        }
+        return RosePillChip(text: label, color: (healthOk ?? connected) ? RoseGlass.moss : .secondary)
+    }
+
+}
+
 struct VoiceModeView: View {
     @Environment(\.strings) private var t
     let client: ControlApiClient
     @Bindable var model: VoiceModeModel
+    var snapshot: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    init(client: ControlApiClient, model: VoiceModeModel) {
+    init(client: ControlApiClient, model: VoiceModeModel, snapshot: Bool = false) {
         self.client = client
         self.model = model
+        self.snapshot = snapshot
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            panePicker
-            Divider()
             if let error = model.lastError, !error.isEmpty {
                 errorBanner(error)
                 Divider()
@@ -268,6 +294,7 @@ struct VoiceModeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
+            guard !snapshot else { return }
             await model.loadSettings(client: client)
             while !Task.isCancelled {
                 await model.refresh(client: client)
@@ -280,39 +307,20 @@ struct VoiceModeView: View {
         }
     }
 
-    private var panePicker: some View {
-        Picker(t("Voice Mode"), selection: paneBinding) {
-            ForEach(VoiceModePane.allCases) { pane in
-                Text(t(pane.title)).tag(pane)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .labelsHidden()
-    }
-
-    private var paneBinding: Binding<VoiceModePane> {
-        Binding(
-            get: { model.pane },
-            set: { model.pane = $0 }
-        )
-    }
-
-    // MARK: - Canvas
-
     private var voiceCanvas: some View {
-        VStack(spacing: 0) {
-            conversationHeader.padding(12)
-            HSplitView {
-                conversationPane.frame(minWidth: 220)
-                insightPane.frame(minWidth: 230)
-            }
+        HStack(spacing: 0) {
+            conversationPane
+                .frame(minWidth: 320, maxWidth: .infinity)
+            Rectangle().fill(.primary.opacity(0.08)).frame(width: 1)
+            insightPane
+                .frame(minWidth: 260, idealWidth: 292, maxWidth: 310)
         }
+        .buttonStyle(RosePillButtonStyle())
     }
 
     private var conversationPane: some View {
         VStack(spacing: 12) {
+            conversationHeader
             transcriptList
             composer
         }
@@ -325,19 +333,20 @@ struct VoiceModeView: View {
             VoiceOrbView(
                 level: model.uiState.inputLevel,
                 status: model.uiState.displayStatus,
-                reduceMotion: reduceMotion,
+                reduceMotion: reduceMotion || snapshot,
                 reduceTransparency: reduceTransparency
             )
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(model.appearance.strings(model.uiState.displayStatus))
                         .font(.headline)
-                    hermesBadge
+                        .lineLimit(1)
                 }
                 Text(statusHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            .layoutPriority(1)
             Spacer(minLength: 4)
             HStack(spacing: 8) {
                 if model.uiState.active {
@@ -348,37 +357,22 @@ struct VoiceModeView: View {
                     Button(t("Stop")) {
                         Task { await model.stop(client: client) }
                     }
+                    .buttonStyle(RosePillButtonStyle(tone: .rose))
                     .disabled(model.busy)
                 } else {
                     Button(t("Start")) {
                         Task { await model.start(client: client) }
                     }
+                    .buttonStyle(RosePillButtonStyle(tone: .rose))
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.busy)
                 }
             }
             .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(12)
         .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.09))
-    }
-
-    private var hermesBadge: some View {
-        let connected = model.uiState.hermesConnected
-        let healthOk = model.hermesHealth?.ok
-        let label: String
-        if let healthOk {
-            label = healthOk ? t("Hermes OK") : t("Hermes Down")
-        } else {
-            label = connected ? t("Hermes Connected") : t("Hermes Idle")
-        }
-        return Text(label)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                Capsule().fill((healthOk ?? connected) ? RoseGlass.moss.opacity(0.18) : Color.secondary.opacity(0.14))
-            )
     }
 
     private var statusHint: String {
@@ -404,7 +398,8 @@ struct VoiceModeView: View {
             }
             .padding(.vertical, 4)
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -420,10 +415,8 @@ struct VoiceModeView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(item.isUser ? RoseGlass.deepRose.opacity(0.18) : Color.primary.opacity(0.06))
-                    )
+                    .modifier(RoseGlassCard(tint: item.isUser ? RoseGlass.rose : .clear,
+                                            strength: item.isUser ? 0.15 : 0))
                 if item.interrupted {
                     Text(t("Interrupted"))
                         .font(.caption2)
@@ -437,7 +430,7 @@ struct VoiceModeView: View {
     private var composer: some View {
         HStack(spacing: 8) {
             TextField(t("Type a message"), text: draftBinding)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .onSubmit {
                     Task { await model.sendDraft(client: client) }
                 }
@@ -445,6 +438,7 @@ struct VoiceModeView: View {
             Button(t("Send")) {
                 Task { await model.sendDraft(client: client) }
             }
+            .buttonStyle(RosePillButtonStyle(tone: .rose))
             .keyboardShortcut(.return, modifiers: [])
             .disabled(
                 !model.uiState.active
@@ -452,6 +446,8 @@ struct VoiceModeView: View {
                     || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             )
         }
+        .padding(7)
+        .modifier(RoseGlassCard())
     }
 
     private var draftBinding: Binding<String> {
@@ -466,12 +462,15 @@ struct VoiceModeView: View {
     private var insightPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !model.uiState.pendingApprovals.isEmpty { approvalsSection }
+                if !model.uiState.pendingApprovals.isEmpty {
+                    approvalsSection.transition(.move(edge: .trailing).combined(with: .opacity))
+                }
                 if !model.uiState.activeTasks.isEmpty { activeTasksSection }
                 planSection
                 diagramSection
             }
             .padding(12)
+            .animation(reduceMotion ? nil : .spring(response: 0.32), value: model.uiState.pendingApprovals.isEmpty)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -486,7 +485,7 @@ struct VoiceModeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(RoseGlassCard(tint: RoseGlass.amber, strength: 0.14))
+        .modifier(RoseGlassCard(tint: RoseGlass.amber, strength: 0.09))
     }
 
     private func approvalCard(_ approval: VoicePendingApproval) -> some View {
@@ -502,11 +501,13 @@ struct VoiceModeView: View {
                     .textSelection(.enabled)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 8) {
+            WrappingRow(spacing: 6, lineSpacing: 6) {
                 ForEach(approval.allowedDecisions, id: \.self) { decision in
                     Button(approvalButtonTitle(decision)) {
                         Task { await model.respond(to: approval, decision: decision, client: client) }
                     }
+                    .buttonStyle(RosePillButtonStyle(tone: decision == .deny ? .destructive :
+                                                    decision != .session ? .moss : .neutral))
                 }
             }
             .controlSize(.small)
@@ -535,7 +536,7 @@ struct VoiceModeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard())
     }
 
     private var planSection: some View {
@@ -568,9 +569,9 @@ struct VoiceModeView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.text)
                                 .font(.callout)
-                            Text(item.section)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                            if item.section != "Plan" {
+                                Text(item.section).font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                     }
                 }
@@ -578,7 +579,7 @@ struct VoiceModeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard())
     }
 
     private var diagramSection: some View {
@@ -587,6 +588,8 @@ struct VoiceModeView: View {
                 Text(model.currentDiagram?.title ?? t("Diagram"))
                     .font(.headline)
                 Spacer()
+            }
+            HStack(spacing: 8) {
                 if model.uiState.diagrams.count > 1 {
                     Picker(t("Diagram"), selection: diagramIndexBinding) {
                         ForEach(Array(model.uiState.diagrams.enumerated()), id: \.element.id) { index, diagram in
@@ -597,9 +600,13 @@ struct VoiceModeView: View {
                     .labelsHidden()
                     .frame(maxWidth: 160)
                 }
-                Toggle(t("Source"), isOn: rawMermaidBinding)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                Button {
+                    rawMermaidBinding.wrappedValue.toggle()
+                } label: {
+                    Label(t("Source"), systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                .buttonStyle(RosePillButtonStyle(tone: model.showRawMermaid ? .rose : .neutral))
+                .accessibilityAddTraits(model.showRawMermaid ? .isSelected : [])
                 Button(model.copiedDiagram ? t("Copied") : t("Copy")) {
                     model.copyDiagramSource()
                 }
@@ -614,10 +621,10 @@ struct VoiceModeView: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(minHeight: 180)
+                    .frame(minHeight: 100)
                 } else {
                     MermaidCanvasView(source: diagram.mermaid)
-                        .frame(minHeight: 180)
+                        .frame(minHeight: 100)
                 }
             } else {
                 Text(t("Diagrams drawn during the conversation appear here."))
@@ -628,7 +635,7 @@ struct VoiceModeView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard())
     }
 
     private var diagramIndexBinding: Binding<Int> {
@@ -648,8 +655,8 @@ struct VoiceModeView: View {
     // MARK: - Settings
 
     private var voiceSettings: some View {
-        Form {
-            Section(t("Conversation")) {
+        RoseSettingsPage {
+            RoseSectionCard(t("Conversation")) {
                 Picker(t("Mode"), selection: conversationModeBinding) {
                     Text(t("Brainstorm")).tag("brainstorm")
                     Text(t("Pair Programming")).tag("pair_programming")
@@ -668,7 +675,7 @@ struct VoiceModeView: View {
                     }
             }
 
-            Section("Hermes") {
+            RoseSectionCard("Hermes") {
                 Picker(t("Hermes Mode"), selection: hermesModeBinding) {
                     Text(t("Hybrid")).tag("hybrid")
                     Text(t("Direct")).tag("direct")
@@ -693,7 +700,7 @@ struct VoiceModeView: View {
                 }
             }
 
-            Section(t("Piper TTS")) {
+            RoseSectionCard(t("Piper TTS")) {
                 LabeledContent(t("Volume")) {
                     Slider(value: ttsVolumeBinding, in: 0...1) { editing in
                         if !editing {
@@ -713,7 +720,7 @@ struct VoiceModeView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Silence Thresholds")) {
+            RoseSectionCard(t("Silence Thresholds")) {
                 LabeledContent(t("Fast silence (ms)")) {
                     Slider(value: fastSilenceBinding, in: 350...1500, step: 50) { editing in
                         if !editing {
@@ -736,7 +743,7 @@ struct VoiceModeView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Archived Sessions")) {
+            RoseSectionCard(t("Archived Sessions")) {
                 if model.sessions.isEmpty {
                     Text(t("No archived sessions yet."))
                         .foregroundStyle(.secondary)
@@ -752,7 +759,7 @@ struct VoiceModeView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+
         .task {
             await model.loadSettings(client: client)
         }
@@ -932,14 +939,16 @@ private struct VoiceOrbView: View {
                     height: radius * 2
                 ))
                 context.fill(core, with: .radialGradient(
-                    Gradient(colors: [.white, orbColor, RoseGlass.deepRose]),
+                    Gradient(colors: [.white, orbColor, RosePalette.color(0x594395)]),
                     center: CGPoint(x: center.x - radius * 0.3, y: center.y - radius * 0.5),
                     startRadius: 0, endRadius: radius * 1.6
                 ))
             }
         }
-        .frame(width: 72, height: 72)
-        .hudGlass(in: Circle(), interactive: false, reduceTransparency: reduceTransparency)
+        .frame(width: 46, height: 46)
+        .background(orbColor.opacity(reduceTransparency ? 0.16 : 0.08), in: Circle())
+        .overlay(Circle().strokeBorder(orbColor.opacity(0.20)))
+        .shadow(color: orbColor.opacity(0.28), radius: 8)
         .accessibilityLabel(t(status))
     }
 
@@ -980,8 +989,16 @@ struct MermaidCanvasView: View {
             for edge in graph.edges {
                 guard let from = layout[edge.from], let to = layout[edge.to] else { continue }
                 var path = Path()
-                path.move(to: from.center)
-                path.addLine(to: to.center)
+                let horizontal = ["LR", "RL"].contains(graph.direction.uppercased())
+                let forward = horizontal ? from.center.x < to.center.x : from.center.y < to.center.y
+                let start = horizontal
+                    ? CGPoint(x: forward ? from.rect.maxX : from.rect.minX, y: from.center.y)
+                    : CGPoint(x: from.center.x, y: forward ? from.rect.maxY : from.rect.minY)
+                let end = horizontal
+                    ? CGPoint(x: forward ? to.rect.minX : to.rect.maxX, y: to.center.y)
+                    : CGPoint(x: to.center.x, y: forward ? to.rect.minY : to.rect.maxY)
+                path.move(to: start)
+                path.addLine(to: end)
                 context.stroke(path, with: .color(.secondary), lineWidth: 1.5)
                 if let label = edge.label, !label.isEmpty {
                     let mid = CGPoint(x: (from.center.x + to.center.x) / 2, y: (from.center.y + to.center.y) / 2)
@@ -996,16 +1013,62 @@ struct MermaidCanvasView: View {
                 let shape = Path(roundedRect: rect, cornerRadius: 8)
                 context.fill(shape, with: .color(RoseGlass.deepRose.opacity(0.16)))
                 context.stroke(shape, with: .color(RoseGlass.deepRose.opacity(0.55)), lineWidth: 1)
-                context.draw(
-                    Text(node.label).font(.caption).foregroundStyle(.primary),
-                    in: rect.insetBy(dx: 6, dy: 6)
-                )
+                context.drawLayer { layer in
+                    layer.clip(to: Path(roundedRect: rect.insetBy(dx: 4, dy: 2), cornerRadius: 6))
+                    layer.draw(
+                        Text(node.label).font(.caption2).foregroundStyle(.primary),
+                        at: CGPoint(x: rect.midX, y: rect.midY),
+                        anchor: .center
+                    )
+                }
             }
         }
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
+    }
+}
+
+private struct WrappingRow: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: min(usedWidth, maxWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
     }
 }
 
@@ -1024,23 +1087,22 @@ private enum MermaidLayout {
             buckets[ranks[node.id] ?? 0, default: []].append(node)
         }
 
-        let nodeWidth: CGFloat = 108
-        let nodeHeight: CGFloat = 36
+        let widestRank = buckets.values.map(\.count).max() ?? 1
+        let columns = horizontal ? rankCount : widestRank
+        let rows = horizontal ? widestRank : rankCount
+        let columnWidth = max(1, (size.width - 16) / CGFloat(columns))
+        let rowHeight = max(1, (size.height - 16) / CGFloat(rows))
+        let nodeWidth = max(1, min(108, columnWidth - 10))
+        let nodeHeight = max(1, min(36, rowHeight - 8))
         var frames: [String: NodeFrame] = [:]
         for rank in 0..<rankCount {
             let nodes = buckets[rank] ?? []
-            let count = max(nodes.count, 1)
             for (index, node) in nodes.enumerated() {
-                let rect: CGRect
-                if horizontal {
-                    let x = 16 + CGFloat(rank) * ((size.width - 32) / CGFloat(rankCount))
-                    let y = 16 + CGFloat(index) * ((size.height - 32) / CGFloat(count))
-                    rect = CGRect(x: x, y: y, width: nodeWidth, height: nodeHeight)
-                } else {
-                    let x = 16 + CGFloat(index) * ((size.width - 32) / CGFloat(count))
-                    let y = 16 + CGFloat(rank) * ((size.height - 32) / CGFloat(rankCount))
-                    rect = CGRect(x: x, y: y, width: nodeWidth, height: nodeHeight)
-                }
+                let column = horizontal ? rank : index
+                let row = horizontal ? index : rank
+                let x = 8 + CGFloat(column) * columnWidth + (columnWidth - nodeWidth) / 2
+                let y = 8 + CGFloat(row) * rowHeight + (rowHeight - nodeHeight) / 2
+                let rect = CGRect(x: x, y: y, width: nodeWidth, height: nodeHeight)
                 frames[node.id] = NodeFrame(rect: rect)
             }
         }

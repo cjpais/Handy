@@ -1,14 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// Owns the native SwiftUI settings/main window (`NavigationSplitView`).
+/// Owns the native SwiftUI settings window.
 /// The app runs as an `.accessory` menu-bar helper; the Dock icon appears only
 /// while this window is open by switching to `.regular` and restoring
 /// `.accessory` on close.
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
-    static let initialSize = NSSize(width: 880, height: 620)
-    static let minimumSize = NSSize(width: 720, height: 500)
+    static let initialSize = NSSize(width: 920, height: 640)
+    static let minimumSize = NSSize(width: 820, height: 520)
 
     let model: MainWindowModel
     let client: ControlApiClient
@@ -67,6 +67,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.title = "Handy"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden

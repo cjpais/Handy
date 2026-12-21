@@ -107,12 +107,12 @@ struct DebugSettingsView: View {
                 errorBanner(error)
                 Divider()
             }
-            Form {
+            RoseSettingsPage {
                 foldersSection
                 logTailSection
                 noticesSection
             }
-            .formStyle(.grouped)
+
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
@@ -129,7 +129,7 @@ struct DebugSettingsView: View {
     // MARK: - Folders
 
     private var foldersSection: some View {
-        Section {
+        RoseSectionCard {
             HStack(spacing: 8) {
                 ForEach(OpenFolderKind.allCases) { kind in
                     Button {
@@ -158,7 +158,7 @@ struct DebugSettingsView: View {
     // MARK: - Live Log Tail
 
     private var logTailSection: some View {
-        Section {
+        RoseSectionCard {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()
@@ -220,7 +220,7 @@ struct DebugSettingsView: View {
     // MARK: - Notices
 
     private var noticesSection: some View {
-        Section {
+        RoseSectionCard {
             if state.notices.isEmpty {
                 Text(t("No active notices."))
                     .font(.callout)

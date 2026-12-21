@@ -88,7 +88,7 @@ struct AboutView: View {
                     Text(state.quitting ? t("Quitting…") : t("Quit Handy"))
                         .frame(minWidth: 120)
                 }
-                .controlSize(.large)
+                .buttonStyle(RosePillButtonStyle(tone: .destructive))
                 .disabled(state.quitting)
             }
             .padding(.horizontal, 32)
@@ -148,14 +148,7 @@ struct AboutView: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: 440)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08))
-        )
+        .modifier(RoseGlassCard())
     }
 
     private func infoRow(title: String, value: String, systemImage: String) -> some View {

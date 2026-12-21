@@ -10,6 +10,8 @@ struct NotchHudView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @Environment(\.roseSnapshot) private var snapshot
+
     private var t: L10n { state.appearance.strings }
     private let accent = RoseGlass.rose
     private let hairline = Color.white.opacity(0.10)
@@ -17,11 +19,11 @@ struct NotchHudView: View {
 
     var body: some View {
         Group {
-            if state.hudContent == .voice, state.voiceOrbAnimating, !reduceMotion {
+            if state.hudContent == .voice, state.voiceOrbAnimating, !reduceMotion, !snapshot {
                 TimelineView(.animation(minimumInterval: 1 / 45, paused: false)) { timeline in
                     hud(orbDate: timeline.date)
                 }
-            } else if state.waveformAnimating, !reduceMotion {
+            } else if state.waveformAnimating, !reduceMotion, !snapshot {
                 TimelineView(.animation(minimumInterval: 1 / 90, paused: false)) { timeline in
                     hud(orbDate: nil)
                         .onChange(of: timeline.date) { _, date in
@@ -35,29 +37,28 @@ struct NotchHudView: View {
                 hud(orbDate: nil)
             }
         }
+        .environment(\.colorScheme, .dark)
         .handyAppearance(state.appearance, darkHUD: true)
     }
 
     @ViewBuilder
     private func hud(orbDate: Date?) -> some View {
-        HudGlassContainer(enabled: !chrome.hasNotch && !reduceTransparency) {
-            Group {
-                switch state.hudContent {
-                case .hidden:
-                    EmptyView()
-                case .voice:
-                    voicePill(orbDate: orbDate)
-                case .secure:
-                    securePill
-                case .notice:
-                    noticePill
-                case .working:
-                    workingPill
-                case .live:
-                    livePanel
-                case .recording:
-                    recordingPill
-                }
+        Group {
+            switch state.hudContent {
+            case .hidden:
+                EmptyView()
+            case .voice:
+                voicePill(orbDate: orbDate)
+            case .secure:
+                securePill
+            case .notice:
+                noticePill
+            case .working:
+                workingPill
+            case .live:
+                livePanel
+            case .recording:
+                recordingPill
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: chrome.hasNotch ? .bottom : .center)
@@ -70,7 +71,7 @@ struct NotchHudView: View {
                     bottomTrailingRadius: 18,
                     topTrailingRadius: 0
                 )
-                .fill(Color.black)
+                .fill(RosePalette.color(0x050507))
             }
         }
     }
@@ -92,9 +93,14 @@ struct NotchHudView: View {
 
     private var workingPill: some View {
         HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(accent)
+            if snapshot {
+                Image(systemName: "arrow.trianglehead.clockwise.rotate.90")
+                    .foregroundStyle(accent)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(accent)
+            }
             Text(state.workingLabel)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(muted)
@@ -336,7 +342,7 @@ struct NotchHudView: View {
         let speaking = state.snapshot.voiceSpeaking || state.snapshot.ttsSpeaking
         let energy = paused ? 0 : min(1, CGFloat(state.micRMS) * 3.4)
         let pulse: CGFloat
-        if let date, !paused, !reduceMotion {
+        if let date, !paused, !reduceMotion, !snapshot {
             pulse = 0.5 + 0.5 * CGFloat(sin(date.timeIntervalSinceReferenceDate * 4.2))
         } else {
             pulse = 0

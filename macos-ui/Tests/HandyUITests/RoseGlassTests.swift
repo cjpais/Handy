@@ -222,6 +222,57 @@ struct RoseGlassTests {
         }
     }
 
+    @Test func compactRelativeTime() {
+        let now = Date(timeIntervalSince1970: 1_796_900_400)
+        for (seconds, english, russian) in [
+            (-20.0, "now", "сейчас"), (59, "now", "сейчас"), (120, "2m", "2м"),
+            (840, "14m", "14м"), (7200, "2h", "2ч"), (259200, "3d", "3д"),
+        ] {
+            let date = now.addingTimeInterval(-seconds)
+            #expect(CompactRelativeTime.format(date, relativeTo: now, language: .en) == english)
+            #expect(CompactRelativeTime.format(date, relativeTo: now, language: .ru) == russian)
+        }
+    }
+
+    @MainActor @Test func snapshotFixturesUseLiveViewModels() throws {
+        let fixtures = try SnapshotFixtures(theme: "light")
+        #expect(fixtures.window.appearance.colorScheme == .light)
+        #expect(fixtures.window.appearance.appLanguage == .ru)
+        #expect(fixtures.window.selectedModelName == "Parakeet V3")
+        #expect(fixtures.window.models.count == 3)
+        #expect(fixtures.window.history.count == 3)
+        #expect(fixtures.window.hud.micRMS > 0)
+        #expect(fixtures.window.voice.uiState.transcript.count == 3)
+        #expect(fixtures.window.voice.uiState.pendingApprovals.count == 1)
+        #expect(fixtures.window.voice.uiState.planItems.count == 2)
+        #expect(fixtures.window.voice.currentDiagram != nil)
+        #expect(fixtures.menu.activeProfileName == "Cursor")
+        #expect(fixtures.menu.fetchesEnabled == false)
+        #expect(fixtures.hudStates.map(\.hudContent) == [.recording, .live, .working, .voice, .secure, .notice])
+        #expect(LaunchOptions.parse(["HandyUI", "--render-snapshots", "/tmp/rose"]).snapshotDirectory == "/tmp/rose")
+    }
+
+    @Test func paletteTokensResolveForEachAppearance() {
+        let light = RosePalette(colorScheme: .light, reduceTransparency: false)
+        let dark = RosePalette(colorScheme: .dark, reduceTransparency: false)
+        #expect(light.rgb(.rose) == 0xC93B7D)
+        #expect(dark.rgb(.rose) == 0xF28CBB)
+        #expect(light.rgb(.roseDeep) == 0xB82E6F)
+        #expect(dark.rgb(.roseDeep) == 0xDA5893)
+        let environment = EnvironmentValues()
+        func luminance(_ color: Color) -> Float {
+            let ink = color.resolve(in: environment)
+            return 0.2126 * ink.linearRed + 0.7152 * ink.linearGreen + 0.0722 * ink.linearBlue
+        }
+        let lightRoseText = RosePalette.color(light.rgb(.roseDeep))
+        let darkRoseText = RosePalette.color(dark.rgb(.rose))
+        #expect((luminance(light.backdropEnd) + 0.05) / (luminance(lightRoseText) + 0.05) >= 4.5)
+        #expect((luminance(darkRoseText) + 0.05) / (luminance(dark.backdropEnd) + 0.05) >= 4.5)
+        let opaque = RosePalette(colorScheme: .light, reduceTransparency: true)
+        #expect(opaque.cardFill.resolve(in: EnvironmentValues()).opacity == 1)
+        #expect(light.cardFill.resolve(in: EnvironmentValues()).opacity < 1)
+    }
+
     @MainActor @Test func paletteAdaptsToTheSurface() {
         var light = EnvironmentValues()
         light.colorScheme = .light

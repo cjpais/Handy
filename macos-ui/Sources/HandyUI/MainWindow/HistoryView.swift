@@ -14,16 +14,16 @@ struct HistoryView: View {
             if model.filteredHistory.isEmpty {
                 emptyState
             } else {
-                List {
-                    ForEach(model.filteredHistory) { entry in
-                        HistoryRow(entry: entry, model: model, client: client)
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(model.filteredHistory) { entry in
+                            HistoryRow(entry: entry, model: model, client: client)
+                        }
                     }
+                    .padding(14)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
             }
+            dropStrip
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(of: [UTType.fileURL], isTargeted: dropTargetBinding) { providers in
@@ -36,7 +36,7 @@ struct HistoryView: View {
         }
     }
 
-    @ViewBuilder private var header: some View {
+    private var header: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -65,6 +65,9 @@ struct HistoryView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private var dropStrip: some View {
         HStack {
             if model.isTranscribingFile {
                 ProgressView()
@@ -73,7 +76,7 @@ struct HistoryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Label(t("Drop audio file to transcribe"), systemImage: "arrow.down.doc")
+                Label(t("Drop audio file to transcribe"), systemImage: "plus")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .labelStyle(.titleAndIcon)
@@ -83,7 +86,7 @@ struct HistoryView: View {
         .frame(maxWidth: .infinity)
         .padding(8)
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
-            RoseGlass.deepRose.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+            RoseGlass.deepRose.opacity(0.30), style: StrokeStyle(lineWidth: 1, dash: [5, 4])
         ))
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
@@ -192,7 +195,7 @@ private struct HistoryRow: View {
                     .frame(width: 32, height: 24)
                     .background(RoseGlass.rose.opacity(0.19), in: Capsule())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle())
             .help(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
             .accessibilityLabel(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
 
@@ -241,12 +244,13 @@ private struct HistoryRow: View {
             Button {
                 model.copyHistoryEntry(entry)
             } label: {
-                actionLabel(
-                    model.copiedHistoryId == entry.id ? "checkmark" : "doc.on.doc",
-                    title: model.copiedHistoryId == entry.id ? t("Copied") : t("Copy")
-                )
+                if model.copiedHistoryId == entry.id {
+                    Text(t("Copied"))
+                } else {
+                    actionLabel("doc.on.doc", title: t("Copy"))
+                }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle(tone: model.copiedHistoryId == entry.id ? .moss : .neutral))
             .help(t("Copy text"))
             .accessibilityLabel(t("Copy text"))
 
@@ -255,7 +259,7 @@ private struct HistoryRow: View {
             } label: {
                 actionLabel(entry.saved ? "star.fill" : "star", title: entry.saved ? t("Unsave") : t("Save"))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle())
             .help(entry.saved ? t("Remove from saved") : t("Save transcription"))
             .accessibilityLabel(entry.saved ? t("Remove from saved") : t("Save transcription"))
 
@@ -264,7 +268,7 @@ private struct HistoryRow: View {
             } label: {
                 actionLabel("arrow.clockwise", title: t("Retry"))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle())
             .help(t("Retry transcription"))
             .accessibilityLabel(t("Retry transcription"))
 
@@ -273,7 +277,7 @@ private struct HistoryRow: View {
             } label: {
                 actionLabel("trash", title: t("Delete"))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle(tone: .destructive))
             .help(t("Delete transcription"))
             .accessibilityLabel(t("Delete transcription"))
         }

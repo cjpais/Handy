@@ -1,21 +1,24 @@
 import SwiftUI
 
-/// Native macOS main window shell: Apple HIG `NavigationSplitView` with a
-/// Liquid Glass sidebar (`.listStyle(.sidebar)` picks up macOS 26 Liquid Glass
-/// automatically; older systems get the standard vibrant sidebar material).
 struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
+    var snapshot = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
+
     private var t: L10n { model.appearance.strings }
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             sidebar
-        } detail: {
+            Rectangle().fill(palette.hairline).frame(width: 1)
             detail
         }
-        .navigationTitle(t(model.selectedSection.title))
+        .background { RoseWindowBackdrop(frosted: !snapshot) }
+        .ignoresSafeArea(edges: .top)
         .sheet(isPresented: $model.showPermissionsOnboarding) {
             PermissionsOnboardingView(client: client, window: model, model: model.onboarding) {
                 model.showPermissionsOnboarding = false
@@ -42,42 +45,87 @@ struct MainWindowView: View {
         }
         .handyAppearance(model.appearance)
         .task(id: model.connected) {
-            guard model.connected else { return }
+            guard !snapshot, model.connected else { return }
             await model.evaluateOnboardingPresentation(client: client)
         }
     }
 
     private var sidebar: some View {
-        List(selection: sidebarSelection) {
-            ForEach(SidebarGroup.allCases) { group in
-                Section(t(group.rawValue)) {
-                    ForEach(group.sections(debugMode: model.debugMode)) { section in
-                        Label(t(section.title), systemImage: section.systemImage)
-                            .tag(section)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(SidebarGroup.allCases) { group in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t(group.rawValue).uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .tracking(1.2)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 10)
+                                .padding(.bottom, 3)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(group.sections(debugMode: model.debugMode)) { section in
+                                sidebarButton(section)
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 38)
+                .padding(.bottom, 10)
             }
-        }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 185, ideal: 214, max: 270)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
             ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName)
         }
+        .frame(width: 204)
+        .background(palette.sidebarFill)
     }
 
-    private var sidebarSelection: Binding<MainWindowSection?> {
-        Binding(
-            get: { model.selectedSection },
-            set: { newValue in
-                if let newValue {
-                    model.selectedSection = newValue
+    private func sidebarButton(_ section: MainWindowSection) -> some View {
+        let selected = model.selectedSection == section
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button { model.selectedSection = section } label: {
+            HStack(spacing: 8) {
+                Image(systemName: section.systemImage)
+                    .foregroundStyle(selected ? palette.activeIcon : Color.secondary)
+                    .frame(width: 16)
+                Text(t(section.title))
+                    .foregroundStyle(selected ? palette.label : Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .padding(.horizontal, 9)
+            .frame(height: 29)
+            .background {
+                if selected {
+                    shape.fill(palette.activeFill)
+                    shape.strokeBorder(palette.activeBorder)
+                } else {
+                    HoverFillOverlay(kind: .roundedRect(8), color: NSColor.labelColor.withAlphaComponent(0.07))
                 }
             }
-        )
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var detail: some View {
         VStack(spacing: 0) {
+            ZStack {
+                WindowDragArea()
+                HStack {
+                    Text(t(model.selectedSection.title))
+                        .font(.system(size: 18, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if model.selectedSection == .voiceMode {
+                        VoiceStudioToolbar(model: model.voice)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(height: 48)
+            Rectangle().fill(palette.hairline).frame(height: 1)
             if let error = model.lastError, !error.isEmpty {
                 errorBanner(error)
                 Divider()
@@ -86,6 +134,7 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: model.selectedSection) {
+            guard !snapshot else { return }
             await model.refresh(for: model.selectedSection, client: client)
         }
     }
@@ -104,7 +153,7 @@ struct MainWindowView: View {
         case .automation:
             AutomationView(model: model, client: client)
         case .voiceMode:
-            VoiceModeView(client: client, model: model.voice)
+            VoiceModeView(client: client, model: model.voice, snapshot: snapshot)
         case .advanced:
             AdvancedSettingsView(model: model, client: client)
         case .debug:
@@ -163,7 +212,6 @@ struct ConnectionStatusFooter: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(.bar)
         .accessibilityElement(children: .combine)
     }
 }

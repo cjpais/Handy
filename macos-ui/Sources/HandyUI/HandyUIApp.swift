@@ -6,15 +6,22 @@ struct LaunchOptions: Equatable, Sendable {
     var showMenuBar: Bool
     var readyFile: String?
     var uiDiscovery: String?
+    var snapshotDirectory: String? = nil
 
     static func parse(_ arguments: [String] = CommandLine.arguments) -> LaunchOptions {
         var showMenuBar = true
         var readyFile: String?
         var uiDiscovery: String?
+        var snapshotDirectory: String?
         var index = 1
         while index < arguments.count {
             let arg = arguments[index]
-            if arg == "--no-menubar" {
+            if arg == "--render-snapshots" {
+                index += 1
+                snapshotDirectory = index < arguments.count ? arguments[index] : ""
+            } else if arg.hasPrefix("--render-snapshots=") {
+                snapshotDirectory = String(arg.dropFirst("--render-snapshots=".count))
+            } else if arg == "--no-menubar" {
                 showMenuBar = false
             } else if arg == "--ready-file" {
                 index += 1
@@ -35,7 +42,8 @@ struct LaunchOptions: Equatable, Sendable {
             }
             index += 1
         }
-        return LaunchOptions(showMenuBar: showMenuBar, readyFile: readyFile, uiDiscovery: uiDiscovery)
+        return LaunchOptions(showMenuBar: showMenuBar, readyFile: readyFile, uiDiscovery: uiDiscovery,
+                             snapshotDirectory: snapshotDirectory)
     }
 }
 
@@ -230,6 +238,26 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum HandyUIEntryPoint {
+    @MainActor
+    static func main() {
+        guard let directory = LaunchOptions.parse().snapshotDirectory else {
+            HandyUIApp.main()
+            return
+        }
+        guard !directory.isEmpty, !directory.hasPrefix("--") else {
+            FileHandle.standardError.write(Data("Usage: HandyUI --render-snapshots <output-dir>\n".utf8))
+            exit(2)
+        }
+        do {
+            try SnapshotRenderer.render(to: URL(fileURLWithPath: directory, isDirectory: true))
+        } catch {
+            FileHandle.standardError.write(Data("Snapshot rendering failed: \(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+}
+
 struct HandyUIApp: App {
     @NSApplicationDelegateAdaptor(HandyAppDelegate.self) private var delegate
 

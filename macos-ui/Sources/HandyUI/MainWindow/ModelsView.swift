@@ -13,43 +13,31 @@ struct ModelsView: View {
             if model.filteredModels.isEmpty {
                 emptyState
             } else {
-                List {
-                    if !model.downloadedModels.isEmpty {
-                        Section {
-                            ForEach(model.downloadedModels) { entry in
-                                ModelRow(
-                                    model: model,
-                                    entry: entry,
-                                    client: client,
-                                    isActive: model.selectedModelId == entry.id
-                                )
-                            }
-                        } header: {
-                            Text(t("Downloaded"))
-                                .font(.subheadline.weight(.semibold))
-                        }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        modelGroup(t("Downloaded"), entries: model.downloadedModels)
+                        modelGroup(t("Available"), entries: model.availableModels)
                     }
-                    if !model.availableModels.isEmpty {
-                        Section {
-                            ForEach(model.availableModels) { entry in
-                                ModelRow(
-                                    model: model,
-                                    entry: entry,
-                                    client: client,
-                                    isActive: model.selectedModelId == entry.id
-                                )
-                            }
-                        } header: {
-                            Text(t("Available"))
-                                .font(.subheadline.weight(.semibold))
-                        }
-                    }
+                    .padding(14)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .buttonStyle(RosePillButtonStyle())
+    }
+
+    @ViewBuilder
+    private func modelGroup(_ title: String, entries: [ModelInfo]) -> some View {
+        if !entries.isEmpty {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(1)
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(entries) { entry in
+                ModelRow(model: model, entry: entry, client: client, isActive: model.selectedModelId == entry.id)
+            }
+        }
     }
 
     private var engineCard: some View {
@@ -95,7 +83,7 @@ struct ModelsView: View {
             .help(t("Unload the active model from memory"))
         }
         .padding(14)
-        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.10))
+        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.14, endTint: RoseGlass.moss))
         .padding([.horizontal, .top], 14)
     }
 
@@ -124,16 +112,9 @@ struct ModelsView: View {
                     .fill(Color.primary.opacity(0.06))
             )
 
-            HStack(spacing: 8) {
-                Picker(t("Filter"), selection: $model.modelsFilter) {
-                    ForEach(ModelsFilter.allCases) { filter in
-                        Text(t(filter.title)).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-            }
+            RoseSegmentedPill(title: t("Filter"), selection: $model.modelsFilter,
+                              options: ModelsFilter.allCases) { t($0.title) }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -238,8 +219,6 @@ private struct ModelRow: View {
         }
         .padding(12)
         .modifier(RoseGlassCard())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder
@@ -253,10 +232,10 @@ private struct ModelRow: View {
         } else if entry.isDownloaded {
             HStack(spacing: 6) {
                 if !isActive {
-                    Button(t("Select")) {
+                    Button(t("Use")) {
                         Task { await model.selectModel(entry, client: client) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(RosePillButtonStyle(tone: .rose))
                     .controlSize(.small)
                 }
                 Button(t("Delete"), role: .destructive) {
@@ -268,7 +247,7 @@ private struct ModelRow: View {
             Button(t("Download")) {
                 Task { await model.downloadModel(entry, client: client) }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(RosePillButtonStyle(tone: .rose))
             .controlSize(.small)
         }
     }

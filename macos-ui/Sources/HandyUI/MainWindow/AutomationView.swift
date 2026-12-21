@@ -406,13 +406,8 @@ struct AutomationView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Picker(t("Automation Section"), selection: $state.tab) {
-                ForEach(AutomationTab.allCases) { tab in
-                    Text(t(tab.title)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            RoseSegmentedPill(title: t("Automation Section"), selection: $state.tab,
+                              options: AutomationTab.allCases) { t($0.title) }
             Spacer(minLength: 8)
             Button {
                 Task { await state.refresh(client: client) }
@@ -431,8 +426,8 @@ struct AutomationView: View {
     // MARK: - Dictionary
 
     private var dictionaryForm: some View {
-        Form {
-            Section {
+        RoseSettingsPage {
+            RoseSectionCard {
                 HStack(spacing: 8) {
                     TextField(t("Add a word or phrase"), text: $state.newWord)
                         .textFieldStyle(.roundedBorder)
@@ -450,7 +445,7 @@ struct AutomationView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Custom Words")) {
+            RoseSectionCard(t("Custom Words")) {
                 if state.dictionary.isEmpty {
                     Text(t("No custom words yet."))
                         .font(.callout)
@@ -475,14 +470,14 @@ struct AutomationView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+
     }
 
     // MARK: - Replacements
 
     private var replacementsForm: some View {
-        Form {
-            Section {
+        RoseSettingsPage {
+            RoseSectionCard {
                 TextField(t("Pattern"), text: $state.newPattern)
                     .textFieldStyle(.roundedBorder)
                 TextField(t("Replacement"), text: $state.newReplacement)
@@ -503,7 +498,7 @@ struct AutomationView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Replacements")) {
+            RoseSectionCard(t("Replacements")) {
                 if state.replacements.isEmpty {
                     Text(t("No replacement rules yet."))
                         .font(.callout)
@@ -515,7 +510,7 @@ struct AutomationView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+
     }
 
     private func replacementRow(_ rule: ReplacementRule) -> some View {
@@ -569,8 +564,8 @@ struct AutomationView: View {
     // MARK: - Snippets
 
     private var snippetsForm: some View {
-        Form {
-            Section {
+        RoseSettingsPage {
+            RoseSectionCard {
                 TextField(t("Trigger"), text: $state.newTrigger)
                     .textFieldStyle(.roundedBorder)
                 TextField(t("Expansion"), text: $state.newExpansion)
@@ -588,7 +583,7 @@ struct AutomationView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Snippets")) {
+            RoseSectionCard(t("Snippets")) {
                 if state.snippets.isEmpty {
                     Text(t("No snippets yet."))
                         .font(.callout)
@@ -600,7 +595,7 @@ struct AutomationView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+
     }
 
     private func snippetRow(_ snippet: VoiceSnippet) -> some View {
@@ -646,8 +641,8 @@ struct AutomationView: View {
     // MARK: - Profiles
 
     private var profilesForm: some View {
-        Form {
-            Section {
+        RoseSettingsPage {
+            RoseSectionCard {
                 activeAppRow
                 Toggle(t("Enable App Profiles"), isOn: appProfilesEnabledBinding)
             } header: {
@@ -658,7 +653,7 @@ struct AutomationView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(t("Profiles")) {
+            RoseSectionCard(t("Profiles")) {
                 if state.profiles.isEmpty {
                     Text(t("No app profiles yet."))
                         .font(.callout)
@@ -676,7 +671,7 @@ struct AutomationView: View {
                 .controlSize(.small)
             }
         }
-        .formStyle(.grouped)
+
     }
 
     private var activeAppRow: some View {
@@ -840,7 +835,7 @@ private struct ProfileEditorSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(t("Add App Profile"))
                 .font(.headline)
-            Form {
+            RoseSettingsPage {
                 TextField(t("Name"), text: $state.profileNameDraft)
                     .textFieldStyle(.roundedBorder)
                 TextField(t("Bundle IDs (comma separated)"), text: $state.profileBundleIdsDraft)
@@ -861,7 +856,7 @@ private struct ProfileEditorSheet: View {
                 }
                 .pickerStyle(.menu)
             }
-            .formStyle(.grouped)
+
             .frame(minHeight: 240)
             if let error = state.profileSheetError, !error.isEmpty {
                 Text(t(error))

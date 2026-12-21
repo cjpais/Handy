@@ -63,7 +63,13 @@ struct L10n: Sendable, Equatable {
     var locale: Locale { Locale(identifier: language.rawValue) }
 
     func callAsFunction(_ english: String) -> String {
-        language == .ru ? Self.russian[english] ?? english : english
+        switch english {
+        case "Voice Tile": return language == .ru ? "Диалог" : "Voice Mode"
+        case "Canvas": return language == .ru ? "Холст" : "Canvas"
+        case "Voice Settings Tab": return language == .ru ? "Настройки" : "Settings"
+        default: break
+        }
+        return language == .ru ? Self.russian[english] ?? english : english
     }
 
     func mode(_ id: String) -> String {
@@ -80,6 +86,11 @@ struct L10n: Sendable, Equatable {
     }
 
     static let russian: [String: String] = [
+        "Use": "Выбрать",
+        "Quit": "Выйти",
+        "Context": "Контекст",
+        "Session": "Сеанс",
+        "Allow": "Разрешить",
         "Add a modifier key": "Добавьте клавишу-модификатор",
         "English": "Английский",
         "Russian": "Русский",
