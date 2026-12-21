@@ -23,23 +23,6 @@ pub fn is_clamshell() -> Result<bool, String> {
     Ok(stdout.contains("\"AppleClamshellState\" = Yes"))
 }
 
-/// Checks if the Mac is a laptop by detecting battery presence
-///
-/// This uses pmset to check for battery information.
-/// Returns true if a battery is detected (laptop), false otherwise (desktop)
-pub fn is_laptop() -> Result<bool, String> {
-    let output = Command::new("pmset")
-        .arg("-g")
-        .arg("batt")
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    // Check if InternalBattery is present (laptops have batteries, desktops typically don't)
-    Ok(stdout.contains("InternalBattery"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,14 +33,5 @@ mod tests {
         let result = is_clamshell();
         assert!(result.is_ok());
         let _ = result.unwrap();
-    }
-
-    #[test]
-    fn test_is_laptop() {
-        let result = is_laptop();
-        assert!(result.is_ok());
-        if let Ok(is_laptop) = result {
-            println!("Is laptop: {}", is_laptop);
-        }
     }
 }

@@ -3,7 +3,6 @@ import SwiftUI
 struct MenuBarRecents: View {
     @Bindable var menu: MenuBarModel
     let client: ControlApiClient
-    let snapshotDate: Date?
     @FocusState private var focused: Bool
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
@@ -125,7 +124,7 @@ struct MenuBarRecents: View {
         let copied = menu.copiedHistoryId == entry.id
         let timestamp = entry.timestamp > 0
             ? CompactRelativeTime.format(Date(timeIntervalSince1970: Double(entry.timestamp)),
-                                         relativeTo: snapshotDate ?? Date(), language: t.language)
+                                         relativeTo: Date(), language: t.language)
             : ""
         let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         let fill = opaque ? palette.cardFill

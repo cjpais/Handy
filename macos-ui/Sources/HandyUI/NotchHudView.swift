@@ -7,13 +7,12 @@ struct NotchHudView: View {
     let client: ControlApiClient
     @Bindable var chrome: NotchChrome
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
-    var snapshotDate: Date? = nil
     @Environment(\.roseMotion) private var motion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewState private var hovering = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
-    private var controlsVisible: Bool { hovering || voiceOver || motion.snapshot }
+    private var controlsVisible: Bool { hovering || voiceOver }
 
     private var t: L10n { state.appearance.strings }
     private let accent = RoseGlass.rose
@@ -146,7 +145,7 @@ struct NotchHudView: View {
                 }
                 Spacer(minLength: 0)
                 if let start = state.recordingStart {
-                    RecordingElapsed(start: start, referenceDate: snapshotDate)
+                    RecordingElapsed(start: start)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(muted)
                         .fixedSize()

@@ -153,7 +153,7 @@ async fn serve_events_with_policy<S>(
                 }
                 match received {
                     Ok(envelope) => {
-                        if envelope.revision <= last_sent_revision || (ui_ipc_shutdown.is_none() && matches!(envelope.event, UiEvent::BackendEvent { .. })) {
+                        if envelope.revision <= last_sent_revision {
                             continue;
                         }
                         if write_envelope(stream, &envelope).await.is_err() {

@@ -30,13 +30,8 @@ struct Incoming {
 }
 
 pub fn run() -> i32 {
-    // The worker owns the per-run engine scratch, so it needs the same glibc
-    // tuning as the app (#1792). Before anything allocates.
-    crate::memory::init_allocator();
     #[cfg(unix)]
     ignore_app_signals();
-    #[cfg(target_os = "linux")]
-    set_process_name();
     // Take the real stdout for the protocol before any native code runs, and
     // point fd 1 at stderr: ggml writes to stdout in places, and any stray
     // byte there would corrupt the protocol stream.
@@ -136,7 +131,6 @@ pub fn run() -> i32 {
                             error!("Protocol write failed during stream: {}", e);
                             return 1;
                         }
-                        crate::memory::trim_freed_memory();
                         continue;
                     }
                     Err(e) => run_error(e),
@@ -151,10 +145,8 @@ pub fn run() -> i32 {
             error!("Protocol write failed: {}", e);
             return 1;
         }
-        // After the reply, so it never delays the transcript.
         if finished_run {
             drop(pcm);
-            crate::memory::trim_freed_memory();
         }
     }
     // Unreachable in practice: the reader exits the process on EOF.
@@ -464,17 +456,6 @@ fn ignore_app_signals() {
     unsafe {
         libc::signal(libc::SIGUSR1, libc::SIG_IGN);
         libc::signal(libc::SIGUSR2, libc::SIG_IGN);
-    }
-}
-
-/// Started from /proc/self/exe, the kernel names this process "exe". Name it
-/// as Handy's, but not `handy`: `pkill`/`killall` match names case-sensitively,
-/// so `pkill -USR2 -n handy` keeps reaching the app, never this newer process.
-#[cfg(target_os = "linux")]
-fn set_process_name() {
-    // SAFETY: PR_SET_NAME copies a NUL-terminated name of up to 16 bytes.
-    unsafe {
-        libc::prctl(libc::PR_SET_NAME, c"Handy-worker".as_ptr());
     }
 }
 

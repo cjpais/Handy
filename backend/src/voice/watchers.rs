@@ -391,6 +391,7 @@ impl VoiceConversationManager {
             record.announced = true;
             drop(st);
             let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+            crate::events::publish_voice_ui_changed(&self.app);
         }
     }
 }

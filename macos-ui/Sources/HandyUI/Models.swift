@@ -880,12 +880,47 @@ struct ActiveAppResponse: Codable, Equatable, Sendable {
 
 // MARK: - Native main window payloads
 
+/// Distinct picker selection for audio devices so the system default never
+/// collides with a physical device name (e.g. a device literally named `"Default"`
+/// or containing leading/trailing whitespace).
+enum AudioDeviceSelection: Hashable, Sendable {
+    case systemDefault
+    case named(String)
+
+    var patchValue: SettingsPatchValue {
+        switch self {
+        case .systemDefault: .null
+        case .named(let name): .string(name)
+        }
+    }
+
+    static func resolve(_ stored: String?, in devices: [AudioDeviceInfo]?) -> Self {
+        guard let stored, !stored.isEmpty else { return .systemDefault }
+        let nonDefault = (devices ?? []).filter { $0.index != "default" }
+        if let exact = nonDefault.first(where: { $0.name == stored }) {
+            return .named(exact.name)
+        }
+        // Migrate legacy persisted picker indices / CoreAudio UIDs back to names.
+        if let byIndex = nonDefault.first(where: { $0.index == stored }) {
+            return .named(byIndex.name)
+        }
+        if stored == "default" {
+            return .systemDefault
+        }
+        return .named(stored)
+    }
+}
+
 struct AudioDeviceInfo: Codable, Equatable, Sendable, Identifiable {
     var index: String
     var name: String
     var isDefault: Bool
 
     var id: String { index }
+
+    var selection: AudioDeviceSelection {
+        index == "default" ? .systemDefault : .named(name)
+    }
 
     enum CodingKeys: String, CodingKey {
         case index
@@ -911,6 +946,24 @@ struct AudioDevicesResponse: Codable, Equatable, Sendable {
         case clamshellMicrophone = "clamshell_microphone"
         case selectedChannel = "selected_channel"
         case channels
+    }
+
+    init(
+        microphones: [AudioDeviceInfo] = [],
+        outputDevices: [AudioDeviceInfo] = [],
+        selectedMicrophone: String = "default",
+        selectedOutputDevice: String = "default",
+        clamshellMicrophone: String = "default",
+        selectedChannel: UInt16? = nil,
+        channels: UInt16? = nil
+    ) {
+        self.microphones = microphones
+        self.outputDevices = outputDevices
+        self.selectedMicrophone = selectedMicrophone
+        self.selectedOutputDevice = selectedOutputDevice
+        self.clamshellMicrophone = clamshellMicrophone
+        self.selectedChannel = selectedChannel
+        self.channels = channels
     }
 
     init(from decoder: Decoder) throws {

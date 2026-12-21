@@ -461,6 +461,7 @@ struct L10n: Sendable, Equatable {
         "Unloading…": "Выгрузка…",
         "Unloaded": "Выгружена",
         "Load Model": "Загрузить модель в память",
+        "Load More": "Показать ещё",
         "Model will load on the next dictation": "Модель загрузится при следующей диктовке",
         "Pause until resumed or Handy quits": "Приостановить до возобновления или выхода из Handy",
         "Resume automatic post-processing": "Возобновить автоматическую постобработку",

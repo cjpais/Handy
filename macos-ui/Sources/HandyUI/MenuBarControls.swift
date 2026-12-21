@@ -136,17 +136,25 @@ struct MenuBarControls: View {
 
     private var microphoneMenu: some View {
         let selected = menu.selectedMicrophone
-        let device = menu.microphones.first { $0.index == selected }
-        let name = selected == "default" ? t("Default") : device?.name ?? selected
+        var seen: Set<AudioDeviceSelection> = [.systemDefault]
+        let choices = menu.microphones.filter { mic in
+            let selection = mic.selection
+            return selection != .systemDefault && seen.insert(selection).inserted
+        }
+        let device = choices.first { $0.selection == selected }
+        let name: String = switch selected {
+        case .systemDefault: t("Default")
+        case .named(let deviceName): device?.name ?? deviceName
+        }
         return Menu {
-            Picker(t("Microphone"), selection: Binding(get: { menu.selectedMicrophone }, set: { id in
-                Task { await menu.changeMicrophone(id, client: client) }
+            Picker(t("Microphone"), selection: Binding(get: { menu.selectedMicrophone }, set: { selection in
+                Task { await menu.changeMicrophone(selection, client: client) }
             })) {
-                Text(t("Default")).tag("default")
-                ForEach(menu.microphones.filter { $0.index != "default" }) { mic in
-                    Text(mic.name).tag(mic.index)
+                Text(t("Default")).tag(AudioDeviceSelection.systemDefault)
+                ForEach(choices, id: \.selection) { mic in
+                    Text(mic.name).tag(mic.selection)
                 }
-                if selected != "default", device == nil { Text(name).tag(selected).disabled(true) }
+                if case .named = selected, device == nil { Text(name).tag(selected).disabled(true) }
             }
         } label: {
             menuLabel(name)

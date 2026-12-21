@@ -117,10 +117,6 @@ impl UiSnapshot {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
     Snapshot(UiSnapshot),
-    BackendEvent {
-        name: String,
-        payload: serde_json::Value,
-    },
     Phase {
         phase: String,
         profile: Option<String>,
@@ -187,7 +183,6 @@ impl UiEvent {
     pub fn type_name(&self) -> &'static str {
         match self {
             Self::Snapshot(_) => "snapshot",
-            Self::BackendEvent { .. } => "backend_event",
             Self::Phase { .. } => "phase",
             Self::MicLevel { .. } => "mic_level",
             Self::PartialText { .. } => "partial_text",
@@ -507,14 +502,6 @@ impl UiEventBus {
 
     pub fn publish_voice_ui_changed(&self) {
         self.commit(|_| UiEvent::VoiceUiChanged);
-    }
-
-    /// Transient application events are only forwarded to private UI subscribers.
-    pub fn publish_backend_event(&self, name: &str, payload: serde_json::Value) {
-        self.commit(|_| UiEvent::BackendEvent {
-            name: name.to_owned(),
-            payload,
-        });
     }
 
     pub fn publish_model_state_changed(&self) {

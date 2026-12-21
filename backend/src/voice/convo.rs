@@ -1,4 +1,4 @@
-//! Phase 3 streaming conversational loop:
+//! Streaming conversational loop:
 //! VoiceSessionManager events -> ConversationHistory -> streaming LLM SSE
 //! -> ClauseChunker -> TtsManager sentence queue.
 

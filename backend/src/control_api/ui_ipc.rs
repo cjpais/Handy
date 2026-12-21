@@ -337,6 +337,7 @@ async fn route(control: &Control, request: Request) -> Response {
     }
 }
 
+#[cfg(test)]
 pub(super) fn is_ui_path(path: &str) -> bool {
     path.starts_with("/v1/ui/")
 }

@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class PostProcessingState {
-    var settings: PhaseN3Settings?
+    var settings: ExtendedSettings?
     var prompts: [LLMPrompt] = []
     var selectedPromptId: String?
     var editorStatus: NativeEditorStatus?
@@ -48,7 +48,7 @@ final class PostProcessingState {
         settingsSequence &+= 1
         let sequence = settingsSequence
         do {
-            async let settingsRequest = client.getPhaseN3Settings()
+            async let settingsRequest = client.getExtendedSettings()
             async let promptsRequest = client.getPrompts()
             async let editorRequest = client.getEditorStatus()
             let (loadedSettings, loadedPrompts, loadedEditor) = try await (settingsRequest, promptsRequest, editorRequest)
@@ -74,7 +74,7 @@ final class PostProcessingState {
         }
     }
 
-    private func syncDrafts(for settings: PhaseN3Settings, force: Bool) {
+    private func syncDrafts(for settings: ExtendedSettings, force: Bool) {
         let providerId = settings.postProcessProviderId
         if force || draftProviderId != providerId {
             draftProviderId = providerId
@@ -90,11 +90,11 @@ final class PostProcessingState {
     }
 
     @discardableResult
-    private func apply(_ fields: [String: PhaseN3JSONValue], client: ControlApiClient) async -> PhaseN3Settings? {
+    private func apply(_ fields: [String: JSONValue], client: ControlApiClient) async -> ExtendedSettings? {
         settingsSequence &+= 1
         let sequence = settingsSequence
         do {
-            let updated = try await client.patchPhaseN3Settings(PhaseN3SettingsPatch(fields))
+            let updated = try await client.patchExtendedSettings(JSONSettingsPatch(fields))
             guard sequence == settingsSequence else { return settings }
             settings = updated
             lastError = nil
@@ -129,7 +129,7 @@ final class PostProcessingState {
         }
         var providers = settings.postProcessProviders
         providers[index].baseUrl = trimmed
-        let providersValue = PhaseN3JSONValue.array(providers.map(\.jsonValue))
+        let providersValue = JSONValue.array(providers.map(\.jsonValue))
         if let updated = await apply(["post_process_providers": providersValue], client: client) {
             baseURLDraft = updated.postProcessProviders.first { $0.id == updated.postProcessProviderId }?.baseUrl ?? trimmed
             if (updated.postProcessApiKeys[updated.postProcessProviderId] ?? "").isEmpty {

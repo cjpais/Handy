@@ -409,7 +409,7 @@ struct StatusSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
-// MARK: - Phase N3 settings payloads
+// MARK: - Extended settings payloads
 
 /// Matches `settings::PostProcessProvider` as exposed by `GET /v1/settings`.
 struct PostProcessProviderInfo: Codable, Equatable, Sendable, Identifiable {
@@ -465,7 +465,7 @@ struct PostProcessProviderInfo: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// JSON value for a full `post_process_providers` replacement patch.
-    var jsonValue: PhaseN3JSONValue {
+    var jsonValue: JSONValue {
         .object([
             "id": .string(id),
             "label": .string(label),
@@ -481,7 +481,7 @@ struct PostProcessProviderInfo: Codable, Equatable, Sendable, Identifiable {
 
 /// Settings subset needed by Post-Processing and Advanced sections. Unknown
 /// keys from `GET /v1/settings` are ignored; missing keys use Rust defaults.
-struct PhaseN3Settings: Codable, Equatable, Sendable {
+struct ExtendedSettings: Codable, Equatable, Sendable {
     var postProcessEnabled: Bool
     var postProcessProviderId: String
     var postProcessProviders: [PostProcessProviderInfo]
@@ -596,13 +596,13 @@ struct PhaseN3Settings: Codable, Equatable, Sendable {
 
 /// Arbitrary JSON value for nested `PATCH /v1/settings` merge patches
 /// (`post_process_providers`, `post_process_api_keys`, `post_process_models`).
-enum PhaseN3JSONValue: Encodable, Equatable, Sendable {
+enum JSONValue: Encodable, Equatable, Sendable {
     case string(String)
     case bool(Bool)
     case int(Int)
     case double(Double)
-    case array([PhaseN3JSONValue])
-    case object([String: PhaseN3JSONValue])
+    case array([JSONValue])
+    case object([String: JSONValue])
     case null
 
     func encode(to encoder: Encoder) throws {
@@ -619,7 +619,7 @@ enum PhaseN3JSONValue: Encodable, Equatable, Sendable {
     }
 }
 
-private struct PhaseN3DynamicKey: CodingKey {
+private struct DynamicCodingKey: CodingKey {
     var stringValue: String
     var intValue: Int? { nil }
 
@@ -629,50 +629,50 @@ private struct PhaseN3DynamicKey: CodingKey {
 }
 
 /// JSON merge patch body for `PATCH /v1/settings`.
-struct PhaseN3SettingsPatch: Encodable, Equatable, Sendable {
-    private(set) var fields: [String: PhaseN3JSONValue]
+struct JSONSettingsPatch: Encodable, Equatable, Sendable {
+    private(set) var fields: [String: JSONValue]
 
-    init(_ fields: [String: PhaseN3JSONValue] = [:]) {
+    init(_ fields: [String: JSONValue] = [:]) {
         self.fields = fields
     }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: PhaseN3DynamicKey.self)
+        var container = encoder.container(keyedBy: DynamicCodingKey.self)
         for key in fields.keys.sorted() {
             guard let value = fields[key] else { continue }
-            try container.encode(value, forKey: PhaseN3DynamicKey(key))
+            try container.encode(value, forKey: DynamicCodingKey(key))
         }
     }
 }
 
-// MARK: - ControlApiClient Phase N3 endpoints
+// MARK: - ControlApiClient settings, automation, and diagnostics endpoints
 
 extension ControlApiClient {
     // Editor status
     func getEditorStatus() async throws -> NativeEditorStatus {
-        try await phaseN3Get("/v1/editor/status")
+        try await get("/v1/editor/status")
     }
 
     // Prompts
     func getPrompts() async throws -> PromptsResponse {
-        try await phaseN3Get("/v1/prompts")
+        try await get("/v1/prompts")
     }
 
     func upsertPrompt(_ request: PromptUpsertRequest) async throws -> LLMPrompt {
-        try await phaseN3Post("/v1/prompts", body: request)
+        try await post("/v1/prompts", body: request)
     }
 
     func deletePrompt(id: String) async throws -> PromptsResponse {
-        try await phaseN3Delete("/v1/prompts/\(ControlApiClient.phaseN3PathComponent(id))")
+        try await delete("/v1/prompts/\(Self.pathComponent(id))")
     }
 
     // Dictionary
     func getDictionary() async throws -> [String] {
-        try await phaseN3Get("/v1/dictionary")
+        try await get("/v1/dictionary")
     }
 
     func updateDictionary(add: [String] = [], remove: [String] = []) async throws -> [String] {
-        try await phaseN3Post(
+        try await post(
             "/v1/dictionary",
             body: DictionaryUpdateRequest(add: add, remove: remove)
         )
@@ -680,152 +680,69 @@ extension ControlApiClient {
 
     // Replacements
     func getReplacements() async throws -> [ReplacementRule] {
-        try await phaseN3Get("/v1/replacements")
+        try await get("/v1/replacements")
     }
 
     func upsertReplacement(_ rule: ReplacementRule) async throws -> ReplacementRule {
-        try await phaseN3Post("/v1/replacements", body: rule)
+        try await post("/v1/replacements", body: rule)
     }
 
     func deleteReplacement(id: String) async throws -> [ReplacementRule] {
-        try await phaseN3Delete("/v1/replacements/\(ControlApiClient.phaseN3PathComponent(id))")
+        try await delete("/v1/replacements/\(Self.pathComponent(id))")
     }
 
     // Snippets
     func getSnippets() async throws -> [VoiceSnippet] {
-        try await phaseN3Get("/v1/snippets")
+        try await get("/v1/snippets")
     }
 
     func upsertSnippet(_ snippet: VoiceSnippet) async throws -> VoiceSnippet {
-        try await phaseN3Post("/v1/snippets", body: snippet)
+        try await post("/v1/snippets", body: snippet)
     }
 
     func deleteSnippet(id: String) async throws -> [VoiceSnippet] {
-        try await phaseN3Delete("/v1/snippets/\(ControlApiClient.phaseN3PathComponent(id))")
+        try await delete("/v1/snippets/\(Self.pathComponent(id))")
     }
 
     // Profiles (`getProfiles()` already exists in ControlApiClient.swift)
     func upsertProfile(_ profile: AppProfile) async throws -> AppProfile {
-        try await phaseN3Post("/v1/profiles", body: profile)
+        try await post("/v1/profiles", body: profile)
     }
 
     func createProfile(_ request: ProfileCreateRequest) async throws -> AppProfile {
-        try await phaseN3Post("/v1/profiles", body: request)
+        try await post("/v1/profiles", body: request)
     }
 
     func deleteProfile(id: String) async throws -> [AppProfile] {
-        try await phaseN3Delete("/v1/profiles/\(ControlApiClient.phaseN3PathComponent(id))")
+        try await delete("/v1/profiles/\(Self.pathComponent(id))")
     }
 
     // Debug / About
     func openFolder(kind: OpenFolderKind) async throws -> OpenFolderResponse {
-        try await phaseN3Post("/v1/ui/system/open-folder", body: OpenFolderRequest(kind: kind.rawValue))
+        try await post("/v1/ui/system/open-folder", body: OpenFolderRequest(kind: kind.rawValue))
     }
 
     func getLogTail(lines: Int = 200) async throws -> LogTailResponse {
-        try await phaseN3Get("/v1/ui/logs/tail?lines=\(lines)")
+        try await get("/v1/ui/logs/tail?lines=\(lines)")
     }
 
     func dismissNotices(source: String? = nil, code: String? = nil) async throws -> NoticeDismissResponse {
-        try await phaseN3Post(
+        try await post(
             "/v1/notices/dismiss",
             body: NoticeDismissRequest(source: source, code: code)
         )
     }
 
     func getStatusSnapshot() async throws -> StatusSnapshot {
-        try await phaseN3Get("/v1/status")
+        try await get("/v1/status")
     }
 
     // Settings
-    func getPhaseN3Settings() async throws -> PhaseN3Settings {
-        try await phaseN3Get("/v1/settings")
+    func getExtendedSettings() async throws -> ExtendedSettings {
+        try await get("/v1/settings")
     }
 
-    func patchPhaseN3Settings(_ patch: PhaseN3SettingsPatch) async throws -> PhaseN3Settings {
-        try await phaseN3Patch("/v1/settings", body: patch)
-    }
-
-    // MARK: HTTP helpers (private in ControlApiClient.swift, file-scoped there)
-
-    private static let phaseN3Session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 60
-        config.waitsForConnectivity = false
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        return URLSession(configuration: config)
-    }()
-
-    private static func phaseN3PathComponent(_ raw: String) -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/+&%")
-        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
-    }
-
-    private func phaseN3Get<T: Decodable>(_ path: String) async throws -> T {
-        try await phaseN3Send(method: "GET", path: path, body: nil)
-    }
-
-    private func phaseN3Post<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
-        let data = try HandyJSON.encoder.encode(body)
-        return try await phaseN3Send(method: "POST", path: path, body: data)
-    }
-
-    private func phaseN3Patch<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
-        let data = try HandyJSON.encoder.encode(body)
-        return try await phaseN3Send(method: "PATCH", path: path, body: data)
-    }
-
-    private func phaseN3Delete<T: Decodable>(_ path: String) async throws -> T {
-        try await phaseN3Send(method: "DELETE", path: path, body: nil)
-    }
-
-    private func phaseN3Send<T: Decodable>(method: String, path: String, body: Data?) async throws -> T {
-        do {
-            return try await phaseN3Perform(method: method, path: path, body: body)
-        } catch ControlApiError.unauthorized, ControlApiError.forbidden {
-            _ = try? loadDiscovery()
-            return try await phaseN3Perform(method: method, path: path, body: body)
-        }
-    }
-
-    private func phaseN3Perform<T: Decodable>(method: String, path: String, body: Data?) async throws -> T {
-        let info = try loadDiscovery()
-        guard let base = URL(string: info.url) else {
-            throw ControlApiError.invalidDiscovery
-        }
-        guard let url = URL(string: path, relativeTo: base)?.absoluteURL else {
-            throw ControlApiError.invalidDiscovery
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("Bearer \(info.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        let (data, response) = try await Self.phaseN3Session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ControlApiError.invalidResponse
-        }
-        if http.statusCode == 401 { throw ControlApiError.unauthorized }
-        if http.statusCode == 403 { throw ControlApiError.forbidden }
-        guard (200..<300).contains(http.statusCode) else {
-            let message = (try? HandyJSON.decoder.decode(ApiErrorBody.self, from: data))?.error
-                ?? String(data: data, encoding: .utf8)
-                ?? "HTTP \(http.statusCode)"
-            throw ControlApiError.httpStatus(http.statusCode, message)
-        }
-        if T.self == OkResponse.self, data.isEmpty {
-            return OkResponse(ok: true) as! T
-        }
-        do {
-            return try HandyJSON.decoder.decode(T.self, from: data)
-        } catch {
-            throw ControlApiError.invalidResponse
-        }
+    func patchExtendedSettings(_ settingsPatch: JSONSettingsPatch) async throws -> ExtendedSettings {
+        try await patch("/v1/settings", body: settingsPatch)
     }
 }

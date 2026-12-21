@@ -19,11 +19,9 @@ pub(crate) mod events;
 mod helpers;
 mod input;
 mod language_detection;
-mod languages;
 mod llm_client;
 mod macos_ax;
 mod managers;
-mod memory;
 mod notices;
 mod overlay;
 mod paste_tx;
@@ -153,9 +151,9 @@ pub(crate) fn request_desktop_window(app: &Backend, target: &str) {
 fn accessibility_trusted() -> bool {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
-        fn AXIsProcessTrusted() -> i32;
+        fn AXIsProcessTrusted() -> bool;
     }
-    unsafe { AXIsProcessTrusted() != 0 }
+    unsafe { AXIsProcessTrusted() }
 }
 fn maybe_initialize_input_from_rust(app: &Backend) {
     let settings = settings::get_settings(app);

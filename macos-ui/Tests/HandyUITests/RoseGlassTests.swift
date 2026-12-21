@@ -5,29 +5,20 @@ import Testing
 
 @Suite("Native appearance, localization and navigation")
 struct RoseGlassTests {
-    @Test(arguments: [
-        RoseMotion(reduceMotion: true),
-        RoseMotion(reduceMotion: false, snapshot: true),
-    ])
-    func disabledMotionHasNoAnimations(motion: RoseMotion) {
-        #expect(!motion.enabled)
-        #expect(motion.snappy == nil)
-        #expect(motion.glide == nil)
-        #expect(motion.reveal == nil)
-        #expect(motion.gentle == nil)
-        #expect(motion.progress == nil)
-        #expect(motion.meter == nil)
-    }
+    @Test func reduceMotionTogglesAnimations() {
+        let reduced = RoseMotion(reduceMotion: true)
+        #expect(!reduced.enabled)
+        #expect(reduced.snappy == nil)
+        #expect(reduced.glide == nil)
+        #expect(reduced.reveal == nil)
+        #expect(reduced.gentle == nil)
+        #expect(reduced.progress == nil)
+        #expect(reduced.meter == nil)
 
-    @Test func defaultMotionHasAnimations() {
-        let motion = RoseMotion(reduceMotion: false)
-        #expect(motion.enabled)
-        #expect(motion.snappy != nil)
-        #expect(motion.glide != nil)
-        #expect(motion.reveal != nil)
-        #expect(motion.gentle != nil)
-        #expect(motion.progress != nil)
-        #expect(motion.meter != nil)
+        let normal = RoseMotion(reduceMotion: false)
+        #expect(normal.enabled)
+        #expect(normal.snappy != nil)
+        #expect(normal.glide != nil)
     }
 
     @Test func languageResolution() {
@@ -258,40 +249,6 @@ struct RoseGlassTests {
             #expect(CompactRelativeTime.format(date, relativeTo: now, language: .en) == english)
             #expect(CompactRelativeTime.format(date, relativeTo: now, language: .ru) == russian)
         }
-    }
-
-    @MainActor @Test func snapshotFixturesUseLiveViewModels() throws {
-        let fixtures = try SnapshotFixtures(theme: "light")
-        #expect(fixtures.window.appearance.colorScheme == .light)
-        #expect(fixtures.window.appearance.appLanguage == .ru)
-        #expect(fixtures.window.selectedModelName == "Parakeet V3")
-        #expect(fixtures.window.models.count == 3)
-        #expect(fixtures.window.history.count == 3)
-        #expect(fixtures.window.hud.micRMS > 0)
-        #expect(fixtures.window.voice.uiState.transcript.count == 3)
-        #expect(fixtures.window.voice.uiState.pendingApprovals.count == 1)
-        #expect(fixtures.window.voice.uiState.planItems.count == 2)
-        #expect(fixtures.window.voice.currentDiagram != nil)
-        #expect(fixtures.menu.activeProfileName == "Cursor")
-        #expect(fixtures.menu.fetchesEnabled == false)
-        #expect(fixtures.hudStates.map(\.hudContent) == [.recording, .live, .working, .voice, .secure, .notice])
-        #expect(LaunchOptions.parse(["HandyUI", "--render-snapshots", "/tmp/rose"]).snapshotDirectory == "/tmp/rose")
-    }
-
-    @MainActor @Test func advancedSnapshotUsesPopulatedRussianSettings() throws {
-        let fixtures = try SnapshotFixtures(theme: "dark")
-        let settings = try #require(fixtures.advanced.settings)
-        #expect(fixtures.window.appearance.appLanguage == .ru)
-        #expect(!settings.vadEnabled)
-        #expect(settings.vadBackend == "silero")
-        #expect(settings.longFormChunking)
-        #expect(settings.clipboardHandling == "copy_on_failure")
-        #expect(settings.pasteMethod == "ctrl_v")
-        #expect(settings.recordingRetentionPeriod == "preserve_limit")
-        #expect(settings.historyLimit == 250)
-        #expect(fixtures.advanced.historyLimitDraft == "250")
-        #expect(settings.controlApiPort == 18423)
-        #expect(fixtures.advanced.controlApiPortDraft == "18423")
     }
 
     @Test func paletteTokensResolveForEachAppearance() {

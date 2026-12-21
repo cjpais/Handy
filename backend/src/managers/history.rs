@@ -642,13 +642,9 @@ impl HistoryManager {
             .filter(|query| !query.is_empty())
             .map(str::to_lowercase);
         let matches = |entry: &HistoryEntry| {
-            query.as_ref().is_none_or(|query| {
-                entry.transcription_text.to_lowercase().contains(query)
-                    || entry
-                        .post_processed_text
-                        .as_ref()
-                        .is_some_and(|text| text.to_lowercase().contains(query))
-            })
+            query
+                .as_deref()
+                .is_none_or(|query| Self::matches_query(entry, query))
         };
         // RAM entries have their own descending IDs. A positive cursor has
         // already moved past the RAM section into the persistent history.
@@ -683,6 +679,27 @@ impl HistoryManager {
             entries.pop();
         }
         Ok(PaginatedHistory { entries, has_more })
+    }
+
+    fn matches_query(entry: &HistoryEntry, query_lower: &str) -> bool {
+        entry
+            .transcription_text
+            .to_lowercase()
+            .contains(query_lower)
+            || entry
+                .post_processed_text
+                .as_ref()
+                .is_some_and(|text| text.to_lowercase().contains(query_lower))
+            || entry.title.to_lowercase().contains(query_lower)
+            || entry.file_name.to_lowercase().contains(query_lower)
+            || entry
+                .source_name
+                .as_ref()
+                .is_some_and(|source| source.to_lowercase().contains(query_lower))
+            || entry
+                .language
+                .as_ref()
+                .is_some_and(|lang| lang.to_lowercase().contains(query_lower))
     }
 
     pub(crate) fn recent_dictation_texts(
@@ -1161,6 +1178,35 @@ mod tests {
         assert_eq!(entry.language.as_deref(), Some("de"));
         assert_eq!(entry.language_source, Some(LanguageSource::Detected));
         assert_eq!(latest("from_the_future").language_source, None);
+    }
+
+    #[test]
+    fn search_query_matches_text_title_file_source_and_language() {
+        let entry = HistoryEntry {
+            id: 1,
+            file_name: "recording-meeting.wav".into(),
+            timestamp: 100,
+            saved: false,
+            title: "Standup Notes".into(),
+            transcription_text: "hello world".into(),
+            post_processed_text: Some("polished copy".into()),
+            post_process_prompt: None,
+            post_process_requested: true,
+            source_name: Some("interview.m4a".into()),
+            language: Some("ru".into()),
+            language_source: Some(LanguageSource::Detected),
+        };
+        for needle in [
+            "hello",
+            "polished",
+            "standup",
+            "meeting.wav",
+            "interview",
+            "ru",
+        ] {
+            assert!(HistoryManager::matches_query(&entry, needle), "{needle}");
+        }
+        assert!(!HistoryManager::matches_query(&entry, "nonexistent"));
     }
 
     #[test]

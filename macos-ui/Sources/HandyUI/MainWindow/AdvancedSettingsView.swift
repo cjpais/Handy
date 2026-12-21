@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class AdvancedState {
-    var settings: PhaseN3Settings?
+    var settings: ExtendedSettings?
     var lastError: String?
     var historyLimitDraft = ""
     var controlApiPortDraft = ""
@@ -15,7 +15,7 @@ final class AdvancedState {
         settingsSequence &+= 1
         let sequence = settingsSequence
         do {
-            let loaded = try await client.getPhaseN3Settings()
+            let loaded = try await client.getExtendedSettings()
             guard sequence == settingsSequence else { return }
             settings = loaded
             historyLimitDraft = String(loaded.historyLimit)
@@ -28,11 +28,11 @@ final class AdvancedState {
     }
 
     @discardableResult
-    func patch(_ fields: [String: PhaseN3JSONValue], client: ControlApiClient) async -> PhaseN3Settings? {
+    func patch(_ fields: [String: JSONValue], client: ControlApiClient) async -> ExtendedSettings? {
         settingsSequence &+= 1
         let sequence = settingsSequence
         do {
-            let updated = try await client.patchPhaseN3Settings(PhaseN3SettingsPatch(fields))
+            let updated = try await client.patchExtendedSettings(JSONSettingsPatch(fields))
             guard sequence == settingsSequence else { return settings }
             settings = updated
             lastError = nil
@@ -69,20 +69,9 @@ final class AdvancedState {
 
 struct AdvancedSettingsView: View {
     @Environment(\.strings) private var t
-    @Environment(\.roseSnapshot) private var snapshot
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @ViewState private var state: AdvancedState
-
-    init(
-        model: MainWindowModel,
-        client: ControlApiClient,
-        state: AdvancedState = AdvancedState()
-    ) {
-        self.model = model
-        self.client = client
-        _state = State(initialValue: state)
-    }
+    @ViewState private var state = AdvancedState()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,7 +88,6 @@ struct AdvancedSettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
-            guard !snapshot else { return }
             await state.refresh(client: client)
         }
     }

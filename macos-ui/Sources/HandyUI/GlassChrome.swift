@@ -6,9 +6,8 @@ typealias ViewState<Value> = State<Value>
 
 struct RoseMotion {
     let reduceMotion: Bool
-    var snapshot = false
 
-    var enabled: Bool { !reduceMotion && !snapshot }
+    var enabled: Bool { !reduceMotion }
     var snappy: Animation? { enabled ? .snappy(duration: 0.22, extraBounce: 0.03) : nil }
     var glide: Animation? { enabled ? .spring(duration: 0.34, bounce: 0.09) : nil }
     var reveal: Animation? { enabled ? .spring(duration: 0.30, bounce: 0.06) : nil }
@@ -82,7 +81,6 @@ private struct MenuBarHoverButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let fillOpacity: CGFloat
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.roseSnapshot) private var snapshot
 
     var body: some View {
         configuration.label
@@ -93,7 +91,7 @@ private struct MenuBarHoverButtonBody: View {
             .background {
                 RoundedRectangle(cornerRadius: HudGlass.menuButtonRadius, style: .continuous)
                     .fill(isEnabled && configuration.isPressed ? Color.primary.opacity(0.16) : Color.clear)
-                if isEnabled && !configuration.isPressed && !snapshot {
+                if isEnabled && !configuration.isPressed {
                     HoverFillOverlay(
                         kind: .roundedRect(HudGlass.menuButtonRadius),
                         color: NSColor.labelColor.withAlphaComponent(fillOpacity)
@@ -346,11 +344,10 @@ struct RoseHoverCard: ViewModifier {
     var tint = RoseGlass.rose
     var cornerRadius: CGFloat = RoseGlass.inner
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.roseSnapshot) private var snapshot
 
     func body(content: Content) -> some View {
         content.overlay {
-            if enabled && !snapshot {
+            if enabled {
                 let color = NSColor(tint)
                 HoverFillOverlay(kind: .roundedRect(cornerRadius),
                                  color: color.withAlphaComponent(0.045),
@@ -568,7 +565,7 @@ struct RosePillButtonStyle: ButtonStyle {
                 }
                 shape.fill(color.opacity(configuration.isPressed ? 0.20 : 0.07))
                 shape.strokeBorder(color.opacity(0.18))
-                if enabled && !motion.snapshot {
+                if enabled {
                     HoverFillOverlay(kind: .roundedRect(7),
                                      color: NSColor(color).withAlphaComponent(0.08),
                                      border: NSColor(color).withAlphaComponent(0.20))
@@ -583,7 +580,7 @@ struct RosePillButtonStyle: ButtonStyle {
     @ViewBuilder
     private func surface<Label: View>(_ label: Label, in shape: RoundedRectangle) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *), glass && !opaque && !motion.snapshot {
+        if #available(macOS 26.0, *), glass && !opaque {
             label.glassEffect(.regular.interactive(enabled && motion.enabled), in: shape)
         } else {
             label
@@ -716,14 +713,11 @@ private enum RoseSuspendedKey: EnvironmentKey {
 
 struct RecordingElapsed: View {
     let start: Date
-    var referenceDate: Date? = nil
     @Environment(\.roseSuspended) private var suspended
 
     var body: some View {
         if suspended {
             Text(Self.label(seconds: Date.now.timeIntervalSince(start)))
-        } else if let referenceDate {
-            Text(Self.label(seconds: referenceDate.timeIntervalSince(start)))
         } else {
             TimelineView(.periodic(from: start, by: 1)) { tick in
                 Text(Self.label(seconds: tick.date.timeIntervalSince(start)))
@@ -807,10 +801,6 @@ struct MetricBar: View {
         .accessibilityValue(fraction.formatted(.percent))
     }
 }
-private enum RoseSnapshotKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     var roseSuspended: Bool {
         get { self[RoseSuspendedKey.self] }
@@ -818,11 +808,6 @@ extension EnvironmentValues {
     }
 
     var roseMotion: RoseMotion {
-        RoseMotion(reduceMotion: accessibilityReduceMotion || roseSuspended, snapshot: roseSnapshot)
-    }
-
-    var roseSnapshot: Bool {
-        get { self[RoseSnapshotKey.self] }
-        set { self[RoseSnapshotKey.self] = newValue }
+        RoseMotion(reduceMotion: accessibilityReduceMotion || roseSuspended)
     }
 }

@@ -4,10 +4,9 @@ import SwiftUI
 
 struct LaunchOptions: Equatable, Sendable {
     var engineArguments: [String] = []
-    var snapshotDirectory: String?
 
     var headless: Bool {
-        engineArguments.contains {
+        engineArguments.first == "mcp-stdio" || engineArguments.contains {
             ["--help", "-h", "--version", "-V", "--list-devices", "--list-models", "--cancel",
              "--transcribe-file"].contains($0) || $0.hasPrefix("--transcribe-file=") || $0.hasPrefix("-f")
         }
@@ -23,18 +22,8 @@ struct LaunchOptions: Equatable, Sendable {
 
     static func parse(_ arguments: [String] = CommandLine.arguments) -> LaunchOptions {
         var options = LaunchOptions()
-        var index = 1
-        while index < arguments.count {
-            let arg = arguments[index]
-            if arg == "--render-snapshots" {
-                index += 1
-                options.snapshotDirectory = index < arguments.count ? arguments[index] : ""
-            } else if arg.hasPrefix("--render-snapshots=") {
-                options.snapshotDirectory = String(arg.dropFirst("--render-snapshots=".count))
-            } else if !arg.hasPrefix("-psn_") {
-                options.engineArguments.append(arg)
-            }
-            index += 1
+        for arg in arguments.dropFirst() where !arg.hasPrefix("-psn_") {
+            options.engineArguments.append(arg)
         }
         return options
     }
@@ -191,7 +180,7 @@ final class AppRuntime {
                                 _ = windowRouter?.handle(WindowRequest(id: id, target: target))
                             case .historyChanged:
                                 if let client, let windowModel, windowModel.visibleSection == .history {
-                                    Task { await windowModel.refreshHistory(client: client) }
+                                    Task { await windowModel.refreshHistory(client: client, preserveLoadedPages: true) }
                                 }
                                 if let menu, menu.fetchesEnabled, let client {
                                     if menu.visible { await menu.refreshHistory(client: client) }
@@ -334,21 +323,7 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
 enum HandyUIEntryPoint {
     @MainActor
     static func main() {
-        let options = LaunchOptions.parse()
-        guard let directory = options.snapshotDirectory else {
-            run(options)
-            return
-        }
-        guard !directory.isEmpty, !directory.hasPrefix("--") else {
-            FileHandle.standardError.write(Data("Usage: HandyUI --render-snapshots <output-dir>\n".utf8))
-            exit(2)
-        }
-        do {
-            try SnapshotRenderer.render(to: URL(fileURLWithPath: directory, isDirectory: true))
-        } catch {
-            FileHandle.standardError.write(Data("Snapshot rendering failed: \(error.localizedDescription)\n".utf8))
-            exit(1)
-        }
+        run(LaunchOptions.parse())
     }
 
     @MainActor

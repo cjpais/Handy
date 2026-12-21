@@ -33,6 +33,23 @@ struct HistoryView: View {
                         ForEach(entries) { entry in
                             HistoryRow(entry: entry, model: model, client: client)
                         }
+                        if model.historyHasMore {
+                            Button {
+                                Task { await model.loadMoreHistory(client: client) }
+                            } label: {
+                                if model.loadingMoreHistory {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text(t("Loading…"))
+                                    }
+                                } else {
+                                    Text(t("Load More"))
+                                }
+                            }
+                            .buttonStyle(RosePillButtonStyle())
+                            .disabled(model.loadingMoreHistory || model.loadingHistory)
+                            .padding(.top, 4)
+                        }
                     }
                     .padding(14)
                 }
@@ -50,6 +67,16 @@ struct HistoryView: View {
             }
         }
         .animation(motion.reveal, value: model.historyDropTargeted)
+        .task(id: model.historyQuery) {
+            guard model.visibleSection == .history else { return }
+            let trimmed = model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed != model.loadedHistoryQuery || model.loadingHistory else { return }
+            if !trimmed.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+            }
+            await model.refreshHistory(client: client)
+        }
     }
 
     private var dropStrip: some View {
@@ -90,22 +117,23 @@ struct HistoryView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
+        let hasQuery = !model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(spacing: 10) {
             Spacer()
-            Image(systemName: model.history.isEmpty ? "waveform" : "magnifyingglass")
+            Image(systemName: hasQuery ? "magnifyingglass" : "waveform")
                 .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(RoseGlass.deepRose)
                 .accessibilityHidden(true)
-            Text(model.history.isEmpty ? t("No Transcriptions Yet") : t("No Matching Transcriptions"))
+            Text(hasQuery ? t("No Matching Transcriptions") : t("No Transcriptions Yet"))
                 .font(.headline)
             Text(
-                model.history.isEmpty
-                    ? t("Dictations and dragged audio files will appear here.")
-                    : t("Try a different search term.")
+                hasQuery
+                    ? t("Try a different search term.")
+                    : t("Dictations and dragged audio files will appear here.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
-            if !model.history.isEmpty {
+            if hasQuery {
                 Button(t("Clear search")) { model.historyQuery = "" }
                     .buttonStyle(RosePillButtonStyle(tone: .rose))
             }
