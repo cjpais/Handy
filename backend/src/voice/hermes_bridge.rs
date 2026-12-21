@@ -73,6 +73,15 @@ fn parse_env_key(contents: &str) -> Option<String> {
         .last()
 }
 
+fn hermes_origin(url: &str) -> Option<(String, String, u16)> {
+    let parsed = Url::parse(url).ok()?;
+    Some((
+        parsed.scheme().to_ascii_lowercase(),
+        parsed.host_str()?.to_ascii_lowercase(),
+        parsed.port_or_known_default()?,
+    ))
+}
+
 fn normalize_url(value: &str) -> Result<String, String> {
     let url = Url::parse(value.trim()).map_err(|_| "Invalid Hermes Gateway URL".to_string())?;
     if !matches!(url.scheme(), "http" | "https")
@@ -120,28 +129,48 @@ pub fn resolve_hermes_connection(
     override_url: Option<&str>,
     override_key: Option<&str>,
 ) -> Result<HermesConnectionConfig, String> {
+    resolve_hermes_connection_for(override_url, override_key, None)
+}
+
+pub fn resolve_hermes_connection_for(
+    override_url: Option<&str>,
+    override_key: Option<&str>,
+    trusted_url: Option<&str>,
+) -> Result<HermesConnectionConfig, String> {
     let base_url = override_url
         .and_then(nonempty)
+        .or_else(|| trusted_url.and_then(nonempty))
         .or_else(|| env_value("HERMES_API_URL"));
     let url = base_url.as_deref().unwrap_or(DEFAULT_URL);
     let base_url = normalize_url(url)?;
-    let api_key = match override_key
+    let trusted_url = trusted_url
         .and_then(nonempty)
-        .or_else(|| env_value("HERMES_API_KEY"))
-    {
-        Some(key) => key,
-        None => {
-            let key = env_value("API_SERVER_KEY")
-                .or_else(|| {
-                    let path = PathBuf::from(env::var_os("HOME")?).join(".hermes/.env");
-                    parse_env_key(&fs::read_to_string(path).ok()?)
-                })
-                .ok_or(
-                    "Hermes Gateway API key is missing. Set HERMES_API_KEY or API_SERVER_KEY.",
-                )?;
-            require_local_gateway(url, &base_url)?;
-            key
+        .or_else(|| env_value("HERMES_API_URL"))
+        .as_deref()
+        .map(normalize_url)
+        .transpose()?
+        .unwrap_or_else(|| DEFAULT_URL.to_string());
+    let same_origin = hermes_origin(&base_url) == hermes_origin(&trusted_url);
+    let api_key = if let Some(key) = override_key.and_then(nonempty) {
+        key
+    } else if same_origin {
+        match env_value("HERMES_API_KEY") {
+            Some(key) => key,
+            None => {
+                let key = env_value("API_SERVER_KEY")
+                    .or_else(|| {
+                        let path = PathBuf::from(env::var_os("HOME")?).join(".hermes/.env");
+                        parse_env_key(&fs::read_to_string(path).ok()?)
+                    })
+                    .ok_or(
+                        "Hermes Gateway API key is missing. Set HERMES_API_KEY or API_SERVER_KEY.",
+                    )?;
+                require_local_gateway(url, &base_url)?;
+                key
+            }
         }
+    } else {
+        return Err("Hermes Gateway requires an explicit key for that origin".into());
     };
     Ok(HermesConnectionConfig {
         base_url,

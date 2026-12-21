@@ -1800,12 +1800,32 @@ fn os_languages() -> &'static [String] {
 
 // Keeps a privacy-setting change and a disk job's commit from overlapping.
 static DISK_JOB_SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+thread_local! {
+    static DISK_JOB_SETTINGS_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct DiskJobSettingsDepthGuard;
+
+impl Drop for DiskJobSettingsDepthGuard {
+    fn drop(&mut self) {
+        DISK_JOB_SETTINGS_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
 
 pub(crate) fn with_disk_job_settings<T>(operation: impl FnOnce() -> T) -> T {
-    let _settings = DISK_JOB_SETTINGS_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    operation()
+    DISK_JOB_SETTINGS_DEPTH.with(|depth| {
+        if depth.get() > 0 {
+            depth.set(depth.get() + 1);
+            let _guard = DiskJobSettingsDepthGuard;
+            return operation();
+        }
+        let _settings = DISK_JOB_SETTINGS_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        depth.set(1);
+        let _guard = DiskJobSettingsDepthGuard;
+        operation()
+    })
 }
 
 pub fn write_settings(app: &Backend, settings: AppSettings) {
@@ -1814,45 +1834,59 @@ pub fn write_settings(app: &Backend, settings: AppSettings) {
     }
 }
 
-pub(crate) fn persist_settings(app: &Backend, settings: &AppSettings) -> anyhow::Result<()> {
+/// Read-modify-write under the same disk lock used by persistence.
+pub fn mutate_settings(app: &Backend, mutate: impl FnOnce(&mut AppSettings)) -> AppSettings {
     with_disk_job_settings(|| {
-        let cache = settings_cache(app);
-        let mut cached = cache
-            .settings
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if cache.local_only {
-            let language = cached
-                .as_ref()
-                .map(|current| current.selected_language.as_str());
-            *cached = Some(Arc::new(local_transcription_settings(
-                settings.clone(),
-                language,
-            )));
-            return Ok(());
+        let mut settings = get_settings(app);
+        mutate(&mut settings);
+        if let Err(error) = persist_settings_locked(app, &settings) {
+            log::error!("Cannot save settings: {error}");
         }
-
-        let path = settings_path(app)?;
-        let store = read_store(&path)?;
-        let decoded;
-        let previous = if let Some(previous) = cached.as_deref() {
-            previous
-        } else {
-            decoded = decode_store(&store).0;
-            &decoded
-        };
-        let privacy_changed = previous.privacy_mode_ram_only != settings.privacy_mode_ram_only;
-        let http_stt_changed = !previous.same_http_stt_settings(settings);
-        save_store(&path, store, settings)?;
-        if privacy_changed {
-            cache.privacy_changes.send_replace(());
-        }
-        if privacy_changed || http_stt_changed {
-            cache.http_stt_changes.send_replace(());
-        }
-        *cached = None;
-        Ok(())
+        settings
     })
+}
+
+pub(crate) fn persist_settings(app: &Backend, settings: &AppSettings) -> anyhow::Result<()> {
+    with_disk_job_settings(|| persist_settings_locked(app, settings))
+}
+
+pub(crate) fn persist_settings_locked(app: &Backend, settings: &AppSettings) -> anyhow::Result<()> {
+    let cache = settings_cache(app);
+    let mut cached = cache
+        .settings
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if cache.local_only {
+        let language = cached
+            .as_ref()
+            .map(|current| current.selected_language.as_str());
+        *cached = Some(Arc::new(local_transcription_settings(
+            settings.clone(),
+            language,
+        )));
+        return Ok(());
+    }
+
+    let path = settings_path(app)?;
+    let store = read_store(&path)?;
+    let decoded;
+    let previous = if let Some(previous) = cached.as_deref() {
+        previous
+    } else {
+        decoded = decode_store(&store).0;
+        &decoded
+    };
+    let privacy_changed = previous.privacy_mode_ram_only != settings.privacy_mode_ram_only;
+    let http_stt_changed = !previous.same_http_stt_settings(settings);
+    save_store(&path, store, settings)?;
+    if privacy_changed {
+        cache.privacy_changes.send_replace(());
+    }
+    if privacy_changed || http_stt_changed {
+        cache.http_stt_changes.send_replace(());
+    }
+    *cached = None;
+    Ok(())
 }
 
 #[cfg(test)]

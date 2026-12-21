@@ -9,7 +9,7 @@ use crate::audio_toolkit::{
 use crate::helpers::clamshell;
 use crate::managers::transcription::StreamRouter;
 use crate::notices::NoticeCode;
-use crate::settings::{get_settings, write_settings, AppSettings, VadBackend};
+use crate::settings::{get_settings, AppSettings, VadBackend};
 use crate::utils;
 use handy_recorder::{Channels, EndReason, ErrorKind, Recorder, RecorderConfig, StartError};
 use log::{debug, error, info, trace, warn};
@@ -21,16 +21,8 @@ const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const SILERO_VAD_THRESHOLD: f32 = 0.3;
 const EARSHOT_VAD_THRESHOLD: f32 = 0.5;
 
-fn set_mute(mute: bool) {
-    if !macos_output::set(mute) {
-        use std::process::Command;
-        debug!("Output device has no mute switch CoreAudio can set; using osascript");
-        let script = format!(
-            "set volume output muted {}",
-            if mute { "true" } else { "false" }
-        );
-        let _ = Command::new("osascript").args(["-e", &script]).output();
-    }
+fn set_mute_on_device(device: u32, mute: bool) -> bool {
+    macos_output::set_device(device, mute)
 }
 
 /// The default output device's mute switch, through CoreAudio. It is the same
@@ -110,19 +102,19 @@ mod macos_output {
         (status == 0).then_some(value)
     }
 
-    fn default_output_device() -> Option<u32> {
+    pub fn default_output_device() -> Option<u32> {
         read_scalar(SYSTEM_OBJECT, &DEFAULT_OUTPUT_DEVICE).filter(|&id| id != 0)
     }
 
     pub fn get() -> Option<bool> {
-        read_scalar(default_output_device()?, &OUTPUT_MUTE).map(|v| v != 0)
+        get_device(default_output_device()?)
     }
 
-    /// Returns false when the device has no mute switch CoreAudio can set.
-    pub fn set(mute: bool) -> bool {
-        let Some(device) = default_output_device() else {
-            return false;
-        };
+    pub fn get_device(device: u32) -> Option<bool> {
+        read_scalar(device, &OUTPUT_MUTE).map(|v| v != 0)
+    }
+
+    pub fn set_device(device: u32, mute: bool) -> bool {
         write_scalar(device, &OUTPUT_MUTE, u32::from(mute))
     }
 
@@ -221,40 +213,18 @@ mod macos_output {
     }
 }
 
-/// Reads the current system output mute state, mirroring `set_mute`'s backends.
-///
-/// Returns `Some(true)`/`Some(false)` when the state could be determined, or
-/// `None` when it couldn't (unsupported platform, missing CLI tools, or an
-/// error). Callers treat `None` as "unknown" and fall back to unmuting on stop,
-/// so we never strand the user's audio muted.
-fn get_mute() -> Option<bool> {
-    use std::process::Command;
-
-    if let Some(muted) = macos_output::get() {
-        return Some(muted);
-    }
-    let out = Command::new("osascript")
-        .args(["-e", "output muted of (get volume settings)"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    match String::from_utf8_lossy(&out.stdout).trim() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
-}
-
 /// Restores the system mute state after our forced mute, given the state
-/// captured just before we muted. We only ever need to unmute — and only when
-/// the system was NOT already muted beforehand. If the prior state was muted,
-/// we leave it muted (the user's own state). If it's unknown (`None`), we
-/// default to unmuting so audio is never left stranded muted by us.
-fn restore_mute(prev_muted: Option<bool>) {
+/// captured just before we muted. We only ever need to unmute, and only when
+/// the system was not already muted beforehand. If the prior state was muted,
+/// we leave it muted. If it is unknown (`None`), we unmute so audio is never
+/// left stranded muted by us.
+fn restore_mute(device: Option<u32>, prev_muted: Option<bool>) {
     if prev_muted != Some(true) {
-        set_mute(false);
+        if let Some(device) = device {
+            if !set_mute_on_device(device, false) {
+                log::warn!("Could not restore mute on the recording output device");
+            }
+        }
     }
 }
 
@@ -289,7 +259,7 @@ pub enum MicrophoneMode {
 struct RecordingOutput {
     /// Outer Option tracks whether the app applied mute. Inner Option holds the
     /// previous mute state when it was readable.
-    mute: Option<Option<bool>>,
+    mute: Option<(Option<u32>, Option<bool>)>,
     #[cfg(target_os = "macos")]
     volume: Option<macos_output::SavedVolume>,
     media: Option<MediaToggle>,
@@ -297,8 +267,8 @@ struct RecordingOutput {
 
 impl Drop for RecordingOutput {
     fn drop(&mut self) {
-        if let Some(previous) = self.mute.take() {
-            restore_mute(previous);
+        if let Some((device, previous)) = self.mute.take() {
+            restore_mute(device, previous);
         }
     }
 }
@@ -858,13 +828,16 @@ impl AudioRecordingManager {
     /// fallback. Re-read first so recovery cannot clear a microphone the user
     /// selected concurrently while the stream was being rebuilt.
     fn persist_default_microphone_after_fallback(&self, unavailable_name: &str) {
-        let mut settings = get_settings(&self.app_handle);
-        if settings.selected_microphone.as_deref() != Some(unavailable_name) {
+        let mut cleared = false;
+        crate::settings::mutate_settings(&self.app_handle, |settings| {
+            if settings.selected_microphone.as_deref() == Some(unavailable_name) {
+                settings.selected_microphone = None;
+                cleared = true;
+            }
+        });
+        if !cleared {
             return;
         }
-
-        settings.selected_microphone = None;
-        write_settings(&self.app_handle, settings);
         let _ = self.app_handle.emit(
             "settings-changed",
             serde_json::json!({
@@ -963,8 +936,13 @@ impl AudioRecordingManager {
         let is_open = self.is_open.lock().unwrap();
         let mut output = self.recording_output.lock().unwrap();
         if *is_open && self.is_recording_readiness_current(generation) && output.mute.is_none() {
-            output.mute = Some(get_mute());
-            set_mute(true);
+            let Some(device) = macos_output::default_output_device() else {
+                return;
+            };
+            let prev_muted = macos_output::get_device(device);
+            if set_mute_on_device(device, true) {
+                output.mute = Some((Some(device), prev_muted));
+            }
         }
     }
 

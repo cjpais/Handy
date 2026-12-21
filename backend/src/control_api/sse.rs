@@ -52,10 +52,20 @@ pub(super) async fn serve_events<S>(
     control: &Control,
     bus: Arc<UiEventBus>,
     sse_permit: OwnedSemaphorePermit,
+    generation: u64,
 ) where
     S: AsyncWrite + Unpin,
 {
-    serve_events_with_policy(stream, control, bus, sse_permit, true, None).await;
+    serve_events_with_policy(
+        stream,
+        control,
+        bus,
+        sse_permit,
+        true,
+        None,
+        Some(generation),
+    )
+    .await;
 }
 
 /// Private UI IPC stream: independent of `control_api_enabled`.
@@ -68,7 +78,16 @@ pub(super) async fn serve_ui_events<S>(
 ) where
     S: AsyncWrite + Unpin,
 {
-    serve_events_with_policy(stream, control, bus, sse_permit, false, Some(&mut shutdown)).await;
+    serve_events_with_policy(
+        stream,
+        control,
+        bus,
+        sse_permit,
+        false,
+        Some(&mut shutdown),
+        None,
+    )
+    .await;
 }
 
 async fn serve_events_with_policy<S>(
@@ -78,12 +97,16 @@ async fn serve_events_with_policy<S>(
     _sse_permit: OwnedSemaphorePermit,
     honor_control_api_disable: bool,
     mut ui_ipc_shutdown: Option<&mut watch::Receiver<bool>>,
+    generation: Option<u64>,
 ) where
     S: AsyncWrite + Unpin,
 {
     let mut disable_epoch = super::subscribe_control_api_disable();
     let started_epoch = *disable_epoch.borrow();
-    let stopped = |control: &Control| honor_control_api_disable && !control.enabled();
+    let stopped = |control: &Control| {
+        (honor_control_api_disable && !control.enabled())
+            || generation.is_some_and(super::listener_should_stop)
+    };
     let ui_ipc_stopped = |shutdown: &Option<&mut watch::Receiver<bool>>| {
         shutdown.as_ref().is_some_and(|rx| *rx.borrow())
     };

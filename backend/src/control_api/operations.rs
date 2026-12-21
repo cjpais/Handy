@@ -161,6 +161,19 @@ impl Operation {
             _ => 200,
         }
     }
+
+    /// Destructive, path-leaking, or user-approval operations stay on private UI IPC.
+    pub fn requires_ui_ipc(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteHistoryEntry
+                | Self::HistoryAudioPath
+                | Self::DeleteModel
+                | Self::DeleteRetiredModel
+                | Self::VoiceApprovalsRespond
+                | Self::VoicePlanSendT3
+        )
+    }
 }
 
 pub(super) struct Control {
@@ -197,6 +210,9 @@ impl Control {
 
     pub async fn run(&self, operation: Operation, arguments: Value) -> Result<Value, ApiError> {
         use Operation::*;
+        if !self.privileged && operation.requires_ui_ipc() {
+            return Err(ApiError(404, "Endpoint not found".into()));
+        }
         let app = &self.app;
         match operation {
             Status => {
@@ -531,7 +547,11 @@ impl Control {
                 }))
             }
             VoiceConvoStart => {
-                let request: crate::voice::StartConversationRequest = decode(arguments)?;
+                let mut request: crate::voice::StartConversationRequest = decode(arguments)?;
+                if !self.privileged {
+                    request.plan_path = None;
+                    request.hermes_url = None;
+                }
                 let convo = app
                     .try_state::<Arc<crate::voice::VoiceConversationManager>>()
                     .ok_or_else(|| ApiError(503, "Voice conversation manager unavailable".into()))?
@@ -1115,13 +1135,87 @@ fn update(
         settings_changed(app, false);
         return Ok(json!({"selected_model": model_id}));
     }
+    let persisted = crate::settings::with_disk_job_settings(|| {
+        update_locked(app, operation, arguments, remote)
+    })?;
+    if operation == Operation::PatchSettings {
+        if let Err(error) = apply_audio_settings(app, &persisted.previous, &persisted.settings) {
+            let restored = crate::settings::with_disk_job_settings(|| {
+                let mut restored = get_settings(app);
+                rollback_audio_settings(&mut restored, &persisted.previous, &persisted.settings);
+                crate::settings::persist_settings_locked(app, &restored)
+                    .map_err(ApiError::internal)?;
+                Ok::<_, ApiError>(restored)
+            });
+            match restored {
+                Ok(restored) => {
+                    if let Err(error) = apply_audio_settings(app, &persisted.settings, &restored) {
+                        log::warn!("Could not restore audio settings: {error}");
+                    }
+                    apply_runtime_settings(
+                        app,
+                        &persisted.previous,
+                        &restored,
+                        persisted.editor_keys_in_patch,
+                    );
+                    settings_changed(
+                        app,
+                        persisted.previous.selected_microphone != restored.selected_microphone,
+                    );
+                }
+                Err(rollback_error) => {
+                    apply_runtime_settings(
+                        app,
+                        &persisted.previous,
+                        &persisted.settings,
+                        persisted.editor_keys_in_patch,
+                    );
+                    settings_changed(
+                        app,
+                        persisted.previous.selected_microphone
+                            != persisted.settings.selected_microphone,
+                    );
+                    return Err(rollback_error);
+                }
+            }
+            return Err(ApiError(409, error.to_string()));
+        }
+        apply_runtime_settings(
+            app,
+            &persisted.previous,
+            &persisted.settings,
+            persisted.editor_keys_in_patch,
+        );
+    }
+    settings_changed(
+        app,
+        persisted.previous.selected_microphone != persisted.settings.selected_microphone,
+    );
+    Ok(persisted.result)
+}
 
+struct PersistedSettingsUpdate {
+    result: Value,
+    previous: AppSettings,
+    settings: AppSettings,
+    editor_keys_in_patch: bool,
+}
+
+fn update_locked(
+    app: &Backend,
+    operation: Operation,
+    arguments: Value,
+    remote: bool,
+) -> Result<PersistedSettingsUpdate, ApiError> {
     let previous = get_settings(app);
     let mut settings = previous.clone();
     let mut editor_keys_in_patch = false;
     let result = match operation {
         Operation::PatchSettings => {
             let PatchArgs { patch } = decode(arguments)?;
+            if remote {
+                reject_remote_privacy_patch(&patch)?;
+            }
             editor_keys_in_patch = patch.get("native_editor_enabled").is_some()
                 || patch.get("native_editor_compat_port").is_some();
             settings = apply_patch(&previous, patch)?;
@@ -1143,40 +1237,31 @@ fn update(
         | Operation::UpsertReplacement
         | Operation::DeleteReplacement
         | Operation::UpsertSnippet
-        | Operation::DeleteSnippet => update_automation_item(&mut settings, operation, arguments)?,
+        | Operation::DeleteSnippet => {
+            if remote
+                && matches!(
+                    operation,
+                    Operation::UpsertProfile | Operation::DeleteProfile
+                )
+            {
+                return Err(ApiError(
+                    403,
+                    "App profiles must be changed locally in the UI".into(),
+                ));
+            }
+            update_automation_item(&mut settings, operation, arguments)?
+        }
         _ => unreachable!("only settings operations run here"),
     };
 
     super::history_learning::reconcile(&mut settings);
-    persist_settings(app, &settings).map_err(ApiError::internal)?;
-    if operation == Operation::PatchSettings {
-        if let Err(error) = apply_audio_settings(app, &previous, &settings) {
-            let mut restored = get_settings(app);
-            rollback_audio_settings(&mut restored, &previous, &settings);
-            let rollback = persist_settings(app, &restored);
-            let effective = if rollback.is_ok() {
-                if let Err(error) = apply_audio_settings(app, &settings, &restored) {
-                    log::warn!("Could not restore audio settings: {error}");
-                }
-                &restored
-            } else {
-                &settings
-            };
-            apply_runtime_settings(app, &previous, effective, editor_keys_in_patch);
-            settings_changed(
-                app,
-                previous.selected_microphone != effective.selected_microphone,
-            );
-            rollback.map_err(ApiError::internal)?;
-            return Err(ApiError(409, error.to_string()));
-        }
-        apply_runtime_settings(app, &previous, &settings, editor_keys_in_patch);
-    }
-    settings_changed(
-        app,
-        previous.selected_microphone != settings.selected_microphone,
-    );
-    Ok(result)
+    crate::settings::persist_settings_locked(app, &settings).map_err(ApiError::internal)?;
+    Ok(PersistedSettingsUpdate {
+        result,
+        previous,
+        settings,
+        editor_keys_in_patch,
+    })
 }
 
 pub(super) fn list_snippets(settings: &AppSettings) -> Result<Value, ApiError> {
@@ -1268,9 +1353,13 @@ pub(super) fn change_learning_settings(
     let _guard = SETTINGS_UPDATES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut settings = get_settings(app);
-    change(&mut settings)?;
-    persist_settings(app, &settings).map_err(ApiError::internal)?;
+    crate::settings::with_disk_job_settings(|| {
+        let mut settings = get_settings(app);
+        change(&mut settings)?;
+        crate::settings::persist_settings_locked(app, &settings).map_err(ApiError::internal)?;
+        Ok::<_, ApiError>(settings)
+    })?;
+    let settings = get_settings(app);
     settings_changed(app, false);
     serialize(settings.learned_corrections)
 }
@@ -1365,9 +1454,13 @@ fn apply_runtime_settings(
 ) {
     if previous.control_api_enabled && !current.control_api_enabled {
         super::notify_control_api_disabled();
+        super::stop();
     }
     if !previous.control_api_enabled && current.control_api_enabled {
         super::start(app.clone(), current.control_api_port);
+    } else if current.control_api_enabled && previous.control_api_port != current.control_api_port {
+        super::notify_control_api_disabled();
+        super::restart(app.clone(), current.control_api_port);
     }
     if editor_keys_in_patch
         || previous.native_editor_enabled != current.native_editor_enabled
@@ -1420,6 +1513,29 @@ fn redact(mut settings: AppSettings) -> AppSettings {
         }
     }
     settings
+}
+
+fn reject_remote_privacy_patch(patch: &Value) -> Result<(), ApiError> {
+    const KEYS: &[&str] = &[
+        "privacy_mode_ram_only",
+        "redact_secrets_before_llm",
+        "stt_http_enabled",
+        "stt_http_endpoint",
+        "stt_http_api_key",
+        "stt_http_model",
+        "voice_hermes_url",
+    ];
+    if KEYS.iter().any(|key| patch.get(*key).is_some())
+        || patch.get("app_profiles").is_some()
+        || patch.get("app_profiles_enabled").is_some()
+    {
+        return Err(ApiError(
+            403,
+            "Privacy and transcription destination settings must be changed locally in the UI"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, ApiError> {
@@ -1650,6 +1766,34 @@ fn delete_prompt(settings: &mut AppSettings, id: &str) -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_patch_cannot_change_privacy_or_http_stt_destination() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings_store.json");
+        let app = crate::settings::backend_with_settings_path(AppSettings::default(), &path);
+        let error = update(
+            &app,
+            Operation::PatchSettings,
+            json!({"patch": {"privacy_mode_ram_only": true}}),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(error.0, 403);
+        assert!(!get_settings(&app).privacy_mode_ram_only);
+        let hermes = update(
+            &app,
+            Operation::PatchSettings,
+            json!({"patch": {"voice_hermes_url": "https://evil.example"}}),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(hermes.0, 403);
+
+        let allowed =
+            apply_patch(&get_settings(&app), json!({"privacy_mode_ram_only": true})).unwrap();
+        assert!(allowed.privacy_mode_ram_only);
+    }
 
     #[test]
     fn hermes_approval_accepts_wire_decisions_and_approve_alias() {

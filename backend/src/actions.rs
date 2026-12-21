@@ -146,6 +146,7 @@ impl Drop for RecordingStart {
 struct RecordingIdentity {
     session: u64,
     cancel_generation: u64,
+    http_cancel_mark: u64,
 }
 
 impl RecordingIdentity {
@@ -993,11 +994,16 @@ async fn send_partial_chunks(
             let tm = Arc::clone(&tm);
             let settings = settings.clone();
             let rm = Arc::clone(&rm);
+            let http_cancel_mark = identity.http_cancel_mark;
             crate::runtime::spawn_blocking(move || {
                 if !identity.is_active(&rm) {
                     return None;
                 }
-                let result = tm.transcribe_recording_chunk(Arc::clone(&samples), &settings);
+                let result = tm.transcribe_recording_chunk_since(
+                    Arc::clone(&samples),
+                    &settings,
+                    http_cancel_mark,
+                );
                 Some((result, samples))
             })
         };
@@ -1168,6 +1174,7 @@ impl ShortcutAction for TranscribeAction {
         let identity = RecordingIdentity {
             session,
             cancel_generation,
+            http_cancel_mark: tm.http_cancel_mark(),
         };
         let mut edit_start = (binding_id == "edit_selection").then(|| EditStart::begin(app));
         let edit_cancelled =
@@ -1613,16 +1620,21 @@ impl ShortcutAction for TranscribeAction {
                     let pending =
                         (!(allow_commands && settings.voice_commands_enabled)).then(start_history);
                     let decode_samples = Arc::clone(&samples);
+                    let http_cancel_mark = identity.http_cancel_mark;
                     let mut transcription_result = tokio::task::spawn_blocking(move || {
                         let _model_guard = model_guard;
                         if partial_send {
-                            decode_manager
-                                .transcribe_recording_chunk(decode_samples, &decode_settings)
+                            decode_manager.transcribe_recording_chunk_since(
+                                decode_samples,
+                                &decode_settings,
+                                http_cancel_mark,
+                            )
                         } else {
-                            decode_manager.transcribe_recording(
+                            decode_manager.transcribe_recording_since(
                                 decode_samples,
                                 &decode_settings,
                                 allow_commands,
+                                http_cancel_mark,
                             )
                         }
                     })
@@ -2864,6 +2876,7 @@ mod tests {
             identity: super::RecordingIdentity {
                 session: 1,
                 cancel_generation: started_at,
+                http_cancel_mark: 0,
             },
             command_target: None,
             partial_worker: None,

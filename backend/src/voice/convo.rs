@@ -403,7 +403,12 @@ impl VoiceConversationManager {
             None
         } else {
             let connection = async {
-                let bridge = HermesBridge::new(resolve_hermes_connection(url, None)?)?;
+                let bridge =
+                    HermesBridge::new(crate::voice::hermes_bridge::resolve_hermes_connection_for(
+                        url,
+                        None,
+                        settings.voice_hermes_url.as_deref(),
+                    )?)?;
                 let health = bridge.check_connection().await;
                 if health.ok {
                     Ok(Arc::new(bridge))
@@ -494,6 +499,8 @@ impl VoiceConversationManager {
                     .map(PathBuf::from)
             });
 
+        let plan_path = confined_plan_path(&self.app, request.plan_path.as_deref())?;
+
         // Serialize capture commit with stop so a completed probe cannot reopen the mic.
         let mut lifecycle = self
             .capture_lifecycle
@@ -510,15 +517,6 @@ impl VoiceConversationManager {
         })?;
 
         let mode = request.mode.unwrap_or_default();
-        let plan_path = request
-            .plan_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                default_plan_path(crate::portable::app_data_dir(&self.app).ok().as_deref())
-            });
 
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         {
@@ -785,7 +783,17 @@ impl VoiceConversationManager {
         let result = (|| {
             if changed {
                 if let Some(path) = &inner.plan_path {
-                    inner.plan.save_atomic(path)?;
+                    crate::settings::with_disk_job_settings(|| {
+                        if crate::settings::get_settings(&self.app).privacy_mode_ram_only {
+                            Ok(())
+                        } else {
+                            {
+                                let app_data = crate::portable::app_data_dir(&self.app)
+                                    .map_err(|err| err.to_string())?;
+                                inner.plan.save_atomic_under(path, Some(&app_data))
+                            }
+                        }
+                    })?;
                 }
             }
             Ok((
@@ -836,10 +844,11 @@ impl VoiceConversationManager {
         label: Option<String>,
         isolation: Option<String>,
     ) -> Result<DelegatedTaskRecord, String> {
-        let task_trimmed = task.trim();
+        let task_trimmed = redact_outbound(&self.app, task.trim());
         if task_trimmed.is_empty() {
             return Err("task must not be empty".to_string());
         }
+        let label = label.map(|value| redact_outbound(&self.app, &value));
         let bridge = {
             let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.t3_bridge.clone()
@@ -863,7 +872,7 @@ impl VoiceConversationManager {
             });
 
         let handle = bridge
-            .delegate_task(task_trimmed, Some(&task_label), isolation.as_deref())
+            .delegate_task(&task_trimmed, Some(&task_label), isolation.as_deref())
             .await?;
 
         let record = DelegatedTaskRecord {
@@ -1022,7 +1031,12 @@ impl VoiceConversationManager {
             Some(id) => archive::find_session_record(&dir, id)?,
             None => self.save_current_session_record()?,
         };
-        let snapshot = archive::create_immutable_snapshot(&dir, Path::new(&record.path))?;
+        let snapshot = crate::settings::with_disk_job_settings(|| {
+            if crate::settings::get_settings(&self.app).privacy_mode_ram_only {
+                return Err("Voice sessions are not saved while RAM-only mode is on".into());
+            }
+            archive::create_immutable_snapshot(&dir, Path::new(&record.path))
+        })?;
         if target == "wiki" {
             // Archive IDs already use a slug with a timestamp and optional sequence suffix.
             let summary = preview_wiki_ingest(&snapshot, &record.id).await?;
@@ -1058,8 +1072,12 @@ impl VoiceConversationManager {
                     return Err("Hermes is disabled in Voice Mode settings".into());
                 }
                 Arc::new(HermesBridge::new(
-                    resolve_hermes_connection(settings.voice_hermes_url.as_deref(), None)
-                        .map_err(|err| format!("Hermes Gateway is unavailable: {err}"))?,
+                    crate::voice::hermes_bridge::resolve_hermes_connection_for(
+                        settings.voice_hermes_url.as_deref(),
+                        None,
+                        settings.voice_hermes_url.as_deref(),
+                    )
+                    .map_err(|err| format!("Hermes Gateway is unavailable: {err}"))?,
                 )?)
             }
         };
@@ -1273,7 +1291,9 @@ impl VoiceConversationManager {
         let message = format!(
             "Here is the brainstorm plan and diagrams from Handy Voice Mode:\n\n{markdown}"
         );
-        bridge.send_message(&thread_id, &message, "auto").await?;
+        bridge
+            .send_message(&thread_id, &redact_outbound(&self.app, &message), "auto")
+            .await?;
         Ok(format!("Sent plan and diagrams to T3 thread {thread_id}."))
     }
 
@@ -1624,6 +1644,76 @@ async fn preview_wiki_ingest(snapshot_path: &Path, safe_slug: &str) -> Result<St
     ))
 }
 
+fn confined_plan_path(
+    app: &EngineContext,
+    requested: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    let app_data = crate::portable::app_data_dir(app).map_err(|err| err.to_string())?;
+    let candidate = match requested.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(requested) => {
+            let path = PathBuf::from(requested);
+            if path.is_absolute() {
+                path
+            } else {
+                app_data.join(path)
+            }
+        }
+        None => default_plan_path(Some(&app_data))
+            .ok_or_else(|| "Voice plan path is unavailable".to_string())?,
+    };
+    confine_plan_path(&app_data, &candidate).map(Some)
+}
+
+fn confine_plan_path(app_data: &Path, candidate: &Path) -> Result<PathBuf, String> {
+    if candidate
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err("Voice plan path must stay inside Handy application data".into());
+    }
+    if std::fs::symlink_metadata(app_data)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Voice plan path must stay inside Handy application data".into());
+    }
+    let resolved = resolve_existing_prefix(candidate)?;
+    if resolved.starts_with(app_data) || candidate.starts_with(app_data) {
+        Ok(candidate.to_path_buf())
+    } else {
+        Err("Voice plan path must stay inside Handy application data".into())
+    }
+}
+
+fn resolve_existing_prefix(path: &Path) -> Result<PathBuf, String> {
+    let mut existing = path.to_path_buf();
+    let mut suffix = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut resolved = existing
+        .canonicalize()
+        .map_err(|err| format!("Could not resolve voice plan path: {err}"))?;
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn redact_outbound(app: &EngineContext, text: &str) -> String {
+    if crate::settings::get_settings(app).redact_secrets_before_llm {
+        crate::audio_toolkit::text::hide_secrets(text)
+    } else {
+        text.to_owned()
+    }
+}
+
 fn sessions_dir(app: &EngineContext) -> Result<PathBuf, String> {
     let app_data = crate::portable::app_data_dir(app).map_err(|err| err.to_string())?;
     Ok(archive::default_sessions_dir(Some(&app_data)))
@@ -1648,6 +1738,19 @@ fn save_archive_locked(
         return Err("There is no voice session content to save".into());
     }
     let dir = sessions_dir(app)?;
+    crate::settings::with_disk_job_settings(|| {
+        if crate::settings::get_settings(app).privacy_mode_ram_only {
+            return Err("Voice sessions are not saved while RAM-only mode is on".into());
+        }
+        save_archive_record(app, st, &dir)
+    })
+}
+
+fn save_archive_record(
+    _app: &EngineContext,
+    st: &mut ConvoInner,
+    dir: &Path,
+) -> Result<VoiceSessionRecordSummary, String> {
     let snapshot = VoiceSessionSnapshot {
         created_at_ms: if st.started_at_ms == 0 {
             chrono::Utc::now().timestamp_millis()
@@ -1670,7 +1773,10 @@ fn save_archive_locked(
 }
 
 fn archive_on_stop(app: &EngineContext, st: &mut ConvoInner) {
-    if st.archived_on_stop || !has_archive_content(st) {
+    if st.archived_on_stop
+        || !has_archive_content(st)
+        || crate::settings::get_settings(app).privacy_mode_ram_only
+    {
         return;
     }
     match save_archive_locked(app, st) {
@@ -1793,7 +1899,10 @@ fn run_turn_async(
         // Pure T3 mode (no fast Voice LLM configured): forward turn directly to T3 thread.
         if provider_id_opt.as_deref() == Some("t3_code") {
             if let Some((bridge, thread_id)) = t3_target {
-                if let Err(err) = bridge.send_message(&thread_id, &user_text, "auto").await {
+                if let Err(err) = bridge
+                    .send_message(&thread_id, &redact_outbound(&app, &user_text), "auto")
+                    .await
+                {
                     set_error(&app, &inner, &epoch, turn_epoch, err);
                     return;
                 }
@@ -1836,7 +1945,7 @@ fn run_turn_async(
                             {
                                 return;
                             }
-                            apply_plan_patches_locked(&mut st, patches);
+                            apply_plan_patches_locked(&app, &mut st, patches);
                             st.history.record_assistant_turn(spoken, false);
                             push_transcript_locked(
                                 &mut st,
@@ -1905,13 +2014,19 @@ fn run_turn_async(
         if !effective_system.trim().is_empty() {
             messages.push(json!({
                 "role": "system",
-                "content": effective_system,
+                "content": redact_outbound(&app, &effective_system),
             }));
         }
+        let redact = crate::settings::get_settings(&app).redact_secrets_before_llm;
         for turn in turns {
+            let content = if redact {
+                crate::audio_toolkit::text::hide_secrets(&turn.content)
+            } else {
+                turn.content.clone()
+            };
             messages.push(json!({
                 "role": turn.role,
-                "content": turn.content,
+                "content": content,
             }));
         }
 
@@ -2014,7 +2129,13 @@ fn run_turn_async(
                     .filter(|message| message["role"] == "system")
                     .and_then(|message| message["content"].as_str());
                 bridge
-                    .stream_turn(&user_text, prompt, "handy-voice-direct", &cancel, on_delta)
+                    .stream_turn(
+                        &redact_outbound(&app, &user_text),
+                        prompt,
+                        "handy-voice-direct",
+                        &cancel,
+                        on_delta,
+                    )
                     .await
                     .map(|text| StreamTurnResult {
                         text,
@@ -2080,7 +2201,7 @@ fn run_turn_async(
                         messages.push(json!({
                             "role": "tool",
                             "tool_call_id": tc.id,
-                            "content": tool_out,
+                            "content": redact_outbound(&app, &tool_out),
                         }));
                     }
                 }
@@ -2159,7 +2280,7 @@ fn run_turn_async(
                     {
                         return;
                     }
-                    apply_plan_patches_locked(&mut st, patches);
+                    apply_plan_patches_locked(&app, &mut st, patches);
                     st.history.record_assistant_turn(spoken.clone(), false);
                     if !spoken.trim().is_empty() {
                         push_transcript_locked(&mut st, "assistant", spoken, false, tools_used);
@@ -2279,7 +2400,11 @@ fn push_transcript_locked(
     });
 }
 
-pub(crate) fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPatch>) {
+pub(crate) fn apply_plan_patches_locked(
+    app: &EngineContext,
+    st: &mut ConvoInner,
+    patches: Vec<PlanPatch>,
+) {
     let mut changed = false;
     for patch in patches {
         changed |= st.plan.apply_patch(patch);
@@ -2287,9 +2412,16 @@ pub(crate) fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPa
     if changed {
         st.document_revision += 1;
         if let Some(path) = &st.plan_path {
-            if let Err(err) = st.plan.save_atomic(path) {
-                warn!("Failed saving living plan: {err}");
-            }
+            crate::settings::with_disk_job_settings(|| {
+                if !crate::settings::get_settings(app).privacy_mode_ram_only {
+                    if let Err(err) = crate::portable::app_data_dir(app)
+                        .map_err(|err| err.to_string())
+                        .and_then(|app_data| st.plan.save_atomic_under(path, Some(&app_data)))
+                    {
+                        warn!("Failed saving living plan: {err}");
+                    }
+                }
+            });
         }
     }
 }
@@ -2456,6 +2588,7 @@ mod tests {
             .handoff_markdown
             .contains("graph TD"));
         apply_plan_patches_locked(
+            &crate::runtime::Backend::new(),
             &mut st,
             vec![PlanPatch {
                 goal: Some("ship".into()),

@@ -17,6 +17,19 @@ use super::{
 const MAX_TOOL_OUTPUT_CHARS: usize = 4000;
 const MAX_READ_LINES: usize = 120;
 
+fn redact_tool_text(ctx: &VoiceToolContext, text: &str) -> String {
+    let redact = ctx
+        .convo
+        .as_ref()
+        .map(|convo| crate::settings::get_settings(&convo.app).redact_secrets_before_llm)
+        .unwrap_or(true);
+    if redact {
+        crate::audio_toolkit::text::hide_secrets(text)
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Context passed into each Voice Brain tool invocation.
 pub struct VoiceToolContext {
     pub convo: Option<Arc<VoiceConversationManager>>,
@@ -342,7 +355,7 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
             } else if let Some(tid) = thread_id {
                 match get_or_create_bridge(ctx) {
                     Ok(bridge) => bridge
-                        .send_message(&tid, message, "auto")
+                        .send_message(&tid, &redact_tool_text(ctx, message), "auto")
                         .await
                         .map(|_| format!("Sent to T3 thread {tid}.")),
                     Err(e) => Err(e),
@@ -382,10 +395,14 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
                     })
             } else {
                 match get_or_create_bridge(ctx) {
-                    Ok(bridge) => bridge
-                        .delegate_task(&task, label.as_deref(), isolation.as_deref())
-                        .await
-                        .map(|h| format!("Delegated background task (id={}).", h.task_id)),
+                    Ok(bridge) => {
+                        let task = redact_tool_text(ctx, &task);
+                        let label = label.map(|value| redact_tool_text(ctx, &value));
+                        bridge
+                            .delegate_task(&task, label.as_deref(), isolation.as_deref())
+                            .await
+                            .map(|h| format!("Delegated background task (id={}).", h.task_id))
+                    }
                     Err(e) => Err(e),
                 }
             }
@@ -440,7 +457,7 @@ pub async fn execute_tool(name: &str, raw_args: &str, ctx: &VoiceToolContext) ->
     };
 
     match result {
-        Ok(out) => truncate_output(out),
+        Ok(out) => truncate_output(redact_tool_text(ctx, &out)),
         Err(err) => format!("Tool error: {err}"),
     }
 }
@@ -492,13 +509,13 @@ async fn execute_hermes_tool(
     };
     match name {
         "ask_hermes" => {
-            let prompt = field("prompt");
+            let prompt = redact_tool_text(ctx, field("prompt"));
             if prompt.is_empty() {
                 return Err("prompt must not be empty".into());
             }
             bridge
                 .ask_turn(
-                    prompt,
+                    &prompt,
                     Some(SPOKEN_PROMPT),
                     super::hermes_bridge::HYBRID_SESSION_KEY,
                     &ctx.cancel,
@@ -513,7 +530,7 @@ async fn execute_hermes_tool(
             let record = convo
                 .delegate_hermes_task(
                     bridge.clone(),
-                    field("task"),
+                    &redact_tool_text(ctx, field("task")),
                     Some(field("label")),
                     &ctx.cancel,
                 )

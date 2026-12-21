@@ -2,7 +2,7 @@ use super::model_capabilities::{
     CapabilityProbe, CapabilityProber, Compatibility, GgufHeaderProber,
 };
 use crate::runtime::Backend as EngineContext;
-use crate::settings::{get_settings, write_settings};
+use crate::settings::get_settings;
 use anyhow::Result;
 use hf_hub::api::tokio::{ApiBuilder, CancellationToken, Progress};
 use hf_hub::{Cache, Repo, RepoType};
@@ -1496,8 +1496,12 @@ impl ModelManager {
                     "Selected model '{}' is not available on disk; clearing selection",
                     settings.selected_model
                 );
-                settings.selected_model = String::new();
-                write_settings(&self.app_handle, settings.clone());
+                let unavailable = settings.selected_model.clone();
+                settings = crate::settings::mutate_settings(&self.app_handle, |current| {
+                    if current.selected_model == unavailable {
+                        current.selected_model.clear();
+                    }
+                });
             }
         }
 
@@ -1522,10 +1526,12 @@ impl ModelManager {
                     available_model.id, available_model.name
                 );
 
-                // Update settings with the selected model
-                let mut updated_settings = settings;
-                updated_settings.selected_model = available_model.id.clone();
-                write_settings(&self.app_handle, updated_settings);
+                let selected = available_model.id.clone();
+                crate::settings::mutate_settings(&self.app_handle, |current| {
+                    if current.selected_model.is_empty() {
+                        current.selected_model = selected;
+                    }
+                });
 
                 info!("Successfully auto-selected model: {}", available_model.id);
             }

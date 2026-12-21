@@ -15,6 +15,10 @@ mod dictation_history;
 mod dictation_perf;
 pub mod editor;
 pub use handy_engine_supervisor as engine_supervisor;
+
+pub fn control_api_diarize_worker() -> i32 {
+    control_api::run_diarize_worker()
+}
 pub(crate) mod events;
 mod helpers;
 mod history_learning;
@@ -538,6 +542,7 @@ pub fn run(cli_args: CliArgs) -> anyhow::Result<i32> {
     let tm = app.state::<Arc<TranscriptionManager>>().clone();
     std::thread::spawn(move || managers::transcription::report_compute_devices(&tm));
     let code = app.run_until_exit();
+    control_api::stop();
     control_api::stop_ui_ipc();
     if let Some(runtime) = app.try_state::<Arc<editor::EditorRuntime>>() {
         runtime::block_on(runtime.shutdown());

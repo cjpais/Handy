@@ -340,6 +340,8 @@ final class HudState {
             secureDismissed = false
             recordingStart = nil
             snapshot.dictation = nil
+            snapshot.noticeCode = nil
+            snapshot.noticeCleared = true
             cancelCompletion()
             resetAudio()
         }

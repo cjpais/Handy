@@ -8,6 +8,10 @@ mod ui_ipc;
 
 pub(crate) use ui_ipc::{start as start_ui_ipc, stop as stop_ui_ipc};
 
+pub(crate) fn run_diarize_worker() -> i32 {
+    ui_ipc::run_diarize_worker()
+}
+
 use self::http::{ApiError, Request, Response};
 use crate::runtime::Backend;
 use operations::{Control, Operation};
@@ -18,10 +22,7 @@ use std::{
     io::{self, Read, Write},
     net::Ipv4Addr,
     path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -30,8 +31,31 @@ use tokio::{
     time::timeout,
 };
 
-static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
 static DISABLE_EPOCH: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
+static SHUTDOWN_TX: std::sync::OnceLock<watch::Sender<bool>> = std::sync::OnceLock::new();
+static DISCOVERY_PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+struct ListenerState {
+    desired: Option<(Backend, u16)>,
+    generation: u64,
+    running: bool,
+}
+
+static LISTENER: std::sync::Mutex<ListenerState> = std::sync::Mutex::new(ListenerState {
+    desired: None,
+    generation: 0,
+    running: false,
+});
+
+fn listener_state() -> std::sync::MutexGuard<'static, ListenerState> {
+    LISTENER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn shutdown_tx() -> &'static watch::Sender<bool> {
+    SHUTDOWN_TX.get_or_init(|| watch::channel(false).0)
+}
 
 fn disable_epoch_tx() -> &'static watch::Sender<u64> {
     DISABLE_EPOCH.get_or_init(|| watch::channel(0).0)
@@ -129,12 +153,8 @@ fn publish_discovery(dir: &Path, authority: &str) -> anyhow::Result<String> {
     Ok(discovery.token)
 }
 
-/// Start the loopback listener after the desktop managers have been registered.
-pub(crate) fn start(app: Backend, configured_port: u16) {
-    if LISTENER_RUNNING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let port = std::env::var("HANDY_CONTROL_PORT")
+fn configured_control_port(configured_port: u16) -> u16 {
+    std::env::var("HANDY_CONTROL_PORT")
         .ok()
         .and_then(|value| match value.parse() {
             Ok(port) => Some(port),
@@ -143,13 +163,86 @@ pub(crate) fn start(app: Backend, configured_port: u16) {
                 None
             }
         })
-        .unwrap_or(configured_port);
-    crate::runtime::spawn(async move {
-        if let Err(error) = serve(app, port).await {
-            log::warn!("Control API stopped: {error}");
+        .unwrap_or(configured_port)
+}
+
+fn spawn_desired_listener() {
+    let (app, port, generation) = {
+        let mut state = listener_state();
+        if state.running {
+            return;
         }
-        LISTENER_RUNNING.store(false, Ordering::Release);
+        let Some((app, port)) = state.desired.clone() else {
+            return;
+        };
+        state.running = true;
+        (app, port, state.generation)
+    };
+    crate::runtime::spawn(async move {
+        let failed = match serve(app, port, generation).await {
+            Ok(()) => false,
+            Err(error) => {
+                log::warn!("Control API stopped: {error}");
+                true
+            }
+        };
+        let should_restart = {
+            let mut state = listener_state();
+            state.running = false;
+            state.desired.is_some()
+        };
+        if should_restart {
+            if failed {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            spawn_desired_listener();
+        }
     });
+}
+
+/// Start the loopback listener after the desktop managers have been registered.
+pub(crate) fn start(app: Backend, configured_port: u16) {
+    {
+        let mut state = listener_state();
+        state.generation = state.generation.wrapping_add(1);
+        state.desired = Some((app, configured_control_port(configured_port)));
+        shutdown_tx().send_replace(false);
+    }
+    spawn_desired_listener();
+}
+
+fn remove_discovery_if_stopped() {
+    let state = listener_state();
+    if state.desired.is_some() {
+        return;
+    }
+    if let Some(path) = DISCOVERY_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub(crate) fn stop() {
+    let mut state = listener_state();
+    state.generation = state.generation.wrapping_add(1);
+    state.desired = None;
+    shutdown_tx().send_replace(true);
+    if let Some(path) = DISCOVERY_PATH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        let _ = fs::remove_file(path);
+    }
+    drop(state);
+}
+
+pub(crate) fn restart(app: Backend, configured_port: u16) {
+    stop();
+    start(app, configured_port);
 }
 
 async fn bind(port: u16) -> io::Result<TcpListener> {
@@ -161,23 +254,71 @@ async fn bind(port: u16) -> io::Result<TcpListener> {
     }
 }
 
-async fn serve(app: Backend, port: u16) -> anyhow::Result<()> {
+pub(super) fn listener_should_stop(generation: u64) -> bool {
+    let state = listener_state();
+    state.desired.is_none() || state.generation != generation
+}
+
+async fn serve(app: Backend, port: u16, generation: u64) -> anyhow::Result<()> {
     let listener = bind(port).await?;
     let authority: Arc<str> = listener.local_addr()?.to_string().into();
     let dir = crate::portable::app_data_dir(&app)?;
     let publish_authority = authority.clone();
-    let token: Arc<str> =
-        tokio::task::spawn_blocking(move || publish_discovery(&dir, &publish_authority))
-            .await??
-            .into();
+    let publish_dir = dir.clone();
+    let published = tokio::task::spawn_blocking(move || {
+        let state = listener_state();
+        if state.desired.is_none() || state.generation != generation {
+            return Ok(None);
+        }
+        *DISCOVERY_PATH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(publish_dir.join("control_api.json"));
+        publish_discovery(&publish_dir, &publish_authority).map(Some)
+    })
+    .await??;
+    let Some(token) = published else {
+        log::info!("Control API listener stopping");
+        return Ok(());
+    };
+    let token: Arc<str> = token.into();
     log::info!("Control API listening at http://{authority}");
+    if listener_should_stop(generation) {
+        remove_discovery_if_stopped();
+        log::info!("Control API listener stopping");
+        return Ok(());
+    }
 
     let control = Arc::new(Control::new(app));
     let connections = Arc::new(Semaphore::new(32));
     let sse_connections = Arc::new(Semaphore::new(sse::SSE_CAPACITY));
+    let mut shutdown = shutdown_tx().subscribe();
+    if listener_should_stop(generation) {
+        log::info!("Control API listener stopping");
+        return Ok(());
+    }
     loop {
-        let permit = connections.clone().acquire_owned().await?;
-        let (mut socket, _) = listener.accept().await?;
+        let permit = tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_err() || listener_should_stop(generation) {
+                    log::info!("Control API listener stopping");
+                    return Ok(());
+                }
+                continue;
+            }
+            permit = connections.clone().acquire_owned() => permit?,
+        };
+        let accepted = tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_err() || listener_should_stop(generation) {
+                    log::info!("Control API listener stopping");
+                    return Ok(());
+                }
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        let (mut socket, _) = accepted?;
         let (control, token, authority, sse_connections) = (
             control.clone(),
             token.clone(),
@@ -202,9 +343,29 @@ async fn serve(app: Backend, port: u16) -> anyhow::Result<()> {
                         return;
                     }
                 };
+            if listener_should_stop(generation) {
+                let _ = timeout(
+                    IO_TIMEOUT,
+                    Response::from(ApiError(503, "Control API restarted".into()))
+                        .write(&mut socket),
+                )
+                .await;
+                return;
+            }
 
             if is_events_request(&request) {
-                handle_events(socket, permit, sse_connections, control, request).await;
+                if listener_should_stop(generation) {
+                    return;
+                }
+                handle_events(
+                    socket,
+                    permit,
+                    sse_connections,
+                    control,
+                    request,
+                    generation,
+                )
+                .await;
                 return;
             }
 
@@ -232,6 +393,7 @@ async fn handle_events(
     sse_connections: Arc<Semaphore>,
     control: Arc<Control>,
     request: Request,
+    generation: u64,
 ) {
     if request.method != "GET" {
         sse::write_error(&mut socket, ApiError(405, "Method Not Allowed".into())).await;
@@ -256,7 +418,7 @@ async fn handle_events(
             return;
         }
     };
-    sse::serve_events(&mut socket, &control, bus, sse_permit).await;
+    sse::serve_events(&mut socket, &control, bus, sse_permit, generation).await;
 }
 
 async fn route(control: &Control, request: Request) -> Response {
@@ -285,10 +447,15 @@ async fn route(control: &Control, request: Request) -> Response {
     }
 
     match rest_operation(&request, path, query) {
-        Ok((operation, arguments)) => match control.run(operation, arguments).await {
-            Ok(value) => Response::json(operation.success_status(), value),
-            Err(error) => error.into(),
-        },
+        Ok((operation, arguments)) => {
+            if operation.requires_ui_ipc() {
+                return ApiError(404, "Endpoint not found".into()).into();
+            }
+            match control.run(operation, arguments).await {
+                Ok(value) => Response::json(operation.success_status(), value),
+                Err(error) => error.into(),
+            }
+        }
         Err(error) => error.into(),
     }
 }
@@ -893,6 +1060,44 @@ mod tests {
             rest_operation(&request, "/v1/voice/ui-state", "cursor=1.2.3.4").unwrap(),
             (Operation::VoiceUiState, json!({"cursor": "1.2.3.4"}))
         );
+    }
+
+    #[test]
+    fn public_rest_hides_ui_only_operations() {
+        for (method, path, body) in [
+            (
+                "POST",
+                "/v1/voice/approvals/respond",
+                r#"{"task_id":"t","approval_id":"a","decision":"once"}"#,
+            ),
+            ("POST", "/v1/voice/plan/send-t3", "{}"),
+            ("DELETE", "/v1/history/7", ""),
+            ("GET", "/v1/history/7/audio-path", ""),
+            ("DELETE", "/v1/models/tiny", ""),
+            ("DELETE", "/v1/models/retired/old-model", ""),
+        ] {
+            let request = Request {
+                method: method.into(),
+                target: path.into(),
+                headers: Default::default(),
+                body: body.as_bytes().to_vec(),
+            };
+            let (operation, _) = rest_operation(&request, path, "").unwrap();
+            assert!(
+                operation.requires_ui_ipc(),
+                "{method} {path} must stay on private UI IPC"
+            );
+        }
+        let status = Request {
+            method: "GET".into(),
+            target: "/v1/status".into(),
+            headers: Default::default(),
+            body: vec![],
+        };
+        assert!(!rest_operation(&status, "/v1/status", "")
+            .unwrap()
+            .0
+            .requires_ui_ipc());
     }
 
     #[tokio::test]

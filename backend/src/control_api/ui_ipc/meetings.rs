@@ -28,6 +28,8 @@ static MODEL_DOWNLOAD: Mutex<Option<CancellationToken>> = Mutex::new(None);
 static MODEL_DOWNLOAD_FAILED: AtomicBool = AtomicBool::new(false);
 static SPEAKERS: Mutex<Option<Work>> = Mutex::new(None);
 static NOTES: Mutex<Option<Work>> = Mutex::new(None);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static DIARIZE_PID: Mutex<Option<u32>> = Mutex::new(None);
 
 struct Work {
     id: i64,
@@ -258,9 +260,15 @@ fn is_running(slot: &Mutex<Option<Work>>, id: i64) -> bool {
 }
 
 fn start(slot: &Mutex<Option<Work>>, id: i64) -> Result<CancellationToken, ApiError> {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err(ApiError(503, "Meeting analysis is shutting down.".into()));
+    }
     let mut work = slot
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err(ApiError(503, "Meeting analysis is shutting down.".into()));
+    }
     if work.is_some() {
         return Err(ApiError(409, "Another meeting analysis is running.".into()));
     }
@@ -270,6 +278,50 @@ fn start(slot: &Mutex<Option<Work>>, id: i64) -> Result<CancellationToken, ApiEr
         cancel: cancel.clone(),
     });
     Ok(cancel)
+}
+
+pub(super) fn cancel_all() {
+    SHUTTING_DOWN.store(true, Ordering::Release);
+    for slot in [&SPEAKERS, &NOTES] {
+        if let Some(work) = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            work.cancel.cancel();
+        }
+    }
+    if let Some(download) = MODEL_DOWNLOAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        download.cancel();
+    }
+    // The worker owns child kill/reap. Shutdown only waits for that slot to clear
+    // so a reused PID cannot receive SIGTERM.
+    for _ in 0..100 {
+        let busy = SPEAKERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+            || NOTES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
+            || MODEL_DOWNLOAD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
+            || DIARIZE_PID
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some();
+        if !busy {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 fn cancel(slot: &Mutex<Option<Work>>, id: i64) {
@@ -324,9 +376,15 @@ pub(super) async fn dispatch(
             }));
         }
         ("POST", "/model/download") => {
+            if SHUTTING_DOWN.load(Ordering::Acquire) {
+                return Err(ApiError(503, "Meeting analysis is shutting down.".into()));
+            }
             let mut download = MODEL_DOWNLOAD
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if SHUTTING_DOWN.load(Ordering::Acquire) {
+                return Err(ApiError(503, "Meeting analysis is shutting down.".into()));
+            }
             if download.is_none() {
                 let cancel = CancellationToken::new();
                 MODEL_DOWNLOAD_FAILED.store(false, Ordering::Relaxed);
@@ -612,7 +670,122 @@ async fn import(app: &Backend, path: PathBuf, args: Import) -> Result<Value, Api
     Ok(json!({"history_id": id}))
 }
 
+pub(super) fn run_diarize_worker() -> i32 {
+    let mut args = std::env::args().skip(2);
+    let (Some(model), Some(audio)) = (args.next(), args.next()) else {
+        eprintln!("error: --diarize-worker requires model and audio paths");
+        return 2;
+    };
+    match diarize_in_process(Path::new(&model), Path::new(&audio), &CancelToken::new()) {
+        Ok(turns) => match serde_json::to_string(&turns) {
+            Ok(json) => {
+                println!("{json}");
+                0
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                1
+            }
+        },
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            1
+        }
+    }
+}
+
 fn diarize(model: &Path, audio: &Path, cancel: &CancelToken) -> Result<Vec<MeetingSpeakerTurn>> {
+    if cfg!(test) {
+        return diarize_in_process(model, audio, cancel);
+    }
+    let exe = std::env::current_exe().context("Could not locate handy-engine")?;
+    let mut child = std::process::Command::new(exe)
+        .arg("--diarize-worker")
+        .arg(model)
+        .arg(audio)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("Could not start diarization worker")?;
+    let child_pid = child.id();
+    *DIARIZE_PID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child_pid);
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        if let Some(mut pipe) = stdout {
+            use std::io::Read;
+            let _ = pipe.read_to_string(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        if let Some(mut pipe) = stderr {
+            use std::io::Read;
+            let _ = pipe.read_to_string(&mut buf);
+        }
+        buf
+    });
+    let result = loop {
+        if cancel.is_cancelled() {
+            let _ = child.kill();
+            match child.wait() {
+                Ok(_) => clear_diarize_pid(child_pid),
+                Err(error) => {
+                    break Err(anyhow::anyhow!(
+                        "Diarization cancelled but worker was not reaped: {error}"
+                    ));
+                }
+            }
+            let _ = stdout_reader.join();
+            let _ = stderr_reader.join();
+            break Err(anyhow::anyhow!("Diarization cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                clear_diarize_pid(child_pid);
+                let stdout = stdout_reader.join().unwrap_or_default();
+                let stderr = stderr_reader.join().unwrap_or_default();
+                break if status.success() {
+                    serde_json::from_str(stdout.trim()).context("Invalid diarization worker output")
+                } else {
+                    Err(anyhow::anyhow!(
+                        "Diarization worker failed: {}",
+                        stderr.trim()
+                    ))
+                };
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                if child.wait().is_ok() {
+                    clear_diarize_pid(child_pid);
+                }
+                break Err(error.into());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    result
+}
+
+fn clear_diarize_pid(pid: u32) {
+    let mut slot = DIARIZE_PID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *slot == Some(pid) {
+        *slot = None;
+    }
+}
+
+fn diarize_in_process(
+    model: &Path,
+    audio: &Path,
+    cancel: &CancelToken,
+) -> Result<Vec<MeetingSpeakerTurn>> {
     let samples = read_wav_samples(audio)?;
     ensure!(
         !samples.is_empty() && !cancel.is_cancelled(),

@@ -116,6 +116,13 @@ impl LivingPlanDocument {
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
+        self.save_atomic_under(path, None)
+    }
+
+    pub fn save_atomic_under(&self, path: &Path, root: Option<&Path>) -> Result<(), String> {
+        if let Some(root) = root {
+            return self.save_confined(path, root);
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| {
                 format!("Failed creating plan directory '{}': {e}", parent.display())
@@ -132,6 +139,24 @@ impl LivingPlanDocument {
         tmp.persist(path)
             .map_err(|e| format!("Failed persisting plan '{}': {}", path.display(), e.error))?;
         Ok(())
+    }
+
+    fn save_confined(&self, path: &Path, root: &Path) -> Result<(), String> {
+        if path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return Err("Voice plan path must stay inside Handy application data".into());
+        }
+        #[cfg(unix)]
+        {
+            save_confined_unix(self.to_markdown().as_bytes(), path, root)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, root);
+            Err("Confined plan writes require Unix".into())
+        }
     }
 }
 
@@ -151,6 +176,154 @@ fn push_unique(target: &mut Vec<String>, items: Vec<String>) -> bool {
         }
     }
     changed
+}
+
+fn confine_under_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err("Voice plan path must stay inside Handy application data".into());
+    }
+    let root = root.to_path_buf();
+    let mut existing = path.to_path_buf();
+    let mut suffix = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut resolved = existing
+        .canonicalize()
+        .map_err(|err| format!("Could not resolve voice plan path: {err}"))?;
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    if resolved.starts_with(&root) {
+        Ok(resolved)
+    } else {
+        Err("Voice plan path must stay inside Handy application data".into())
+    }
+}
+
+#[cfg(unix)]
+fn save_confined_unix(contents: &[u8], path: &Path, root: &Path) -> Result<(), String> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::FromRawFd;
+
+    let filename = path
+        .file_name()
+        .ok_or_else(|| "Voice plan path must stay inside Handy application data".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Voice plan path must stay inside Handy application data".to_string())?;
+    let parent_rel = parent
+        .strip_prefix(root)
+        .map_err(|_| "Voice plan path must stay inside Handy application data".to_string())?;
+
+    struct DirFd(i32);
+    impl Drop for DirFd {
+        fn drop(&mut self) {
+            if self.0 >= 0 {
+                unsafe {
+                    libc::close(self.0);
+                }
+            }
+        }
+    }
+    let mut components = Vec::new();
+    for component in parent_rel.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err("Voice plan path must stay inside Handy application data".into());
+        };
+        components.push(
+            CString::new(name.as_bytes()).map_err(|_| {
+                "Voice plan path must stay inside Handy application data".to_string()
+            })?,
+        );
+    }
+    let dest = CString::new(filename.as_bytes())
+        .map_err(|_| "Voice plan path must stay inside Handy application data".to_string())?;
+    let root_c = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| "Handy application data path is invalid".to_string())?;
+    let mut dirfd = DirFd(unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+        )
+    });
+    if dirfd.0 < 0 {
+        return Err("Could not open Handy application data".into());
+    }
+    for name in &components {
+        let created = unsafe { libc::mkdirat(dirfd.0, name.as_ptr(), 0o700) };
+        if created < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(format!("Failed creating plan directory: {err}"));
+            }
+        }
+        let next = unsafe {
+            libc::openat(
+                dirfd.0,
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+            )
+        };
+        if next < 0 {
+            return Err("Voice plan path must stay inside Handy application data".into());
+        }
+        dirfd = DirFd(next);
+    }
+
+    let tmp_name = CString::new(format!(
+        ".handy-plan-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ))
+    .map_err(|_| "Could not create temp plan file".to_string())?;
+    let tmpfd = unsafe {
+        libc::openat(
+            dirfd.0,
+            tmp_name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW,
+            0o600,
+        )
+    };
+    if tmpfd < 0 {
+        return Err(format!(
+            "Failed creating temp plan file: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut tmp = unsafe { std::fs::File::from_raw_fd(tmpfd) };
+    if let Err(error) = tmp.write_all(contents).and_then(|_| tmp.sync_all()) {
+        drop(tmp);
+        unsafe {
+            libc::unlinkat(dirfd.0, tmp_name.as_ptr(), 0);
+        }
+        return Err(format!("Failed writing plan markdown: {error}"));
+    }
+    drop(tmp);
+    let renamed = unsafe { libc::renameat(dirfd.0, tmp_name.as_ptr(), dirfd.0, dest.as_ptr()) };
+    if renamed < 0 {
+        unsafe {
+            libc::unlinkat(dirfd.0, tmp_name.as_ptr(), 0);
+        }
+        return Err(format!(
+            "Failed persisting plan: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
 }
 
 fn write_section(out: &mut String, heading: &str, items: &[String]) {

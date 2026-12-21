@@ -8,10 +8,11 @@ use log::{debug, error, warn};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub fn init_shortcuts(app: &Backend) {
-    if let Err(error) = handy_keys::init_shortcuts(app) {
+pub fn init_shortcuts(app: &Backend) -> Result<(), String> {
+    handy_keys::init_shortcuts(app).map_err(|error| {
         error!("Failed to initialize handy-keys shortcuts: {error}");
-    }
+        error.to_string()
+    })
 }
 
 /// Whether the recording lifecycle currently wants the cancel shortcut.

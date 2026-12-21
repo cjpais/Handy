@@ -68,12 +68,12 @@ enum NotchLayout {
         return 0
     }
 
-    static func activeScreen() -> NSScreen {
+    static func activeScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         if let match = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
             return match
         }
-        return NSScreen.main ?? NSScreen.screens[0]
+        return NSScreen.main ?? NSScreen.screens.first
     }
 
     static func estimatedLineCount(_ text: String, charsPerLine: Int) -> Int {
@@ -287,7 +287,7 @@ final class NotchPanelController {
 
     func relayout(state: HudState, animated: Bool) {
         guard visible || state.shouldShowHud else { return }
-        let screen = NotchLayout.activeScreen()
+        guard let screen = NotchLayout.activeScreen() else { return }
         let hasNotch = NotchLayout.hasHardwareNotch(screen)
         let inset = hasNotch ? NotchLayout.notchInset(for: screen) : 0
         if chrome.hasNotch != hasNotch {
@@ -400,7 +400,7 @@ final class NotchPanelController {
 
     private func followMouseIfNeeded(state: HudState) {
         guard visible, !hiding else { return }
-        let screen = NotchLayout.activeScreen()
+        guard let screen = NotchLayout.activeScreen() else { return }
         if lastScreenFrame == screen.frame { return }
         relayout(state: state, animated: false)
     }

@@ -33,18 +33,18 @@ pub fn cancel_current_operation(app: &Backend) {
         }
     }
 
+    // Signal transcription cancel before recording teardown so an in-flight
+    // HTTP upload cannot start while mute restore or capture drain is blocking.
+    let tm = app.state::<Arc<TranscriptionManager>>();
+    tm.cancel_stream();
+    tm.cancel_transcription();
+
     // Cancel any ongoing recording
     let audio_manager = app.state::<Arc<AudioRecordingManager>>();
     let recording_was_active = audio_manager.is_recording();
     audio_manager.cancel_recording();
     crate::actions::clear_dictation_session();
     shortcut::unregister_cancel_shortcut(app);
-
-    // Abandon any live streaming transcription, and stop a transcription
-    // already in progress
-    let tm = app.state::<Arc<TranscriptionManager>>();
-    tm.cancel_stream();
-    tm.cancel_transcription();
 
     // Update tray icon and hide overlay
     set_tray_state(app, crate::tray::TrayIconState::Idle);
