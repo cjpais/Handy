@@ -493,13 +493,7 @@ async fn post_process_transcription(
     } else {
         user_message
     };
-    let native_message =
-        if settings.profile_formatting_prompt.is_some() && !system_prompt.is_empty() {
-            format!("{system_prompt}\n\n{user_message}").into()
-        } else {
-            user_message.clone()
-        };
-    if let Some(outcome) = native_editor_post_process(settings, &native_message, app).await {
+    if let Some(outcome) = native_editor_post_process(settings, &user_message, app).await {
         return restore_native_outcome(outcome, &placeholders);
     }
     run_output_model(settings, system_prompt, &user_message, false, &placeholders).await
