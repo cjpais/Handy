@@ -13,6 +13,7 @@ mod commands;
 mod control_api;
 mod dictation_history;
 mod dictation_perf;
+pub mod editor;
 pub mod engine_supervisor;
 pub(crate) mod events;
 mod helpers;
@@ -30,6 +31,7 @@ mod paste_tx;
 pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;
+pub mod secrets;
 mod secure_input;
 mod settings;
 mod shortcut;
