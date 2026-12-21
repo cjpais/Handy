@@ -259,7 +259,7 @@ struct PostProcessingView: View {
     @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @Bindable var state: PostProcessingState
+    @ViewState private var state: PostProcessingState
 
     init(
         model: MainWindowModel,
@@ -268,7 +268,7 @@ struct PostProcessingView: View {
     ) {
         self.model = model
         self.client = client
-        self.state = state
+        _state = State(initialValue: state)
     }
 
     var body: some View {
@@ -288,13 +288,9 @@ struct PostProcessingView: View {
         .sheet(isPresented: promptSheetBinding) {
             PromptEditorSheet(state: state, client: client)
         }
-        .task {
+        .task(id: model.visibleSection) {
+            guard model.visibleSection == .postProcessing else { return }
             await state.refresh(client: client)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                if Task.isCancelled { break }
-                await state.refreshEditorStatus(client: client)
-            }
         }
     }
 

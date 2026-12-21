@@ -74,11 +74,15 @@ struct SnapshotFixtures {
         recording.phase = "recording"
         recording.lang = "ru"
         recording.profile = "Cursor"
+        recording.dictation = DictationContext(postProcess: true, editor: true, local: true,
+                                                translateToEnglish: false,
+                                                startedAtMs: UInt64(Self.now.timeIntervalSince1970 - 7) * 1000)
         var live = recording
         live.partialText = "Подготовим примеры для новой версии Handy."
         live.translated = "Let’s prepare examples for the new version of Handy."
         var working = UiSnapshot.idle()
         working.phase = "processing"
+        working.dictation = recording.dictation
         var voice = UiSnapshot.idle()
         voice.voiceActive = true
         voice.voiceMode = "brainstorm"
@@ -125,6 +129,7 @@ struct SnapshotFixtures {
     private static func voiceState() -> VoiceUiState {
         var voice = VoiceUiState.idle()
         voice.active = true
+        voice.startedAtMs = Int64(now.timeIntervalSince1970 - 73) * 1000
         voice.activeMicrophone = "MacBook Pro"
         voice.inputLevel = 0.23
         voice.conversationState = "listening"
@@ -182,6 +187,22 @@ enum SnapshotRenderer {
                             size: size, scheme: scheme,
                             name: "main-\(name)-\(theme)", directory: directory)
             }
+            if dark {
+                fixtures.window.selectedSection = .voiceMode
+                try capture(MainWindowView(model: fixtures.window, client: client, snapshot: true),
+                            size: MainWindowController.minimumSize, scheme: scheme,
+                            name: "main-voice-compact", directory: directory)
+                fixtures.window.voice.uiState = .idle()
+                fixtures.window.voice.draft = ""
+                fixtures.window.voice.sessions = [
+                    VoiceSessionRecordSummary(id: "review", filename: "review.md", path: "review.md",
+                                              title: "Проверка диктовки и перевода", createdAtMs: Int64(SnapshotFixtures.now.timeIntervalSince1970) * 1000,
+                                              turnCount: 3, diagramCount: 1, mode: "brainstorm")
+                ]
+                try capture(MainWindowView(model: fixtures.window, client: client, snapshot: true),
+                            size: MainWindowController.initialSize, scheme: scheme,
+                            name: "main-voice-idle", directory: directory)
+            }
             fixtures.window.hud.apply(snapshot: fixtures.hudStates[0].snapshot)
             try capture(
                 MenuBarView(hud: fixtures.window.hud, menu: fixtures.menu, client: client, snapshotDate: SnapshotFixtures.now)
@@ -202,8 +223,8 @@ enum SnapshotRenderer {
         chrome.notchInset = 13
         return VStack(spacing: 16) {
             ForEach(Array(states.enumerated()), id: \.offset) { index, state in
-                NotchHudView(state: state, client: client, chrome: chrome)
-                    .frame(width: index == 1 ? 400 : 310, height: index == 1 ? 110 : index == 3 ? 61 : 53)
+                NotchHudView(state: state, client: client, chrome: chrome, snapshotDate: SnapshotFixtures.now)
+                    .frame(width: NotchLayout.hudSize(for: state).width, height: index == 1 ? 110 : index == 3 ? 61 : 53)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -89,7 +89,7 @@ struct DebugSettingsView: View {
     @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @Bindable var state: DebugState
+    @ViewState private var state: DebugState
 
     init(
         model: MainWindowModel,
@@ -98,7 +98,7 @@ struct DebugSettingsView: View {
     ) {
         self.model = model
         self.client = client
-        self.state = state
+        _state = State(initialValue: state)
     }
 
     var body: some View {
@@ -115,14 +115,13 @@ struct DebugSettingsView: View {
 
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
+        .task(id: model.visibleSection) {
+            guard model.visibleSection == .debug else { return }
             await state.refresh(client: client)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if Task.isCancelled { break }
-                await state.loadLogs(client: client)
-                await state.loadNotices(client: client)
-            }
+        }
+        .onChange(of: model.noticeRevision) {
+            guard model.visibleSection == .debug else { return }
+            Task { await state.loadNotices(client: client) }
         }
     }
 

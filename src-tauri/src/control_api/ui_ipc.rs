@@ -88,6 +88,7 @@ pub(crate) fn is_menubar_ready() -> bool {
 /// Drop native menu-bar ownership and restore the Tauri tray if it is enabled.
 pub(crate) fn release_native_menubar(app: &AppHandle) {
     MENUBAR_READY.store(false, Ordering::SeqCst);
+    crate::actions::set_post_process_paused(false);
     crate::tray::set_tray_visibility(app, crate::tray::tray_enabled_for(app));
 }
 
@@ -398,13 +399,33 @@ async fn dispatch_ui(
                 ready: bool,
             }
             let args: Ready = parse_body(&request.body)?;
-            MENUBAR_READY.store(args.ready, Ordering::SeqCst);
             if args.ready {
+                MENUBAR_READY.store(true, Ordering::SeqCst);
                 crate::tray::set_tray_visibility(app, false);
             } else {
-                crate::tray::set_tray_visibility(app, crate::tray::tray_enabled_for(app));
+                release_native_menubar(app);
             }
             Ok(json!({"ok": true, "ready": args.ready}))
+        }
+        ("POST", "/v1/ui/post-process-pause") => {
+            #[derive(Deserialize)]
+            struct Pause {
+                paused: bool,
+            }
+            let args: Pause = parse_body(&request.body)?;
+            crate::actions::set_post_process_paused(args.paused);
+            Ok(json!({"ok": true}))
+        }
+        ("GET", "/v1/ui/last-dictation") => {
+            let history = app
+                .state::<Arc<crate::managers::history::HistoryManager>>()
+                .inner()
+                .clone();
+            let entry = tokio::task::spawn_blocking(move || history.get_latest_completed_entry())
+                .await
+                .map_err(ApiError::internal)?
+                .map_err(ApiError::internal)?;
+            Ok(json!(entry))
         }
         ("POST", "/v1/ui/quit") => {
             let handle = app.clone();
@@ -417,6 +438,19 @@ async fn dispatch_ui(
                 handle.exit(0);
             });
             Ok(json!({"ok": true}))
+        }
+        ("GET", path) if path.starts_with("/v1/ui/voice/sessions/") => {
+            use crate::voice::archive;
+            let id = super::decode_path_id(&path["/v1/ui/voice/sessions/".len()..])?;
+            let data = crate::portable::app_data_dir(app).map_err(ApiError::internal)?;
+            tokio::task::spawn_blocking(move || {
+                let dir = archive::default_sessions_dir(Some(&data));
+                archive::read_session_body(&dir, &id)
+                    .map(Value::String)
+                    .map_err(|error| ApiError(404, error))
+            })
+            .await
+            .map_err(ApiError::internal)?
         }
         ("GET", "/v1/ui/permissions") => Ok(permission_status(app)),
         ("POST", "/v1/ui/permissions/request") => {

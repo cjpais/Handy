@@ -159,6 +159,7 @@ struct VoiceTranscriptItemDto: Codable, Equatable, Sendable, Identifiable {
 /// Matches `commands::voice::VoiceUiState`. Field names are the REST JSON keys.
 struct VoiceUiState: Codable, Equatable, Sendable {
     var active: Bool
+    var startedAtMs: Int64?
     var activeMicrophone: String?
     var inputLevel: Float
     var conversationState: String
@@ -194,6 +195,7 @@ struct VoiceUiState: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case active
         case activeMicrophone = "active_microphone"
+        case startedAtMs = "started_at_ms"
         case inputLevel = "input_level"
         case conversationState = "conversation_state"
         case mode
@@ -230,6 +232,7 @@ struct VoiceUiState: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? false
         activeMicrophone = try container.decodeIfPresent(String.self, forKey: .activeMicrophone)
+        startedAtMs = try container.decodeIfPresent(Int64.self, forKey: .startedAtMs)
         inputLevel = try container.decodeIfPresent(Float.self, forKey: .inputLevel) ?? 0
         conversationState = try container.decodeIfPresent(String.self, forKey: .conversationState) ?? "off"
         mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "brainstorm"
@@ -400,6 +403,14 @@ struct VoiceUiState: Codable, Equatable, Sendable {
     var activeTasks: [VoiceTaskDto] {
         tasks.filter { task in
             task.workState == "working" || task.pendingApproval != nil
+        }
+    }
+
+    var hasPlanContent: Bool {
+        if !planGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return planMarkdown.split(separator: "\n").contains {
+            let line = $0.trimmingCharacters(in: .whitespaces)
+            return !line.isEmpty && !line.hasPrefix("#")
         }
     }
 
@@ -864,6 +875,13 @@ extension ControlApiClient {
 
     func listVoiceSessions(limit: Int = 20) async throws -> [VoiceSessionRecordSummary] {
         try await phaseN4Get("/v1/voice/sessions?limit=\(limit)")
+    }
+
+    func readVoiceSession(id: String) async throws -> String {
+        guard let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            throw ControlApiError.invalidResponse
+        }
+        return try await phaseN4Get("/v1/ui/voice/sessions/\(encoded)")
     }
 
     func getPermissions() async throws -> PermissionsStatus {

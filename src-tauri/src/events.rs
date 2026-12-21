@@ -34,6 +34,8 @@ pub struct UiSnapshot {
     pub generation: u64,
     pub phase: String,
     pub recording_binding: Option<String>,
+    #[serde(default)]
+    pub dictation: Option<DictationContext>,
     pub profile: Option<String>,
     pub lang: Option<String>,
     pub overlay_state: Option<String>,
@@ -66,6 +68,15 @@ pub struct WindowRequest {
     pub target: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DictationContext {
+    pub post_process: bool,
+    pub editor: bool,
+    pub local: bool,
+    pub translate_to_english: bool,
+    pub started_at_ms: u64,
+}
+
 impl UiSnapshot {
     fn new(instance_id: String) -> Self {
         Self {
@@ -74,6 +85,7 @@ impl UiSnapshot {
             generation: 0,
             phase: "idle".into(),
             recording_binding: None,
+            dictation: None,
             profile: None,
             lang: None,
             overlay_state: None,
@@ -155,6 +167,10 @@ pub enum UiEvent {
     HistoryChanged,
     NoticesChanged,
     VoiceUiChanged,
+    VoiceDraft {
+        id: u64,
+        text: String,
+    },
     ModelStateChanged,
     ModelDownloadProgress {
         model_id: String,
@@ -181,6 +197,7 @@ impl UiEvent {
             Self::HistoryChanged => "history_changed",
             Self::NoticesChanged => "notices_changed",
             Self::VoiceUiChanged => "voice_ui_changed",
+            Self::VoiceDraft { .. } => "voice_draft",
             Self::ModelStateChanged => "model_state_changed",
             Self::ModelDownloadProgress { .. } => "model_download_progress",
         }
@@ -245,6 +262,9 @@ impl UiEventBus {
         let mut state = self.lock();
         state.snapshot.generation = state.snapshot.generation.saturating_add(1);
         state.snapshot.recording_binding = recording_binding.map(str::to_owned);
+        state.snapshot.dictation = None;
+        state.snapshot.profile = None;
+        state.snapshot.lang = None;
         state.snapshot.partial_text = None;
         state.snapshot.translated = None;
         state.snapshot.final_text = None;
@@ -280,6 +300,17 @@ impl UiEventBus {
     ) {
         let phase = phase.into();
         self.commit(|snapshot| {
+            if matches!(phase.as_str(), "idle" | "cancelled" | "hidden") {
+                snapshot.dictation = None;
+            }
+            let (profile, lang) = if snapshot.dictation.is_some() {
+                (
+                    profile.or_else(|| snapshot.profile.clone()),
+                    lang.or_else(|| snapshot.lang.clone()),
+                )
+            } else {
+                (profile, lang)
+            };
             snapshot.phase = phase.clone();
             snapshot.profile = profile.clone();
             snapshot.lang = lang.clone();
@@ -499,8 +530,8 @@ impl UiEventBus {
 
     fn commit(&self, mutate: impl FnOnce(&mut UiSnapshot) -> UiEvent) {
         let mut state = self.lock();
-        let event = mutate(&mut state.snapshot);
         state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+        let event = mutate(&mut state.snapshot);
         let envelope = UiEventEnvelope {
             instance_id: self.instance_id.clone(),
             revision: state.snapshot.revision,
@@ -634,6 +665,15 @@ pub fn publish_notices_changed(app: &AppHandle) {
     }
 }
 
+pub(crate) fn publish_voice_draft(app: &AppHandle, id: u64, text: &str) {
+    if let Some(bus) = bus(app) {
+        bus.commit(|_| UiEvent::VoiceDraft {
+            id,
+            text: text.to_owned(),
+        });
+    }
+}
+
 pub fn publish_voice_ui_changed(app: &AppHandle) {
     if let Some(bus) = bus(app) {
         bus.publish_voice_ui_changed();
@@ -655,6 +695,36 @@ pub fn update_mic_level(app: &AppHandle, rms: f32, peak: f32) {
     if let Some(bus) = bus(app) {
         bus.update_mic_level(rms, peak);
     }
+}
+
+pub fn set_dictation_context(
+    app: &AppHandle,
+    settings: &crate::settings::AppSettings,
+    profile: Option<&str>,
+    post_process: bool,
+) {
+    let Some(bus) = bus(app) else { return };
+    let provider = settings.active_post_process_provider();
+    let editor = provider.is_some_and(|p| p.is_editor_target());
+    let local = provider.is_some_and(|p| {
+        p.id == crate::settings::APPLE_INTELLIGENCE_PROVIDER_ID
+            || crate::settings::loopback_port_61966(&p.base_url)
+    });
+    bus.commit(|snapshot| {
+        snapshot.profile = profile.map(str::to_owned);
+        snapshot.lang = Some(settings.selected_language.clone());
+        snapshot.dictation = Some(DictationContext {
+            post_process,
+            editor,
+            local,
+            translate_to_english: settings.translate_to_english,
+            started_at_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        });
+        UiEvent::Snapshot(snapshot.clone())
+    });
 }
 
 pub fn begin_dictation(app: &AppHandle, binding: &str) {
@@ -768,6 +838,29 @@ mod tests {
         );
         bus.bump_generation(None);
         assert_eq!(bus.snapshot().recording_binding, None);
+    }
+
+    #[test]
+    fn dictation_context_survives_phase_changes_but_not_idle() {
+        let bus = UiEventBus::new();
+        bus.commit(|snapshot| {
+            snapshot.profile = Some("Cursor".into());
+            snapshot.lang = Some("ru".into());
+            snapshot.dictation = Some(DictationContext {
+                post_process: true,
+                editor: true,
+                local: true,
+                translate_to_english: true,
+                started_at_ms: 1234,
+            });
+            UiEvent::Snapshot(snapshot.clone())
+        });
+        bus.publish_phase("locked", None, None, None);
+        assert_eq!(bus.snapshot().profile.as_deref(), Some("Cursor"));
+        assert_eq!(bus.snapshot().lang.as_deref(), Some("ru"));
+        bus.publish_phase("idle", None, None, None);
+        assert!(bus.snapshot().dictation.is_none());
+        assert!(bus.snapshot().profile.is_none());
     }
 
     #[test]

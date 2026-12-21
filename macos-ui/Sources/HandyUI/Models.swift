@@ -79,6 +79,21 @@ struct MicLevel: Codable, Equatable, Sendable {
     }
 }
 
+struct DictationContext: Codable, Equatable, Sendable {
+    var postProcess: Bool
+    var editor: Bool
+    var local: Bool
+    var translateToEnglish: Bool
+    var startedAtMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case postProcess = "post_process"
+        case editor, local
+        case translateToEnglish = "translate_to_english"
+        case startedAtMs = "started_at_ms"
+    }
+}
+
 /// Authoritative UI projection. Field names match `events::UiSnapshot`.
 struct UiSnapshot: Codable, Equatable, Sendable {
     var instanceId: String
@@ -86,6 +101,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
     var generation: UInt64
     var phase: String
     var recordingBinding: String?
+    var dictation: DictationContext?
     var profile: String?
     var lang: String?
     var overlayState: String?
@@ -146,6 +162,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
         case generation
         case phase
         case recordingBinding = "recording_binding"
+        case dictation
         case profile
         case lang
         case overlayState = "overlay_state"
@@ -188,6 +205,7 @@ enum UiEvent: Equatable, Sendable {
     case historyChanged
     case noticesChanged
     case voiceUiChanged
+    case voiceDraft(id: UInt64, text: String)
     case modelStateChanged
     case modelDownloadProgress(modelId: String, progress: Float, status: String)
 
@@ -208,6 +226,7 @@ enum UiEvent: Equatable, Sendable {
         case .historyChanged: return "history_changed"
         case .noticesChanged: return "notices_changed"
         case .voiceUiChanged: return "voice_ui_changed"
+        case .voiceDraft: return "voice_draft"
         case .modelStateChanged: return "model_state_changed"
         case .modelDownloadProgress: return "model_download_progress"
         }
@@ -310,6 +329,9 @@ extension UiEvent: Codable {
             self = .noticesChanged
         case "voice_ui_changed":
             self = .voiceUiChanged
+        case "voice_draft":
+            self = .voiceDraft(id: try container.decode(UInt64.self, forKey: .id),
+                               text: try container.decode(String.self, forKey: .text))
         case "model_state_changed":
             self = .modelStateChanged
         case "model_download_progress":
@@ -372,6 +394,9 @@ extension UiEvent: Codable {
         case .openWindow(let id, let target):
             try container.encode(id, forKey: .id)
             try container.encode(target, forKey: .target)
+        case .voiceDraft(let id, let text):
+            try container.encode(id, forKey: .id)
+            try container.encode(text, forKey: .text)
         case .historyChanged, .noticesChanged, .voiceUiChanged, .modelStateChanged:
             break
         case .modelDownloadProgress(let modelId, let progress, let status):
@@ -425,6 +450,8 @@ struct StatusResponse: Codable, Equatable, Sendable {
     var selectedMicrophone: String?
     var postProcessEnabled: Bool
     var postProcessProviderId: String?
+    var postProcessPaused: Bool?
+    var availableMicrophones: [AudioDeviceInfo]?
 
     enum CodingKeys: String, CodingKey {
         case version
@@ -435,6 +462,8 @@ struct StatusResponse: Codable, Equatable, Sendable {
         case selectedMicrophone = "selected_microphone"
         case postProcessEnabled = "post_process_enabled"
         case postProcessProviderId = "post_process_provider_id"
+        case postProcessPaused = "post_process_paused"
+        case availableMicrophones = "available_microphones"
     }
 }
 

@@ -72,7 +72,7 @@ struct AdvancedSettingsView: View {
     @Environment(\.roseSnapshot) private var snapshot
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @Bindable var state: AdvancedState
+    @ViewState private var state: AdvancedState
 
     init(
         model: MainWindowModel,
@@ -81,7 +81,7 @@ struct AdvancedSettingsView: View {
     ) {
         self.model = model
         self.client = client
-        self.state = state
+        _state = State(initialValue: state)
     }
 
     var body: some View {

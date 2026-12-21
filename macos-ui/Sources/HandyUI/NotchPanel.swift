@@ -40,13 +40,9 @@ final class NotchChrome {
 @MainActor
 enum NotchLayout {
     static let compactSize = NSSize(width: 196, height: 40)
-    static let compactBadgeSize = NSSize(width: 268, height: 40)
-    static let workingSize = NSSize(width: 228, height: 40)
     static let liveWidth: CGFloat = 400
     static let liveMaxHeight: CGFloat = 160
     static let liveMinHeight: CGFloat = 76
-    static let voiceSize = NSSize(width: 304, height: 56)
-    static let noticeSize = NSSize(width: 280, height: 40)
     static let externalTopGap: CGFloat = 10
     static let externalBottomGap: CGFloat = 12
     static let fadeDuration: TimeInterval = 0.22
@@ -120,15 +116,32 @@ enum NotchLayout {
     }
 
     static func hudSize(for state: HudState) -> NSSize {
-        if state.snapshot.voiceActive { return voiceSize }
-        if state.snapshot.secureInput { return compactSize }
-        if state.noticeVisible && !state.isRecordingLike && !state.isWorking {
-            return noticeSize
+        let t = state.appearance.strings
+        func width(_ text: String, size: CGFloat = 12, weight: NSFont.Weight = .medium) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width)
         }
-        if state.isWorking && state.previewText.isEmpty && state.translatedText.isEmpty {
-            return workingSize
+        func pill(_ width: CGFloat, height: CGFloat = controlRowHeight) -> NSSize {
+            NSSize(width: min(liveWidth, width), height: height)
         }
-        if !state.previewText.isEmpty || !state.translatedText.isEmpty || state.noticeVisible {
+        switch state.hudContent {
+        case .hidden:
+            return compactSize
+        case .completed:
+            return pill(64)
+        case .voice:
+            let title = width(state.voiceStatusLabel, weight: .semibold)
+            let mode = width(t.mode(state.snapshot.voiceMode), size: 11, weight: .regular)
+            let count = state.snapshot.hermesPendingCount
+            let approval = count > 0 ? width(String(count), size: 10, weight: .bold) + 35 : 0
+            return pill(160 + max(title, mode) + approval, height: 48)
+        case .secure:
+            return pill(50 + width(t("Secure Input")))
+        case .notice:
+            return pill(50 + width(state.noticeTitle))
+        case .working:
+            let local = state.showLocalBadge ? width(t("Local"), size: 10, weight: .semibold) + 20 : 0
+            return pill(96 + width(state.workingLabel) + local)
+        case .live:
             let height = livePanelHeight(
                 preview: state.previewText,
                 translated: state.translatedText,
@@ -136,11 +149,18 @@ enum NotchLayout {
                 hasBadges: !state.modeBadgeLabels.isEmpty
             )
             return NSSize(width: liveWidth, height: height)
+        case .recording:
+            var total: CGFloat = 133 // Insets, dot, bars, two gaps and cancel.
+            for (index, label) in state.modeBadgeLabels.enumerated() {
+                total += index == 0 ? 8 : 4
+                if index == 0 && label == state.snapshot.profile {
+                    total += min(96, width(label, size: 11) + 14)
+                } else {
+                    total += width(label, size: 10, weight: .semibold) + 12
+                }
+            }
+            return pill(total)
         }
-        if state.isRecordingLike {
-            return state.modeBadgeLabels.isEmpty ? compactSize : compactBadgeSize
-        }
-        return compactSize
     }
 
     static func panelOriginY(
@@ -189,6 +209,8 @@ final class NotchPanelController {
     private var fadeWork: DispatchWorkItem?
     private var hiding = false
     private var screenObserver: NSObjectProtocol?
+    private var motionObserver: NSObjectProtocol?
+    private let state: HudState
     private var mouseMonitor: Any?
     private var lastScreenFrame: NSRect?
     private var lastPanelFrame: NSRect?
@@ -199,6 +221,7 @@ final class NotchPanelController {
         client: ControlApiClient,
         onOpenWindow: (@MainActor (String) -> Void)? = nil
     ) {
+        self.state = state
         let chrome = NotchChrome()
         self.chrome = chrome
         let size = NotchLayout.compactSize
@@ -212,11 +235,24 @@ final class NotchPanelController {
             )
         )
         hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.sizingOptions = []
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hosting
         panel.alphaValue = 0
         panel.orderOut(nil)
+
+        state.motionEnabled = false
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.visible, !self.hiding else { return }
+                self.state.motionEnabled = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                self.relayout(state: self.state, animated: false)
+            }
+        }
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -230,6 +266,10 @@ final class NotchPanelController {
     }
 
     func teardownObservers() {
+        if let motionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(motionObserver)
+            self.motionObserver = nil
+        }
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
@@ -271,17 +311,21 @@ final class NotchPanelController {
         guard lastPanelFrame != frame else { return }
         lastPanelFrame = frame
         if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            panel.animator().setFrame(frame, display: true)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NotchLayout.fadeDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+            }
         } else {
             panel.setFrame(frame, display: true)
         }
-        hosting.frame = NSRect(origin: .zero, size: frame.size)
     }
 
     private func show(state: HudState) {
         fadeWork?.cancel()
         fadeWork = nil
         hiding = false
+        state.motionEnabled = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         relayout(state: state, animated: visible)
         installMouseMonitor(state: state)
         if !visible {
@@ -298,6 +342,7 @@ final class NotchPanelController {
         guard visible else { return }
         if hiding { return }
         hiding = true
+        state.motionEnabled = false
         fadePanel(to: 0)
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -328,6 +373,7 @@ final class NotchPanelController {
     }
 
     func shutdown() {
+        state.motionEnabled = false
         fadeWork?.cancel()
         fadeWork = nil
         hiding = false

@@ -168,8 +168,12 @@ actor ControlApiClient {
         try await post("/v1/models/select", body: SelectModelRequest(modelId: modelId))
     }
 
-    func patchPostProcessEnabled(_ enabled: Bool) async throws -> SettingsPayload {
-        try await patchSettings(SettingsPatch(postProcessEnabled: enabled))
+    func setPostProcessPaused(_ paused: Bool) async throws -> OkResponse {
+        try await post("/v1/ui/post-process-pause", body: ["paused": paused])
+    }
+
+    func lastDictation() async throws -> HistoryEntry? {
+        try await get("/v1/ui/last-dictation")
     }
 
     func patchSettings(_ settingsPatch: SettingsPatch) async throws -> SettingsPayload {

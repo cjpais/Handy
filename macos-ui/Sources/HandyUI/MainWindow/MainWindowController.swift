@@ -42,6 +42,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private func presentWindow() {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
+        model.windowVisible = true
         NSApp.activate(ignoringOtherApps: true)
         isOpen = true
     }
@@ -51,6 +52,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func shutdown() {
+        model.windowVisible = false
         model.stopPlayback()
         window?.delegate = nil
         window?.orderOut(nil)
@@ -91,6 +93,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        model.windowVisible = false
         isOpen = false
         model.stopPlayback()
         Task { [model, client] in
@@ -103,6 +106,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window?.delegate = nil
         window = nil
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        model.windowVisible = window?.occlusionState.contains(.visible) == true
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

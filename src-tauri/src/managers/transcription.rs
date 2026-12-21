@@ -1266,7 +1266,13 @@ impl TranscriptionManager {
             "working",
             None,
             None,
-            Some("working".into()),
+            Some(
+                match kind {
+                    StreamWorkKind::Transcribing => "transcribing",
+                    StreamWorkKind::Polishing => "processing",
+                }
+                .into(),
+            ),
         );
     }
 

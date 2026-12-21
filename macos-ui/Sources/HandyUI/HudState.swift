@@ -8,6 +8,7 @@ enum HudContent: Equatable, Sendable {
     case secure
     case notice
     case working
+    case completed
     case live
     case recording
 }
@@ -32,12 +33,21 @@ final class HudState {
     var overlayPosition: OverlayPlacement = .top
     var overlayStyle: String = OverlayStyleSetting.default
     var noticeDismissedLocally = false
+    private var secureDismissed = false
+    private(set) var recordingStart: Date?
 
     /// Fired when visibility, layout mode, or live text/phase changes.
     var onLayoutChange: (() -> Void)?
 
-    private var barTargets: [Float] = Array(repeating: 0, count: barCount)
-    private var lastTick: TimeInterval = 0
+    @ObservationIgnored private var barTargets = Array(repeating: Float.zero, count: barCount)
+    @ObservationIgnored private var lastTick: TimeInterval = 0
+    @ObservationIgnored private var noiseFloor: Float = 0.009
+    @ObservationIgnored private var completionTask: Task<Void, Never>?
+    private(set) var showingCompletion = false
+    private(set) var waveformInterval: TimeInterval?
+    var motionEnabled = true {
+        didSet { if !motionEnabled { resetWaveform() } }
+    }
     private var dismissedNotice: DismissedNoticeFingerprint?
 
     private struct DismissedNoticeFingerprint: Equatable {
@@ -89,9 +99,11 @@ final class HudState {
     /// `overlay_style == "none"` hide ordinary dictation chrome.
     var shouldShowHud: Bool {
         if snapshot.voiceActive { return true }
+        if snapshot.secureInput { return !secureDismissed }
         if noticeVisible { return true }
-        if snapshot.secureInput { return true }
         if overlayHidesDictationHud { return false }
+        if showingCompletion { return true }
+        if snapshot.phase == "completed" { return false }
         if noticeDismissedLocally && isNoticePhase && !isRecordingLike && !isWorking {
             return false
         }
@@ -117,6 +129,7 @@ final class HudState {
         if !shouldShowHud { return .hidden }
         if snapshot.voiceActive { return .voice }
         if snapshot.secureInput { return .secure }
+        if showingCompletion && !noticeVisible { return .completed }
         if noticeVisible && !isRecordingLike && !isWorking && previewText.isEmpty {
             return .notice
         }
@@ -132,7 +145,7 @@ final class HudState {
     /// Waveform bars tick while recording/locked. Voice Mode uses the orb
     /// timeline instead, and only while speech or mic energy is present.
     var waveformAnimating: Bool {
-        guard shouldShowHud else { return false }
+        guard motionEnabled, shouldShowHud else { return false }
         if snapshot.voiceActive { return false }
         if snapshot.secureInput { return false }
         if isWorking { return false }
@@ -140,11 +153,9 @@ final class HudState {
         return isRecordingLike
     }
 
-    /// Voice orb pulse/halo runs at 30–60 Hz only while speaking, TTS, or
-    /// mic RMS is above the silence floor. Quiet or paused Voice Mode stays still.
     var voiceOrbAnimating: Bool {
-        guard shouldShowHud, snapshot.voiceActive, !snapshot.voicePaused else { return false }
-        return snapshot.voiceSpeaking || snapshot.ttsSpeaking || micRMS > 0.015
+        guard motionEnabled, snapshot.voiceActive, !snapshot.voicePaused else { return false }
+        return snapshot.voiceSpeaking || snapshot.ttsSpeaking || micRMS > 0
     }
 
     var noticeTitle: String {
@@ -156,8 +167,15 @@ final class HudState {
         if let profile = snapshot.profile, !profile.isEmpty {
             labels.append(profile)
         }
-        if let lang = snapshot.lang, !lang.isEmpty {
-            labels.append(lang)
+        let translating = !translatedText.isEmpty || snapshot.dictation?.translateToEnglish == true
+        if let lang = snapshot.lang, !lang.isEmpty, lang != "auto" {
+            let source = lang.uppercased()
+            labels.append(translating && source != "EN" && !source.contains("→") ? source + "→EN" : source)
+        } else if translating {
+            labels.append(translatedText.isEmpty ? "→EN" : "RU→EN")
+        }
+        if snapshot.dictation?.postProcess ?? (snapshot.recordingBinding == "transcribe_with_post_process") {
+            labels.append(t("Post-Edit"))
         }
         if snapshot.phase == "locked" || snapshot.overlayState == "locked" {
             labels.append(t("Locked"))
@@ -169,6 +187,8 @@ final class HudState {
         appearance.apply(settings)
         overlayPosition = OverlayPlacement.parse(settings.overlayPosition)
         overlayStyle = OverlayStyleSetting.parse(settings.overlayStyle)
+        if overlayHidesDictationHud { cancelCompletion() }
+        if !waveformAnimating { resetWaveform() }
         notifyLayoutChange()
     }
 
@@ -179,14 +199,33 @@ final class HudState {
         notifyLayoutChange()
     }
 
+    var polishing: Bool {
+        snapshot.phase == "processing" || snapshot.overlayState == "processing"
+    }
+
     var workingLabel: String {
-        switch snapshot.phase {
-        case "processing":
-            return t("Processing")
-        case "working" where snapshot.overlayState == "processing":
-            return t("Processing")
-        default:
-            return t("Transcribing")
+        guard polishing else { return t("Transcribing") }
+        return snapshot.dictation?.editor == true ? t("Polishing with Editor…") : t("Post-Processing")
+    }
+
+    var showLocalBadge: Bool {
+        polishing && snapshot.dictation?.local == true
+    }
+
+    func dismissSecureWarning() {
+        secureDismissed = true
+        notifyLayoutChange()
+    }
+
+    private func updateRecordingStart() {
+        guard isRecordingLike else {
+            recordingStart = nil
+            return
+        }
+        if let ms = snapshot.dictation?.startedAtMs {
+            recordingStart = Date(timeIntervalSince1970: Double(ms) / 1000)
+        } else if recordingStart == nil {
+            recordingStart = .now
         }
     }
 
@@ -221,13 +260,32 @@ final class HudState {
             return true
         }
         if envelope.instanceId != instanceId {
+            resetAudio()
+            cancelCompletion()
             instanceId = envelope.instanceId
             lastRevision = 0
             snapshot = .idle(instanceId: envelope.instanceId)
+            secureDismissed = false
+            recordingStart = nil
         } else if envelope.revision <= lastRevision {
             return false
         }
         lastRevision = envelope.revision
+        if snapshot.generation != envelope.generation {
+            resetAudio()
+            cancelCompletion()
+        } else {
+            switch envelope.event {
+            case .voiceDraft, .voiceUiChanged, .modelStateChanged, .modelDownloadProgress,
+                 .historyChanged, .noticesChanged, .settingsChanged, .openWindow:
+                return true
+            case .micLevel(let rms, let peak):
+                apply(micLevel: MicLevel(rms: rms, peak: peak))
+                return true
+            default:
+                break
+            }
+        }
         snapshot.instanceId = envelope.instanceId
         snapshot.revision = envelope.revision
         snapshot.generation = envelope.generation
@@ -237,31 +295,35 @@ final class HudState {
     }
 
     func apply(snapshot snap: UiSnapshot) {
+        if !snap.secureInput || snap.instanceId != instanceId { secureDismissed = false }
+        if snap.generation != snapshot.generation || snap.instanceId != instanceId {
+            recordingStart = nil
+            resetAudio()
+        }
+        cancelCompletion()
         snapshot = snap
+        updateRecordingStart()
         instanceId = snap.instanceId
         lastRevision = snap.revision
         reconcileNoticeDismissal()
+        if !waveformAnimating { resetWaveform() }
     }
 
     func apply(micLevel: MicLevel) {
         let incomingRms = micLevel.rms.isFinite ? max(0, micLevel.rms) : 0
         let incomingPeak = micLevel.peak.isFinite ? max(0, micLevel.peak) : 0
-        if snapshot.voiceActive && !isRecordingLike
-            && !snapshot.voiceSpeaking && !snapshot.ttsSpeaking
-            && incomingRms <= 0.015
-        {
-            if micRMS == 0 && micPeak == 0 {
-                return
-            }
-            micRMS = 0
-            micPeak = 0
-            return
-        }
-        micRMS = incomingRms
-        micPeak = incomingPeak
-        if hudContent != .voice {
-            refreshBarTargets()
-        }
+        // Learn sustained room tone slowly; isolated speech peaks must not raise the gate.
+        let sample = min(incomingRms, 0.04)
+        noiseFloor += (sample - noiseFloor) * (sample < noiseFloor ? 0.12 : 0.025)
+        let audible = incomingRms > max(0.006, noiseFloor * 1.45)
+        let rms = audible ? incomingRms : 0
+        let peak = audible ? incomingPeak : 0
+        if micRMS != rms { micRMS = rms }
+        if micPeak != peak { micPeak = peak }
+        guard waveformAnimating else { return }
+        let energy = min(1, max((rms - noiseFloor) * 3.4, peak * 0.828))
+        if energy <= 0 && waveformInterval == nil && waveformBars[Self.barCount / 2] == 0 { return }
+        refreshBarTargets(energy: max(0, energy))
     }
 
     func setConnected(_ value: Bool) {
@@ -275,33 +337,66 @@ final class HudState {
             snapshot.original = nil
             snapshot.voiceActive = false
             snapshot.secureInput = false
-            micRMS = 0
-            micPeak = 0
-            waveformBars = Array(repeating: 0, count: Self.barCount)
-            refreshBarTargets()
+            secureDismissed = false
+            recordingStart = nil
+            snapshot.dictation = nil
+            cancelCompletion()
+            resetAudio()
         }
         notifyLayoutChange()
     }
 
-    /// Advance exponential smoothing. Call at 60–120 Hz from the HUD.
     func tickWaveform(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        let dt: Float
-        if lastTick == 0 {
-            dt = 1 / 90
-        } else {
-            dt = Float(min(0.05, max(1 / 120, now - lastTick)))
-        }
+        guard let interval = waveformInterval else { return }
+        let dt = Float(lastTick == 0 ? interval : min(0.1, max(0, now - lastTick)))
         lastTick = now
-        // Time-constant ~80ms so 90 Hz ticks stay smooth without lagging speech.
         let alpha = 1 - exp(-dt / 0.08)
-        if waveformBars.count != Self.barCount {
-            waveformBars = Array(repeating: 0, count: Self.barCount)
-            barTargets = Array(repeating: 0, count: Self.barCount)
+        var settling = false
+        for index in waveformBars.indices {
+            let delta = barTargets[index] - waveformBars[index]
+            if abs(delta) > 0.005 {
+                waveformBars[index] += delta * alpha
+                settling = true
+            } else if delta != 0 {
+                waveformBars[index] = barTargets[index]
+            }
         }
-        for index in 0..<Self.barCount {
-            let current = waveformBars[index]
-            let target = barTargets[index]
-            waveformBars[index] = current + (target - current) * alpha
+        if !settling {
+            waveformInterval = nil
+            lastTick = 0
+        }
+    }
+
+    private func resetAudio() {
+        micRMS = 0
+        micPeak = 0
+        noiseFloor = 0.009
+        resetWaveform()
+    }
+
+    private func resetWaveform() {
+        guard waveformInterval != nil || waveformBars.contains(where: { $0 != 0 }) else { return }
+        waveformInterval = nil
+        lastTick = 0
+        waveformBars = Array(repeating: 0, count: Self.barCount)
+    }
+
+    private func cancelCompletion() {
+        completionTask?.cancel()
+        completionTask = nil
+        showingCompletion = false
+    }
+
+    private func showCompletion() {
+        cancelCompletion()
+        guard !overlayHidesDictationHud, !noticeVisible, !snapshot.secureInput, !voiceActive else { return }
+        showingCompletion = true
+        completionTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, let self else { return }
+            showingCompletion = false
+            completionTask = nil
+            notifyLayoutChange()
         }
     }
 
@@ -314,9 +409,16 @@ final class HudState {
             snapshot.profile = profile
             snapshot.lang = lang
             snapshot.overlayState = overlayState
-            if phase == "idle" || phase == "cancelled" {
-                clearTranscript()
+            if phase == "completed" {
+                showCompletion()
+            } else if phase != "idle" && phase != "hidden" || overlayState == "cancelled" {
+                cancelCompletion()
             }
+            if phase == "idle" || phase == "cancelled" || phase == "hidden" || phase == "completed" {
+                clearTranscript()
+                snapshot.dictation = nil
+            }
+            updateRecordingStart()
         case .micLevel(let rms, let peak):
             apply(micLevel: MicLevel(rms: rms, peak: peak))
         case .partialText(let text, let translated):
@@ -345,6 +447,7 @@ final class HudState {
             }
         case .secureInput(let active):
             snapshot.secureInput = active
+            if !active { secureDismissed = false }
         case .ttsState(let speaking):
             snapshot.ttsSpeaking = speaking
             snapshot.voiceSpeaking = speaking
@@ -359,14 +462,11 @@ final class HudState {
             snapshot.hermesApprovalId = approvalId
             snapshot.hermesSummary = summary
         case .settingsChanged, .openWindow(_, _), .historyChanged, .noticesChanged,
-             .voiceUiChanged, .modelStateChanged, .modelDownloadProgress(_, _, _):
+             .voiceUiChanged, .voiceDraft, .modelStateChanged, .modelDownloadProgress(_, _, _):
             break
         }
-        if !isRecordingLike {
-            micRMS *= 0.4
-            micPeak *= 0.4
-        }
-        refreshBarTargets()
+        if noticeVisible || snapshot.secureInput || voiceActive { cancelCompletion() }
+        if !waveformAnimating { resetWaveform() }
     }
 
     private func clearTranscript() {
@@ -376,22 +476,19 @@ final class HudState {
         snapshot.original = nil
     }
 
-    private func refreshBarTargets() {
-        let energy: Float
-        if isRecordingLike || snapshot.voiceActive {
-            let rms = min(1, micRMS * 3.4)
-            let peak = min(1, micPeak * 1.15)
-            energy = min(1, max(rms, peak * 0.72))
-        } else {
-            energy = 0
-        }
+    private func refreshBarTargets(energy: Float) {
         let shaped = pow(energy, 0.7)
+        var changing = false
         for index in 0..<Self.barCount {
             let center = Float(Self.barCount - 1) / 2
             let distance = abs(Float(index) - center) / max(center, 1)
             let envelope = 1 - distance * 0.38
             let wobble = 0.82 + 0.18 * sin(Float(index) * 1.7 + micPeak * 9)
             barTargets[index] = max(0, min(1, shaped * envelope * wobble))
+            changing = changing || abs(waveformBars[index] - barTargets[index]) > 0.005
+        }
+        if changing {
+            waveformInterval = energy > 0.35 ? 1 / 60 : 1 / 30
         }
     }
 

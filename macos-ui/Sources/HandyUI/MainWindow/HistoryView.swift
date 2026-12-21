@@ -10,14 +10,27 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            let entries = model.filteredHistory
+            LibrarySearchBar(title: t("Search history"), query: $model.historyQuery,
+                             count: entries.count, loading: model.loadingHistory,
+                             hasError: model.lastError?.isEmpty == false,
+                             refreshTitle: t("Refresh history")) {
+                Task { await model.refreshHistory(client: client) }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             Divider()
-            if model.filteredHistory.isEmpty {
+            if model.loadingHistory && model.history.isEmpty {
+                LibrarySkeleton()
+            } else if model.history.isEmpty && model.lastError?.isEmpty == false {
+                ContentUnavailableView(t("Could not load history"), systemImage: "clock.badge.exclamationmark",
+                                       description: Text(t("Retry with ⌘R.")))
+            } else if entries.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(model.filteredHistory) { entry in
+                        ForEach(entries) { entry in
                             HistoryRow(entry: entry, model: model, client: client)
                         }
                     }
@@ -27,7 +40,7 @@ struct HistoryView: View {
             dropStrip
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDrop(of: [UTType.fileURL], isTargeted: dropTargetBinding) { providers in
+        .onDrop(of: [UTType.fileURL], isTargeted: $model.historyDropTargeted) { providers in
             handleDrop(providers)
         }
         .overlay {
@@ -39,37 +52,6 @@ struct HistoryView: View {
         .animation(motion.reveal, value: model.historyDropTargeted)
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(t("Search history"), text: $model.historyQuery)
-                    .textFieldStyle(.plain)
-                if !model.historyQuery.isEmpty {
-                    Button {
-                        model.historyQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(t("Clear search"))
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-
-            RosePillChip(text: String(model.filteredHistory.count))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
     private var dropStrip: some View {
         HStack {
             if model.isTranscribingFile {
@@ -79,11 +61,23 @@ struct HistoryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Label(t("Drop audio file to transcribe"), systemImage: "plus")
-                    .font(.caption)
+                Label(t("Drop audio file to transcribe"), systemImage: "waveform.badge.plus")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-                    .labelStyle(.titleAndIcon)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(t("Choose File…")) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.audio, .movie]
+                    panel.begin { response in
+                        guard response == .OK, let path = panel.url?.path else { return }
+                        Task { await model.transcribeFile(path: path, client: client) }
+                    }
+                }
+                .buttonStyle(RosePillButtonStyle(tone: .rose))
+                .keyboardShortcut("o")
+                .help(t("Choose a file to transcribe"))
+                .accessibilityHint(t("Choose a file to transcribe"))
+                .fixedSize()
             }
         }
         .frame(maxWidth: .infinity)
@@ -100,7 +94,8 @@ struct HistoryView: View {
             Spacer()
             Image(systemName: model.history.isEmpty ? "waveform" : "magnifyingglass")
                 .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(RoseGlass.deepRose)
+                .accessibilityHidden(true)
             Text(model.history.isEmpty ? t("No Transcriptions Yet") : t("No Matching Transcriptions"))
                 .font(.headline)
             Text(
@@ -110,8 +105,13 @@ struct HistoryView: View {
             )
             .font(.callout)
             .foregroundStyle(.secondary)
+            if !model.history.isEmpty {
+                Button(t("Clear search")) { model.historyQuery = "" }
+                    .buttonStyle(RosePillButtonStyle(tone: .rose))
+            }
             Spacer()
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
     }
@@ -141,15 +141,8 @@ struct HistoryView: View {
             .allowsHitTesting(false)
     }
 
-    private var dropTargetBinding: Binding<Bool> {
-        Binding(
-            get: { model.historyDropTargeted },
-            set: { model.historyDropTargeted = $0 }
-        )
-    }
-
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first else { return false }
+        guard !model.isTranscribingFile, let provider = providers.first else { return false }
         let typeIdentifier = UTType.fileURL.identifier
         if provider.hasItemConformingToTypeIdentifier(typeIdentifier) {
             provider.loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, _ in
@@ -210,17 +203,21 @@ private struct HistoryRow: View {
             .buttonStyle(RosePillButtonStyle())
             .help(playing ? t("Stop playback") : t("Play recording"))
             .accessibilityLabel(playing ? t("Stop playback") : t("Play recording"))
+            .accessibilityHint(entry.title)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(entry.title.isEmpty ? t("Untitled") : entry.title)
-                        .font(.body.weight(.medium))
-                        .lineLimit(1)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(entry.title)
                     if entry.saved {
                         Image(systemName: "star.fill")
                             .font(.caption2)
                             .foregroundStyle(RoseGlass.amber)
                             .help(t("Saved"))
+                            .accessibilityLabel(t("Saved"))
                     }
                     if playing {
                         playbackMeter
@@ -230,7 +227,7 @@ private struct HistoryRow: View {
                     Text(formattedDate)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .fixedSize()
                 }
 
                 Text(entry.displayText.isEmpty ? t("No transcription") : entry.displayText)
@@ -247,7 +244,7 @@ private struct HistoryRow: View {
                         badge(source)
                     }
                     Spacer(minLength: 8)
-                    actions
+                    actions.fixedSize()
                 }
             }
         }
@@ -298,6 +295,8 @@ private struct HistoryRow: View {
             .buttonStyle(RosePillButtonStyle(tone: copied ? .moss : .neutral))
             .help(t(copied ? "Copied" : "Copy text"))
             .accessibilityLabel(t(copied ? "Copied" : "Copy text"))
+            .accessibilityHint(entry.title)
+            .disabled(entry.displayText.isEmpty)
 
             Button {
                 Task { await model.toggleSaved(entry, client: client) }
@@ -308,6 +307,7 @@ private struct HistoryRow: View {
             .buttonStyle(RosePillButtonStyle())
             .help(entry.saved ? t("Remove from saved") : t("Save transcription"))
             .accessibilityLabel(entry.saved ? t("Remove from saved") : t("Save transcription"))
+            .accessibilityHint(entry.title)
 
             Button {
                 if motion.enabled { retryCount += 1 }
@@ -319,6 +319,7 @@ private struct HistoryRow: View {
             .buttonStyle(RosePillButtonStyle())
             .help(t("Retry transcription"))
             .accessibilityLabel(t("Retry transcription"))
+            .accessibilityHint(entry.title)
 
             Button(role: .destructive) {
                 Task { await model.deleteHistoryEntry(entry, client: client) }
@@ -328,6 +329,7 @@ private struct HistoryRow: View {
             .buttonStyle(RosePillButtonStyle(tone: .destructive))
             .help(t("Delete transcription"))
             .accessibilityLabel(t("Delete transcription"))
+            .accessibilityHint(entry.title)
         }
     }
 
@@ -341,6 +343,9 @@ private struct HistoryRow: View {
     private func badge(_ text: String) -> some View {
         Text(text)
             .font(.caption2.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(text)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

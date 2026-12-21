@@ -6,6 +6,38 @@ import Testing
 struct PhaseN4VoiceTests {
     private let decoder = HandyJSON.decoder
 
+    @Test @MainActor func previewIsTransientAndCannotOverwriteAFinalReply() throws {
+        let voice = MainWindowModel().voice
+        let event = try decoder.decode(UiEvent.self, from: Data("""
+        {"type":"voice_draft","id":2,"text":"Прив"}
+        """.utf8))
+        guard case let .voiceDraft(id, text) = event else {
+            Issue.record("Expected a streamed assistant draft")
+            return
+        }
+        voice.uiState.active = true
+        voice.uiState.transcript = [VoiceTranscriptItemDto(id: 1, role: "user", content: "Hi")]
+        voice.receiveDraft(id: id, text: text)
+        #expect(voice.reply?.content == "Прив")
+        voice.receiveDraft(id: 2, text: "Привет")
+        voice.receiveDraft(id: 1, text: "")
+        #expect(voice.reply?.content == "Привет")
+        #expect(voice.uiState.transcript.map(\.content) == ["Hi"])
+        voice.receiveDraft(id: 2, text: "")
+        #expect(voice.reply == nil)
+        voice.uiState.transcript.append(VoiceTranscriptItemDto(id: 2, role: "assistant", content: "Final"))
+        voice.receiveDraft(id: 2, text: "late")
+        #expect(voice.reply == nil)
+    }
+
+    @Test func planHeadingAloneDoesNotOpenInsights() {
+        var state = VoiceUiState.idle()
+        state.planMarkdown = "# Voice Brainstorm Plan\n\n"
+        #expect(!state.hasPlanContent)
+        state.planMarkdown += "## Next Steps\n\n- Send report\n"
+        #expect(state.hasPlanContent)
+    }
+
     @Test func decodesVoiceUiStateTurnsPlanDiagramsHermesAndApprovals() throws {
         let json = """
         {

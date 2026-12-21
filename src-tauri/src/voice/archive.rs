@@ -314,6 +314,13 @@ fn parse_record<'a>(id: &str, content: &'a str) -> Option<(Frontmatter, &'a str)
     (metadata.id == id).then_some((metadata, body))
 }
 
+pub(crate) fn read_session_body(dir: &Path, id: &str) -> Result<String, String> {
+    let mut content = read_session_record(dir, id)?;
+    let (_, body) = parse_record(id, &content).ok_or("Invalid voice session record")?;
+    content.drain(..content.len() - body.len());
+    Ok(content)
+}
+
 fn records(dir: &Path) -> impl Iterator<Item = (VoiceSessionRecordSummary, String)> {
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
     fs::read_dir(&dir)
@@ -489,6 +496,10 @@ mod tests {
             Some("/work/a \"quote\"")
         );
         assert_eq!(metadata.t3_thread_id.as_deref(), Some("thread-123"));
+        let body = read_session_body(&dir, &record.id).unwrap();
+        assert!(body.trim_start().starts_with("## Living Plan"));
+        assert!(!body.contains("thread-123"));
+        assert!(body.contains("Save the audio notes"));
         assert!(content.contains("## Living Plan\n\n"));
         assert!(content.contains("Ship an archive"));
         assert!(content.contains("```mermaid\ngraph TD\na --> b\n```"));

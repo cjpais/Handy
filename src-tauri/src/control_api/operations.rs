@@ -235,6 +235,7 @@ impl Control {
                     "selected_language": settings.selected_language,
                     "selected_microphone": settings.selected_microphone,
                     "post_process_enabled": settings.post_process_enabled,
+                    "post_process_paused": crate::actions::post_process_paused(),
                     "post_process_provider_id": settings.post_process_provider_id,
                     "available_microphones": devices_or_empty(microphones),
                     "available_output_devices": devices_or_empty(outputs),
@@ -894,7 +895,16 @@ impl Control {
             VoiceUiState => {
                 let state =
                     commands::voice::voice_get_state(app.clone()).map_err(ApiError::internal)?;
-                serialize(state)
+                let active = state.active;
+                let mut payload = serialize(state)?;
+                if active {
+                    if let Some(convo) =
+                        app.try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    {
+                        payload["started_at_ms"] = json!(convo.session_started_at_ms());
+                    }
+                }
+                Ok(payload)
             }
             VoiceHermesHealth => {
                 let status = commands::voice::voice_check_hermes_status(app.clone(), None).await;

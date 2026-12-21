@@ -114,6 +114,17 @@ static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 
 static RECORDING_STARTING: AtomicBool = AtomicBool::new(false);
 
+// Sample once per recording so live previews and the final transcript agree.
+static POST_PROCESS_PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn post_process_paused() -> bool {
+    POST_PROCESS_PAUSED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_post_process_paused(paused: bool) {
+    POST_PROCESS_PAUSED.store(paused, Ordering::Relaxed);
+}
+
 struct RecordingStart;
 
 impl RecordingStart {
@@ -924,6 +935,9 @@ fn finish_dictation_tail(
     stop: Instant,
 ) {
     if progress.pasted || progress.failed {
+        if progress.pasted && !progress.failed {
+            crate::events::publish_phase(app, "completed", None, None, Some("hidden".into()));
+        }
         utils::hide_recording_overlay(app);
         set_tray_state(app, TrayIconState::Idle);
         let outcome = if progress.pasted {
@@ -1182,7 +1196,8 @@ impl ShortcutAction for TranscribeAction {
             .flatten();
         let post_process = profile
             .and_then(|profile| profile.post_process_enabled)
-            .unwrap_or(self.post_process);
+            .unwrap_or(self.post_process)
+            && !post_process_paused();
         let settings = profile.map_or_else(
             || base_settings.clone(),
             |profile| apply_profile_to_settings(&base_settings, profile),
@@ -1265,6 +1280,12 @@ impl ShortcutAction for TranscribeAction {
         }
         let plan_elapsed = plan_started.elapsed();
 
+        crate::events::set_dictation_context(
+            app,
+            &settings,
+            profile.map(|p| p.name.as_str()),
+            post_process || selected_text.is_some(),
+        );
         let overlay_started = Instant::now();
         match settings.overlay_style {
             OverlayStyle::Live if !http && !partial_send => utils::show_streaming_overlay(app),
@@ -1802,7 +1823,18 @@ impl ShortcutAction for TranscribeAction {
                                     };
                                     match (owns_ui(), notice) {
                                         (true, Some(notice)) => notices::raise(&ah_clone, notice),
-                                        (true, None) => utils::hide_recording_overlay(&ah_clone),
+                                        (true, None) => {
+                                            if !progress.failed {
+                                                crate::events::publish_phase(
+                                                    &ah_clone,
+                                                    "completed",
+                                                    None,
+                                                    None,
+                                                    Some("hidden".into()),
+                                                );
+                                            }
+                                            utils::hide_recording_overlay(&ah_clone);
+                                        }
                                         (false, Some(notice)) => {
                                             notices::raise_without_overlay(&ah_clone, notice)
                                         }

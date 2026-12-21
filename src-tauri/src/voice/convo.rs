@@ -1198,6 +1198,13 @@ impl VoiceConversationManager {
             .clone()
     }
 
+    pub(crate) fn session_started_at_ms(&self) -> i64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .started_at_ms
+    }
+
     pub fn list_transcript(&self) -> Vec<VoiceTranscriptEntry> {
         let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.transcript[st.transcript.len().saturating_sub(MAX_TRANSCRIPT_ENTRIES)..].to_vec()
@@ -1937,6 +1944,7 @@ fn run_turn_async(
         };
 
         let mut plan_filter = PlanTagFilter::default();
+        let mut preview = ReplyPreview::default();
         let mut chunker = ClauseChunker::new();
         let mut first_clause = true;
         let mut combined_text = String::new();
@@ -1961,16 +1969,25 @@ fn run_turn_async(
                 if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
                     return false;
                 }
-                let is_paused_or_off = {
-                    let st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
-                    matches!(st.state, ConversationState::Paused | ConversationState::Off)
-                };
-                if is_paused_or_off {
-                    return false;
-                }
                 let clean_delta = plan_filter.push(delta);
-                if clean_delta.is_empty() {
-                    return true;
+                {
+                    let st = inner_for_stream.lock().unwrap_or_else(|e| e.into_inner());
+                    if matches!(st.state, ConversationState::Paused | ConversationState::Off)
+                        || cancel.load(Ordering::Acquire)
+                        || epoch_for_stream.load(Ordering::Acquire) != turn_epoch
+                    {
+                        return false;
+                    }
+                    if clean_delta.is_empty() {
+                        return true;
+                    }
+                    if preview.append(&clean_delta, Instant::now()) {
+                        crate::events::publish_voice_draft(
+                            &app_for_stream,
+                            st.next_transcript_id,
+                            &preview.text,
+                        );
+                    }
                 }
                 for clause in chunker.push_delta(&clean_delta) {
                     if epoch_for_stream.load(Ordering::Acquire) != turn_epoch {
@@ -2120,6 +2137,12 @@ fn run_turn_async(
         }
 
         if cancelled || epoch.load(Ordering::Acquire) != turn_epoch {
+            if !preview.text.is_empty() {
+                let st = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if epoch.load(Ordering::Acquire) == turn_epoch {
+                    crate::events::publish_voice_draft(&app, st.next_transcript_id, "");
+                }
+            }
             return;
         }
 
@@ -2165,6 +2188,27 @@ fn run_turn_async(
             }
         }
     });
+}
+
+/// Ephemeral UI only. History, plans and archives consume the final response.
+#[derive(Default)]
+struct ReplyPreview {
+    text: String,
+    published: Option<Instant>,
+}
+
+impl ReplyPreview {
+    fn append(&mut self, delta: &str, now: Instant) -> bool {
+        self.text.push_str(delta);
+        if self
+            .published
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(100))
+        {
+            return false;
+        }
+        self.published = Some(now);
+        true
+    }
 }
 
 fn push_transcript_locked(
@@ -2301,6 +2345,20 @@ mod tests {
     use super::*;
     use crate::llm_client::parse_sse_delta;
     use crate::settings::PostProcessApiFormat;
+
+    #[test]
+    fn stream_preview_coalesces_visible_text_without_leaking_plan_updates() {
+        let mut filter = PlanTagFilter::default();
+        let mut preview = ReplyPreview::default();
+        let start = Instant::now();
+        assert!(preview.append(&filter.push("Привет<plan_"), start));
+        assert!(!preview.append(
+            &filter.push("update>private</plan_update> мир"),
+            start + Duration::from_millis(30)
+        ));
+        assert!(preview.append(&filter.push("!"), start + Duration::from_millis(100)));
+        assert_eq!(preview.text, "Привет мир!");
+    }
 
     #[test]
     fn session_stopped_invalidates_epoch_and_cancels_foreground_turn() {

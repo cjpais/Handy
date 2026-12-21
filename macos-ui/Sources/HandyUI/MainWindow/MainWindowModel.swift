@@ -138,6 +138,9 @@ private final class HistoryPlaybackDelegate: NSObject, AVAudioPlayerDelegate, @u
 @Observable
 final class MainWindowModel {
     var connected = false
+    var windowVisible = false
+    var visibleSection: MainWindowSection? { windowVisible && connected ? selectedSection : nil }
+    var noticeRevision: UInt64 = 0
     let hud: HudState
     let voice: VoiceModeModel
     var appearance: AppAppearance { hud.appearance }
@@ -176,6 +179,9 @@ final class MainWindowModel {
     }
     var audioDevices: AudioDevicesResponse?
     var history: [HistoryEntry] = []
+    private(set) var loadingHistory = false
+    private(set) var loadingModels = false
+    private var historyRequest = 0
     var historyQuery = ""
     var historyDropTargeted = false
     var isTranscribingFile = false
@@ -312,23 +318,14 @@ final class MainWindowModel {
     func refresh(for section: MainWindowSection, client: ControlApiClient) async {
         switch section {
         case .general:
-            await refreshSettings(client: client)
             await refreshAudioDevices(client: client)
         case .history:
-            if settings == nil { await refreshSettings(client: client) }
             await refreshHistory(client: client)
         case .models:
-            if settings == nil { await refreshSettings(client: client) }
             await refreshModels(client: client)
         case .postProcessing, .automation, .voiceMode, .advanced, .debug, .about:
             break
         }
-    }
-
-    func refreshContent(client: ControlApiClient) async {
-        await refreshAudioDevices(client: client)
-        await refreshHistory(client: client)
-        await refreshModels(client: client)
     }
 
     func refreshSettings(client: ControlApiClient) async {
@@ -349,11 +346,17 @@ final class MainWindowModel {
     }
 
     func refreshHistory(client: ControlApiClient) async {
+        historyRequest += 1
+        let request = historyRequest
+        loadingHistory = true
+        defer { if request == historyRequest { loadingHistory = false } }
         do {
             let page = try await client.getHistory(limit: 100)
+            guard request == historyRequest, !Task.isCancelled else { return }
             history = page.entries
             lastError = nil
         } catch {
+            guard request == historyRequest, !Task.isCancelled else { return }
             lastError = Self.errorMessage(error)
         }
     }
@@ -371,6 +374,8 @@ final class MainWindowModel {
     func loadCatalog(client: ControlApiClient) async throws {
         catalogRequest += 1
         let request = catalogRequest
+        loadingModels = true
+        defer { if request == catalogRequest { loadingModels = false } }
         let entries = try await client.getModels()
         guard request > appliedCatalogRequest else { return }
         appliedCatalogRequest = request

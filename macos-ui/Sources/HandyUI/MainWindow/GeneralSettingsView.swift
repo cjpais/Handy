@@ -30,6 +30,16 @@ enum LanguageCatalog {
     }
 }
 
+private struct InputLevelMeter: View {
+    let hud: HudState
+    @Environment(\.strings) private var t
+    @Environment(\.roseSuspended) private var suspended
+
+    var body: some View {
+        RoseWaveformMeter(level: suspended ? 0 : hud.micRMS, title: t("Input Level"))
+    }
+}
+
 struct GeneralSettingsView: View {
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
@@ -124,7 +134,7 @@ struct GeneralSettingsView: View {
             }
 
             RoseSettingRow(title: t("Input Level")) {
-                RoseWaveformMeter(level: model.hud.micRMS, title: t("Input Level"))
+                InputLevelMeter(hud: model.hud)
             }
 
             RoseMenuPickerRow(t("Output Device"), selection: outputDeviceBinding) {

@@ -9,15 +9,21 @@ struct ModelsView: View {
     var body: some View {
         VStack(spacing: 0) {
             engineCard
-            header
+            let entries = model.filteredModels
+            header(count: entries.count)
             Divider()
-            if model.filteredModels.isEmpty {
+            if model.loadingModels && model.models.isEmpty {
+                LibrarySkeleton()
+            } else if model.models.isEmpty && model.lastError?.isEmpty == false {
+                ContentUnavailableView(t("Could not load models"), systemImage: "exclamationmark.triangle",
+                                       description: Text(t("Retry with ⌘R.")))
+            } else if entries.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        modelGroup(t("Downloaded"), entries: model.downloadedModels)
-                        modelGroup(t("Available"), entries: model.availableModels)
+                        modelGroup(t("Downloaded"), entries: entries.filter(\.isDownloaded))
+                        modelGroup(t("Available"), entries: entries.filter { !$0.isDownloaded })
                     }
                     .padding(14)
                 }
@@ -50,7 +56,11 @@ struct ModelsView: View {
                 .symbolEffect(.bounce, value: loaded && motion.enabled ? id : "")
             VStack(alignment: .leading, spacing: 4) {
                 Text(t("Active Engine")).font(.caption).foregroundStyle(.secondary)
-                Text(engine?.name ?? (id.isEmpty ? t("No Model Selected") : id)).font(.headline).lineLimit(1)
+                Text(engine?.name ?? (id.isEmpty ? t("No Model Selected") : id))
+                    .font(.headline)
+                    .lineLimit(2)
+                    .help(engine?.name ?? id)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !id.isEmpty {
                     HStack {
                         RosePillChip(text: loaded ? t("Loaded") : t("Selected"), color: loaded ? RoseGlass.moss : RoseGlass.rose)
@@ -75,47 +85,43 @@ struct ModelsView: View {
             .disabled(model.isRescanningModels)
             .accessibilityValue(model.isRescanningModels ? t("Rescanning…") : "")
             .help(t("Rescan local models"))
+            .accessibilityHint(t("Rescan local models"))
+            .fixedSize()
 
             Button(t("Unload")) {
                 Task { await model.unloadModel(client: client) }
             }
             .controlSize(.small)
-            .disabled(model.isUnloadingModel)
+            .disabled(model.isUnloadingModel || !loaded)
             .help(t("Unload the active model from memory"))
+            .accessibilityHint(t("Unload the active model from memory"))
+            .fixedSize()
         }
         .padding(14)
         .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.14, endTint: RoseGlass.moss))
         .padding([.horizontal, .top], 14)
     }
 
-    private var header: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(t("Search models"), text: $model.modelsQuery)
-                    .textFieldStyle(.plain)
-                if !model.modelsQuery.isEmpty {
-                    Button {
-                        model.modelsQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(t("Clear search"))
-                }
+    private func header(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LibrarySearchBar(title: t("Search models"), query: $model.modelsQuery,
+                             count: count, loading: model.loadingModels,
+                             hasError: model.lastError?.isEmpty == false,
+                             refreshTitle: t("Refresh model list")) {
+                Task { await model.refreshModels(client: client) }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
 
-            RoseSegmentedPill(title: t("Filter"), selection: $model.modelsFilter,
-                              options: ModelsFilter.allCases) { t($0.title) }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                RoseSegmentedPill(title: t("Filter"), selection: $model.modelsFilter,
+                                  options: ModelsFilter.allCases) { t($0.title) }
+                    .fixedSize()
+                Picker(t("Filter"), selection: $model.modelsFilter) {
+                    ForEach(ModelsFilter.allCases) { filter in
+                        Text(t(filter.title)).tag(filter)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -126,7 +132,8 @@ struct ModelsView: View {
             Spacer()
             Image(systemName: model.models.isEmpty ? "cpu" : "magnifyingglass")
                 .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(RoseGlass.deepRose)
+                .accessibilityHidden(true)
             Text(model.models.isEmpty ? t("No Models Available") : t("No Matching Models"))
                 .font(.headline)
             Text(
@@ -136,8 +143,16 @@ struct ModelsView: View {
             )
             .font(.callout)
             .foregroundStyle(.secondary)
+            if !model.models.isEmpty {
+                Button(t("Reset search and filters")) {
+                    model.modelsQuery = ""
+                    model.modelsFilter = .all
+                }
+                .buttonStyle(RosePillButtonStyle(tone: .rose))
+            }
             Spacer()
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
     }
@@ -153,54 +168,43 @@ private struct ModelRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(entry.name)
-                            .font(.body.weight(.medium))
-                        if isActive {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(RoseGlass.deepRose)
-                                .help(t("Active model"))
-                                .accessibilityLabel(t("Active model"))
-                        }
-                        if entry.isRecommended {
-                            RosePillChip(text: t("Recommended"))
-                        }
-                        if entry.isCustom {
-                            RosePillChip(text: t("Custom"), color: RoseGlass.cyan)
-                        }
-                        if entry.supportsTranslation {
-                            badge(t("Translates"), color: .secondary)
-                        }
-                    }
-                    if !entry.description.isEmpty {
-                        Text(t(entry.description))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Spacer(minLength: 8)
-                actions
-            }
-
-            HStack(spacing: 8) {
-                badge(sizeText, color: .secondary)
-                if !entry.supportedLanguages.isEmpty {
-                    Text(languageSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(entry.name)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isActive {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(RoseGlass.deepRose)
+                        .help(t("Active model"))
+                        .accessibilityLabel(t("Active model"))
                 }
                 Spacer(minLength: 4)
-                if entry.accuracyScore > 0 {
-                    MetricBar(title: t("Accuracy"), value: entry.accuracyScore)
+                actions.fixedSize()
+            }
+
+            if !entry.description.isEmpty {
+                Text(t(entry.description))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
+                badge(sizeText, color: .secondary)
+                if entry.isRecommended { RosePillChip(text: t("Recommended")) }
+                if entry.isCustom { RosePillChip(text: t("Custom"), color: RoseGlass.cyan) }
+                if entry.supportsTranslation { badge(t("Translates"), color: .secondary) }
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    languages
+                    Spacer(minLength: 4)
+                    metrics
                 }
-                if entry.speedScore > 0 {
-                    MetricBar(title: t("Speed"), value: entry.speedScore, color: RoseGlass.cyan)
+                VStack(alignment: .leading, spacing: 6) {
+                    languages
+                    metrics
                 }
             }
 
@@ -222,8 +226,29 @@ private struct ModelRow: View {
             }
         }
         .padding(12)
-        .modifier(RoseGlassCard())
+        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: isActive ? 0.10 : 0, highlighted: isActive))
         .modifier(RoseHoverCard())
+    }
+
+    @ViewBuilder
+    private var languages: some View {
+        if !entry.supportedLanguages.isEmpty {
+            Text(languageSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var metrics: some View {
+        HStack(spacing: 10) {
+            if entry.accuracyScore > 0 {
+                MetricBar(title: t("Accuracy"), value: entry.accuracyScore)
+            }
+            if entry.speedScore > 0 {
+                MetricBar(title: t("Speed"), value: entry.speedScore, color: RoseGlass.cyan)
+            }
+        }
     }
 
     private func downloadTrack(_ progress: Float) -> some View {
@@ -249,6 +274,8 @@ private struct ModelRow: View {
                 Task { await model.cancelModelDownload(entry, client: client) }
             }
             .controlSize(.small)
+            .help("\(t("Cancel Download")): \(entry.name)")
+            .accessibilityHint(entry.name)
         } else if entry.isDownloaded {
             HStack(spacing: 6) {
                 if !isActive {
@@ -257,11 +284,16 @@ private struct ModelRow: View {
                     }
                     .buttonStyle(RosePillButtonStyle(tone: .rose))
                     .controlSize(.small)
+                    .help("\(t("Select Model")): \(entry.name)")
+                    .accessibilityHint(entry.name)
                 }
                 Button(t("Delete"), role: .destructive) {
                     Task { await model.deleteModel(entry, client: client) }
                 }
                 .controlSize(.small)
+                .buttonStyle(RosePillButtonStyle(tone: .destructive))
+                .help("\(t("Delete")): \(entry.name)")
+                .accessibilityHint(entry.name)
             }
         } else {
             Button(t("Download")) {
@@ -269,6 +301,8 @@ private struct ModelRow: View {
             }
             .buttonStyle(RosePillButtonStyle(tone: .rose))
             .controlSize(.small)
+            .help("\(t("Download")): \(entry.name)")
+            .accessibilityHint(entry.name)
         }
     }
 

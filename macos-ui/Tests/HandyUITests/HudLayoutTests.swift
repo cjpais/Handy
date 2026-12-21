@@ -6,6 +6,142 @@ import Testing
 @Suite("Notice titles, HUD sizing, overlay placement, voice silence")
 @MainActor
 struct HudLayoutTests {
+    @Test func waveformAdaptsToRoomToneAndStopsWhenSettledOrHidden() {
+        let hud = HudState()
+        var snap = UiSnapshot.idle()
+        snap.phase = "recording"
+        hud.apply(snapshot: snap)
+        let room = MicLevel(rms: 0.025, peak: 0.06)
+        hud.apply(micLevel: room)
+        #expect(hud.waveformInterval == 1.0 / 30)
+        hud.tickWaveform(now: 1)
+        #expect(hud.waveformBars.contains { $0 > 0 })
+        for _ in 0..<100 { hud.apply(micLevel: room) }
+        for frame in 1...40 { hud.tickWaveform(now: 1 + Double(frame) / 30) }
+        #expect(hud.waveformInterval == nil)
+        #expect(hud.waveformBars.allSatisfy { $0 == 0 })
+
+        let speech = MicLevel(rms: 0.25, peak: 0.7)
+        hud.apply(micLevel: speech)
+        #expect(hud.waveformInterval == 1.0 / 60)
+        for frame in 1...80 { hud.tickWaveform(now: 3 + Double(frame) / 60) }
+        #expect(hud.waveformInterval == nil)
+        #expect(hud.waveformBars.contains { $0 > 0.5 })
+        hud.apply(micLevel: room)
+        #expect(hud.waveformInterval != nil)
+        hud.motionEnabled = false
+        hud.apply(micLevel: speech)
+        #expect(hud.waveformInterval == nil)
+        #expect(hud.waveformBars.allSatisfy { $0 == 0 })
+        hud.motionEnabled = true
+        snap.phase = "idle"
+        hud.apply(snapshot: snap)
+        hud.apply(micLevel: speech)
+        #expect(hud.waveformInterval == nil)
+    }
+
+    @Test func compactWidthTracksActualLabelsAndCapsOversizedProfiles() {
+        let hud = HudState()
+        var snap = UiSnapshot.idle()
+        snap.phase = "recording"
+        snap.profile = "I"
+        hud.apply(snapshot: snap)
+        let short = NotchLayout.hudSize(for: hud)
+        snap.profile = "Work"
+        hud.apply(snapshot: snap)
+        let medium = NotchLayout.hudSize(for: hud)
+        #expect(short.width < medium.width)
+        snap.profile = String(repeating: "W", count: 1000)
+        hud.apply(snapshot: snap)
+        let capped = NotchLayout.hudSize(for: hud)
+        #expect(medium.width < capped.width)
+        #expect(capped.width < NotchLayout.liveWidth)
+    }
+
+    @Test func completionRequiresConfirmationAndYieldsToNewActivity() {
+        let hud = HudState()
+        var snap = UiSnapshot.idle(instanceId: "one")
+        snap.phase = "completed"
+        hud.apply(snapshot: snap)
+        #expect(hud.hudContent == .hidden)
+        func phase(_ name: String) {
+            hud.apply(envelope: UiEventEnvelope(
+                instanceId: "one", revision: hud.lastRevision + 1, generation: 0,
+                event: .phase(phase: name, profile: nil, lang: nil, overlayState: nil)
+            ))
+        }
+        phase("recording")
+        phase("cancelled")
+        #expect(hud.hudContent == .hidden)
+        phase("working")
+        phase("completed")
+        phase("idle")
+        #expect(hud.hudContent == .completed)
+        phase("recording")
+        #expect(hud.hudContent == .recording)
+        phase("completed")
+        hud.apply(envelope: UiEventEnvelope(
+            instanceId: "one", revision: hud.lastRevision + 1, generation: 0,
+            event: .notice(code: "PasteFailed", level: "error", detail: nil, cleared: false)
+        ))
+        #expect(hud.hudContent == .notice)
+        hud.dismissNoticeLocally()
+        #expect(hud.hudContent == .hidden)
+    }
+
+    @Test func confirmedCompletionExpiresEvenWithoutAnIdleEvent() async throws {
+        let hud = HudState()
+        hud.apply(envelope: UiEventEnvelope(
+            instanceId: "one", revision: 1, generation: 1,
+            event: .phase(phase: "completed", profile: nil, lang: nil, overlayState: "hidden")
+        ))
+        #expect(hud.hudContent == .completed)
+        try await Task.sleep(for: .milliseconds(750))
+        #expect(hud.hudContent == .hidden)
+    }
+
+    @Test func secureDismissalIsLocalAndExpiresWhenInputClears() {
+        let hud = HudState()
+        var snap = UiSnapshot.idle()
+        snap.secureInput = true
+        hud.apply(snapshot: snap)
+        hud.dismissSecureWarning()
+        hud.apply(snapshot: snap)
+        #expect(hud.snapshot.secureInput)
+        #expect(hud.hudContent == .hidden)
+        snap.secureInput = false
+        hud.apply(snapshot: snap)
+        snap.secureInput = true
+        hud.apply(snapshot: snap)
+        #expect(hud.hudContent == .secure)
+    }
+
+    @Test func recordingContextSurvivesLockAndDistinguishesRemoteProcessing() throws {
+        let hud = HudState()
+        var snap = UiSnapshot.idle()
+        snap.phase = "recording"
+        snap.lang = "ru"
+        snap.dictation = try HandyJSON.decoder.decode(DictationContext.self, from: Data("""
+        {"post_process":true,"editor":true,"local":true,"translate_to_english":true,"started_at_ms":12500}
+        """.utf8))
+        hud.apply(snapshot: snap)
+        #expect(hud.modeBadgeLabels == ["RU→EN", "Post-Edit"])
+        snap.phase = "locked"
+        hud.apply(snapshot: snap)
+        #expect(hud.recordingStart == Date(timeIntervalSince1970: 12.5))
+        #expect(RecordingElapsed.label(seconds: 67.9) == "1:07")
+        #expect(RecordingElapsed.label(seconds: -1) == "0:00")
+        snap.phase = "working"
+        snap.overlayState = "processing"
+        hud.apply(snapshot: snap)
+        #expect(hud.recordingStart == nil)
+        #expect(hud.workingLabel == "Polishing with Editor…")
+        #expect(hud.showLocalBadge)
+        snap.dictation?.local = false
+        hud.apply(snapshot: snap)
+        #expect(!hud.showLocalBadge)
+    }
+
     @Test func mapsNoticeCodesToHumanReadableTitles() {
         #expect(NoticeTitles.title(for: "PasteFailed") == "Failed to Paste Text")
         #expect(NoticeTitles.title(for: "NoMicrophone") == "No Microphone Found")

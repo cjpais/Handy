@@ -7,6 +7,7 @@ struct MainWindowView: View {
     var snapshot = false
     var snapshotAdvancedState: AdvancedState?
     @Namespace private var sidebarSelection
+    @FocusState private var focusedSection: MainWindowSection?
     @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -15,7 +16,7 @@ struct MainWindowView: View {
     private var t: L10n { model.appearance.strings }
     private var voiceActivity: Bool {
         model.hud.isRecordingLike
-            || model.hud.voiceOrbAnimating
+            || model.hud.snapshot.voiceSpeaking
             || (snapshot && model.selectedSection == .voiceMode && model.voice.uiState.active)
     }
 
@@ -52,6 +53,11 @@ struct MainWindowView: View {
             .accessibilityHidden(true)
         }
         .handyAppearance(model.appearance)
+        .environment(\.roseSuspended, !snapshot && !model.windowVisible)
+        .task(id: model.connected && model.windowVisible) {
+            guard !snapshot, model.connected, model.windowVisible, model.selectedSection != .models else { return }
+            await model.refreshModels(client: client)
+        }
         .task(id: model.connected) {
             guard !snapshot, model.connected else { return }
             await model.evaluateOnboardingPresentation(client: client)
@@ -66,7 +72,9 @@ struct MainWindowView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(t(group.rawValue).uppercased())
                                 .font(.caption2.weight(.semibold))
-                                .tracking(1.2)
+                                .tracking(model.appearance.appLanguage == .ru ? 0.6 : 1.0)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 10)
                                 .padding(.bottom, 3)
@@ -83,9 +91,9 @@ struct MainWindowView: View {
                 .animation(motion.glide, value: model.selectedSection)
             }
             ConnectionStatusFooter(model: model, client: client,
-                                   active: model.hud.isRecordingLike || model.hud.voiceOrbAnimating)
+                                   active: model.hud.isRecordingLike || model.hud.snapshot.voiceSpeaking)
         }
-        .frame(width: 188)
+        .frame(width: 168)
         .background(palette.sidebarFill)
     }
 
@@ -101,6 +109,7 @@ struct MainWindowView: View {
                 Text(t(section.title))
                     .foregroundStyle(selected ? palette.label : Color.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 12, weight: selected ? .semibold : .regular))
@@ -120,6 +129,14 @@ struct MainWindowView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .focused($focusedSection, equals: section)
+        .overlay {
+            if focusedSection == section {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(palette.activeIcon, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(t(section.title))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -129,21 +146,21 @@ struct MainWindowView: View {
                 WindowDragArea()
                 HStack(spacing: 8) {
                     Text(t(model.selectedSection.title))
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .contentTransition(motion.enabled ? .interpolate : .identity)
                         .animation(motion.reveal, value: model.selectedSection)
                         .accessibilityAddTraits(.isHeader)
                     if model.selectedSection == .voiceMode {
-                        VoiceStudioToolbar(model: model.voice)
+                        VoiceStudioToolbar(model: model.voice, client: client, connected: model.connected)
                     } else {
                         Spacer()
                     }
                 }
                 .padding(.horizontal, 16)
             }
-            .frame(height: 48)
+            .frame(height: 42)
             Rectangle().fill(palette.hairline).frame(height: 1)
             if let error = model.lastError, !error.isEmpty {
                 errorBanner(error)
@@ -158,9 +175,9 @@ struct MainWindowView: View {
             .animation(motion.reveal, value: model.selectedSection)
         }
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: model.selectedSection) {
-            guard !snapshot else { return }
-            await model.refresh(for: model.selectedSection, client: client)
+        .task(id: model.visibleSection) {
+            guard !snapshot, let section = model.visibleSection else { return }
+            await model.refresh(for: section, client: client)
         }
     }
 
@@ -178,7 +195,8 @@ struct MainWindowView: View {
         case .automation:
             AutomationView(model: model, client: client)
         case .voiceMode:
-            VoiceModeView(client: client, model: model.voice, snapshot: snapshot)
+            VoiceModeView(client: client, model: model.voice, hud: model.hud,
+                          visible: model.visibleSection == .voiceMode, snapshot: snapshot)
         case .advanced:
             AdvancedSettingsView(model: model, client: client, state: snapshotAdvancedState ?? AdvancedState())
         case .debug:
@@ -197,6 +215,15 @@ struct MainWindowView: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
+            if model.settings == nil || model.selectedSection == .general {
+                Button(t("Retry")) {
+                    Task {
+                        await model.refreshSettings(client: client)
+                        if model.selectedSection == .general { await model.refreshAudioDevices(client: client) }
+                    }
+                }
+                .buttonStyle(RosePillButtonStyle())
+            }
             Button(t("Dismiss")) {
                 model.lastError = nil
             }

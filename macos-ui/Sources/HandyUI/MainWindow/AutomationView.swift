@@ -359,7 +359,7 @@ struct AutomationView: View {
     @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @Bindable var state: AutomationState
+    @ViewState private var state: AutomationState
 
     init(
         model: MainWindowModel,
@@ -368,7 +368,7 @@ struct AutomationView: View {
     ) {
         self.model = model
         self.client = client
-        self.state = state
+        _state = State(initialValue: state)
     }
 
     var body: some View {
@@ -394,13 +394,16 @@ struct AutomationView: View {
         .sheet(isPresented: profileSheetBinding) {
             ProfileEditorSheet(state: state, client: client)
         }
-        .task {
+        .task(id: model.visibleSection) {
+            guard model.visibleSection == .automation else { return }
             await state.refresh(client: client)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                if Task.isCancelled { break }
-                await state.refreshActiveApp(client: client)
-            }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            guard model.visibleSection == .automation, state.tab == .profiles else { return }
+            Task { await state.refreshActiveApp(client: client) }
+        }
+        .onChange(of: state.tab) { _, tab in
+            if tab == .profiles { Task { await state.refreshActiveApp(client: client) } }
         }
     }
 

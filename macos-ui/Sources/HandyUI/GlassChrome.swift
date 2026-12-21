@@ -233,9 +233,9 @@ struct RosePalette {
               blue: Double(rgb & 255) / 255)
     }
 
-    var backdropStart: Color { Self.color(dark ? 0x16141B : 0xFAF7F9) }
-    var backdropEnd: Color { Self.color(dark ? 0x1B1822 : 0xF4EEF3) }
-    var blush: Color { Self.color(dark ? 0xF28CBB : 0xFAA2CA).opacity(dark ? 0.16 : 0.18) }
+    var backdropStart: Color { Self.color(dark ? 0x1C1C21 : 0xFAF7F9) }
+    var backdropEnd: Color { Self.color(dark ? 0x17171D : 0xF4EEF3) }
+    var blush: Color { Self.color(dark ? 0xF28CBB : 0xFAA2CA).opacity(dark ? 0.09 : 0.18) }
     var lavender: Color { Self.color(dark ? 0x69A5FF : 0xC7B9EF).opacity(dark ? 0.12 : 0.16) }
     var label: Color { dark ? .white : Self.color(0x1A1619) }
     var sidebarFill: Color {
@@ -295,7 +295,7 @@ struct RoseWindowBackdrop: View {
                 RadialGradient(colors: [palette.lavender, .clear],
                                center: .bottomLeading, startRadius: 0,
                                endRadius: geometry.size.width * 0.55)
-                RadialGradient(colors: [RoseGlass.rose.opacity(0.14), .clear],
+                RadialGradient(colors: [RoseGlass.rose.opacity(0.07), .clear],
                                center: .topTrailing, startRadius: 0,
                                endRadius: geometry.size.width * 0.68)
                     .opacity(activeEnergy ? 1 : 0)
@@ -334,7 +334,10 @@ struct RoseGlassCard: ViewModifier {
                 .shadow(color: .black.opacity(palette.dark ? 0 : 0.04), radius: 8, y: 2)
             shape.fill(LinearGradient(colors: [tint.opacity(strength), (endTint ?? tint).opacity(strength)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            shape.strokeBorder(highlighted ? palette.activeBorder : palette.cardBorder)
+            shape.strokeBorder(LinearGradient(
+                colors: [highlighted ? palette.activeBorder : palette.cardBorder, palette.hairline],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ))
         }
     }
 }
@@ -452,7 +455,8 @@ struct RoseSettingRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-            Spacer(minLength: 12)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             control()
         }
     }
@@ -474,7 +478,8 @@ struct RoseMenuPickerRow<SelectionValue: Hashable, Content: View>: View {
             Picker(title, selection: $selection, content: content)
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .fixedSize(horizontal: true, vertical: false)
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .frame(maxWidth: 250, alignment: .trailing)
         }
     }
@@ -554,6 +559,7 @@ struct RosePillButtonStyle: ButtonStyle {
             .font(.caption.weight(.semibold))
             .foregroundStyle(color)
             .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background {
@@ -637,6 +643,7 @@ struct RoseSegmentedPill<Value: Hashable>: View {
                     Text(label(value))
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .foregroundStyle(selection == value ? palette.label : Color.secondary)
@@ -703,6 +710,33 @@ enum CompactRelativeTime {
     }
 }
 
+private enum RoseSuspendedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+struct RecordingElapsed: View {
+    let start: Date
+    var referenceDate: Date? = nil
+    @Environment(\.roseSuspended) private var suspended
+
+    var body: some View {
+        if suspended {
+            Text(Self.label(seconds: Date.now.timeIntervalSince(start)))
+        } else if let referenceDate {
+            Text(Self.label(seconds: referenceDate.timeIntervalSince(start)))
+        } else {
+            TimelineView(.periodic(from: start, by: 1)) { tick in
+                Text(Self.label(seconds: tick.date.timeIntervalSince(start)))
+            }
+        }
+    }
+
+    static func label(seconds: TimeInterval) -> String {
+        let elapsed = max(0, Int(seconds))
+        return String(format: "%ld:%02ld", elapsed / 60, elapsed % 60)
+    }
+}
+
 struct RosePillChip: View {
     let text: String
     var color: Color? = nil
@@ -714,6 +748,8 @@ struct RosePillChip: View {
             .font(.caption.weight(.medium))
             .foregroundStyle(color)
             .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .help(text)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(color.opacity(0.09), in: Capsule())
@@ -776,8 +812,13 @@ private enum RoseSnapshotKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var roseSuspended: Bool {
+        get { self[RoseSuspendedKey.self] }
+        set { self[RoseSuspendedKey.self] = newValue }
+    }
+
     var roseMotion: RoseMotion {
-        RoseMotion(reduceMotion: accessibilityReduceMotion, snapshot: roseSnapshot)
+        RoseMotion(reduceMotion: accessibilityReduceMotion || roseSuspended, snapshot: roseSnapshot)
     }
 
     var roseSnapshot: Bool {
