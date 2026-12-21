@@ -28,6 +28,32 @@ struct VoiceModeTests {
         #expect(voice.reply == nil)
     }
 
+    @Test func incrementalStateRetainsUnchangedSectionsAndTrimsExpiredTurns() throws {
+        func update(_ json: String) throws -> VoiceUiUpdate {
+            try decoder.decode(VoiceUiUpdate.self, from: Data(json.utf8))
+        }
+        let initial = try update("""
+        {"active":true,"plan_markdown":"plan","handoff_markdown":"handoff",
+         "tasks":[{"task_id":"a","label":"work","work_state":"working"}],
+         "transcript":[{"id":1,"role":"user","content":"hi"},{"id":2,"role":"assistant","content":"ok"}]}
+        """).applying(to: .idle())
+        let status = try update(#"{"active":true,"conversation_state":"paused","transcript_from":1,"transcript":[]}"#)
+            .applying(to: initial)
+        #expect(status.conversationState == "paused")
+        #expect(status.transcript == initial.transcript)
+        #expect(status.tasks.first?.taskId == "a")
+        #expect(status.handoffMarkdown == "handoff")
+        let next = try update("""
+        {"transcript_from":2,"transcript":[{"id":3,"role":"user","content":"next"}],"tasks":[]}
+        """).applying(to: status)
+        #expect(next.transcript.map(\.id) == [2, 3])
+        #expect(next.tasks.isEmpty)
+        #expect(next.planMarkdown == "plan")
+        let reset = try update(#"{"transcript":[],"diagrams":[],"tasks":[]}"#).applying(to: next)
+        #expect(reset.transcript.isEmpty)
+        #expect(reset.planMarkdown.isEmpty)
+    }
+
     @Test func planHeadingAloneDoesNotOpenInsights() {
         var state = VoiceUiState.idle()
         state.planMarkdown = "# Voice Brainstorm Plan\n\n"

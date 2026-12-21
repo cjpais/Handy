@@ -1,75 +1,18 @@
 use std::sync::Arc;
 
 use crate::runtime::Backend as EngineContext;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::settings::get_settings;
 use crate::voice::{
     archive::VoiceSessionRecordSummary,
-    convo::DelegatedTaskRecord,
+    convo::VoiceUiContent,
     hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
     TtsManager, VoiceConversationManager,
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoiceTaskDto {
-    pub task_id: String,
-    pub label: String,
-    pub child_thread_id: Option<String>,
-    pub work_state: String,
-    pub summary: Option<String>,
-    pub announced: bool,
-    pub progress: Option<String>,
-    pub pending_approval: Option<VoiceApprovalDto>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoiceApprovalDto {
-    pub description: String,
-    pub command: Option<String>,
-    pub choices: Vec<String>,
-    pub request_id: Option<String>,
-}
-
-impl From<DelegatedTaskRecord> for VoiceTaskDto {
-    fn from(record: DelegatedTaskRecord) -> Self {
-        Self {
-            task_id: record.task_id,
-            label: record.label,
-            child_thread_id: record.child_thread_id,
-            work_state: record.work_state,
-            summary: record.summary,
-            announced: record.announced,
-            progress: record.progress,
-            pending_approval: record.pending_approval.map(|approval| VoiceApprovalDto {
-                description: approval.description,
-                command: approval.command,
-                choices: approval.choices,
-                request_id: approval.request_id,
-            }),
-        }
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoiceDiagramDto {
-    pub id: String,
-    pub title: String,
-    pub mermaid: String,
-    pub updated_at_ms: i64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoiceTranscriptItemDto {
-    pub id: u64,
-    pub role: String,
-    pub content: String,
-    pub interrupted: bool,
-    pub tools_used: Vec<String>,
-    pub timestamp_ms: i64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoiceUiState {
+#[derive(Serialize)]
+pub(crate) struct VoiceUiState {
     pub active: bool,
     pub active_microphone: Option<String>,
     pub input_level: f32,
@@ -93,17 +36,15 @@ pub struct VoiceUiState {
     pub tts_speaking: bool,
     pub piper_available: bool,
     pub tts_model_path: Option<String>,
-    pub plan_title: String,
-    pub plan_goal: String,
-    pub plan_markdown: String,
-    pub handoff_markdown: String,
     pub plan_path: Option<String>,
-    pub tasks: Vec<VoiceTaskDto>,
-    pub diagrams: Vec<VoiceDiagramDto>,
-    pub transcript: Vec<VoiceTranscriptItemDto>,
+    #[serde(flatten)]
+    content: VoiceUiContent,
     pub last_error: Option<String>,
 }
-fn build_ui_state(app: &EngineContext) -> Result<VoiceUiState, String> {
+pub(crate) fn voice_get_state(
+    app: &EngineContext,
+    cursor: Option<&str>,
+) -> Result<VoiceUiState, String> {
     let convo = app
         .try_state::<Arc<VoiceConversationManager>>()
         .ok_or_else(|| "Voice conversation manager unavailable".to_string())?;
@@ -111,41 +52,11 @@ fn build_ui_state(app: &EngineContext) -> Result<VoiceUiState, String> {
         .try_state::<Arc<TtsManager>>()
         .ok_or_else(|| "TTS manager unavailable".to_string())?;
 
-    let status = convo.status();
+    let (status, content) = convo.ui_snapshot(cursor);
     let tts_status = tts.status();
     let input_status = app
         .state::<Arc<crate::voice::VoiceSessionManager>>()
         .status();
-    let (plan_path, plan, plan_markdown) = convo.get_plan();
-    let handoff_markdown = convo.format_handoff_markdown();
-    let diagrams = convo
-        .list_diagrams()
-        .into_iter()
-        .map(|d| VoiceDiagramDto {
-            id: d.id,
-            title: d.title,
-            mermaid: d.mermaid,
-            updated_at_ms: d.updated_at_ms,
-        })
-        .collect();
-    let transcript = convo
-        .list_transcript()
-        .into_iter()
-        .map(|t| VoiceTranscriptItemDto {
-            id: t.id,
-            role: t.role,
-            content: t.content,
-            interrupted: t.interrupted,
-            tools_used: t.tools_used,
-            timestamp_ms: t.timestamp_ms,
-        })
-        .collect();
-    let tasks = convo
-        .list_delegated_tasks()
-        .into_iter()
-        .map(VoiceTaskDto::from)
-        .collect();
-
     let conversation_state = serde_json::to_value(status.state)
         .ok()
         .and_then(|v| v.as_str().map(ToOwned::to_owned))
@@ -192,20 +103,10 @@ fn build_ui_state(app: &EngineContext) -> Result<VoiceUiState, String> {
         tts_speaking: tts_status.speaking,
         piper_available: tts_status.piper_available,
         tts_model_path: tts_status.model_path,
-        plan_title: plan.title,
-        plan_goal: plan.goal,
-        plan_markdown,
-        handoff_markdown,
-        plan_path,
-        tasks,
-        diagrams,
-        transcript,
+        plan_path: status.plan_path,
+        content,
         last_error: status.last_error.or(tts_status.last_error),
     })
-}
-
-pub fn voice_get_state(app: EngineContext) -> Result<VoiceUiState, String> {
-    build_ui_state(&app)
 }
 
 pub async fn voice_check_hermes_status(

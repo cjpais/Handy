@@ -285,12 +285,15 @@ struct PostProcessingView: View {
 
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear { state.apiKeyDraft = "" }
         .sheet(isPresented: promptSheetBinding) {
             PromptEditorSheet(state: state, client: client)
         }
         .task(id: model.visibleSection) {
-            guard model.visibleSection == .postProcessing else { return }
-            await state.refresh(client: client)
+            await model.refreshSettingsPage(.postProcessing) {
+                await state.refresh(client: client)
+                return state.lastError == nil
+            }
         }
     }
 

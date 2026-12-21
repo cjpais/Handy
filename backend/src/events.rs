@@ -164,7 +164,12 @@ pub enum UiEvent {
         id: u64,
         target: String,
     },
-    HistoryChanged,
+    HistoryChanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deleted: Vec<i64>,
+    },
     NoticesChanged,
     VoiceUiChanged,
     VoiceDraft {
@@ -194,7 +199,7 @@ impl UiEvent {
             Self::HermesApproval { .. } => "hermes_approval",
             Self::SettingsChanged => "settings_changed",
             Self::OpenWindow { .. } => "open_window",
-            Self::HistoryChanged => "history_changed",
+            Self::HistoryChanged { .. } => "history_changed",
             Self::NoticesChanged => "notices_changed",
             Self::VoiceUiChanged => "voice_ui_changed",
             Self::VoiceDraft { .. } => "voice_draft",
@@ -492,10 +497,6 @@ impl UiEventBus {
         true
     }
 
-    pub fn publish_history_changed(&self) {
-        self.commit(|_| UiEvent::HistoryChanged);
-    }
-
     pub fn publish_notices_changed(&self) {
         self.commit(|_| UiEvent::NoticesChanged);
     }
@@ -652,9 +653,20 @@ pub fn ack_window_request(app: &Backend, id: u64) -> bool {
         .unwrap_or(false)
 }
 
-pub fn publish_history_changed(app: &Backend) {
+pub fn publish_history_changed(app: &Backend, id: i64) {
     if let Some(bus) = bus(app) {
-        bus.publish_history_changed();
+        bus.commit(|_| UiEvent::HistoryChanged {
+            id: Some(id),
+            deleted: Vec::new(),
+        });
+    }
+}
+
+pub fn publish_history_deleted(app: &Backend, deleted: Vec<i64>) {
+    if !deleted.is_empty() {
+        if let Some(bus) = bus(app) {
+            bus.commit(|_| UiEvent::HistoryChanged { id: None, deleted });
+        }
     }
 }
 

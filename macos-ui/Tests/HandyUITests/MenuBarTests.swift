@@ -5,6 +5,49 @@ import Testing
 @MainActor
 @Suite("Menu bar controls")
 struct MenuBarTests {
+    @Test func staleReadCannotOverwriteNewSession() async throws {
+        let gate = RefreshGate<Int>()
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        var received: [Int] = []
+        let old = Task {
+            try await gate.refresh(fetch: {
+                ready.yield()
+                try await Task.sleep(for: .seconds(30))
+                return 1
+            }) { received.append($0) }
+        }
+        for await _ in started { break }
+        gate.invalidate()
+        try await gate.refresh(fetch: { 2 }) { received.append($0) }
+        try await gate.refresh(fetch: { 3 }) { received.append($0) }
+        do {
+            try await old.value
+            Issue.record("The invalidated read succeeded")
+        } catch is CancellationError {}
+        #expect(received == [2])
+    }
+
+    @Test func cachedSettingsRevalidateAfterChangesAndErrors() async {
+        let window = MainWindowModel()
+        window.connected = true
+        window.windowVisible = true
+        window.selectedSection = .automation
+        var reads = 0
+        for _ in 0..<3 {
+            await window.refreshSettingsPage(.automation) {
+                reads += 1
+                return reads > 1
+            }
+        }
+        #expect(reads == 2)
+        window.invalidateSettingsPages()
+        await window.refreshSettingsPage(.automation) {
+            reads += 1
+            return true
+        }
+        #expect(reads == 3)
+    }
+
     @Test func pausedDictationPreservesSavedShortcutAndActiveRecording() throws {
         let window = MainWindowModel()
         let menu = MenuBarModel(window: window)

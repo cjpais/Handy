@@ -352,18 +352,24 @@ final class HudState {
         lastTick = now
         let alpha = 1 - exp(-dt / 0.08)
         var settling = false
-        for index in waveformBars.indices {
-            let delta = barTargets[index] - waveformBars[index]
-            if abs(delta) > 0.005 {
-                waveformBars[index] += delta * alpha
-                settling = true
-            } else if delta != 0 {
-                waveformBars[index] = barTargets[index]
-            }
+        InterfacePerformance.measure("Waveform tick", budget: InterfacePerformance.mainThreadBudget) {
+            Self.interpolate(&waveformBars, toward: barTargets, alpha: alpha, settling: &settling)
         }
         if !settling {
             waveformInterval = nil
             lastTick = 0
+        }
+    }
+
+    private static func interpolate(_ bars: inout [Float], toward targets: [Float], alpha: Float, settling: inout Bool) {
+        for index in bars.indices {
+            let delta = targets[index] - bars[index]
+            if abs(delta) > 0.005 {
+                bars[index] += delta * alpha
+                settling = true
+            } else {
+                bars[index] = targets[index]
+            }
         }
     }
 

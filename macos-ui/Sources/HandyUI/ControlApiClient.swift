@@ -126,6 +126,11 @@ actor ControlApiClient {
         try await get(Self.historyPath(limit: limit, cursor: cursor, query: query))
     }
 
+    func historyEntry(id: Int64) async throws -> HistoryEntry? {
+        let page: HistoryPage = try await get("/v1/history?id=\(id)")
+        return page.entries.first { $0.id == id }
+    }
+
     func getSettings() async throws -> SettingsPayload {
         try await get("/v1/settings")
     }

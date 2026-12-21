@@ -47,6 +47,7 @@ final class AppRuntime {
     private let popover = NSPopover()
     private var presentedLaunch = false
     private var signalSources: [DispatchSourceSignal] = []
+    private var meterTask: Task<Void, Never>?
 
     init(options: LaunchOptions, enginePID: Int32) {
         self.options = options
@@ -92,18 +93,27 @@ final class AppRuntime {
             popover.performClose(nil)
             return
         }
-        let view = MenuBarView(hud: hud, menu: menu, client: client) { [weak self] target in
-            self?.popover.performClose(nil)
-            self?.mainWindow.open(target: target)
+        InterfacePerformance.measure("Open menu", budget: InterfacePerformance.menuBudget) {
+            if popover.contentViewController == nil {
+                let view = MenuBarView(hud: hud, menu: menu, client: client) { [weak self] target in
+                    self?.popover.performClose(nil)
+                    self?.mainWindow.open(target: target)
+                }
+                popover.behavior = .transient
+                popover.animates = false
+                popover.contentViewController = NSHostingController(rootView: view)
+            }
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: view)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
     private func connected() async {
         hud.setConnected(true)
+        windowModel.invalidateSession()
+        menu.invalidate()
+        menu.invalidateContext()
         windowModel.connected = true
+        windowModel.voice.resync(client: client, visible: windowModel.visibleSection == .voiceMode)
         await windowModel.refreshSettings(client: client)
         if windowModel.settings == nil { updateMenuBar(settings: nil) }
         if !presentedLaunch {
@@ -142,6 +152,13 @@ final class AppRuntime {
         let client = self.client
         let windowModel = self.windowModel
         let windowRouter = self.windowRouter
+        let levels = AsyncStream<MicLevel>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        meterTask = Task { [weak hud, stream = levels.stream] in
+            for await level in stream {
+                guard let hud else { return }
+                if hud.connected { hud.apply(micLevel: level) }
+            }
+        }
         Task { [weak self, weak hud, weak menu, weak client, weak windowModel, weak windowRouter] in
             guard let client else { return }
             await client.start(
@@ -163,9 +180,16 @@ final class AppRuntime {
                             switch envelope.event {
                             case .snapshot(let snapshot):
                                 _ = windowRouter?.handlePending(in: snapshot)
-                                if resync, let client, let windowModel, windowModel.windowVisible {
-                                    windowModel.voice.receiveChange(client: client, visible: windowModel.visibleSection == .voiceMode)
-                                    await windowModel.refreshModelStatus(client: client)
+                                if resync, let client, let windowModel {
+                                    windowModel.invalidateSession()
+                                    menu?.invalidate()
+                                    menu?.invalidateContext()
+                                    windowModel.voice.resync(client: client, visible: windowModel.visibleSection == .voiceMode)
+                                    await windowModel.refreshSettings(client: client)
+                                    if let section = windowModel.visibleSection {
+                                        await windowModel.refresh(for: section, client: client)
+                                    }
+                                    if menu?.visible == true { await menu?.refresh(client: client) }
                                 }
                             case .voiceUiChanged, .ttsState:
                                 if let client, let windowModel {
@@ -176,22 +200,24 @@ final class AppRuntime {
                             case .noticesChanged:
                                 windowModel?.noticeRevision = envelope.revision
                             case .modelStateChanged:
-                                menu?.invalidate()
                                 if let client, windowModel?.windowVisible == true || menu?.visible == true {
                                     await windowModel?.refreshModelStatus(client: client)
+                                } else {
+                                    windowModel?.statusGate.invalidate()
+                                    menu?.invalidateContext()
                                 }
                             case .openWindow(let id, let target):
                                 _ = windowRouter?.handle(WindowRequest(id: id, target: target))
-                            case .historyChanged:
-                                if let client, let windowModel, windowModel.visibleSection == .history {
-                                    Task { await windowModel.refreshHistory(client: client, preserveLoadedPages: true) }
+                            case .historyChanged(let id, let deleted):
+                                if let client, let windowModel {
+                                    windowModel.historyChanged(id: id, deleted: deleted, client: client)
                                 }
                                 if let menu, menu.fetchesEnabled, let client {
                                     if menu.visible { await menu.refreshHistory(client: client) }
                                     else { menu.invalidate() }
                                 }
                             case .finalText:
-                                menu?.invalidate()
+                                if menu?.visible == false { menu?.invalidate() }
                             case .modelDownloadProgress(let modelId, let progress, let status):
                                 if let windowModel {
                                     windowModel.applyModelDownloadProgress(
@@ -199,7 +225,8 @@ final class AppRuntime {
                                         progress: progress,
                                         status: status
                                     )
-                                    if status != "downloading", windowModel.windowVisible, let client {
+                                    if status != "downloading" { windowModel.catalogGate.invalidate() }
+                                    if status != "downloading", windowModel.windowVisible || menu?.visible == true, let client {
                                         Task {
                                             try? await Task.sleep(nanoseconds: 700_000_000)
                                             await windowModel.refreshModels(client: client)
@@ -211,16 +238,15 @@ final class AppRuntime {
                             }
                         }
                     },
-                    onMicLevel: { [weak hud] level in
-                        Task { @MainActor in
-                            hud?.apply(micLevel: level)
-                        }
+                    onMicLevel: { [continuation = levels.continuation] level in
+                        continuation.yield(level)
                     },
                     onSettingsChanged: { [weak menu, weak client, weak windowModel] in
                         Task { @MainActor in
+                            windowModel?.invalidateSettingsPages()
                             if let client { await windowModel?.refreshSettings(client: client) }
                             if let menu, menu.fetchesEnabled, let client {
-                                menu.invalidate()
+                                menu.invalidateContext()
                                 if menu.visible { await menu.refresh(client: client) }
                             }
                         }
@@ -232,6 +258,8 @@ final class AppRuntime {
 
     func shutdown() {
         hud.onLayoutChange = nil
+        meterTask?.cancel()
+        meterTask = nil
         panel?.shutdown()
         mainWindow.shutdown()
         Task { await client.stop() }

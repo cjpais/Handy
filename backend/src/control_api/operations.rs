@@ -282,6 +282,18 @@ impl Control {
                     return Err(ApiError::bad("limit must be between 1 and 100"));
                 }
                 let history = app.state::<Arc<HistoryManager>>().clone();
+                if let Some(id) = args.id {
+                    if args.cursor.is_some() || args.q.is_some() {
+                        return Err(ApiError::bad("id cannot be combined with cursor or q"));
+                    }
+                    let entry = history
+                        .get_entry_by_id(id)
+                        .await
+                        .map_err(ApiError::internal)?;
+                    return Ok(
+                        json!({"entries": entry.as_slice(), "has_more": false, "next_cursor": null}),
+                    );
+                }
                 tokio::task::spawn_blocking(move || {
                     let page = history.search_history(args.cursor, limit, args.q.as_deref())
                         .map_err(ApiError::internal)?;
@@ -749,7 +761,7 @@ impl Control {
                     .set_saved_status(args.id, args.saved)
                     .await
                     .map_err(ApiError::internal)?;
-                crate::events::publish_history_changed(app);
+                crate::events::publish_history_changed(app, args.id);
                 Ok(json!({"id": args.id, "saved": args.saved}))
             }
             DeleteHistoryEntry => {
@@ -764,7 +776,7 @@ impl Control {
                     .delete_entry(args.id)
                     .await
                     .map_err(ApiError::internal)?;
-                crate::events::publish_history_changed(app);
+                crate::events::publish_history_deleted(app, vec![args.id]);
                 Ok(json!({"ok": true, "id": args.id}))
             }
             RetryHistoryEntry => {
@@ -774,7 +786,7 @@ impl Control {
                 }
                 let args: IdArgs = decode(arguments)?;
                 app.state::<Arc<TranscriptionJobManager>>().retry(args.id);
-                crate::events::publish_history_changed(app);
+                crate::events::publish_history_changed(app, args.id);
                 Ok(json!({"ok": true, "id": args.id}))
             }
             CancelHistoryRetry => {
@@ -784,7 +796,7 @@ impl Control {
                 }
                 let args: IdArgs = decode(arguments)?;
                 app.state::<Arc<TranscriptionJobManager>>().cancel(args.id);
-                crate::events::publish_history_changed(app);
+                crate::events::publish_history_changed(app, args.id);
                 Ok(json!({"ok": true, "id": args.id}))
             }
             HistoryAudioPath => {
@@ -885,18 +897,10 @@ impl Control {
                 Ok(json!({"ok": true, "cleared": cleared}))
             }
             VoiceUiState => {
-                let state =
-                    commands::voice::voice_get_state(app.clone()).map_err(ApiError::internal)?;
-                let active = state.active;
-                let mut payload = serialize(state)?;
-                if active {
-                    if let Some(convo) =
-                        app.try_state::<Arc<crate::voice::VoiceConversationManager>>()
-                    {
-                        payload["started_at_ms"] = json!(convo.session_started_at_ms());
-                    }
-                }
-                Ok(payload)
+                let cursor = arguments.get("cursor").and_then(Value::as_str);
+                serialize(
+                    commands::voice::voice_get_state(app, cursor).map_err(ApiError::internal)?,
+                )
             }
             VoiceHermesHealth => {
                 let status = commands::voice::voice_check_hermes_status(app.clone(), None).await;
@@ -1060,6 +1064,7 @@ impl ToggleArgs {
 }
 #[derive(Deserialize)]
 struct HistoryQuery {
+    id: Option<i64>,
     cursor: Option<i64>,
     limit: Option<usize>,
     q: Option<String>,

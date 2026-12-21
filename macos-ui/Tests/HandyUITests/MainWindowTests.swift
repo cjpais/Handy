@@ -106,7 +106,7 @@ struct MainWindowTests {
         await router.handlePending(in: snapshot)?.value
         await router.handle(event: .openWindow(id: 23, target: "models"))?.value
         #expect(router.handlePending(in: UiSnapshot.idle(instanceId: "two")) == nil)
-        #expect(router.handle(event: .historyChanged) == nil)
+        #expect(router.handle(event: .historyChanged(id: 42, deleted: [])) == nil)
         #expect(opened == ["history", "models"])
         #expect(acked == [11, 23])
     }
@@ -252,6 +252,19 @@ struct MainWindowSettingsTests {
         #expect(ControlApiClient.historyPath(limit: 50, cursor: nil, query: "   ") == "/v1/history?limit=50")
     }
 
+    @Test func historyEventsPreserveSignedIDsAndLegacyInvalidation() throws {
+        let decoder = HandyJSON.decoder
+        let updates: [(String, UiEvent)] = [
+            (#"{"type":"history_changed","id":-5}"#, .historyChanged(id: -5, deleted: [])),
+            (#"{"type":"history_changed","deleted":[-2,4]}"#, .historyChanged(id: nil, deleted: [-2, 4])),
+            (#"{"type":"history_changed"}"#, .historyChanged(id: nil, deleted: []))
+        ]
+        for (json, event) in updates {
+            #expect(try decoder.decode(UiEvent.self, from: Data(json.utf8)) == event)
+            #expect(try decoder.decode(UiEvent.self, from: JSONEncoder().encode(event)) == event)
+        }
+    }
+
     @Test @MainActor func historyPaginationAppendsUniqueEntriesAndResetsOnRefresh() {
         func entry(_ id: Int64, text: String) -> HistoryEntry {
             HistoryEntry(
@@ -300,6 +313,34 @@ struct MainWindowSettingsTests {
         )
         #expect(model.filteredHistory.map(\.id) == [2])
         #expect(model.historyHasMore)
+        model.applyHistoryChange(.upsert(entry(2, text: "different")))
+        #expect(model.filteredHistory.isEmpty)
+        #expect(model.historyNextCursor == 2)
+        model.applyHistoryChange(.upsert(entry(1, text: "gamma")))
+        #expect(model.filteredHistory.isEmpty)
+        model.applyHistoryChange(.upsert(entry(9, text: "gamma")))
+        #expect(model.filteredHistory.map(\.id) == [9])
+
+        model.historyQuery = "ALPHA"
+        #expect(model.filteredHistory.map(\.id) == [10])
+        #expect(!model.historyHasMore)
+        model.historyQuery = ""
+        #expect(model.filteredHistory.map(\.id) == [10, 9, 8, 2, 1])
+        #expect(!model.historyNeedsRefresh)
+        model.historyScrollID = 9
+        model.applyHistoryChange(.upsert(entry(-1, text: "ram")))
+        model.applyHistoryChange(.upsert(entry(-2, text: "new ram")))
+        model.applyHistoryChange(.upsert(entry(11, text: "disk")))
+        model.applyHistoryChange(.saved(9, true))
+        model.applyHistoryChange(.deleted([-1, 8]))
+        #expect(model.history.map(\.id) == [-2, 11, 10, 9, 2, 1])
+        #expect(model.history.first(where: { $0.id == 9 })?.saved == true)
+        #expect(model.historyScrollID == 9)
+        model.historyQuery = "ram"
+        #expect(model.historyScrollID == nil)
+        model.historyQuery = ""
+        model.invalidateHistory()
+        #expect(model.historyNeedsRefresh)
     }
 
     @Test func formatsShortcutBindingsForNativeKeyCapture() {

@@ -379,7 +379,7 @@ fn rest_operation(
             for (key, value) in form_urlencoded::parse(query.as_bytes()) {
                 let number = || ApiError::bad(format!("Invalid {key}"));
                 let parsed = match key.as_ref() {
-                    "cursor" => json!(value.parse::<i64>().map_err(|_| number())?),
+                    "cursor" | "id" => json!(value.parse::<i64>().map_err(|_| number())?),
                     "limit" => json!(value.parse::<usize>().map_err(|_| number())?),
                     "q" => json!(value),
                     _ => continue,
@@ -468,7 +468,12 @@ fn domain_rest_operation(
                     .map_err(|_| ApiError::bad("Invalid JSON body"))?
             },
         )),
-        ("GET", "/v1/voice/ui-state") => Some((VoiceUiState, json!({}))),
+        ("GET", "/v1/voice/ui-state") => {
+            let args = form_urlencoded::parse(query.as_bytes())
+                .find(|(key, _)| key == "cursor")
+                .map_or_else(|| json!({}), |(_, cursor)| json!({"cursor": cursor}));
+            Some((VoiceUiState, args))
+        }
         ("POST", "/v1/voice/hermes/health") => Some((VoiceHermesHealth, json!({}))),
         ("POST", "/v1/voice/approvals/respond") => Some((
             VoiceApprovalsRespond,
@@ -599,6 +604,8 @@ mod tests {
             rest_operation(&request, "/v1/history", "limit=3&cursor=42&q=a+b%2Bc").unwrap();
         assert_eq!(operation, Operation::SearchHistory);
         assert_eq!(args, json!({"limit":3,"cursor":42,"q":"a b+c"}));
+        let (_, args) = rest_operation(&request, "/v1/history", "id=-12").unwrap();
+        assert_eq!(args, json!({"id": -12}));
         request.method = "DELETE".into();
         let (operation, args) = rest_operation(&request, "/v1/prompts/a+b%2Fc&d", "").unwrap();
         assert_eq!(operation, Operation::DeletePrompt);
@@ -871,6 +878,20 @@ mod tests {
                 (operation, expected)
             );
         }
+    }
+
+    #[test]
+    fn voice_state_accepts_an_incremental_cursor() {
+        let request = Request {
+            method: "GET".into(),
+            target: "/v1/voice/ui-state?cursor=1.2.3.4".into(),
+            headers: Default::default(),
+            body: vec![],
+        };
+        assert_eq!(
+            rest_operation(&request, "/v1/voice/ui-state", "cursor=1.2.3.4").unwrap(),
+            (Operation::VoiceUiState, json!({"cursor": "1.2.3.4"}))
+        );
     }
 
     #[tokio::test]

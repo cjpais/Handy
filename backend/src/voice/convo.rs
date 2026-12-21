@@ -25,6 +25,7 @@ use crate::{
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -215,7 +216,7 @@ impl ConversationHistory {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Hash)]
 pub struct DelegatedTaskRecord {
     pub task_id: String,
     pub label: String,
@@ -245,6 +246,29 @@ pub struct VoiceTranscriptEntry {
     pub timestamp_ms: i64,
 }
 
+#[derive(Serialize)]
+pub(crate) struct VoiceUiContent {
+    cursor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at_ms: Option<i64>,
+    #[serde(flatten)]
+    documents: Option<VoiceDocuments>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks: Option<Vec<DelegatedTaskRecord>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript_from: Option<u64>,
+    transcript: Vec<VoiceTranscriptEntry>,
+}
+
+#[derive(Serialize)]
+struct VoiceDocuments {
+    plan_title: String,
+    plan_goal: String,
+    plan_markdown: String,
+    handoff_markdown: String,
+    diagrams: Vec<VoiceDiagram>,
+}
+
 pub(crate) struct ConvoInner {
     pub(super) state: ConversationState,
     mode: ConversationMode,
@@ -264,6 +288,8 @@ pub(crate) struct ConvoInner {
     next_diagram_seq: u64,
     transcript: Vec<VoiceTranscriptEntry>,
     next_transcript_id: u64,
+    ui_session: RandomState,
+    document_revision: u64,
     started_at_ms: i64,
     archive_record: Option<VoiceSessionRecordSummary>,
     archived_on_stop: bool,
@@ -292,6 +318,8 @@ impl Default for ConvoInner {
             next_diagram_seq: 1,
             transcript: Vec::new(),
             next_transcript_id: 1,
+            ui_session: RandomState::new(),
+            document_revision: 0,
             started_at_ms: 0,
             archive_record: None,
             archived_on_stop: false,
@@ -529,6 +557,7 @@ impl VoiceConversationManager {
             inner.history.clear();
             inner.diagrams.clear();
             inner.transcript.clear();
+            inner.ui_session = RandomState::new();
             inner.started_at_ms = chrono::Utc::now().timestamp_millis();
             inner.archive_record = None;
             inner.archived_on_stop = false;
@@ -750,6 +779,9 @@ impl VoiceConversationManager {
     ) -> Result<(Option<String>, LivingPlanDocument, String), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let changed = inner.plan.apply_patch(patch);
+        if changed {
+            inner.document_revision += 1;
+        }
         let result = (|| {
             if changed {
                 if let Some(path) = &inner.plan_path {
@@ -1194,24 +1226,9 @@ impl VoiceConversationManager {
             .clone()
     }
 
-    pub fn list_diagrams(&self) -> Vec<VoiceDiagram> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .diagrams
-            .clone()
-    }
-
-    pub(crate) fn session_started_at_ms(&self) -> i64 {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .started_at_ms
-    }
-
-    pub fn list_transcript(&self) -> Vec<VoiceTranscriptEntry> {
+    pub(crate) fn ui_snapshot(&self, cursor: Option<&str>) -> (ConversationStatus, VoiceUiContent) {
         let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        st.transcript[st.transcript.len().saturating_sub(MAX_TRANSCRIPT_ENTRIES)..].to_vec()
+        (self.status_locked(&st), st.ui_content(cursor))
     }
 
     /// Create or update a Mermaid diagram shown live in the Voice Canvas.
@@ -1229,22 +1246,6 @@ impl VoiceConversationManager {
         diagram
     }
 
-    /// Build a clean markdown handoff document containing the Living Plan and all diagrams.
-    pub fn format_handoff_markdown(&self) -> String {
-        let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = st.plan.to_markdown();
-        if !st.diagrams.is_empty() {
-            out.push_str("\n## Diagrams\n");
-            for d in &st.diagrams {
-                out.push_str(&format!(
-                    "\n### {}\n\n```mermaid\n{}\n```\n",
-                    d.title, d.mermaid
-                ));
-            }
-        }
-        out
-    }
-
     /// Send the distilled Living Plan + Mermaid diagrams to the bound (or specified) T3 Code thread.
     pub async fn send_plan_to_t3(
         &self,
@@ -1257,11 +1258,7 @@ impl VoiceConversationManager {
                 .filter(|s| !s.is_empty())
                 .or_else(|| st.t3_thread_id.clone())
                 .or_else(|| get_settings(&self.app).voice_t3_thread_id);
-            (
-                st.t3_bridge.clone(),
-                tid,
-                self.format_handoff_markdown_locked(&st),
-            )
+            (st.t3_bridge.clone(), tid, st.handoff(st.plan.to_markdown()))
         };
         let thread_id = thread_id.ok_or_else(|| {
             "No T3 Code thread selected. Pick a thread in Voice Mode settings first.".to_string()
@@ -1278,20 +1275,6 @@ impl VoiceConversationManager {
         );
         bridge.send_message(&thread_id, &message, "auto").await?;
         Ok(format!("Sent plan and diagrams to T3 thread {thread_id}."))
-    }
-
-    fn format_handoff_markdown_locked(&self, st: &ConvoInner) -> String {
-        let mut out = st.plan.to_markdown();
-        if !st.diagrams.is_empty() {
-            out.push_str("\n## Diagrams\n");
-            for d in &st.diagrams {
-                out.push_str(&format!(
-                    "\n### {}\n\n```mermaid\n{}\n```\n",
-                    d.title, d.mermaid
-                ));
-            }
-        }
-        out
     }
 
     pub async fn cancel_delegated_task(&self, task_id: &str) -> Result<(), String> {
@@ -1587,6 +1570,7 @@ fn upsert_diagram_locked(
         updated_at_ms: now_ms,
     };
 
+    st.document_revision += 1;
     if let Some(existing) = st.diagrams.iter_mut().find(|d| d.id == target_id) {
         *existing = diagram.clone();
     } else {
@@ -2215,6 +2199,63 @@ impl ReplyPreview {
     }
 }
 
+impl ConvoInner {
+    fn handoff(&self, mut markdown: String) -> String {
+        if !self.diagrams.is_empty() {
+            markdown.push_str("\n## Diagrams\n");
+            for d in &self.diagrams {
+                markdown.push_str(&format!(
+                    "\n### {}\n\n```mermaid\n{}\n```\n",
+                    d.title, d.mermaid
+                ));
+            }
+        }
+        markdown
+    }
+
+    fn ui_content(&self, cursor: Option<&str>) -> VoiceUiContent {
+        // Each start gets a new namespace, including restarts with reused transcript IDs.
+        let session = self.ui_session.hash_one(0u64);
+        let tasks = self.ui_session.hash_one(&self.delegated_tasks);
+        let revision = self.document_revision;
+        let next = self.next_transcript_id;
+        let previous = cursor.and_then(|cursor| {
+            let mut parts = cursor.split('.');
+            let mut number = || parts.next()?.parse::<u64>().ok();
+            let (base, docs, work, from) = (number()?, number()?, number()?, number()?);
+            (base == session && from <= next && parts.next().is_none())
+                .then_some((docs, work, from))
+        });
+        let window =
+            &self.transcript[self.transcript.len().saturating_sub(MAX_TRANSCRIPT_ENTRIES)..];
+        let transcript_from = previous.map(|_| window.first().map_or(next, |item| item.id));
+        let offset = previous.map_or(0, |(_, _, from)| {
+            window.partition_point(|item| item.id < from)
+        });
+        VoiceUiContent {
+            cursor: format!("{session}.{revision}.{tasks}.{next}"),
+            started_at_ms: (self.state != ConversationState::Off).then_some(self.started_at_ms),
+            documents: previous
+                .is_none_or(|(docs, _, _)| docs != revision)
+                .then(|| {
+                    let plan_markdown = self.plan.to_markdown();
+                    VoiceDocuments {
+                        plan_title: self.plan.title.clone(),
+                        plan_goal: self.plan.goal.clone(),
+                        handoff_markdown: self.handoff(plan_markdown.clone()),
+                        plan_markdown,
+                        diagrams: self.diagrams.clone(),
+                    }
+                }),
+            tasks: previous
+                .is_none_or(|(_, work, _)| work != tasks)
+                .then(|| self.delegated_tasks.clone()),
+            transcript_from,
+            transcript: window[offset..].to_vec(),
+        }
+    }
+}
+
 fn push_transcript_locked(
     st: &mut ConvoInner,
     role: &str,
@@ -2244,6 +2285,7 @@ pub(crate) fn apply_plan_patches_locked(st: &mut ConvoInner, patches: Vec<PlanPa
         changed |= st.plan.apply_patch(patch);
     }
     if changed {
+        st.document_revision += 1;
         if let Some(path) = &st.plan_path {
             if let Err(err) = st.plan.save_atomic(path) {
                 warn!("Failed saving living plan: {err}");
@@ -2382,6 +2424,67 @@ mod tests {
         assert!(!running.load(Ordering::Acquire));
         assert!(cancel.load(Ordering::Acquire));
         assert!(cancel_slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn ui_delta_tracks_documents_tasks_and_bounded_transcript_across_sessions() {
+        let mut st = ConvoInner::default();
+        let initial = st.ui_content(None);
+        assert!(initial.documents.is_some());
+        assert!(initial.tasks.is_some());
+        let unchanged = serde_json::to_value(st.ui_content(Some(&initial.cursor))).unwrap();
+        assert!(unchanged.get("tasks").is_none());
+        assert!(unchanged.get("diagrams").is_none());
+        assert!(unchanged.get("handoff_markdown").is_none());
+        assert_eq!(unchanged["transcript"], json!([]));
+
+        for _ in 0..=MAX_TRANSCRIPT_ENTRIES {
+            push_transcript_locked(&mut st, "user", "hello".into(), false, vec![]);
+        }
+        let turns = st.ui_content(Some(&initial.cursor));
+        assert_eq!(turns.transcript_from, Some(2));
+        assert_eq!(turns.transcript.len(), MAX_TRANSCRIPT_ENTRIES);
+        assert!(turns.documents.is_none());
+        push_transcript_locked(&mut st, "assistant", "ok".into(), false, vec![]);
+        upsert_diagram_locked(&mut st, None, "D".into(), "graph TD".into());
+        let update = st.ui_content(Some(&turns.cursor));
+        assert_eq!(update.transcript_from, Some(3));
+        assert_eq!(update.transcript.len(), 1);
+        assert!(update
+            .documents
+            .unwrap()
+            .handoff_markdown
+            .contains("graph TD"));
+        apply_plan_patches_locked(
+            &mut st,
+            vec![PlanPatch {
+                goal: Some("ship".into()),
+                ..Default::default()
+            }],
+        );
+        let plan = st.ui_content(Some(&update.cursor));
+        assert_eq!(plan.documents.unwrap().plan_goal, "ship");
+        st.delegated_tasks.push(DelegatedTaskRecord {
+            task_id: "1".into(),
+            label: "test".into(),
+            child_thread_id: None,
+            work_state: "working".into(),
+            summary: None,
+            progress: None,
+            pending_approval: None,
+            announced: false,
+        });
+        let task = st.ui_content(Some(&plan.cursor));
+        assert_eq!(task.tasks.unwrap()[0].task_id, "1");
+        assert!(task.documents.is_none());
+        st.delegated_tasks.clear();
+        assert!(st.ui_content(Some(&task.cursor)).tasks.unwrap().is_empty());
+        st.ui_session = RandomState::new();
+        st.transcript.clear();
+        let reset = st.ui_content(Some(&task.cursor));
+        assert!(reset.transcript_from.is_none());
+        assert!(reset.documents.is_some());
+        assert!(reset.transcript.is_empty());
     }
 
     #[test]
