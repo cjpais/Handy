@@ -7,10 +7,8 @@ struct NotchHudView: View {
     let client: ControlApiClient
     @Bindable var chrome: NotchChrome
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.roseMotion) private var motion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    @Environment(\.roseSnapshot) private var snapshot
 
     private var t: L10n { state.appearance.strings }
     private let accent = RoseGlass.rose
@@ -18,49 +16,33 @@ struct NotchHudView: View {
     private let muted = Color.white.opacity(0.62)
 
     var body: some View {
-        Group {
-            if state.hudContent == .voice, state.voiceOrbAnimating, !reduceMotion, !snapshot {
-                TimelineView(.animation(minimumInterval: 1 / 45, paused: false)) { timeline in
-                    hud(orbDate: timeline.date)
+        hud
+            .background {
+                if state.waveformAnimating && motion.enabled {
+                    TimelineView(.animation(minimumInterval: 1.0 / 90)) { timeline in
+                        Color.clear
+                            .onChange(of: timeline.date) { _, date in
+                                state.tickWaveform(now: date.timeIntervalSinceReferenceDate)
+                            }
+                            .onAppear {
+                                state.tickWaveform(now: timeline.date.timeIntervalSinceReferenceDate)
+                            }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-            } else if state.waveformAnimating, !reduceMotion, !snapshot {
-                TimelineView(.animation(minimumInterval: 1 / 90, paused: false)) { timeline in
-                    hud(orbDate: nil)
-                        .onChange(of: timeline.date) { _, date in
-                            state.tickWaveform(now: date.timeIntervalSinceReferenceDate)
-                        }
-                        .onAppear {
-                            state.tickWaveform(now: timeline.date.timeIntervalSinceReferenceDate)
-                        }
-                }
-            } else {
-                hud(orbDate: nil)
             }
-        }
-        .environment(\.colorScheme, .dark)
-        .handyAppearance(state.appearance, darkHUD: true)
+            .environment(\.colorScheme, .dark)
+            .handyAppearance(state.appearance, darkHUD: true)
     }
 
-    @ViewBuilder
-    private func hud(orbDate: Date?) -> some View {
-        Group {
-            switch state.hudContent {
-            case .hidden:
-                EmptyView()
-            case .voice:
-                voicePill(orbDate: orbDate)
-            case .secure:
-                securePill
-            case .notice:
-                noticePill
-            case .working:
-                workingPill
-            case .live:
-                livePanel
-            case .recording:
-                recordingPill
-            }
+    private var hud: some View {
+        ZStack {
+            hudContent
+                .id(state.hudContent)
+                .transition(motion.enabled ? .opacity.combined(with: .scale(scale: 0.96)) : .identity)
         }
+        .animation(motion.glide, value: state.hudContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: chrome.hasNotch ? .bottom : .center)
         .padding(.top, chrome.hasNotch ? chrome.notchInset : 0)
         .background {
@@ -76,12 +58,29 @@ struct NotchHudView: View {
         }
     }
 
+    @ViewBuilder
+    private var hudContent: some View {
+        switch state.hudContent {
+        case .hidden:
+            EmptyView()
+        case .voice:
+            voicePill
+        case .secure:
+            securePill
+        case .notice:
+            noticePill
+        case .working:
+            workingPill
+        case .live:
+            livePanel
+        case .recording:
+            recordingPill
+        }
+    }
+
     private var recordingPill: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(accent)
-                .frame(width: 7, height: 7)
-                .shadow(color: accent.opacity(0.55), radius: 4)
+            recordingDot
             waveform
             modeBadges
             cancelButton
@@ -93,14 +92,7 @@ struct NotchHudView: View {
 
     private var workingPill: some View {
         HStack(spacing: 8) {
-            if snapshot {
-                Image(systemName: "arrow.trianglehead.clockwise.rotate.90")
-                    .foregroundStyle(accent)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(accent)
-            }
+            workingIndicator
             Text(state.workingLabel)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(muted)
@@ -110,6 +102,22 @@ struct NotchHudView: View {
         .padding(.horizontal, 12)
         .frame(height: 40)
         .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
+    }
+
+    private var recordingDot: some View {
+        RoseStatusDot(color: accent, active: state.isRecordingLike, size: 7)
+    }
+
+    @ViewBuilder
+    private var workingIndicator: some View {
+        if motion.enabled {
+            ProgressView()
+                .controlSize(.small)
+                .tint(accent)
+        } else {
+            Image(systemName: "arrow.clockwise")
+                .foregroundStyle(accent)
+        }
     }
 
     private var livePanel: some View {
@@ -125,16 +133,12 @@ struct NotchHudView: View {
             Divider().overlay(hairline)
             HStack(spacing: 8) {
                 if state.isWorking {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(accent)
+                    workingIndicator
                     Text(state.workingLabel)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(muted)
                 } else {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 7, height: 7)
+                    recordingDot
                     waveform
                 }
                 modeBadges
@@ -240,12 +244,18 @@ struct NotchHudView: View {
         .accessibilityLabel(t("Secure Input"))
     }
 
-    private func voicePill(orbDate: Date?) -> some View {
+    private var voicePill: some View {
         HStack(spacing: 10) {
             Button {
                 openVoiceCanvas()
             } label: {
-                voiceOrb(date: orbDate)
+                if state.voiceOrbAnimating && motion.enabled {
+                    TimelineView(.animation(minimumInterval: 1.0 / 45)) { timeline in
+                        voiceOrb(date: timeline.date)
+                    }
+                } else {
+                    voiceOrb(date: nil)
+                }
             }
             .buttonStyle(.plain)
             .help(t("Open Voice Canvas"))
@@ -258,6 +268,8 @@ struct NotchHudView: View {
                     .font(.caption2)
                     .foregroundStyle(muted)
                     .lineLimit(1)
+                    .contentTransition(motion.enabled ? .interpolate : .identity)
+                    .animation(motion.snappy, value: state.snapshot.voiceMode)
             }
             Spacer(minLength: 0)
             if state.snapshot.hermesPendingCount > 0 {
@@ -342,7 +354,7 @@ struct NotchHudView: View {
         let speaking = state.snapshot.voiceSpeaking || state.snapshot.ttsSpeaking
         let energy = paused ? 0 : min(1, CGFloat(state.micRMS) * 3.4)
         let pulse: CGFloat
-        if let date, !paused, !reduceMotion, !snapshot {
+        if let date, !paused, motion.enabled {
             pulse = 0.5 + 0.5 * CGFloat(sin(date.timeIntervalSinceReferenceDate * 4.2))
         } else {
             pulse = 0
@@ -396,26 +408,43 @@ struct NotchHudView: View {
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder
     private var modeBadges: some View {
         let labels = state.modeBadgeLabels
-        if !labels.isEmpty {
-            HStack(spacing: 4) {
-                ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-                    if index == 0 && label == state.snapshot.profile {
-                        RosePillChip(text: label).frame(maxWidth: 96)
-                    } else {
-                        Text(label)
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .foregroundStyle(muted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
+        return Group {
+            if !labels.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                        ZStack {
+                            modeBadge(label, isProfile: index == 0 && label == state.snapshot.profile)
+                                .id(label)
+                                .transition(badgeTransition)
+                        }
+                        .transition(badgeTransition)
                     }
                 }
+                .transition(badgeTransition)
             }
+        }
+        .animation(motion.snappy, value: labels)
+    }
+
+    private var badgeTransition: AnyTransition {
+        motion.enabled ? .opacity.combined(with: .scale(scale: 0.92)) : .identity
+    }
+
+    @ViewBuilder
+    private func modeBadge(_ label: String, isProfile: Bool) -> some View {
+        if isProfile {
+            RosePillChip(text: label).frame(maxWidth: 96)
+        } else {
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(muted)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
         }
     }
 

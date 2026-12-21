@@ -240,6 +240,7 @@ final class VoiceModeModel {
 /// Native SwiftUI Voice Mode: 2-pane Voice Canvas plus grouped Voice Settings.
 struct VoiceStudioToolbar: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
     @Bindable var model: VoiceModeModel
 
     var body: some View {
@@ -259,7 +260,17 @@ struct VoiceStudioToolbar: View {
         } else {
             label = connected ? t("Hermes Connected") : t("Hermes Idle")
         }
-        return RosePillChip(text: label, color: (healthOk ?? connected) ? RoseGlass.moss : .secondary)
+        let pending = !model.uiState.pendingApprovals.isEmpty
+        return HStack(spacing: 4) {
+            if pending {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(RoseGlass.amber)
+                    .symbolEffect(.pulse, isActive: motion.enabled)
+                    .accessibilityLabel(t("Hermes approval pending"))
+            }
+            RosePillChip(text: label, color: (healthOk ?? connected) ? RoseGlass.moss : .secondary)
+        }
     }
 
 }
@@ -270,8 +281,7 @@ struct VoiceModeView: View {
     @Bindable var model: VoiceModeModel
     var snapshot: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.roseMotion) private var motion
 
     init(client: ControlApiClient, model: VoiceModeModel, snapshot: Bool = false) {
         self.client = client
@@ -332,9 +342,7 @@ struct VoiceModeView: View {
         HStack(alignment: .center, spacing: 14) {
             VoiceOrbView(
                 level: model.uiState.inputLevel,
-                status: model.uiState.displayStatus,
-                reduceMotion: reduceMotion || snapshot,
-                reduceTransparency: reduceTransparency
+                status: model.uiState.displayStatus
             )
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -357,13 +365,13 @@ struct VoiceModeView: View {
                     Button(t("Stop")) {
                         Task { await model.stop(client: client) }
                     }
-                    .buttonStyle(RosePillButtonStyle(tone: .rose))
+                    .buttonStyle(RosePillButtonStyle(tone: .rose, glass: true))
                     .disabled(model.busy)
                 } else {
                     Button(t("Start")) {
                         Task { await model.start(client: client) }
                     }
-                    .buttonStyle(RosePillButtonStyle(tone: .rose))
+                    .buttonStyle(RosePillButtonStyle(tone: .rose, glass: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.busy)
                 }
@@ -393,10 +401,12 @@ struct VoiceModeView: View {
                 } else {
                     ForEach(model.uiState.transcript) { item in
                         transcriptBubble(item)
+                            .transition(motion.enabled ? .opacity.combined(with: .offset(y: 4)) : .identity)
                     }
                 }
             }
             .padding(.vertical, 4)
+            .animation(motion.reveal, value: model.uiState.transcript.map(\.id))
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -463,14 +473,17 @@ struct VoiceModeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !model.uiState.pendingApprovals.isEmpty {
-                    approvalsSection.transition(.move(edge: .trailing).combined(with: .opacity))
+                    approvalsSection.transition(motion.cardTransition)
                 }
-                if !model.uiState.activeTasks.isEmpty { activeTasksSection }
+                if !model.uiState.activeTasks.isEmpty {
+                    activeTasksSection.transition(motion.cardTransition)
+                }
                 planSection
                 diagramSection
             }
             .padding(12)
-            .animation(reduceMotion ? nil : .spring(response: 0.32), value: model.uiState.pendingApprovals.isEmpty)
+            .animation(motion.reveal, value: model.uiState.pendingApprovals.map(\.id))
+            .animation(motion.reveal, value: model.uiState.activeTasks.map(\.id))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -566,6 +579,9 @@ struct VoiceModeView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(item.done ? RoseGlass.moss : Color.secondary)
+                            .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                            .symbolEffect(.bounce, value: motion.enabled && item.done)
+                            .animation(motion.snappy, value: item.done)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.text)
                                 .font(.callout)
@@ -912,68 +928,78 @@ struct VoiceModeView: View {
 
 /// Audio-reactive Liquid Glass orb. Animation is gated on Reduce Motion and silence.
 private struct VoiceOrbView: View {
+    let level: Float
+    let status: String
     @Environment(\.strings) private var t
-    var level: Float
-    var status: String
-    var reduceMotion: Bool
-    var reduceTransparency: Bool
+    @Environment(\.roseMotion) private var motion
+    @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion || isSilent ? 1 : 1.0 / 30.0, paused: reduceMotion || isSilent)) { timeline in
-            let pulse = pulseAmount(at: timeline.date)
-            Canvas { context, size in
-                let side = min(size.width, size.height)
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let radius = side * 0.28 * (1 + pulse)
-                let halo = Path(ellipseIn: CGRect(
-                    x: center.x - radius * 1.45,
-                    y: center.y - radius * 1.45,
-                    width: radius * 2.9,
-                    height: radius * 2.9
-                ))
-                context.fill(halo, with: .color(orbColor.opacity(0.18 + Double(pulse))))
-                let core = Path(ellipseIn: CGRect(
-                    x: center.x - radius,
-                    y: center.y - radius,
-                    width: radius * 2,
-                    height: radius * 2
-                ))
-                context.fill(core, with: .radialGradient(
-                    Gradient(colors: [.white, orbColor, RosePalette.color(0x594395)]),
-                    center: CGPoint(x: center.x - radius * 0.3, y: center.y - radius * 0.5),
-                    startRadius: 0, endRadius: radius * 1.6
-                ))
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !motion.enabled || isSilent)) { timeline in
+            let phase = motion.enabled && !isSilent ? timeline.date.timeIntervalSinceReferenceDate * 2 : 0
+            orb(phase: phase)
         }
         .frame(width: 46, height: 46)
-        .background(orbColor.opacity(reduceTransparency ? 0.16 : 0.08), in: Circle())
-        .overlay(Circle().strokeBorder(orbColor.opacity(0.20)))
-        .shadow(color: orbColor.opacity(0.28), radius: 8)
         .accessibilityLabel(t(status))
     }
 
     private var isSilent: Bool {
-        status != "Listening" || level < 0.02
-    }
-
-    private var orbColor: Color {
         switch status {
-        case "Listening": return RoseGlass.rose
-        case "Thinking": return RoseGlass.amber
-        case "Speaking": return RoseGlass.cyan
-        case "Paused": return .secondary
-        default: return .secondary
+        case "Speaking", "Thinking": false
+        case "Listening": level < 0.02
+        default: true
         }
     }
 
-    private func pulseAmount(at date: Date) -> CGFloat {
-        guard !reduceMotion else { return 0 }
-        guard !isSilent else {
-            return CGFloat(min(max(level, 0), 1)) * 0.08
+    private var colors: (light: Color, deep: Color) {
+        switch status {
+        case "Listening": (RosePalette.color(0xFFB4DE), RosePalette.color(0xAB296C))
+        case "Thinking": (RosePalette.color(0xFFDD9B), RosePalette.color(0xB65B20))
+        case "Speaking": (RosePalette.color(0x9BE5FF), RosePalette.color(0x524BB1))
+        default: (RosePalette.color(0xC4B9DA), RosePalette.color(0x64577D))
         }
-        let wave = (sin(date.timeIntervalSinceReferenceDate * 6) + 1) / 2
-        let live = CGFloat(min(max(level, 0), 1))
-        return 0.04 + live * 0.18 + CGFloat(wave) * 0.04 * live
+    }
+
+    private func orb(phase: Double) -> some View {
+        let tint = colors
+        let energy = (motion.enabled && status == "Listening") ? Double(min(1, max(0, level * 2.5))) : 0
+        let breath = motion.enabled ? (1 - cos(phase)) / 2 : 0
+        return ZStack {
+            Circle()
+                .fill(.radialGradient(colors: [tint.light.opacity(0.42), .clear],
+                                      center: .center, startRadius: 10, endRadius: 24))
+                .scaleEffect(1 + breath * 0.10 + energy * 0.12)
+            ZStack {
+                Circle()
+                    .fill(.linearGradient(colors: [tint.light, tint.deep, RosePalette.color(0x221830)],
+                                          startPoint: .topLeading, endPoint: .bottomTrailing))
+                if !opaque {
+                    lobe(tint.light, phase: phase, radius: 0.30)
+                    lobe(tint.deep, phase: -phase * 0.68 + .pi, radius: 0.62)
+                }
+                Circle()
+                    .strokeBorder(.linearGradient(colors: [.white.opacity(0.85), .clear, tint.light.opacity(0.35)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                Ellipse()
+                    .fill(.linearGradient(colors: [.white.opacity(0.88), .clear],
+                                          startPoint: .top, endPoint: .bottom))
+                    .frame(width: 14, height: 5)
+                    .rotationEffect(.degrees(-28))
+                    .offset(x: -5, y: -8)
+            }
+            .frame(width: 30, height: 30)
+            .clipShape(Circle())
+            .scaleEffect(1 + breath * 0.045 + energy * 0.05)
+        }
+        .animation(motion.gentle, value: status)
+    }
+
+    private func lobe(_ color: Color, phase: Double, radius: Double) -> some View {
+        Circle().fill(.radialGradient(
+            colors: [color.opacity(0.88), .clear],
+            center: UnitPoint(x: 0.5 + cos(phase) * 0.28, y: 0.5 + sin(phase) * 0.28),
+            startRadius: 0, endRadius: 30 * radius
+        ))
     }
 }
 

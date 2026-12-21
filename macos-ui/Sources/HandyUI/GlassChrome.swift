@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+// The State property wrapper is available in Command Line Tools without SwiftUIMacros.
+typealias ViewState<Value> = State<Value>
+
+struct RoseMotion {
+    let reduceMotion: Bool
+    var snapshot = false
+
+    var enabled: Bool { !reduceMotion && !snapshot }
+    var snappy: Animation? { enabled ? .snappy(duration: 0.22, extraBounce: 0.03) : nil }
+    var glide: Animation? { enabled ? .spring(duration: 0.34, bounce: 0.09) : nil }
+    var reveal: Animation? { enabled ? .spring(duration: 0.30, bounce: 0.06) : nil }
+    var gentle: Animation? { enabled ? .easeInOut(duration: 0.65) : nil }
+    var progress: Animation? { enabled ? .smooth(duration: 0.25) : nil }
+    var meter: Animation? { enabled ? .interpolatingSpring(stiffness: 260, damping: 22) : nil }
+
+    var cardTransition: AnyTransition {
+        enabled ? .asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity) : .identity
+    }
+}
+
 enum HudGlass {
     static let liveCornerRadius = RoseGlass.outer
     static let menuButtonRadius: CGFloat = 8
@@ -27,10 +47,13 @@ struct HudGlassIconButton: View {
     var symbolSize: CGFloat = 10
     var reduceTransparency: Bool
     var action: () -> Void
+    @Environment(\.roseMotion) private var motion
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
+                .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                .animation(motion.snappy, value: systemName)
                 .font(.system(size: symbolSize, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.78))
                 .frame(width: size, height: size)
@@ -89,17 +112,20 @@ enum HoverFillKind {
 struct HoverFillOverlay: NSViewRepresentable {
     var kind: HoverFillKind
     var color: NSColor
+    var border: NSColor? = nil
 
     func makeNSView(context: Context) -> HoverFillView {
         let view = HoverFillView()
         view.kind = kind
         view.fillColor = color
+        view.borderColor = border
         return view
     }
 
     func updateNSView(_ nsView: HoverFillView, context: Context) {
         nsView.kind = kind
         nsView.fillColor = color
+        nsView.borderColor = border
         nsView.needsDisplay = true
     }
 }
@@ -107,6 +133,7 @@ struct HoverFillOverlay: NSViewRepresentable {
 final class HoverFillView: NSView {
     var kind: HoverFillKind = .circle
     var fillColor: NSColor = .clear
+    var borderColor: NSColor?
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -144,11 +171,18 @@ final class HoverFillView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard hovering else { return }
         fillColor.setFill()
+        let path: NSBezierPath
         switch kind {
         case .circle:
-            NSBezierPath(ovalIn: bounds).fill()
+            path = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
         case .roundedRect(let radius):
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        }
+        path.fill()
+        if let borderColor {
+            borderColor.setStroke()
+            path.lineWidth = 1
+            path.stroke()
         }
     }
 }
@@ -241,6 +275,8 @@ enum RoseGlass {
 
 struct RoseWindowBackdrop: View {
     var frosted = true
+    var activeEnergy = false
+    @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
@@ -258,6 +294,11 @@ struct RoseWindowBackdrop: View {
                 RadialGradient(colors: [palette.lavender, .clear],
                                center: .bottomLeading, startRadius: 0,
                                endRadius: geometry.size.width * 0.55)
+                RadialGradient(colors: [RoseGlass.rose.opacity(0.14), .clear],
+                               center: .topTrailing, startRadius: 0,
+                               endRadius: geometry.size.width * 0.68)
+                    .opacity(activeEnergy ? 1 : 0)
+                    .animation(motion.gentle, value: activeEnergy)
             }
         }
         .allowsHitTesting(false)
@@ -280,6 +321,7 @@ struct RoseGlassCard: ViewModifier {
     var tint: Color = .clear
     var strength: Double = 0.04
     var endTint: Color? = nil
+    var highlighted = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
@@ -291,8 +333,59 @@ struct RoseGlassCard: ViewModifier {
                 .shadow(color: .black.opacity(palette.dark ? 0 : 0.04), radius: 8, y: 2)
             shape.fill(LinearGradient(colors: [tint.opacity(strength), (endTint ?? tint).opacity(strength)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            shape.strokeBorder(palette.cardBorder)
+            shape.strokeBorder(highlighted ? palette.activeBorder : palette.cardBorder)
         }
+    }
+}
+
+struct RoseHoverCard: ViewModifier {
+    var tint = RoseGlass.rose
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.roseSnapshot) private var snapshot
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if enabled && !snapshot {
+                let color = NSColor(tint)
+                HoverFillOverlay(kind: .roundedRect(RoseGlass.inner),
+                                 color: color.withAlphaComponent(0.045),
+                                 border: color.withAlphaComponent(0.32))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct RoseStatusDot: View {
+    let color: Color
+    let active: Bool
+    var size: CGFloat = 8
+    @Environment(\.roseMotion) private var motion
+
+    var body: some View {
+        Circle().fill(color)
+            .frame(width: size, height: size)
+            .background {
+                if active && motion.enabled {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
+                        let pulse = (1 + sin(timeline.date.timeIntervalSinceReferenceDate * 3)) / 2
+                        Circle().fill(color.opacity(0.15 + pulse * 0.15))
+                            .scaleEffect(1.3 + pulse * 0.45)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct RoseCardButtonStyle: ButtonStyle {
+    @Environment(\.roseMotion) private var motion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(.rect(cornerRadius: RoseGlass.inner))
+            .scaleEffect(motion.enabled && configuration.isPressed ? 0.97 : 1)
+            .animation(motion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -365,8 +458,11 @@ struct RosePillButtonStyle: ButtonStyle {
     enum Tone { case neutral, rose, moss, amber, destructive }
 
     var tone: Tone = .neutral
+    var glass = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.roseMotion) private var motion
 
     func makeBody(configuration: Configuration) -> some View {
         let color: Color = switch tone {
@@ -376,7 +472,7 @@ struct RosePillButtonStyle: ButtonStyle {
         case .amber: RoseGlass.amber
         case .destructive: RosePalette.color(scheme == .dark ? 0xF87171 : 0xB52543)
         }
-        return configuration.label
+        return surface(configuration.label
             .font(.caption.weight(.semibold))
             .foregroundStyle(color)
             .lineLimit(1)
@@ -386,11 +482,28 @@ struct RosePillButtonStyle: ButtonStyle {
                 Capsule().fill(color.opacity(configuration.isPressed ? 0.20 : 0.07))
                 Capsule().strokeBorder(color.opacity(0.18))
                 if enabled {
-                    HoverFillOverlay(kind: .roundedRect(20), color: NSColor.labelColor.withAlphaComponent(0.07))
+                    HoverFillOverlay(kind: .roundedRect(20),
+                                     color: NSColor(color).withAlphaComponent(0.08),
+                                     border: NSColor(color).withAlphaComponent(0.20))
                 }
-            }
+            })
             .contentShape(Capsule())
             .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(motion.enabled && configuration.isPressed ? 0.96 : 1)
+            .animation(motion.snappy, value: configuration.isPressed)
+    }
+
+    @ViewBuilder
+    private func surface<Label: View>(_ label: Label) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), glass && !opaque && !motion.snapshot {
+            label.glassEffect(.regular.interactive(enabled && motion.enabled), in: Capsule())
+        } else {
+            label
+        }
+        #else
+        label
+        #endif
     }
 }
 
@@ -427,6 +540,8 @@ struct RoseSegmentedPill<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [Value]
     let label: (Value) -> String
+    @Namespace private var selectionGeometry
+    @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
@@ -441,8 +556,18 @@ struct RoseSegmentedPill<Value: Hashable>: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .foregroundStyle(selection == value ? palette.label : Color.secondary)
-                        .background(selection == value ? palette.activeFill : .clear, in: Capsule())
-                        .overlay(Capsule().strokeBorder(selection == value ? palette.activeBorder : .clear))
+                        .background {
+                            if selection == value {
+                                Capsule().fill(palette.activeFill)
+                                    .overlay(Capsule().strokeBorder(palette.activeBorder))
+                                    .matchedGeometryEffect(id: "selection", in: selectionGeometry)
+                                    .transition(.identity)
+                            } else {
+                                HoverFillOverlay(kind: .roundedRect(20),
+                                                 color: NSColor.labelColor.withAlphaComponent(0.07))
+                                    .accessibilityHidden(true)
+                            }
+                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -452,6 +577,7 @@ struct RoseSegmentedPill<Value: Hashable>: View {
         .padding(3)
         .background(palette.cardFill, in: Capsule())
         .overlay(Capsule().strokeBorder(palette.cardBorder))
+        .animation(motion.glide, value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -460,14 +586,19 @@ struct RoseSegmentedPill<Value: Hashable>: View {
 struct RoseWaveformMeter: View {
     let level: Float
     let title: String
+    @Environment(\.roseMotion) private var motion
 
     var body: some View {
         let fraction = Double(min(1, max(0, level * 3.4)))
         let contour = [0.25, 0.45, 0.65, 0.85, 1, 0.78, 0.60, 0.42, 0.24]
         HStack(spacing: 3) {
             ForEach(contour.indices, id: \.self) { index in
-                Capsule().fill(RoseGlass.rose.opacity(fraction > 0 ? 0.9 : 0.35))
+                Capsule().fill(.linearGradient(colors: [RoseGlass.rose, RoseGlass.deepRose],
+                                               startPoint: .top, endPoint: .bottom))
                     .frame(width: 3, height: 3 + 15 * fraction * contour[index])
+                    .opacity(fraction > 0 ? 0.9 : 0.35)
+                    .shadow(color: RoseGlass.rose.opacity(fraction > 0.17 ? 0.40 : 0), radius: 3)
+                    .animation(motion.meter, value: fraction)
             }
         }
         .frame(height: 18)
@@ -509,14 +640,20 @@ struct RosePillChip: View {
 struct KeycapBadge: View {
     let binding: String
     @Environment(\.strings) private var t
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RoseGlass.keycap)
         Text(ShortcutKeyFormatter.displayName(for: binding, language: t.language))
             .font(.system(.caption, design: .rounded, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.75)
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: RoseGlass.keycap))
-            .overlay(RoundedRectangle(cornerRadius: RoseGlass.keycap).strokeBorder(.primary.opacity(0.14)))
+            .background {
+                shape.fill(.black.opacity(scheme == .dark ? 0.38 : 0.16)).offset(y: 1)
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.34), .primary.opacity(0.16)],
+                                                   startPoint: .top, endPoint: .bottom))
+            }
     }
 }
 
@@ -524,6 +661,7 @@ struct MetricBar: View {
     let title: String
     let value: Float
     var color: Color = RoseGlass.deepRose
+    @Environment(\.roseMotion) private var motion
 
     var body: some View {
         let fraction = Double(min(1, max(0, value > 1 ? value / 100 : value)))
@@ -532,7 +670,10 @@ struct MetricBar: View {
             GeometryReader { geometry in
                 Capsule().fill(Color.secondary.opacity(0.16))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(color).frame(width: geometry.size.width * fraction)
+                        Capsule().fill(.linearGradient(colors: [color.opacity(0.60), color],
+                                                       startPoint: .leading, endPoint: .trailing))
+                            .frame(width: geometry.size.width * fraction)
+                            .animation(motion.progress, value: fraction)
                     }
             }
             .frame(width: 54, height: 5)
@@ -542,13 +683,15 @@ struct MetricBar: View {
         .accessibilityValue(fraction.formatted(.percent))
     }
 }
-
-
 private enum RoseSnapshotKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
+    var roseMotion: RoseMotion {
+        RoseMotion(reduceMotion: accessibilityReduceMotion, snapshot: roseSnapshot)
+    }
+
     var roseSnapshot: Bool {
         get { self[RoseSnapshotKey.self] }
         set { self[RoseSnapshotKey.self] = newValue }

@@ -193,6 +193,7 @@ final class MainWindowModel {
     var shortcutCapturePreview = ""
     var needsShortcutModifier = false
     var shortcutCaptureError: String?
+    var isCapturingShortcut: Bool { keyMonitor != nil }
     var lastError: String?
     let onboarding = PermissionsOnboardingModel()
     var showPermissionsOnboarding = false

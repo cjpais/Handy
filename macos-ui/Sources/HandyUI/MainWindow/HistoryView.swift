@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct HistoryView: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -32,8 +33,10 @@ struct HistoryView: View {
         .overlay {
             if model.historyDropTargeted {
                 dropOverlay
+                    .transition(motion.enabled ? .scale(scale: 0.96).combined(with: .opacity) : .identity)
             }
         }
+        .animation(motion.reveal, value: model.historyDropTargeted)
     }
 
     private var header: some View {
@@ -121,10 +124,12 @@ struct HistoryView: View {
                     .fill(RoseGlass.deepRose.opacity(0.08))
             )
             .overlay {
-                Label(
-                    model.isTranscribingFile ? t("Transcribing audio file…") : t("Drop audio file to transcribe"),
-                    systemImage: "waveform.badge.plus"
-                )
+                Label {
+                    Text(model.isTranscribingFile ? t("Transcribing audio file…") : t("Drop audio file to transcribe"))
+                } icon: {
+                    Image(systemName: "waveform.badge.plus")
+                        .symbolEffect(.bounce, options: .nonRepeating, isActive: motion.enabled && model.historyDropTargeted)
+                }
                 .font(.headline)
                 .padding(12)
                 .background(
@@ -181,23 +186,30 @@ struct HistoryView: View {
 
 private struct HistoryRow: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
+    @ViewState private var retryCount = 0
     let entry: HistoryEntry
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
+
+    private var playing: Bool { model.playingHistoryId == entry.id }
+    private var copied: Bool { model.copiedHistoryId == entry.id }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 Task { await model.togglePlayback(for: entry, client: client) }
             } label: {
-                Image(systemName: model.playingHistoryId == entry.id ? "stop.fill" : "play.fill")
+                Image(systemName: playing ? "stop.fill" : "play.fill")
                     .font(.system(size: 11, weight: .semibold))
+                    .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                    .animation(motion.snappy, value: playing)
                     .frame(width: 32, height: 24)
                     .background(RoseGlass.rose.opacity(0.19), in: Capsule())
             }
             .buttonStyle(RosePillButtonStyle())
-            .help(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
-            .accessibilityLabel(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
+            .help(playing ? t("Stop playback") : t("Play recording"))
+            .accessibilityLabel(playing ? t("Stop playback") : t("Play recording"))
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -209,6 +221,10 @@ private struct HistoryRow: View {
                             .font(.caption2)
                             .foregroundStyle(RoseGlass.amber)
                             .help(t("Saved"))
+                    }
+                    if playing {
+                        playbackMeter
+                            .transition(motion.enabled ? .opacity : .identity)
                     }
                     Spacer(minLength: 8)
                     Text(formattedDate)
@@ -236,7 +252,34 @@ private struct HistoryRow: View {
             }
         }
         .padding(12)
-        .modifier(RoseGlassCard())
+        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: playing ? 0.13 : 0, highlighted: playing))
+        .modifier(RoseHoverCard())
+        .animation(motion.snappy, value: playing)
+    }
+
+    @ViewBuilder
+    private var playbackMeter: some View {
+        if motion.enabled {
+            TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
+                meterBars(phase: timeline.date.timeIntervalSinceReferenceDate * 8)
+            }
+            .accessibilityHidden(true)
+        } else {
+            meterBars(phase: 0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func meterBars(phase: Double) -> some View {
+        HStack(spacing: 2) {
+            ForEach(0..<4) { index in
+                Capsule()
+                    .fill(.linearGradient(colors: [RoseGlass.rose, RoseGlass.deepRose],
+                                          startPoint: .top, endPoint: .bottom))
+                    .frame(width: 2, height: 3 + 8 * (1 + sin(phase + Double(index) * 1.7)) / 2)
+            }
+        }
+        .frame(height: 12)
     }
 
     private var actions: some View {
@@ -244,29 +287,34 @@ private struct HistoryRow: View {
             Button {
                 model.copyHistoryEntry(entry)
             } label: {
-                if model.copiedHistoryId == entry.id {
-                    Text(t("Copied"))
-                } else {
-                    actionLabel("doc.on.doc", title: t("Copy"))
+                HStack(spacing: 4) {
+                    actionLabel(copied ? "checkmark" : "doc.on.doc", title: t("Copy"))
+                        .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                        .symbolEffect(.bounce, value: motion.enabled && copied)
+                    if copied { Text(t("Copied")) }
                 }
+                .animation(motion.snappy, value: copied)
             }
-            .buttonStyle(RosePillButtonStyle(tone: model.copiedHistoryId == entry.id ? .moss : .neutral))
-            .help(t("Copy text"))
-            .accessibilityLabel(t("Copy text"))
+            .buttonStyle(RosePillButtonStyle(tone: copied ? .moss : .neutral))
+            .help(t(copied ? "Copied" : "Copy text"))
+            .accessibilityLabel(t(copied ? "Copied" : "Copy text"))
 
             Button {
                 Task { await model.toggleSaved(entry, client: client) }
             } label: {
                 actionLabel(entry.saved ? "star.fill" : "star", title: entry.saved ? t("Unsave") : t("Save"))
+                    .symbolEffect(.bounce, value: motion.enabled && entry.saved)
             }
             .buttonStyle(RosePillButtonStyle())
             .help(entry.saved ? t("Remove from saved") : t("Save transcription"))
             .accessibilityLabel(entry.saved ? t("Remove from saved") : t("Save transcription"))
 
             Button {
+                if motion.enabled { retryCount += 1 }
                 Task { await model.retryHistoryEntry(entry, client: client) }
             } label: {
                 actionLabel("arrow.clockwise", title: t("Retry"))
+                    .symbolEffect(.bounce, value: retryCount)
             }
             .buttonStyle(RosePillButtonStyle())
             .help(t("Retry transcription"))

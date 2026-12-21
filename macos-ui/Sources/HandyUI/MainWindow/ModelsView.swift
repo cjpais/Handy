@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ModelsView: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -46,6 +47,7 @@ struct ModelsView: View {
         let engine = model.models.first { $0.id == id || $0.name == id }
         return HStack(spacing: 10) {
             Image(systemName: "cpu.fill").font(.title2).foregroundStyle(RoseGlass.deepRose)
+                .symbolEffect(.bounce, value: loaded && motion.enabled ? id : "")
             VStack(alignment: .leading, spacing: 4) {
                 Text(t("Active Engine")).font(.caption).foregroundStyle(.secondary)
                 Text(engine?.name ?? (id.isEmpty ? t("No Model Selected") : id)).font(.headline).lineLimit(1)
@@ -64,15 +66,14 @@ struct ModelsView: View {
                 Task { await model.rescanModels(client: client) }
             } label: {
                 HStack(spacing: 4) {
-                    if model.isRescanningModels {
-                        ProgressView()
-                            .controlSize(.mini)
-                    }
+                    Image(systemName: "arrow.clockwise")
+                        .symbolEffect(.rotate, isActive: model.isRescanningModels && motion.enabled)
                     Text(t("Rescan"))
                 }
             }
             .controlSize(.small)
             .disabled(model.isRescanningModels)
+            .accessibilityValue(model.isRescanningModels ? t("Rescanning…") : "")
             .help(t("Rescan local models"))
 
             Button(t("Unload")) {
@@ -144,6 +145,7 @@ struct ModelsView: View {
 
 private struct ModelRow: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
     @Bindable var model: MainWindowModel
     let entry: ModelInfo
     let client: ControlApiClient
@@ -203,14 +205,16 @@ private struct ModelRow: View {
             }
 
             if let progress = model.downloadState(for: entry) {
+                let percent = Int((progress.progress * 100).rounded())
                 VStack(alignment: .leading, spacing: 3) {
-                    ProgressView(value: Double(progress.progress), total: 1.0)
-                        .progressViewStyle(.linear)
+                    downloadTrack(progress.progress)
                     HStack {
                         Text(downloadStatusText(progress))
                         Spacer()
-                        Text("\(Int((progress.progress * 100).rounded()))%")
+                        Text("\(percent)%")
                             .monospacedDigit()
+                            .contentTransition(motion.enabled ? .numericText(value: Double(percent)) : .identity)
+                            .animation(motion.progress, value: percent)
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -219,6 +223,22 @@ private struct ModelRow: View {
         }
         .padding(12)
         .modifier(RoseGlassCard())
+        .modifier(RoseHoverCard())
+    }
+
+    private func downloadTrack(_ progress: Float) -> some View {
+        GeometryReader { geometry in
+            Capsule().fill(.secondary.opacity(0.16))
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(.linearGradient(colors: [RoseGlass.rose, RoseGlass.cyan],
+                                              startPoint: .leading, endPoint: .trailing))
+                        .frame(width: geometry.size.width * CGFloat(min(1, max(0, progress))))
+                        .animation(motion.progress, value: progress)
+                }
+        }
+        .frame(height: 5)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder

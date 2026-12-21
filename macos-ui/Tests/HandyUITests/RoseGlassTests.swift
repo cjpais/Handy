@@ -5,6 +5,31 @@ import Testing
 
 @Suite("Native appearance, localization and navigation")
 struct RoseGlassTests {
+    @Test(arguments: [
+        RoseMotion(reduceMotion: true),
+        RoseMotion(reduceMotion: false, snapshot: true),
+    ])
+    func disabledMotionHasNoAnimations(motion: RoseMotion) {
+        #expect(!motion.enabled)
+        #expect(motion.snappy == nil)
+        #expect(motion.glide == nil)
+        #expect(motion.reveal == nil)
+        #expect(motion.gentle == nil)
+        #expect(motion.progress == nil)
+        #expect(motion.meter == nil)
+    }
+
+    @Test func defaultMotionHasAnimations() {
+        let motion = RoseMotion(reduceMotion: false)
+        #expect(motion.enabled)
+        #expect(motion.snappy != nil)
+        #expect(motion.glide != nil)
+        #expect(motion.reveal != nil)
+        #expect(motion.gentle != nil)
+        #expect(motion.progress != nil)
+        #expect(motion.meter != nil)
+    }
+
     @Test func languageResolution() {
         #expect(AppLanguage.resolve("en") == .en)
         #expect(AppLanguage.resolve("en-GB", preferredLanguages: ["ru"]) == .en)

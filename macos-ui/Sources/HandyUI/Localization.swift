@@ -433,6 +433,7 @@ struct L10n: Sendable, Equatable {
         "Request cancelled.": "Запрос отменён.",
         "Required": "Требуется разрешение",
         "Rescan": "Обновить",
+        "Rescanning…": "Поиск моделей…",
         "Rescan local models": "Повторить поиск локальных моделей",
         "Reset": "Сбросить",
         "Restricted": "Ограничено",

@@ -21,6 +21,16 @@ final class MenuBarModel {
     var fetchesEnabled = true
     var lastRefreshAt: Date?
     var copiedHistoryId: Int64?
+    private var copiedResetTask: Task<Void, Never>?
+
+    func showCopiedHistory(_ id: Int64) {
+        copiedResetTask?.cancel()
+        copiedHistoryId = id
+        copiedResetTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.2)) } catch { return }
+            self?.copiedHistoryId = nil
+        }
+    }
 
     var selectedModelId: String {
         settings?.selectedModel ?? status?.selectedModel ?? ""
@@ -87,6 +97,7 @@ struct MenuBarView: View {
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
     var snapshotDate: Date? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.roseMotion) private var motion
 
     private var t: L10n { menu.appearance.strings }
 
@@ -143,18 +154,27 @@ struct MenuBarView: View {
             } else {
                 VStack(spacing: 1) {
                     ForEach(menu.history.prefix(5)) { entry in
+                        let copied = menu.copiedHistoryId == entry.id
                         Button { copy(entry) } label: {
-                            HStack {
+                            HStack(spacing: 6) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(copied ? RoseGlass.moss : Color.secondary)
+                                    .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                                    .symbolEffect(.bounce, value: motion.enabled && copied)
+                                    .accessibilityHidden(true)
                                 Text(historyLabel(entry)).lineLimit(1)
                                 Spacer(minLength: 4)
-                                if menu.copiedHistoryId == entry.id {
+                                if copied {
                                     RosePillChip(text: t("Copied"), color: RoseGlass.moss)
+                                        .transition(motion.enabled ? .opacity.combined(with: .scale(scale: 0.92)) : .identity)
                                 } else if entry.timestamp > 0 {
                                     Text(CompactRelativeTime.format(Date(timeIntervalSince1970: Double(entry.timestamp)),
                                                                     relativeTo: snapshotDate ?? Date(), language: t.language))
                                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
+                            .animation(motion.snappy, value: copied)
                         }
                         .buttonStyle(MenuBarHoverButtonStyle())
                         .help(t("Copy dictation"))
@@ -179,12 +199,12 @@ struct MenuBarView: View {
                 }
                 .help(t("Quit Handy"))
             }
-            .buttonStyle(RosePillButtonStyle())
+            .buttonStyle(RosePillButtonStyle(glass: true))
         }
         .padding(13)
         .frame(width: 316)
         .background {
-            RoseWindowBackdrop(frosted: false)
+            RoseWindowBackdrop(frosted: false, activeEnergy: hud.statusIsRecording || hud.voiceOrbAnimating)
                 .opacity(snapshotDate == nil && !reduceTransparency ? 0.86 : 1)
         }
         .handyAppearance(menu.appearance)
@@ -216,8 +236,9 @@ struct MenuBarView: View {
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Image(systemName: active ? "stop.circle.fill" : (voice ? "waveform.circle.fill" : "mic.circle.fill"))
+                    tileSymbol(voice: voice, active: active)
                         .font(.system(size: 17, weight: .semibold)).foregroundStyle(color)
+                        .accessibilityHidden(true)
                     Spacer(minLength: 2)
                     KeycapBadge(binding: menu.settings?.bindings?[key]?.currentBinding ?? "")
                 }
@@ -227,10 +248,24 @@ struct MenuBarView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(RoseGlassCard(tint: color, strength: active ? 0.30 : 0.09))
+            .modifier(RoseGlassCard(tint: color, strength: active ? 0.24 : 0.09, highlighted: active))
+            .modifier(RoseHoverCard(tint: color))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoseCardButtonStyle())
         .help(active ? t("Stop") + " · " + title : title)
+    }
+
+    @ViewBuilder
+    private func tileSymbol(voice: Bool, active: Bool) -> some View {
+        if voice {
+            Image(systemName: "waveform.circle.fill")
+                .symbolEffect(.variableColor.iterative, isActive: active && hud.voiceOrbAnimating && motion.enabled)
+        } else {
+            Image(systemName: active ? "stop.circle.fill" : "mic.circle.fill")
+                .contentTransition(motion.enabled ? .symbolEffect(.replace.downUp) : .identity)
+                .symbolEffect(.breathe.pulse, isActive: active && motion.enabled)
+                .animation(motion.snappy, value: active)
+        }
     }
 
     private var titleForDictation: String {
@@ -300,13 +335,7 @@ struct MenuBarView: View {
     private func copy(_ entry: HistoryEntry) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(entry.displayText, forType: .string)
-        menu.copiedHistoryId = entry.id
-        Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            if menu.copiedHistoryId == entry.id {
-                menu.copiedHistoryId = nil
-            }
-        }
+        menu.showCopiedHistory(entry.id)
     }
 }
 

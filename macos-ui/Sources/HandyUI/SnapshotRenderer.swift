@@ -45,6 +45,7 @@ struct SnapshotFixtures {
             Self.history(2, minutes: 14, title: "План на неделю", text: "Сверить макеты перед встречей.", source: "Заметки"),
             Self.history(3, minutes: 120, title: "Задача для команды", text: "Уточнить подписи для голосового режима.", source: "Slack"),
         ]
+        window.playingHistoryId = window.history.first?.id
         window.voice.uiState = Self.voiceState()
         window.voice.draft = "Добавь обработку ошибок"
 

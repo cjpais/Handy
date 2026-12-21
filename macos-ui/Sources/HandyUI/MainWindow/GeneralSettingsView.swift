@@ -32,6 +32,8 @@ enum LanguageCatalog {
 
 struct GeneralSettingsView: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
+    @ViewState private var soundTestCount = 0
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -158,8 +160,16 @@ struct GeneralSettingsView: View {
                     value: model.settings?.audioFeedback ?? false
                 )
                 Spacer()
-                Button(t("Test Sound")) {
+                Button {
+                    if motion.enabled { soundTestCount += 1 }
                     Task { await model.playTestSound(client: client) }
+                } label: {
+                    Label {
+                        Text(t("Test Sound"))
+                    } icon: {
+                        Image(systemName: "speaker.wave.3.fill")
+                            .symbolEffect(.variableColor, value: soundTestCount)
+                    }
                 }
                 .controlSize(.small)
             }
@@ -435,6 +445,7 @@ private struct ShortcutBindingRow: View {
 
 struct ShortcutRecorderSheet: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseMotion) private var motion
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -442,7 +453,8 @@ struct ShortcutRecorderSheet: View {
         VStack(spacing: 14) {
             Image(systemName: "keyboard")
                 .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.isCapturingShortcut ? RoseGlass.deepRose : Color.secondary)
+                .symbolEffect(.pulse, isActive: model.isCapturingShortcut && motion.enabled)
             Text(t("Record Shortcut"))
                 .font(.headline)
             if let binding = model.recordingShortcut {
@@ -459,6 +471,21 @@ struct ShortcutRecorderSheet: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.primary.opacity(0.06))
                 )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(RoseGlass.rose.opacity(model.isCapturingShortcut ? 0.42 : 0))
+                }
+                .background {
+                    if model.isCapturingShortcut && motion.enabled {
+                        TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
+                            let pulse = (1 + sin(timeline.date.timeIntervalSinceReferenceDate * 3)) / 2
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(RoseGlass.rose.opacity(0.12 + pulse * 0.16), lineWidth: 2)
+                                .padding(-3 - pulse * 2)
+                        }
+                        .accessibilityHidden(true)
+                    }
+                }
             if let error = model.shortcutCaptureError, !error.isEmpty {
                 Text(t(error))
                     .font(.caption)

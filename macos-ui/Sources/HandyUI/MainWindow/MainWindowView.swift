@@ -5,11 +5,18 @@ struct MainWindowView: View {
     let client: ControlApiClient
 
     var snapshot = false
+    @Namespace private var sidebarSelection
+    @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
 
     private var t: L10n { model.appearance.strings }
+    private var voiceActivity: Bool {
+        model.hud.isRecordingLike
+            || model.hud.voiceOrbAnimating
+            || (snapshot && model.selectedSection == .voiceMode && model.voice.uiState.active)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -17,7 +24,7 @@ struct MainWindowView: View {
             Rectangle().fill(palette.hairline).frame(width: 1)
             detail
         }
-        .background { RoseWindowBackdrop(frosted: !snapshot) }
+        .background { RoseWindowBackdrop(frosted: !snapshot, activeEnergy: voiceActivity) }
         .ignoresSafeArea(edges: .top)
         .sheet(isPresented: $model.showPermissionsOnboarding) {
             PermissionsOnboardingView(client: client, window: model, model: model.onboarding) {
@@ -72,8 +79,10 @@ struct MainWindowView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 38)
                 .padding(.bottom, 10)
+                .animation(motion.glide, value: model.selectedSection)
             }
-            ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName)
+            ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName,
+                                   active: voiceActivity)
         }
         .frame(width: 204)
         .background(palette.sidebarFill)
@@ -86,6 +95,7 @@ struct MainWindowView: View {
             HStack(spacing: 8) {
                 Image(systemName: section.systemImage)
                     .foregroundStyle(selected ? palette.activeIcon : Color.secondary)
+                    .symbolEffect(.bounce.up.byLayer, value: motion.enabled && selected)
                     .frame(width: 16)
                 Text(t(section.title))
                     .foregroundStyle(selected ? palette.label : Color.primary)
@@ -98,7 +108,10 @@ struct MainWindowView: View {
             .background {
                 if selected {
                     shape.fill(palette.activeFill)
-                    shape.strokeBorder(palette.activeBorder)
+                        .overlay(shape.strokeBorder(palette.activeBorder))
+                        .shadow(color: palette.activeIcon.opacity(0.10), radius: 4)
+                        .matchedGeometryEffect(id: "section", in: sidebarSelection)
+                        .transition(.identity)
                 } else {
                     HoverFillOverlay(kind: .roundedRect(8), color: NSColor.labelColor.withAlphaComponent(0.07))
                 }
@@ -116,6 +129,8 @@ struct MainWindowView: View {
                 HStack {
                     Text(t(model.selectedSection.title))
                         .font(.system(size: 18, weight: .semibold))
+                        .contentTransition(motion.enabled ? .interpolate : .identity)
+                        .animation(motion.reveal, value: model.selectedSection)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     if model.selectedSection == .voiceMode {
@@ -130,7 +145,13 @@ struct MainWindowView: View {
                 errorBanner(error)
                 Divider()
             }
-            content
+            ZStack {
+                content
+                    .id(model.selectedSection)
+                    .transition(motion.enabled ? .opacity.combined(with: .offset(y: 4)) : .identity)
+            }
+            .clipped()
+            .animation(motion.reveal, value: model.selectedSection)
         }
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: model.selectedSection) {
@@ -189,16 +210,14 @@ struct MainWindowView: View {
 struct ConnectionStatusFooter: View {
     let connected: Bool
     let modelName: String
+    var active = false
     @Environment(\.strings) private var t
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
-                Circle()
-                    .fill(connected ? RoseGlass.moss : RoseGlass.amber)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+                RoseStatusDot(color: connected ? RoseGlass.moss : RoseGlass.amber, active: connected && active)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(connected ? "Handy" : t("Handy Offline"))
                         .font(.caption.weight(.semibold))
