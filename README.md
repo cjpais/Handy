@@ -1,12 +1,19 @@
-# Handy
+# Handy (macOS Native Fork)
 
 [![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/WVBeWsNXK4)
 
-Handy is a macOS 15+ dictation app. The SwiftUI and AppKit host in `macos-ui/` owns the window, menu bar and recording HUD. The Rust engine in `backend/` records audio, runs speech recognition, manages history and handles shortcuts. The two processes communicate over authenticated local IPC.
+This fork (`dadg-tech/Handy`) is a **ground-up native macOS 15+ rewrite** of [cjpais/Handy](https://github.com/cjpais/Handy). The previous Tauri, WKWebView, React/TypeScript frontend, and Windows/Linux packaging have been completely removed and replaced with a two-process **SwiftUI + Rust** stack:
+
+- **Native SwiftUI & AppKit host (`macos-ui/` → `HandyUI`)** — Owns the main workspace/settings window, menu bar popover, Rose Glass UI, EN/RU localization, permissions onboarding, and floating Notch/Pill recording HUD.
+- **Pure Rust engine (`backend/` → `handy-engine`)** — Launched alongside `HandyUI` inside `Handy.app/Contents/MacOS/`; handles microphone capture (`handy-recorder`), Silero/Earshot VAD, isolated speech-to-text (`transcribe-cpp` with Metal on Apple Silicon / CPU on Intel, plus optional HTTP STT), SQLite history with pagination and search, global shortcuts (`handy-keys`), and clipboard/Accessibility paste.
+- **Authenticated Local IPC & MCP** — The SwiftUI host talks to `handy-engine` exclusively over private, PID-bound loopback IPC (`ui_ipc.json`, REST + SSE). An optional public Control API and Streamable HTTP / `handy-engine mcp-stdio` MCP server (`control_api.json`) expose automation hooks to external tools.
+- **Voice Studio & In-Process Editor** — Includes a native Voice Studio (live Mermaid canvas, Hermes/T3 integrations, Piper TTS, acoustic echo cancellation) and an in-process Rust `EditorRuntime` with macOS Keychain secret storage and context-aware post-processing.
+
+> **Compatibility:** macOS 15 (Sequoia) or later. Windows and Linux builds are no longer supported in this fork.
 
 ## Quick Start
 
-Follow [BUILD.md](BUILD.md) to build or install the signed app. Launch Handy, grant Microphone and Accessibility permissions, choose a model and set a dictation shortcut. Settings, recordings and models remain under `~/Library/Application Support/com.pais.handy/`.
+Follow [BUILD.md](BUILD.md) to build or install the signed app (or download a prebuilt macOS archive from [Releases](https://github.com/dadg-tech/Handy/releases)). Launch Handy, grant Microphone and Accessibility permissions, choose a model and set a dictation shortcut. Settings, recordings and models live under `~/Library/Application Support/com.pais.handy/`.
 
 ## Sponsors
 
@@ -185,13 +192,12 @@ Handy can auto-discover custom Whisper GGML models placed in the `models` direct
 
 ### How to Contribute
 
-1. **Check existing issues** at [github.com/cjpais/Handy/issues](https://github.com/cjpais/Handy/issues)
+1. **Check existing issues** at [github.com/dadg-tech/Handy/issues](https://github.com/dadg-tech/Handy/issues)
 2. **Fork the repository** and create a feature branch
-3. **Test thoroughly** on your target platform
-4. **Submit a pull request** with clear description of changes
-5. **Join the discussion** - reach out at [contact@handy.computer](mailto:contact@handy.computer)
+3. **Run `./scripts/check.sh`** and test the signed macOS app bundle (`./scripts/build-macos.sh debug`)
+4. **Submit a pull request** with a clear description of changes
 
-The goal is to create both a useful tool and a foundation for others to build upon—a well-patterned, simple codebase that serves the community.
+See [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture notes and contributor guidelines. Upstream Handy lives at [cjpais/Handy](https://github.com/cjpais/Handy).
 
 ## Related Projects
 

@@ -1208,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "handy"
-version = "0.10.3"
+version = "0.11.0"
 dependencies = [
  "aec3",
  "anyhow",
