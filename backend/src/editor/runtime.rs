@@ -25,6 +25,7 @@ struct RuntimeInner {
 /// stays untouched until `native_editor_enabled` is turned on.
 pub struct EditorRuntime {
     inner: Mutex<RuntimeInner>,
+    secret_store: SecretStore,
 }
 
 impl Default for EditorRuntime {
@@ -35,12 +36,17 @@ impl Default for EditorRuntime {
 
 impl EditorRuntime {
     pub fn new() -> Self {
+        Self::with_secret_store(SecretStore::system_default())
+    }
+
+    pub fn with_secret_store(secret_store: SecretStore) -> Self {
         Self {
             inner: Mutex::new(RuntimeInner {
                 service: None,
                 server: None,
                 migrated: false,
             }),
+            secret_store,
         }
     }
 
@@ -108,14 +114,14 @@ impl EditorRuntime {
         }
 
         if !inner.migrated {
-            migrate_secrets(app_data, false);
+            migrate_secrets(&self.secret_store, app_data, false);
             inner.migrated = true;
         }
 
         if inner.service.is_none() {
             match EditorService::load_from_app_data_with_policy(
                 app_data,
-                Some(SecretStore::system_default()),
+                Some(self.secret_store.clone()),
                 settings.privacy_mode_ram_only,
                 settings.redact_secrets_before_llm,
             ) {
@@ -232,12 +238,11 @@ async fn stop_locked(inner: &mut RuntimeInner) {
     }
 }
 
-fn migrate_secrets(app_data: &Path, scrub_legacy: bool) {
-    let store = SecretStore::system_default();
+fn migrate_secrets(store: &SecretStore, app_data: &Path, scrub_legacy: bool) {
     let local_json = app_data.join("LocalEditor").join("local.json");
     let settings_store = settings_store_path(app_data);
     let report = migrate_legacy_files(
-        &store,
+        store,
         Some(local_json.as_path()),
         Some(settings_store.as_path()),
         scrub_legacy,
@@ -297,9 +302,11 @@ pub fn scrub_legacy_secrets(app: &EngineContext) {
         warn!("Native editor secret scrub skipped: app data directory unavailable");
         return;
     };
-    migrate_secrets(&app_data, false);
+    let store = runtime_from_app(app)
+        .map(|runtime| runtime.secret_store.clone())
+        .unwrap_or_else(SecretStore::system_default);
+    migrate_secrets(&store, &app_data, false);
     let local_json = app_data.join("LocalEditor").join("local.json");
-    let store = SecretStore::system_default();
     let report = migrate_legacy_files(&store, Some(local_json.as_path()), None, true);
     if !report.errors.is_empty() {
         warn!(
@@ -328,10 +335,14 @@ mod tests {
     use super::*;
     use crate::settings::get_default_settings;
 
+    fn test_runtime() -> EditorRuntime {
+        EditorRuntime::with_secret_store(SecretStore::memory())
+    }
+
     #[tokio::test]
     async fn disabled_runtime_does_not_start_service_or_listener() {
         let dir = tempfile::tempdir().unwrap();
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let settings = get_default_settings();
         assert!(!settings.native_editor_enabled);
         runtime.reconcile_with_paths(dir.path(), &settings).await;
@@ -348,7 +359,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("LocalEditor")).unwrap();
         std::fs::create_dir_all(dir.path().join("hooks")).unwrap();
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let mut settings = get_default_settings();
         settings.native_editor_enabled = true;
         settings.native_editor_compat_port = 0;
@@ -376,7 +387,7 @@ mod tests {
     async fn native_hook_rewrites_without_http() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("hooks")).unwrap();
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let mut settings = get_default_settings();
         settings.native_editor_enabled = true;
         settings.native_editor_compat_port = 0;
@@ -388,7 +399,7 @@ mod tests {
     #[tokio::test]
     async fn missing_legacy_secret_files_do_not_fail_reconcile() {
         let dir = tempfile::tempdir().unwrap();
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let mut settings = get_default_settings();
         settings.native_editor_enabled = true;
         settings.native_editor_compat_port = 0;
@@ -407,7 +418,7 @@ mod tests {
             serde_json::json!({ "persist_cache": true, "port": 61966 }).to_string(),
         )
         .unwrap();
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let mut settings = get_default_settings();
         settings.native_editor_enabled = true;
         settings.native_editor_compat_port = 0;
@@ -437,7 +448,7 @@ mod tests {
         let session_file = ticket_dir.join("handy-session.json");
         std::fs::write(&session_file, r#"{"token":"python-session"}"#).unwrap();
 
-        let runtime = EditorRuntime::new();
+        let runtime = test_runtime();
         let mut settings = get_default_settings();
         settings.native_editor_enabled = true;
         settings.native_editor_compat_port = port;
