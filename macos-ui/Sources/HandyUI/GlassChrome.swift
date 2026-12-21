@@ -82,17 +82,18 @@ private struct MenuBarHoverButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let fillOpacity: CGFloat
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.roseSnapshot) private var snapshot
 
     var body: some View {
         configuration.label
-            .font(.subheadline)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(minHeight: 26)
+            .font(.caption)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .frame(minHeight: 24)
             .background {
                 RoundedRectangle(cornerRadius: HudGlass.menuButtonRadius, style: .continuous)
                     .fill(isEnabled && configuration.isPressed ? Color.primary.opacity(0.16) : Color.clear)
-                if isEnabled && !configuration.isPressed {
+                if isEnabled && !configuration.isPressed && !snapshot {
                     HoverFillOverlay(
                         kind: .roundedRect(HudGlass.menuButtonRadius),
                         color: NSColor.labelColor.withAlphaComponent(fillOpacity)
@@ -234,8 +235,8 @@ struct RosePalette {
 
     var backdropStart: Color { Self.color(dark ? 0x16141B : 0xFAF7F9) }
     var backdropEnd: Color { Self.color(dark ? 0x1B1822 : 0xF4EEF3) }
-    var blush: Color { Self.color(dark ? 0xF28CBB : 0xFAA2CA).opacity(dark ? 0.14 : 0.18) }
-    var lavender: Color { Self.color(dark ? 0x69A5FF : 0xC7B9EF).opacity(dark ? 0.10 : 0.16) }
+    var blush: Color { Self.color(dark ? 0xF28CBB : 0xFAA2CA).opacity(dark ? 0.16 : 0.18) }
+    var lavender: Color { Self.color(dark ? 0x69A5FF : 0xC7B9EF).opacity(dark ? 0.12 : 0.16) }
     var label: Color { dark ? .white : Self.color(0x1A1619) }
     var sidebarFill: Color {
         if reduceTransparency { return Self.color(dark ? 0x201D26 : 0xFCF8FB) }
@@ -270,7 +271,7 @@ enum RoseGlass {
     static let amber = RosePalette.adaptive(.amber)
     static let outer: CGFloat = 20
     static let inner: CGFloat = 12
-    static let keycap: CGFloat = 6
+    static let keycap: CGFloat = 5
 }
 
 struct RoseWindowBackdrop: View {
@@ -340,6 +341,7 @@ struct RoseGlassCard: ViewModifier {
 
 struct RoseHoverCard: ViewModifier {
     var tint = RoseGlass.rose
+    var cornerRadius: CGFloat = RoseGlass.inner
     @Environment(\.isEnabled) private var enabled
     @Environment(\.roseSnapshot) private var snapshot
 
@@ -347,7 +349,7 @@ struct RoseHoverCard: ViewModifier {
         content.overlay {
             if enabled && !snapshot {
                 let color = NSColor(tint)
-                HoverFillOverlay(kind: .roundedRect(RoseGlass.inner),
+                HoverFillOverlay(kind: .roundedRect(cornerRadius),
                                  color: color.withAlphaComponent(0.045),
                                  border: color.withAlphaComponent(0.32))
                     .accessibilityHidden(true)
@@ -360,11 +362,13 @@ struct RoseStatusDot: View {
     let color: Color
     let active: Bool
     var size: CGFloat = 8
+    var glow = false
     @Environment(\.roseMotion) private var motion
 
     var body: some View {
         Circle().fill(color)
             .frame(width: size, height: size)
+            .shadow(color: glow ? color.opacity(0.65) : .clear, radius: 3)
             .background {
                 if active && motion.enabled {
                     TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
@@ -465,6 +469,7 @@ struct RosePillButtonStyle: ButtonStyle {
     @Environment(\.roseMotion) private var motion
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
         let color: Color = switch tone {
         case .neutral: .primary
         case .rose: scheme == .dark ? RoseGlass.rose : RoseGlass.deepRose
@@ -479,25 +484,28 @@ struct RosePillButtonStyle: ButtonStyle {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background {
-                Capsule().fill(color.opacity(configuration.isPressed ? 0.20 : 0.07))
-                Capsule().strokeBorder(color.opacity(0.18))
-                if enabled {
-                    HoverFillOverlay(kind: .roundedRect(20),
+                if opaque {
+                    shape.fill(RosePalette(colorScheme: scheme, reduceTransparency: true).cardFill)
+                }
+                shape.fill(color.opacity(configuration.isPressed ? 0.20 : 0.07))
+                shape.strokeBorder(color.opacity(0.18))
+                if enabled && !motion.snapshot {
+                    HoverFillOverlay(kind: .roundedRect(7),
                                      color: NSColor(color).withAlphaComponent(0.08),
                                      border: NSColor(color).withAlphaComponent(0.20))
                 }
-            })
-            .contentShape(Capsule())
+            }, in: shape)
+            .contentShape(shape)
             .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(motion.enabled && configuration.isPressed ? 0.96 : 1)
+            .scaleEffect(motion.enabled && configuration.isPressed ? 0.965 : 1)
             .animation(motion.snappy, value: configuration.isPressed)
     }
 
     @ViewBuilder
-    private func surface<Label: View>(_ label: Label) -> some View {
+    private func surface<Label: View>(_ label: Label, in shape: RoundedRectangle) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), glass && !opaque && !motion.snapshot {
-            label.glassEffect(.regular.interactive(enabled && motion.enabled), in: Capsule())
+            label.glassEffect(.regular.interactive(enabled && motion.enabled), in: shape)
         } else {
             label
         }
@@ -641,18 +649,22 @@ struct KeycapBadge: View {
     let binding: String
     @Environment(\.strings) private var t
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: RoseGlass.keycap)
+        let dark = scheme == .dark
+        let fill = dark ? Color.white.opacity(0.10) : Color.white.opacity(0.72)
+        let border = dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)
         Text(ShortcutKeyFormatter.displayName(for: binding, language: t.language))
             .font(.system(.caption, design: .rounded, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.75)
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background {
-                shape.fill(.black.opacity(scheme == .dark ? 0.38 : 0.16)).offset(y: 1)
-                shape.fill(Color(nsColor: .controlBackgroundColor))
-                shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.34), .primary.opacity(0.16)],
-                                                   startPoint: .top, endPoint: .bottom))
+                shape.fill(opaque ? RosePalette.color(dark ? 0x38333F : 0xFCF9FC) : fill)
+                shape.strokeBorder(border)
+                shape.strokeBorder(.linearGradient(colors: [.white.opacity(dark ? 0.16 : 0.9), .clear],
+                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
             }
     }
 }

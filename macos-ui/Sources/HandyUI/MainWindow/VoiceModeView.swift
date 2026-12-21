@@ -237,7 +237,6 @@ final class VoiceModeModel {
     }
 }
 
-/// Native SwiftUI Voice Mode: 2-pane Voice Canvas plus grouped Voice Settings.
 struct VoiceStudioToolbar: View {
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
@@ -245,9 +244,12 @@ struct VoiceStudioToolbar: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            hermesBadge
+            Spacer(minLength: 4)
+            RosePillChip(text: t.mode(model.hermesMode), color: .secondary)
+                .fixedSize()
             RoseSegmentedPill(title: t("Voice Mode"), selection: $model.pane,
                               options: VoiceModePane.allCases) { t($0 == .canvas ? "Canvas" : "Voice Settings Tab") }
-            hermesBadge
         }
     }
 
@@ -262,6 +264,7 @@ struct VoiceStudioToolbar: View {
         }
         let pending = !model.uiState.pendingApprovals.isEmpty
         return HStack(spacing: 4) {
+            RosePillChip(text: label, color: (healthOk ?? connected) ? RoseGlass.moss : .secondary)
             if pending {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.caption)
@@ -269,12 +272,12 @@ struct VoiceStudioToolbar: View {
                     .symbolEffect(.pulse, isActive: motion.enabled)
                     .accessibilityLabel(t("Hermes approval pending"))
             }
-            RosePillChip(text: label, color: (healthOk ?? connected) ? RoseGlass.moss : .secondary)
         }
     }
 
 }
 
+/// Native SwiftUI Voice Mode: 2-pane Voice Canvas plus grouped Voice Settings.
 struct VoiceModeView: View {
     @Environment(\.strings) private var t
     let client: ControlApiClient
@@ -282,6 +285,9 @@ struct VoiceModeView: View {
     var snapshot: Bool
 
     @Environment(\.roseMotion) private var motion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
 
     init(client: ControlApiClient, model: VoiceModeModel, snapshot: Bool = false) {
         self.client = client
@@ -353,6 +359,7 @@ struct VoiceModeView: View {
                 Text(statusHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .layoutPriority(1)
             Spacer(minLength: 4)
@@ -414,19 +421,25 @@ struct VoiceModeView: View {
     }
 
     private func transcriptBubble(_ item: VoiceTranscriptItemDto) -> some View {
-        HStack {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 11, bottomLeadingRadius: item.isUser ? 11 : 3,
+                                           bottomTrailingRadius: item.isUser ? 3 : 11, topTrailingRadius: 11)
+        let rose = RosePalette.color(palette.dark ? 0xF28CBB : 0xDA5893)
+        let fill = item.isUser ? rose.opacity(palette.dark ? 0.18 : 0.13) : palette.cardFill
+        let border = item.isUser ? RosePalette.color(0xF28CBB).opacity(0.26) : palette.cardBorder
+        return HStack {
             if item.isUser { Spacer(minLength: 40) }
             VStack(alignment: item.isUser ? .trailing : .leading, spacing: 4) {
-                Text(item.isUser ? t("You") : "Handy")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 Text(item.content)
                     .font(.callout)
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .modifier(RoseGlassCard(tint: item.isUser ? RoseGlass.rose : .clear,
-                                            strength: item.isUser ? 0.15 : 0))
+                    .background {
+                        if opaque && item.isUser { shape.fill(palette.cardFill) }
+                        shape.fill(fill)
+                        shape.strokeBorder(border)
+                    }
+                    .accessibilityLabel(item.isUser ? t("You") + ", " + item.content : "Handy, " + item.content)
                 if item.interrupted {
                     Text(t("Interrupted"))
                         .font(.caption2)
@@ -472,8 +485,9 @@ struct VoiceModeView: View {
     private var insightPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !model.uiState.pendingApprovals.isEmpty {
-                    approvalsSection.transition(motion.cardTransition)
+                ForEach(model.uiState.pendingApprovals) { approval in
+                    approvalCard(approval)
+                        .transition(motion.cardTransition)
                 }
                 if !model.uiState.activeTasks.isEmpty {
                     activeTasksSection.transition(motion.cardTransition)
@@ -488,32 +502,27 @@ struct VoiceModeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var approvalsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t("Hermes Pending Approvals"))
-                .font(.headline)
-            ForEach(model.uiState.pendingApprovals) { approval in
-                approvalCard(approval)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(RoseGlassCard(tint: RoseGlass.amber, strength: 0.09))
-    }
-
     private func approvalCard(_ approval: VoicePendingApproval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(approval.label)
-                .font(.subheadline.weight(.semibold))
+        let gold = RosePalette.color(0xFBBF24)
+        let shape = RoundedRectangle(cornerRadius: 11)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Label(approval.label, systemImage: "bolt.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.dark ? gold : RoseGlass.amber)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if let command = approval.command, command != approval.summary, !command.isEmpty {
+                    Text(command)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
+            }
             Text(approval.summary)
                 .font(.callout)
                 .textSelection(.enabled)
-            if let command = approval.command, command != approval.summary, !command.isEmpty {
-                Text(command)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .foregroundStyle(.secondary)
-            }
             WrappingRow(spacing: 6, lineSpacing: 6) {
                 ForEach(approval.allowedDecisions, id: \.self) { decision in
                     Button(approvalButtonTitle(decision)) {
@@ -527,10 +536,12 @@ struct VoiceModeView: View {
             .disabled(model.sendingApproval)
         }
         .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if opaque { shape.fill(palette.cardFill) }
+            shape.fill(gold.opacity(palette.dark ? 0.10 : 0.12))
+            shape.strokeBorder(gold.opacity(0.32))
+        }
     }
 
     private var activeTasksSection: some View {
@@ -558,9 +569,10 @@ struct VoiceModeView: View {
                 Text(model.uiState.planTitle.isEmpty ? t("Live Plan") : model.uiState.planTitle)
                     .font(.headline)
                 Spacer()
-                Button(t("Send Plan to T3")) {
+                Button(t("Send to T3") + " →") {
                     Task { await model.sendPlan(client: client) }
                 }
+                .accessibilityLabel(t("Send Plan to T3"))
                 .controlSize(.small)
                 .disabled(model.sendingPlan)
             }
@@ -951,34 +963,43 @@ private struct VoiceOrbView: View {
         }
     }
 
-    private var colors: (light: Color, deep: Color) {
-        switch status {
-        case "Listening": (RosePalette.color(0xFFB4DE), RosePalette.color(0xAB296C))
-        case "Thinking": (RosePalette.color(0xFFDD9B), RosePalette.color(0xB65B20))
-        case "Speaking": (RosePalette.color(0x9BE5FF), RosePalette.color(0x524BB1))
-        default: (RosePalette.color(0xC4B9DA), RosePalette.color(0x64577D))
+    private var colors: [Color] {
+        let values: [UInt32] = switch status {
+        case "Listening": [0xFFE3F1, 0xF28CBB, 0x7B66E8, 0x342B6B]
+        case "Speaking": [0xE0F8FF, 0x69C9FF, 0x3A75E8, 0x1D2F6B]
+        case "Thinking": [0xFFF3C4, 0xFBBF24, 0xD97706, 0xD97706]
+        default: [0xDDD6EE, 0x8B82A6, 0x3A354A, 0x3A354A]
         }
+        return values.map(RosePalette.color)
     }
 
     private func orb(phase: Double) -> some View {
-        let tint = colors
+        let gradient = colors
+        let halo = gradient[1]
         let energy = (motion.enabled && status == "Listening") ? Double(min(1, max(0, level * 2.5))) : 0
         let breath = motion.enabled ? (1 - cos(phase)) / 2 : 0
         return ZStack {
-            Circle()
-                .fill(.radialGradient(colors: [tint.light.opacity(0.42), .clear],
-                                      center: .center, startRadius: 10, endRadius: 24))
-                .scaleEffect(1 + breath * 0.10 + energy * 0.12)
+            if !opaque {
+                Circle()
+                    .fill(halo.opacity(0.18))
+                    .frame(width: 42, height: 42)
+                    .shadow(color: halo.opacity(0.40), radius: 6)
+                    .scaleEffect(1 + breath * 0.10 + energy * 0.12)
+            }
             ZStack {
                 Circle()
-                    .fill(.linearGradient(colors: [tint.light, tint.deep, RosePalette.color(0x221830)],
-                                          startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(.radialGradient(stops: [
+                        .init(color: gradient[0], location: 0),
+                        .init(color: gradient[1], location: 0.38),
+                        .init(color: gradient[2], location: 0.78),
+                        .init(color: gradient[3], location: 1),
+                    ], center: UnitPoint(x: 0.32, y: 0.30), startRadius: 0, endRadius: 30))
                 if !opaque {
-                    lobe(tint.light, phase: phase, radius: 0.30)
-                    lobe(tint.deep, phase: -phase * 0.68 + .pi, radius: 0.62)
+                    lobe(gradient[0], phase: phase, radius: 0.30)
+                    lobe(gradient[2], phase: -phase * 0.68 + .pi, radius: 0.62)
                 }
                 Circle()
-                    .strokeBorder(.linearGradient(colors: [.white.opacity(0.85), .clear, tint.light.opacity(0.35)],
+                    .strokeBorder(.linearGradient(colors: [.white.opacity(0.72), .clear, halo.opacity(0.35)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
                 Ellipse()
                     .fill(.linearGradient(colors: [.white.opacity(0.88), .clear],
@@ -987,7 +1008,7 @@ private struct VoiceOrbView: View {
                     .rotationEffect(.degrees(-28))
                     .offset(x: -5, y: -8)
             }
-            .frame(width: 30, height: 30)
+            .frame(width: 34, height: 34)
             .clipShape(Circle())
             .scaleEffect(1 + breath * 0.045 + energy * 0.05)
         }
@@ -996,7 +1017,7 @@ private struct VoiceOrbView: View {
 
     private func lobe(_ color: Color, phase: Double, radius: Double) -> some View {
         Circle().fill(.radialGradient(
-            colors: [color.opacity(0.88), .clear],
+            colors: [color.opacity(0.30), .clear],
             center: UnitPoint(x: 0.5 + cos(phase) * 0.28, y: 0.5 + sin(phase) * 0.28),
             startRadius: 0, endRadius: 30 * radius
         ))

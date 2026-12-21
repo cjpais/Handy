@@ -97,18 +97,20 @@ struct MenuBarView: View {
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
     var snapshotDate: Date? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.roseMotion) private var motion
 
     private var t: L10n { menu.appearance.strings }
+    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: reduceTransparency) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                Circle().fill(hud.connected ? RoseGlass.moss : RoseGlass.amber)
-                    .frame(width: 8, height: 8)
-                    .accessibilityLabel(hud.connected ? t("Connected") : t("Offline"))
+                RoseStatusDot(color: hud.connected ? RoseGlass.moss : RoseGlass.amber,
+                              active: false, size: 7, glow: hud.connected)
                 Text("Handy").font(.headline)
-                if let phase = hud.menuPhaseLabel {
+                    .accessibilityValue(hud.connected ? t("Connected") : t("Offline"))
+                if let phase = hud.menuPhaseLabel, phase != t("Recording") {
                     Text(phase).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -124,82 +126,40 @@ struct MenuBarView: View {
                 tile(voice: true)
             }
             .disabled(!hud.connected)
-            RoseSectionCard(t("Context")) {
-                RoseSettingRow(title: t("Model")) {
-                    Menu {
-                        Picker(t("Model"), selection: modelBinding) {
-                            if !menu.models.contains(where: { $0.isDownloaded && $0.id == menu.selectedModelId }) {
-                                Text(t("No Model Selected")).tag(menu.selectedModelId)
-                            }
-                            ForEach(menu.models.filter(\.isDownloaded)) { model in
-                                Text(model.name).tag(model.id)
-                            }
-                        }
-                    } label: {
-                        Text(menu.models.first { $0.id == menu.selectedModelId }?.name ?? t("No Model Selected"))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel(t("Model"))
-                }
-                Toggle(t("Post-Processing"), isOn: postProcessBinding)
-                    .toggleStyle(RoseSwitchStyle())
-            }
-            .controlSize(.small)
-            .font(.subheadline)
-            .disabled(!hud.connected)
-            Text(t("Recent Dictations")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            contextCard
+            Text(t("Recent Dictations"))
+                .font(.caption2.weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(1)
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
             if menu.history.isEmpty {
                 Text(t("No recent dictations")).font(.caption).foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 1) {
+                VStack(spacing: 4) {
                     ForEach(menu.history.prefix(5)) { entry in
-                        let copied = menu.copiedHistoryId == entry.id
-                        Button { copy(entry) } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(copied ? RoseGlass.moss : Color.secondary)
-                                    .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
-                                    .symbolEffect(.bounce, value: motion.enabled && copied)
-                                    .accessibilityHidden(true)
-                                Text(historyLabel(entry)).lineLimit(1)
-                                Spacer(minLength: 4)
-                                if copied {
-                                    RosePillChip(text: t("Copied"), color: RoseGlass.moss)
-                                        .transition(motion.enabled ? .opacity.combined(with: .scale(scale: 0.92)) : .identity)
-                                } else if entry.timestamp > 0 {
-                                    Text(CompactRelativeTime.format(Date(timeIntervalSince1970: Double(entry.timestamp)),
-                                                                    relativeTo: snapshotDate ?? Date(), language: t.language))
-                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            .animation(motion.snappy, value: copied)
-                        }
-                        .buttonStyle(MenuBarHoverButtonStyle())
-                        .help(t("Copy dictation"))
-                        .accessibilityLabel(t("Copy dictation") + ", " + historyLabel(entry))
+                        recentDictation(entry)
                     }
                 }
             }
-            Divider()
+            Rectangle().fill(palette.hairline).frame(height: 1)
             HStack(spacing: 4) {
-                Button { openWindow(target: "voice-canvas") } label: {
-                    Label(t("Canvas"), systemImage: "waveform")
-                }
-                .help(t("Voice Canvas"))
+                Button(t("Canvas")) { openWindow(target: "voice-canvas") }
+                    .help(t("Voice Canvas"))
                 Spacer(minLength: 0)
                 Button { openWindow(target: "settings") } label: {
-                    Label(t("Settings"), systemImage: "gearshape")
+                    Text(t("Settings") + " ⌘,")
                 }
+                .accessibilityLabel(t("Settings"))
                 .keyboardShortcut(",", modifiers: .command)
                 .help(t("Settings") + "  ⌘,")
+                Spacer(minLength: 0)
                 Button { Task { await quitHandy() } } label: {
-                    Label(t("Quit"), systemImage: "power")
+                    Text(t("Quit")).foregroundStyle(.secondary)
                 }
                 .help(t("Quit Handy"))
             }
-            .buttonStyle(RosePillButtonStyle(glass: true))
+            .buttonStyle(MenuBarHoverButtonStyle())
         }
         .padding(13)
         .frame(width: 316)
@@ -214,11 +174,88 @@ struct MenuBarView: View {
         }
     }
 
+    private var contextCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return VStack(spacing: 5) {
+            RoseSettingRow(title: t("Model")) {
+                let selected = menu.models.first { $0.id == menu.selectedModelId }
+                Menu {
+                    Picker(t("Model"), selection: modelBinding) {
+                        if selected?.isDownloaded != true {
+                            Text(t("No Model Selected")).tag(menu.selectedModelId)
+                        }
+                        ForEach(menu.models.filter(\.isDownloaded)) { model in
+                            Text(model.name).tag(model.id)
+                        }
+                    }
+                } label: {
+                    Text(selected?.name ?? t("No Model Selected"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.label)
+                        .lineLimit(1)
+                        .frame(maxWidth: 144, alignment: .trailing)
+                }
+                .menuStyle(.borderlessButton)
+                .tint(palette.label)
+                .fixedSize()
+                .accessibilityLabel(t("Model"))
+                .accessibilityValue(selected?.name ?? t("No Model Selected"))
+            }
+            Rectangle().fill(palette.hairline).frame(height: 1)
+            Toggle(t("Post-Processing"), isOn: postProcessBinding)
+                .toggleStyle(RoseSwitchStyle())
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background {
+            shape.fill(palette.cardFill)
+            shape.strokeBorder(palette.cardBorder)
+        }
+        .controlSize(.small)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .disabled(!hud.connected)
+    }
+
+    private func recentDictation(_ entry: HistoryEntry) -> some View {
+        let copied = menu.copiedHistoryId == entry.id
+        let timestamp = entry.timestamp > 0
+            ? CompactRelativeTime.format(Date(timeIntervalSince1970: Double(entry.timestamp)),
+                                         relativeTo: snapshotDate ?? Date(), language: t.language)
+            : ""
+        let fill = reduceTransparency ? palette.cardFill
+            : (palette.dark ? Color.white.opacity(0.04) : Color.black.opacity(0.035))
+        return Button { copy(entry) } label: {
+            HStack(spacing: 6) {
+                Text(historyLabel(entry)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(copied ? t("Copied") : timestamp)
+                    .font(.caption2)
+                    .foregroundStyle(copied ? RoseGlass.moss : Color.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .contentTransition(motion.enabled ? .opacity : .identity)
+            }
+            .animation(motion.snappy, value: copied)
+        }
+        .buttonStyle(MenuBarHoverButtonStyle())
+        .background(fill, in: RoundedRectangle(cornerRadius: 8))
+        .help(t("Copy dictation"))
+        .accessibilityLabel(t("Copy dictation") + ", " + historyLabel(entry))
+        .accessibilityValue(copied ? t("Copied") : timestamp)
+    }
+
     private func tile(voice: Bool) -> some View {
         let active = voice ? hud.snapshot.voiceActive : hud.statusIsRecording
         let color = voice ? RoseGlass.cyan : RoseGlass.rose
+        let tint = RosePalette.color(voice ? 0x69C9FF : 0xF28CBB)
+        let endTint = RosePalette.color(voice ? 0x587DF0 : 0xDA5893)
+        let startOpacity = voice ? (active ? 0.20 : 0.11) : (active ? 0.26 : 0.14)
+        let endOpacity = voice ? (active ? 0.12 : 0.06) : (active ? 0.13 : 0.07)
+        let borderOpacity = voice ? (active ? 0.32 : 0.20) : (active ? 0.36 : 0.22)
+        let shape = RoundedRectangle(cornerRadius: 10)
         let key = voice ? "voice_mode" : menu.dictationBinding
-        let title = voice ? t("Voice Tile") : t("Dictate")
+        let title = voice ? t("Voice Tile") : t(active ? "Dictating" : "Dictate")
         return Button {
             Task {
                 do {
@@ -242,26 +279,33 @@ struct MenuBarView: View {
                     Spacer(minLength: 2)
                     KeycapBadge(binding: menu.settings?.bindings?[key]?.currentBinding ?? "")
                 }
-                Text(active ? t("Stop") : title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(voice ? "Hermes · " + t.mode(menu.settings?.voiceHermesMode ?? "hybrid") : titleForDictation)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(RoseGlassCard(tint: color, strength: active ? 0.24 : 0.09, highlighted: active))
-            .modifier(RoseHoverCard(tint: color))
+            .background {
+                if reduceTransparency { shape.fill(palette.cardFill) }
+                shape.fill(.linearGradient(colors: [tint.opacity(startOpacity), endTint.opacity(endOpacity)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing))
+                shape.strokeBorder(tint.opacity(borderOpacity))
+            }
+            .modifier(RoseHoverCard(tint: color, cornerRadius: 10))
+            .contentShape(shape)
         }
         .buttonStyle(RoseCardButtonStyle())
+        .accessibilityHint(active ? t("Stop") : title)
         .help(active ? t("Stop") + " · " + title : title)
     }
 
     @ViewBuilder
     private func tileSymbol(voice: Bool, active: Bool) -> some View {
         if voice {
-            Image(systemName: "waveform.circle.fill")
+            Image(systemName: "waveform.circle")
                 .symbolEffect(.variableColor.iterative, isActive: active && hud.voiceOrbAnimating && motion.enabled)
         } else {
-            Image(systemName: active ? "stop.circle.fill" : "mic.circle.fill")
+            Image(systemName: active ? "stop.circle.fill" : "mic")
                 .contentTransition(motion.enabled ? .symbolEffect(.replace.downUp) : .identity)
                 .symbolEffect(.breathe.pulse, isActive: active && motion.enabled)
                 .animation(motion.snappy, value: active)
@@ -269,7 +313,7 @@ struct MenuBarView: View {
     }
 
     private var titleForDictation: String {
-        hud.statusIsRecording ? t("Recording") : LanguageCatalog.displayName(
+        hud.statusIsRecording ? t("Recording") + " · " + t("Stop") : LanguageCatalog.displayName(
             for: menu.settings?.selectedLanguage ?? "auto", language: t.language
         )
     }

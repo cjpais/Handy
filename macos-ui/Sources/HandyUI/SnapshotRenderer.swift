@@ -19,7 +19,7 @@ struct SnapshotFixtures {
             bindings: Dictionary(uniqueKeysWithValues: [
                 ("transcribe", "option+space"),
                 ("transcribe_with_post_process", "option+shift+space"),
-                ("voice_mode", "control+space"),
+                ("voice_mode", "option+v"),
             ].map { id, shortcut in
                 (id, ShortcutBindingInfo(id: id, name: ["transcribe": "Dictate", "transcribe_with_post_process": "Post-Processing",
                                                     "voice_mode": "Voice Mode"][id] ?? id, description: "",
@@ -53,6 +53,7 @@ struct SnapshotFixtures {
         menu.fetchesEnabled = false
         menu.models = window.models
         menu.history = window.history
+        menu.copiedHistoryId = window.history.first?.id
         menu.activeApp = ActiveAppResponse(bundleId: "com.todesktop.cursor", appName: "Cursor", matchedProfileId: "cursor")
         menu.profiles = try HandyJSON.decoder.decode([AppProfile].self, from: Data("""
         [{"id":"cursor","name":"Cursor","enabled":true}]
@@ -166,6 +167,7 @@ enum SnapshotRenderer {
                             size: MainWindowController.initialSize, scheme: scheme,
                             name: "main-\(name)-\(theme)", directory: directory)
             }
+            fixtures.window.hud.apply(snapshot: fixtures.hudStates[0].snapshot)
             try capture(
                 MenuBarView(hud: fixtures.window.hud, menu: fixtures.menu, client: client, snapshotDate: SnapshotFixtures.now)
                     .fixedSize(),

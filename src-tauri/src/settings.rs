@@ -986,7 +986,11 @@ fn default_sound_theme() -> SoundTheme {
 }
 
 fn default_theme() -> Theme {
-    Theme::System
+    if cfg!(target_os = "macos") {
+        Theme::Dark
+    } else {
+        Theme::System
+    }
 }
 
 fn default_post_process_enabled() -> bool {

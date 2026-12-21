@@ -84,7 +84,7 @@ struct MainWindowView: View {
             ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName,
                                    active: voiceActivity)
         }
-        .frame(width: 204)
+        .frame(width: 188)
         .background(palette.sidebarFill)
     }
 
@@ -126,15 +126,18 @@ struct MainWindowView: View {
         VStack(spacing: 0) {
             ZStack {
                 WindowDragArea()
-                HStack {
+                HStack(spacing: 8) {
                     Text(t(model.selectedSection.title))
                         .font(.system(size: 18, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .contentTransition(motion.enabled ? .interpolate : .identity)
                         .animation(motion.reveal, value: model.selectedSection)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer()
                     if model.selectedSection == .voiceMode {
                         VoiceStudioToolbar(model: model.voice)
+                    } else {
+                        Spacer()
                     }
                 }
                 .padding(.horizontal, 16)
@@ -217,15 +220,12 @@ struct ConnectionStatusFooter: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
-                RoseStatusDot(color: connected ? RoseGlass.moss : RoseGlass.amber, active: connected && active)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(connected ? "Handy" : t("Handy Offline"))
-                        .font(.caption.weight(.semibold))
-                    if connected {
-                        Text(modelName.isEmpty ? t("No Model Selected") : modelName)
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
+                RoseStatusDot(color: connected ? RoseGlass.moss : RoseGlass.amber,
+                              active: connected && active, size: 7, glow: connected)
+                Text(connected ? (modelName.isEmpty ? t("No Model Selected") : modelName) : t("Handy Offline"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
