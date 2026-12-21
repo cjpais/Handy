@@ -7,7 +7,10 @@
 //! callbacks must never acquire the snapshot mutex or touch sockets.
 
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex, MutexGuard, PoisonError,
+};
 use tauri::{AppHandle, Manager};
 use tokio::sync::{broadcast, watch};
 
@@ -51,6 +54,15 @@ pub struct UiSnapshot {
     pub hermes_pending_count: usize,
     pub hermes_approval_id: Option<String>,
     pub hermes_summary: Option<String>,
+    pub pending_window_request: Option<WindowRequest>,
+}
+
+/// Durable request for the native desktop UI to open a window. Survives SSE
+/// reconnects until [`ack_window_request`] matches `id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowRequest {
+    pub id: u64,
+    pub target: String,
 }
 
 impl UiSnapshot {
@@ -81,6 +93,7 @@ impl UiSnapshot {
             hermes_pending_count: 0,
             hermes_approval_id: None,
             hermes_summary: None,
+            pending_window_request: None,
         }
     }
 }
@@ -133,6 +146,18 @@ pub enum UiEvent {
         summary: Option<String>,
     },
     SettingsChanged,
+    OpenWindow {
+        id: u64,
+        target: String,
+    },
+    HistoryChanged,
+    NoticesChanged,
+    VoiceUiChanged,
+    ModelDownloadProgress {
+        model_id: String,
+        progress: f32,
+        status: String,
+    },
 }
 
 impl UiEvent {
@@ -149,6 +174,11 @@ impl UiEvent {
             Self::VoiceState { .. } => "voice_state",
             Self::HermesApproval { .. } => "hermes_approval",
             Self::SettingsChanged => "settings_changed",
+            Self::OpenWindow { .. } => "open_window",
+            Self::HistoryChanged => "history_changed",
+            Self::NoticesChanged => "notices_changed",
+            Self::VoiceUiChanged => "voice_ui_changed",
+            Self::ModelDownloadProgress { .. } => "model_download_progress",
         }
     }
 }
@@ -172,6 +202,7 @@ pub struct UiEventBus {
     state: Mutex<BusState>,
     events: broadcast::Sender<UiEventEnvelope>,
     mic_level: watch::Sender<MicLevel>,
+    next_window_request_id: AtomicU64,
 }
 
 impl UiEventBus {
@@ -186,6 +217,7 @@ impl UiEventBus {
             }),
             events,
             mic_level,
+            next_window_request_id: AtomicU64::new(1),
         }
     }
 
@@ -384,6 +416,70 @@ impl UiEventBus {
         self.commit(|_| UiEvent::SettingsChanged);
     }
 
+    pub fn request_open_window(&self, target: impl Into<String>) -> WindowRequest {
+        let target = target.into();
+        let id = self.next_window_request_id.fetch_add(1, Ordering::SeqCst);
+        let request = WindowRequest {
+            id,
+            target: target.clone(),
+        };
+        self.commit(|snapshot| {
+            snapshot.pending_window_request = Some(request.clone());
+            UiEvent::OpenWindow { id, target }
+        });
+        request
+    }
+
+    /// Clear the durable request when `id` matches. Returns whether it cleared.
+    pub fn ack_window_request(&self, id: u64) -> bool {
+        let matches = self
+            .lock()
+            .snapshot
+            .pending_window_request
+            .as_ref()
+            .is_some_and(|request| request.id == id);
+        if !matches {
+            return false;
+        }
+        self.commit(|snapshot| {
+            snapshot.pending_window_request = None;
+            UiEvent::Snapshot(snapshot.clone())
+        });
+        true
+    }
+
+    pub fn publish_history_changed(&self) {
+        self.commit(|_| UiEvent::HistoryChanged);
+    }
+
+    pub fn publish_notices_changed(&self) {
+        self.commit(|_| UiEvent::NoticesChanged);
+    }
+
+    pub fn publish_voice_ui_changed(&self) {
+        self.commit(|_| UiEvent::VoiceUiChanged);
+    }
+
+    pub fn publish_model_download_progress(
+        &self,
+        model_id: impl Into<String>,
+        progress: f32,
+        status: impl Into<String>,
+    ) {
+        let model_id = model_id.into();
+        let status = status.into();
+        let progress = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.commit(|_| UiEvent::ModelDownloadProgress {
+            model_id,
+            progress,
+            status,
+        });
+    }
+
     fn commit(&self, mutate: impl FnOnce(&mut UiSnapshot) -> UiEvent) {
         let mut state = self.lock();
         let event = mutate(&mut state.snapshot);
@@ -496,6 +592,45 @@ pub fn publish_hermes_approval(
 pub fn publish_settings_changed(app: &AppHandle) {
     if let Some(bus) = bus(app) {
         bus.publish_settings_changed();
+    }
+}
+
+pub fn request_open_window(app: &AppHandle, target: impl Into<String>) -> Option<WindowRequest> {
+    bus(app).map(|bus| bus.request_open_window(target))
+}
+
+pub fn ack_window_request(app: &AppHandle, id: u64) -> bool {
+    bus(app)
+        .map(|bus| bus.ack_window_request(id))
+        .unwrap_or(false)
+}
+
+pub fn publish_history_changed(app: &AppHandle) {
+    if let Some(bus) = bus(app) {
+        bus.publish_history_changed();
+    }
+}
+
+pub fn publish_notices_changed(app: &AppHandle) {
+    if let Some(bus) = bus(app) {
+        bus.publish_notices_changed();
+    }
+}
+
+pub fn publish_voice_ui_changed(app: &AppHandle) {
+    if let Some(bus) = bus(app) {
+        bus.publish_voice_ui_changed();
+    }
+}
+
+pub fn publish_model_download_progress(
+    app: &AppHandle,
+    model_id: impl Into<String>,
+    progress: f32,
+    status: impl Into<String>,
+) {
+    if let Some(bus) = bus(app) {
+        bus.publish_model_download_progress(model_id, progress, status);
     }
 }
 
@@ -665,5 +800,41 @@ mod tests {
         assert_eq!(value["type"], "phase");
         assert_eq!(value["phase"], "recording");
         assert_eq!(event.type_name(), "phase");
+    }
+
+    #[test]
+    fn request_open_window_is_durable_until_matching_ack() {
+        let bus = UiEventBus::new();
+        let (mut rx, _) = bus.subscribe();
+        let first = bus.request_open_window("settings");
+        assert_eq!(first.id, 1);
+        assert_eq!(bus.snapshot().pending_window_request.as_ref(), Some(&first));
+        let envelope = rx.try_recv().unwrap();
+        assert!(matches!(
+            envelope.event,
+            UiEvent::OpenWindow { id: 1, ref target } if target == "settings"
+        ));
+
+        assert!(!bus.ack_window_request(99));
+        assert_eq!(
+            bus.snapshot().pending_window_request.as_ref().map(|r| r.id),
+            Some(1)
+        );
+
+        let second = bus.request_open_window("voice-canvas");
+        assert_eq!(second.id, 2);
+        assert!(
+            !bus.ack_window_request(1),
+            "stale ack must not clear a newer request"
+        );
+        assert_eq!(
+            bus.snapshot()
+                .pending_window_request
+                .as_ref()
+                .map(|request| request.target.as_str()),
+            Some("voice-canvas")
+        );
+        assert!(bus.ack_window_request(2));
+        assert_eq!(bus.snapshot().pending_window_request, None);
     }
 }

@@ -199,6 +199,36 @@ pub enum HudRenderer {
     NativeHud,
 }
 
+/// Which desktop chrome owns Handy's macOS UI. Distinct from headless CLI
+/// mode: both values keep single-instance, audio, signals, and autostart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopUiMode {
+    LegacyWebview,
+    NativeDesktop,
+}
+
+/// Resolve the desktop UI mode for this process.
+///
+/// `LegacyWebview` stays the default until the Phase N5 cutover. Native
+/// desktop activates on macOS when the native HUD is selected and
+/// `--legacy-webview` was not passed.
+pub fn desktop_ui_mode_from(hud_renderer: HudRenderer, legacy_webview: bool) -> DesktopUiMode {
+    if cfg!(target_os = "macos") && hud_renderer == HudRenderer::NativeHud && !legacy_webview {
+        DesktopUiMode::NativeDesktop
+    } else {
+        DesktopUiMode::LegacyWebview
+    }
+}
+
+pub fn desktop_ui_mode(app: &AppHandle) -> DesktopUiMode {
+    let settings = get_settings(app);
+    let legacy_webview = app
+        .try_state::<crate::cli::CliArgs>()
+        .map(|args| args.legacy_webview)
+        .unwrap_or(false);
+    desktop_ui_mode_from(settings.hud_renderer, legacy_webview)
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelUnloadTimeout {
@@ -2285,6 +2315,28 @@ mod tests {
         let upgraded: AppSettings = serde_json::from_value(stored).unwrap();
         assert_eq!(upgraded.hud_renderer, HudRenderer::Webview);
         assert!(!upgraded.lazy_main_window);
+    }
+
+    #[test]
+    fn desktop_ui_mode_stays_legacy_unless_native_hud_on_macos() {
+        assert_eq!(
+            desktop_ui_mode_from(HudRenderer::Webview, false),
+            DesktopUiMode::LegacyWebview
+        );
+        assert_eq!(
+            desktop_ui_mode_from(HudRenderer::NativeHud, true),
+            DesktopUiMode::LegacyWebview
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            desktop_ui_mode_from(HudRenderer::NativeHud, false),
+            DesktopUiMode::NativeDesktop
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(
+            desktop_ui_mode_from(HudRenderer::NativeHud, false),
+            DesktopUiMode::LegacyWebview
+        );
     }
 
     #[test]

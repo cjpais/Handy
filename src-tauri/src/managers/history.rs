@@ -767,6 +767,44 @@ impl HistoryManager {
         Ok(entry)
     }
 
+    /// Set the saved flag to `saved`. Idempotent: writing the current value is
+    /// a no-op that still succeeds.
+    pub async fn set_saved_status(&self, id: i64, saved: bool) -> Result<()> {
+        if id < 0 {
+            let mut ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = ram
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| anyhow!("History entry has expired"))?;
+            if entry.saved == saved {
+                return Ok(());
+            }
+            entry.saved = saved;
+            drop(ram);
+            let _ = (HistoryUpdatePayload::Toggled { id }).emit(&self.app_handle);
+            return Ok(());
+        }
+        let conn = self.get_connection()?;
+        let current_saved: bool = conn.query_row(
+            "SELECT saved FROM transcription_history WHERE id = ?1",
+            params![id],
+            |row| row.get("saved"),
+        )?;
+        if current_saved == saved {
+            return Ok(());
+        }
+        conn.execute(
+            "UPDATE transcription_history SET saved = ?1 WHERE id = ?2",
+            params![saved, id],
+        )?;
+        debug!("Set saved status for entry {}: {}", id, saved);
+        if let Err(e) = (HistoryUpdatePayload::Toggled { id }).emit(&self.app_handle) {
+            error!("Failed to emit history-updated event: {}", e);
+        }
+        Ok(())
+    }
+
     pub async fn toggle_saved_status(&self, id: i64) -> Result<()> {
         if id < 0 {
             let mut ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);

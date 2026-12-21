@@ -226,12 +226,10 @@ pub async fn change_hud_renderer_setting(
     renderer: HudRenderer,
 ) -> Result<(), String> {
     let mut settings = get_settings(&app);
-    if renderer == HudRenderer::NativeHud && !settings.control_api_enabled {
-        return Err("Enable the Control API to use the Native macOS HUD".into());
-    }
     settings.hud_renderer = renderer;
     write_settings(&app, settings);
     crate::events::publish_settings_changed(&app);
+    crate::control_api::reconcile_ui_ipc(&app);
     let app_for_reconcile = app.clone();
     let _ = tokio::task::spawn_blocking(move || {
         crate::hud_supervisor::reconcile(&app_for_reconcile);

@@ -687,10 +687,19 @@ impl HfDownloadProgress {
     }
 
     fn emit(&self, (downloaded, total, bytes_per_sec): HfProgressSnapshot) {
-        let _ = self.app_handle.emit(
-            "model-download-progress",
-            &self.target.progress(downloaded, total, bytes_per_sec),
+        let progress = self.target.progress(downloaded, total, bytes_per_sec);
+        let fraction = if progress.total == 0 {
+            0.0
+        } else {
+            (progress.downloaded as f32 / progress.total as f32).clamp(0.0, 1.0)
+        };
+        crate::events::publish_model_download_progress(
+            &self.app_handle,
+            progress.model_id.clone(),
+            fraction,
+            "downloading",
         );
+        let _ = self.app_handle.emit("model-download-progress", &progress);
     }
 }
 

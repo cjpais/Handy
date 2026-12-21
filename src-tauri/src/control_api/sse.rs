@@ -52,13 +52,38 @@ pub(super) async fn serve_events<S>(
     stream: &mut S,
     control: &Control,
     bus: Arc<UiEventBus>,
+    sse_permit: OwnedSemaphorePermit,
+) where
+    S: AsyncWrite + Unpin,
+{
+    serve_events_with_policy(stream, control, bus, sse_permit, true).await;
+}
+
+/// Private UI IPC stream: independent of `control_api_enabled`.
+pub(super) async fn serve_ui_events<S>(
+    stream: &mut S,
+    control: &Control,
+    bus: Arc<UiEventBus>,
+    sse_permit: OwnedSemaphorePermit,
+) where
+    S: AsyncWrite + Unpin,
+{
+    serve_events_with_policy(stream, control, bus, sse_permit, false).await;
+}
+
+async fn serve_events_with_policy<S>(
+    stream: &mut S,
+    control: &Control,
+    bus: Arc<UiEventBus>,
     _sse_permit: OwnedSemaphorePermit,
+    honor_control_api_disable: bool,
 ) where
     S: AsyncWrite + Unpin,
 {
     let mut disable_epoch = super::subscribe_control_api_disable();
     let started_epoch = *disable_epoch.borrow();
-    if !control.enabled() {
+    let stopped = |control: &Control| honor_control_api_disable && !control.enabled();
+    if stopped(control) {
         return;
     }
     if write_all_timeout(stream, EVENT_STREAM_HEADERS.as_bytes())
@@ -72,7 +97,7 @@ pub(super) async fn serve_events<S>(
     let (mut events, mut mic_level) = bus.subscribe();
     let snapshot = bus.snapshot();
     let mut last_sent_revision = snapshot.revision;
-    if !control.enabled() || write_snapshot(stream, &snapshot).await.is_err() {
+    if stopped(control) || write_snapshot(stream, &snapshot).await.is_err() {
         return;
     }
 
@@ -86,18 +111,26 @@ pub(super) async fn serve_events<S>(
     let mut pending_mic: Option<MicLevel> = None;
 
     loop {
-        if !control.enabled() || *disable_epoch.borrow() != started_epoch {
+        if stopped(control)
+            || (honor_control_api_disable && *disable_epoch.borrow() != started_epoch)
+        {
             return;
         }
         let mic_wait = MIC_LEVEL_MIN_INTERVAL.saturating_sub(last_mic_sent.elapsed());
         tokio::select! {
             changed = disable_epoch.changed() => {
-                if changed.is_err() || !control.enabled() || *disable_epoch.borrow() != started_epoch {
+                if honor_control_api_disable
+                    && (changed.is_err()
+                        || !control.enabled()
+                        || *disable_epoch.borrow() != started_epoch)
+                {
                     return;
                 }
             }
             received = events.recv() => {
-                if !control.enabled() || *disable_epoch.borrow() != started_epoch {
+                if stopped(control)
+                    || (honor_control_api_disable && *disable_epoch.borrow() != started_epoch)
+                {
                     return;
                 }
                 match received {
@@ -128,8 +161,9 @@ pub(super) async fn serve_events<S>(
                 pending_mic = Some(*mic_level.borrow_and_update());
                 if last_mic_sent.elapsed() >= MIC_LEVEL_MIN_INTERVAL {
                     if let Some(sample) = pending_mic.take() {
-                        if !control.enabled()
-                            || *disable_epoch.borrow() != started_epoch
+                        if stopped(control)
+                            || (honor_control_api_disable
+                                && *disable_epoch.borrow() != started_epoch)
                             || write_mic_level(stream, sample).await.is_err()
                         {
                             return;
@@ -140,8 +174,8 @@ pub(super) async fn serve_events<S>(
             }
             _ = tokio::time::sleep(mic_wait), if pending_mic.is_some() => {
                 if let Some(sample) = pending_mic.take() {
-                    if !control.enabled()
-                        || *disable_epoch.borrow() != started_epoch
+                    if stopped(control)
+                        || (honor_control_api_disable && *disable_epoch.borrow() != started_epoch)
                         || write_mic_level(stream, sample).await.is_err()
                     {
                         return;
@@ -150,7 +184,9 @@ pub(super) async fn serve_events<S>(
                 }
             }
             _ = keepalive.tick() => {
-                if !control.enabled() || *disable_epoch.borrow() != started_epoch {
+                if stopped(control)
+                    || (honor_control_api_disable && *disable_epoch.borrow() != started_epoch)
+                {
                     return;
                 }
                 if write_all_timeout(stream, b": keepalive\n\n").await.is_err() {

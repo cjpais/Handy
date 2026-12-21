@@ -38,15 +38,10 @@ fn set_native_hud_ready(ready: bool) {
     NATIVE_HUD_READY.store(ready, Ordering::SeqCst);
 }
 
-/// Whether setup should spawn `HandyUI`. Both the renderer setting and the
-/// Control API must be on: the helper talks to Handy over that API.
-pub fn should_spawn_native_hud(
-    hud_renderer: crate::settings::HudRenderer,
-    control_api_enabled: bool,
-) -> bool {
-    cfg!(target_os = "macos")
-        && hud_renderer == crate::settings::HudRenderer::NativeHud
-        && control_api_enabled
+/// Whether setup should spawn `HandyUI`. The helper talks to Handy over the
+/// private UI IPC listener, so the public Control API flag is irrelevant.
+pub fn should_spawn_native_hud(hud_renderer: crate::settings::HudRenderer) -> bool {
+    cfg!(target_os = "macos") && hud_renderer == crate::settings::HudRenderer::NativeHud
 }
 
 /// Bounded crash-restart accounting. A restart is allowed when fewer than
@@ -190,12 +185,11 @@ impl Drop for HudSupervisor {
 /// is enabled. No-ops otherwise and leaves [`is_native_hud_ready`] false.
 pub fn start_if_configured(app: &AppHandle) {
     let settings = crate::settings::get_settings(app);
-    if !should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled) {
+    if !should_spawn_native_hud(settings.hud_renderer) {
         set_native_hud_ready(false);
         log::debug!(
-            "Native HUD supervisor idle (renderer={:?}, control_api_enabled={})",
-            settings.hud_renderer,
-            settings.control_api_enabled
+            "Native HUD supervisor idle (renderer={:?})",
+            settings.hud_renderer
         );
         return;
     }
@@ -209,14 +203,14 @@ pub fn start_if_configured(app: &AppHandle) {
     }
 }
 
-/// Apply the current `hud_renderer` / `control_api_enabled` pair at runtime.
+/// Apply the current `hud_renderer` setting at runtime.
 ///
-/// Starts the helper when both native HUD and the Control API are on; otherwise
-/// stops `HandyUI`, clears [`is_native_hud_ready`], and restores the WebView
-/// overlay so a live settings patch cannot leave the HUD stranded.
+/// Starts the helper when native HUD is selected; otherwise stops `HandyUI`,
+/// clears [`is_native_hud_ready`], and restores the WebView overlay so a live
+/// settings patch cannot leave the HUD stranded.
 pub fn reconcile(app: &AppHandle) {
     let settings = crate::settings::get_settings(app);
-    if should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled) {
+    if should_spawn_native_hud(settings.hud_renderer) {
         start_if_configured(app);
         return;
     }
@@ -292,7 +286,7 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
     let mut attempt = 0u32;
 
     while !shutdown.load(Ordering::SeqCst) {
-        match spawn_and_handshake(&binary, &shutdown) {
+        match spawn_and_handshake(&app, &binary, &shutdown) {
             Ok(child) => {
                 store_child(&app, child);
                 set_native_hud_ready(true);
@@ -343,7 +337,30 @@ fn supervisor_loop(app: AppHandle, binary: PathBuf, shutdown: Arc<AtomicBool>) {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_and_handshake(binary: &Path, shutdown: &AtomicBool) -> Result<Child, String> {
+fn wait_for_ui_discovery(app: &AppHandle, shutdown: &AtomicBool) -> Result<PathBuf, String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return Err("shutdown requested while waiting for UI IPC discovery".into());
+        }
+        if let Ok(path) = crate::control_api::ui_ipc_discovery_path(app) {
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("UI IPC discovery file did not appear".into());
+        }
+        thread::sleep(READY_POLL);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_and_handshake(
+    app: &AppHandle,
+    binary: &Path,
+    shutdown: &AtomicBool,
+) -> Result<Child, String> {
     let ready_file = std::env::temp_dir().join(format!(
         "handy-hud-ready-{}-{}",
         std::process::id(),
@@ -353,14 +370,21 @@ fn spawn_and_handshake(binary: &Path, shutdown: &AtomicBool) -> Result<Child, St
             .unwrap_or(0)
     ));
     let _ = std::fs::remove_file(&ready_file);
+    let discovery = wait_for_ui_discovery(app, shutdown)?;
 
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .arg("--ready-file")
         .arg(&ready_file)
-        .arg("--no-menubar")
+        .arg("--ui-discovery")
+        .arg(&discovery)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    if crate::settings::desktop_ui_mode(app) != crate::settings::DesktopUiMode::NativeDesktop {
+        command.arg("--no-menubar");
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
 
@@ -495,6 +519,15 @@ fn restore_webview_overlay(app: &AppHandle) {
             crate::overlay::create_recording_overlay(&handle);
         }
         crate::overlay::replay_active_overlay(&handle);
+        if let Some(request) = handle
+            .try_state::<std::sync::Arc<crate::events::UiEventBus>>()
+            .and_then(|bus| bus.snapshot().pending_window_request)
+        {
+            crate::show_main_window(&handle);
+            if request.target == "voice-canvas" {
+                crate::request_voice_canvas_navigation(&handle);
+            }
+        }
     });
 }
 
@@ -540,24 +573,17 @@ mod tests {
     }
 
     #[test]
-    fn spawn_requires_native_renderer_and_control_api() {
+    fn spawn_requires_native_renderer_only() {
         assert!(!should_spawn_native_hud(
-            crate::settings::HudRenderer::Webview,
-            true
-        ));
-        assert!(!should_spawn_native_hud(
-            crate::settings::HudRenderer::NativeHud,
-            false
+            crate::settings::HudRenderer::Webview
         ));
         #[cfg(target_os = "macos")]
         assert!(should_spawn_native_hud(
-            crate::settings::HudRenderer::NativeHud,
-            true
+            crate::settings::HudRenderer::NativeHud
         ));
         #[cfg(not(target_os = "macos"))]
         assert!(!should_spawn_native_hud(
-            crate::settings::HudRenderer::NativeHud,
-            true
+            crate::settings::HudRenderer::NativeHud
         ));
     }
 

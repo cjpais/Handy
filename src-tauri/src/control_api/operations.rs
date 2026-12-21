@@ -115,6 +115,25 @@ pub(crate) enum Operation {
     VoiceDelegateTask,
     VoiceListTasks,
     VoiceCancelTask,
+    ListAudioDevices,
+    PlayTestSound,
+    SaveHistoryEntry,
+    DeleteHistoryEntry,
+    RetryHistoryEntry,
+    CancelHistoryRetry,
+    HistoryAudioPath,
+    DeleteModel,
+    CancelModelDownload,
+    RescanModels,
+    UnloadModel,
+    ListRetiredModels,
+    DeleteRetiredModel,
+    DismissNotices,
+    VoiceUiState,
+    VoiceHermesHealth,
+    VoiceApprovalsRespond,
+    VoicePlanSendT3,
+    VoiceListSessions,
 }
 
 impl Operation {
@@ -134,6 +153,7 @@ impl Operation {
 pub(super) struct Control {
     app: AppHandle,
     file_imports: Arc<Semaphore>,
+    privileged: bool,
 }
 
 impl Control {
@@ -141,11 +161,21 @@ impl Control {
         Self {
             app,
             file_imports: Arc::new(Semaphore::new(2)),
+            privileged: false,
+        }
+    }
+
+    /// Private UI IPC surface: stays available when the public Control API is off.
+    pub fn new_ui(app: AppHandle) -> Self {
+        Self {
+            app,
+            file_imports: Arc::new(Semaphore::new(2)),
+            privileged: true,
         }
     }
 
     pub fn enabled(&self) -> bool {
-        get_settings(&self.app).control_api_enabled
+        self.privileged || get_settings(&self.app).control_api_enabled
     }
 
     pub(super) fn app(&self) -> &AppHandle {
@@ -538,14 +568,9 @@ impl Control {
                         ));
                     }
                 }
-                crate::show_main_window(app);
-                if args.target.as_deref() == Some("voice-canvas") {
-                    // Existing frontend listener; `navigate-voice-canvas` is not wired in src/.
-                    // If the main WebView was created lazily, React has not mounted yet,
-                    // so queue the navigation until `frontend_ready`.
-                    crate::request_voice_canvas_navigation(app);
-                }
-                Ok(json!({"ok": true, "target": args.target.unwrap_or_else(|| "settings".into())}))
+                let target = args.target.unwrap_or_else(|| "settings".into());
+                crate::request_desktop_window(app, &target);
+                Ok(json!({"ok": true, "target": target}))
             }
             VoiceConvoStatus => {
                 let convo = app
@@ -689,11 +714,233 @@ impl Control {
                     .map_err(|e| ApiError(502, e))?;
                 Ok(json!({ "cancelled": true, "task_id": args.task_id }))
             }
+            ListAudioDevices => list_audio_devices(app).await,
+            PlayTestSound => {
+                #[derive(Deserialize)]
+                struct SoundArgs {
+                    kind: String,
+                }
+                let args: SoundArgs = decode(arguments)?;
+                if args.kind != "start" && args.kind != "stop" {
+                    return Err(ApiError::bad("kind must be \"start\" or \"stop\""));
+                }
+                commands::audio::play_test_sound(app.clone(), args.kind).await;
+                Ok(json!({"ok": true}))
+            }
+            SaveHistoryEntry => {
+                #[derive(Deserialize)]
+                struct SaveArgs {
+                    id: i64,
+                    saved: bool,
+                }
+                let args: SaveArgs = decode(arguments)?;
+                let history = app.state::<Arc<HistoryManager>>().inner().clone();
+                history
+                    .set_saved_status(args.id, args.saved)
+                    .await
+                    .map_err(ApiError::internal)?;
+                crate::events::publish_history_changed(app);
+                Ok(json!({"id": args.id, "saved": args.saved}))
+            }
+            DeleteHistoryEntry => {
+                #[derive(Deserialize)]
+                struct IdArgs {
+                    id: i64,
+                }
+                let args: IdArgs = decode(arguments)?;
+                let jobs = app.state::<Arc<TranscriptionJobManager>>();
+                jobs.cancel(args.id);
+                app.state::<Arc<HistoryManager>>()
+                    .delete_entry(args.id)
+                    .await
+                    .map_err(ApiError::internal)?;
+                crate::events::publish_history_changed(app);
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            RetryHistoryEntry => {
+                #[derive(Deserialize)]
+                struct IdArgs {
+                    id: i64,
+                }
+                let args: IdArgs = decode(arguments)?;
+                app.state::<Arc<TranscriptionJobManager>>().retry(args.id);
+                crate::events::publish_history_changed(app);
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            CancelHistoryRetry => {
+                #[derive(Deserialize)]
+                struct IdArgs {
+                    id: i64,
+                }
+                let args: IdArgs = decode(arguments)?;
+                app.state::<Arc<TranscriptionJobManager>>().cancel(args.id);
+                crate::events::publish_history_changed(app);
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            HistoryAudioPath => {
+                #[derive(Deserialize)]
+                struct IdArgs {
+                    id: i64,
+                }
+                let args: IdArgs = decode(arguments)?;
+                let history = app.state::<Arc<HistoryManager>>().inner().clone();
+                let entry = history
+                    .get_entry_by_id(args.id)
+                    .await
+                    .map_err(ApiError::internal)?
+                    .ok_or_else(|| ApiError(404, "History entry not found".into()))?;
+                let path = history.get_audio_file_path(&entry.file_name);
+                Ok(json!({"path": path.to_string_lossy()}))
+            }
+            DeleteModel => {
+                #[derive(Deserialize)]
+                struct ModelIdArgs {
+                    id: String,
+                }
+                let args: ModelIdArgs = decode(arguments)?;
+                delete_model(app, &args.id).await?;
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            CancelModelDownload => {
+                #[derive(Deserialize)]
+                struct ModelIdArgs {
+                    id: String,
+                }
+                let args: ModelIdArgs = decode(arguments)?;
+                app.state::<Arc<ModelManager>>()
+                    .cancel_download(&args.id)
+                    .map_err(|error| ApiError::bad(error.to_string()))?;
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            RescanModels => {
+                let models = app.state::<Arc<ModelManager>>().inner().clone();
+                tokio::task::spawn_blocking(move || models.rescan_local_models())
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|error| ApiError::internal(error.to_string()))?;
+                Ok(json!({"ok": true}))
+            }
+            UnloadModel => {
+                let transcription = app.state::<Arc<TranscriptionManager>>();
+                transcription
+                    .ensure_model_unlocked()
+                    .map_err(ApiError::internal)?;
+                transcription.request_unload();
+                Ok(json!({"ok": true}))
+            }
+            ListRetiredModels => serialize(app.state::<Arc<ModelManager>>().get_retired_models()),
+            DeleteRetiredModel => {
+                #[derive(Deserialize)]
+                struct ModelIdArgs {
+                    id: String,
+                }
+                let args: ModelIdArgs = decode(arguments)?;
+                app.state::<Arc<ModelManager>>()
+                    .delete_retired_model(&args.id)
+                    .map_err(|error| ApiError::internal(error.to_string()))?;
+                Ok(json!({"ok": true, "id": args.id}))
+            }
+            DismissNotices => {
+                #[derive(Deserialize, Default)]
+                struct DismissArgs {
+                    source: Option<String>,
+                    code: Option<String>,
+                }
+                let args: DismissArgs = if arguments.is_null() {
+                    DismissArgs::default()
+                } else {
+                    decode(arguments)?
+                };
+                let source = match args.source.as_deref() {
+                    Some(value) => Some(
+                        crate::notices::parse_notice_source(value)
+                            .ok_or_else(|| ApiError::bad("Unknown notice source"))?,
+                    ),
+                    None => None,
+                };
+                let code = match args.code.as_deref() {
+                    Some(value) => Some(
+                        crate::notices::parse_notice_code(value)
+                            .ok_or_else(|| ApiError::bad("Unknown notice code"))?,
+                    ),
+                    None => None,
+                };
+                let cleared = crate::notices::dismiss_filtered(app, source, code);
+                Ok(json!({"ok": true, "cleared": cleared}))
+            }
+            VoiceUiState => {
+                let state =
+                    commands::voice::voice_get_state(app.clone()).map_err(ApiError::internal)?;
+                crate::events::publish_voice_ui_changed(app);
+                serialize(state)
+            }
+            VoiceHermesHealth => {
+                let status = commands::voice::voice_check_hermes_status(app.clone(), None).await;
+                serialize(status)
+            }
+            VoiceApprovalsRespond => {
+                #[derive(Deserialize)]
+                struct ApprovalArgs {
+                    task_id: String,
+                    approval_id: String,
+                    decision: String,
+                }
+                let args: ApprovalArgs = decode(arguments)?;
+                if args.decision != "approve" && args.decision != "deny" {
+                    return Err(ApiError::bad("decision must be \"approve\" or \"deny\""));
+                }
+                commands::voice::voice_approve_hermes_task(
+                    app.clone(),
+                    args.task_id,
+                    args.decision,
+                    args.approval_id,
+                )
+                .await
+                .map_err(|error| ApiError(502, error))?;
+                crate::events::publish_voice_ui_changed(app);
+                Ok(json!({"ok": true}))
+            }
+            VoicePlanSendT3 => {
+                #[derive(Deserialize, Default)]
+                struct PlanArgs {
+                    thread_id: Option<String>,
+                }
+                let args: PlanArgs = if arguments.is_null()
+                    || arguments
+                        .as_object()
+                        .is_some_and(|object| object.is_empty())
+                {
+                    PlanArgs::default()
+                } else {
+                    decode(arguments)?
+                };
+                let result = commands::voice::voice_send_plan_to_t3(app.clone(), args.thread_id)
+                    .await
+                    .map_err(|error| ApiError(502, error))?;
+                crate::events::publish_voice_ui_changed(app);
+                Ok(json!({"ok": true, "result": result}))
+            }
+            VoiceListSessions => {
+                #[derive(Deserialize, Default)]
+                struct SessionArgs {
+                    limit: Option<usize>,
+                }
+                let args: SessionArgs = if arguments.is_null() {
+                    SessionArgs::default()
+                } else {
+                    decode(arguments).unwrap_or_default()
+                };
+                let records = commands::voice::voice_list_session_records(app.clone(), args.limit)
+                    .await
+                    .map_err(ApiError::internal)?;
+                serialize(records)
+            }
             PatchSettings | SelectModel | UpdateDictionary | UpsertPrompt | DeletePrompt
             | UpsertProfile | DeleteProfile | UpsertReplacement | DeleteReplacement
             | UpsertSnippet | DeleteSnippet => {
                 let handle = app.clone();
-                tokio::task::spawn_blocking(move || update(&handle, operation, arguments, true))
+                let remote = !self.privileged;
+                tokio::task::spawn_blocking(move || update(&handle, operation, arguments, remote))
                     .await
                     .map_err(ApiError::internal)?
             }
@@ -717,6 +964,52 @@ pub(crate) async fn update_desktop(
         .map_err(|error| error.to_string())?
         .map(|_| ())
         .map_err(|error| error.1)
+}
+
+async fn list_audio_devices(app: &AppHandle) -> Result<Value, ApiError> {
+    let settings = get_settings(app);
+    let (microphones, outputs) = futures_util::join!(
+        commands::audio::get_available_microphones(),
+        commands::audio::get_available_output_devices(),
+    );
+    let selected_microphone = settings
+        .selected_microphone
+        .clone()
+        .unwrap_or_else(|| "default".into());
+    let channels = commands::audio::get_microphone_channels(selected_microphone.clone())
+        .await
+        .unwrap_or(1);
+    Ok(json!({
+        "microphones": microphones.unwrap_or_default(),
+        "output_devices": outputs.unwrap_or_default(),
+        "selected_microphone": selected_microphone,
+        "selected_output_device": settings.selected_output_device.clone().unwrap_or_else(|| "default".into()),
+        "clamshell_microphone": settings.clamshell_microphone.clone().unwrap_or_else(|| "default".into()),
+        "selected_channel": settings.selected_channel,
+        "channels": channels,
+    }))
+}
+
+async fn delete_model(app: &AppHandle, model_id: &str) -> Result<(), ApiError> {
+    let settings = get_settings(app);
+    if settings.selected_model == model_id {
+        let transcription = app.state::<Arc<TranscriptionManager>>();
+        transcription
+            .ensure_model_unlocked()
+            .map_err(ApiError::internal)?;
+        let tm = Arc::clone(transcription.inner());
+        tauri::async_runtime::spawn_blocking(move || tm.unload_model())
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
+        let mut settings = get_settings(app);
+        settings.selected_model = String::new();
+        write_settings(app, settings);
+    }
+    app.state::<Arc<ModelManager>>()
+        .delete_model(model_id)
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    Ok(())
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
@@ -1103,6 +1396,9 @@ fn apply_runtime_settings(
     }
     if !previous.control_api_enabled && current.control_api_enabled {
         super::start(app.clone(), current.control_api_port);
+    }
+    if previous.hud_renderer != current.hud_renderer {
+        crate::control_api::reconcile_ui_ipc(app);
     }
     if previous.control_api_enabled != current.control_api_enabled
         || previous.hud_renderer != current.hud_renderer

@@ -3,6 +3,12 @@ mod http;
 mod mcp;
 pub(crate) mod operations;
 mod sse;
+mod ui_ipc;
+
+pub(crate) use ui_ipc::{
+    discovery_path as ui_ipc_discovery_path, reconcile as reconcile_ui_ipc, start as start_ui_ipc,
+    stop as stop_ui_ipc,
+};
 
 use self::http::{ApiError, Request, Response};
 use operations::{Control, Operation};
@@ -45,7 +51,7 @@ pub(super) fn subscribe_control_api_disable() -> watch::Receiver<u64> {
     disable_epoch_tx().subscribe()
 }
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROUTE_TIMEOUT: Duration = Duration::from_secs(30);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -58,7 +64,7 @@ struct Discovery {
     version: String,
 }
 
-fn random_hex<const N: usize>() -> anyhow::Result<String> {
+pub(super) fn random_hex<const N: usize>() -> anyhow::Result<String> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes)
         .map_err(|error| anyhow::anyhow!("System randomness unavailable: {error}"))?;
@@ -295,6 +301,9 @@ fn rest_operation(
     query: &str,
 ) -> Result<(Operation, Value), ApiError> {
     use Operation::*;
+    if let Some(parsed) = domain_rest_operation(request, path, query)? {
+        return Ok(parsed);
+    }
     let operation = match (request.method.as_str(), path) {
         ("GET", "/v1/status") => Status,
         ("GET", "/v1/editor/status") => EditorStatus,
@@ -399,7 +408,13 @@ fn rest_operation(
         | GetActiveApp | ListProfiles | ListReplacements | ListSnippets | ReeditLast
         | VoiceStop | VoicePause | VoiceResume | VoiceStatus | VoiceSessionStop
         | VoiceSessionStatus | VoiceConvoStop | VoiceConvoPause | VoiceConvoResume
-        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan | VoiceListTasks => json!({}),
+        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan | VoiceListTasks | ListAudioDevices
+        | RescanModels | UnloadModel | ListRetiredModels | VoiceUiState | VoiceHermesHealth => {
+            json!({})
+        }
+        VoicePlanSendT3 | VoiceListSessions | DismissNotices if request.body.is_empty() => {
+            json!({})
+        }
         Toggle | VoiceSessionStart | VoiceConvoStart | OpenWindow if request.body.is_empty() => {
             json!({})
         }
@@ -413,6 +428,136 @@ fn rest_operation(
         }
     };
     Ok((operation, args))
+}
+
+fn parse_i64_id(raw: &str) -> Result<i64, ApiError> {
+    raw.parse::<i64>().map_err(|_| ApiError::bad("Invalid ID"))
+}
+
+fn decode_path_id(raw: &str) -> Result<String, ApiError> {
+    if raw.is_empty() || raw.contains('/') {
+        return Err(ApiError::bad("Invalid ID"));
+    }
+    let encoded = format!("id={}", raw.replace('+', "%2B")).replace('&', "%26");
+    form_urlencoded::parse(encoded.as_bytes())
+        .next()
+        .map(|(_, id)| id.into_owned())
+        .ok_or_else(|| ApiError::bad("Invalid ID"))
+}
+
+fn domain_rest_operation(
+    request: &Request,
+    path: &str,
+    query: &str,
+) -> Result<Option<(Operation, Value)>, ApiError> {
+    use Operation::*;
+    let method = request.method.as_str();
+    let parsed = match (method, path) {
+        ("GET", "/v1/audio/devices") => Some((ListAudioDevices, json!({}))),
+        ("POST", "/v1/audio/test-sound") => Some((
+            PlayTestSound,
+            serde_json::from_slice(&request.body)
+                .map_err(|_| ApiError::bad("Invalid JSON body"))?,
+        )),
+        ("POST", "/v1/models/rescan") => Some((RescanModels, json!({}))),
+        ("POST", "/v1/models/unload") => Some((UnloadModel, json!({}))),
+        ("GET", "/v1/models/retired") => Some((ListRetiredModels, json!({}))),
+        ("POST", "/v1/notices/dismiss") => Some((
+            DismissNotices,
+            if request.body.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice(&request.body)
+                    .map_err(|_| ApiError::bad("Invalid JSON body"))?
+            },
+        )),
+        ("GET", "/v1/voice/ui-state") => Some((VoiceUiState, json!({}))),
+        ("POST", "/v1/voice/hermes/health") => Some((VoiceHermesHealth, json!({}))),
+        ("POST", "/v1/voice/approvals/respond") => Some((
+            VoiceApprovalsRespond,
+            serde_json::from_slice(&request.body)
+                .map_err(|_| ApiError::bad("Invalid JSON body"))?,
+        )),
+        ("POST", "/v1/voice/plan/send-t3") => Some((
+            VoicePlanSendT3,
+            if request.body.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice(&request.body)
+                    .map_err(|_| ApiError::bad("Invalid JSON body"))?
+            },
+        )),
+        ("GET", "/v1/voice/sessions") => {
+            let mut args = serde_json::Map::new();
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                if key == "limit" {
+                    args.insert(
+                        "limit".into(),
+                        json!(value
+                            .parse::<usize>()
+                            .map_err(|_| ApiError::bad("Invalid limit"))?),
+                    );
+                }
+            }
+            Some((VoiceListSessions, Value::Object(args)))
+        }
+        _ => None,
+    };
+    if parsed.is_some() {
+        return Ok(parsed);
+    }
+
+    if method == "DELETE" {
+        if let Some(id) = path.strip_prefix("/v1/models/retired/") {
+            return Ok(Some((
+                DeleteRetiredModel,
+                json!({"id": decode_path_id(id)?}),
+            )));
+        }
+        if let Some(id) = path.strip_prefix("/v1/models/") {
+            if id != "retired" && !id.contains('/') {
+                return Ok(Some((DeleteModel, json!({"id": decode_path_id(id)?}))));
+            }
+        }
+        if let Some(id) = path.strip_prefix("/v1/history/") {
+            if !id.contains('/') {
+                return Ok(Some((DeleteHistoryEntry, json!({"id": parse_i64_id(id)?}))));
+            }
+        }
+    }
+
+    if let Some(rest) = path.strip_prefix("/v1/history/") {
+        if let Some((id, action)) = rest.split_once('/') {
+            let id = parse_i64_id(id)?;
+            return match (method, action) {
+                ("POST", "save") => {
+                    let mut body: Value = serde_json::from_slice(&request.body)
+                        .map_err(|_| ApiError::bad("Invalid JSON body"))?;
+                    if let Some(object) = body.as_object_mut() {
+                        object.insert("id".into(), json!(id));
+                    }
+                    Ok(Some((SaveHistoryEntry, body)))
+                }
+                ("POST", "retry") => Ok(Some((RetryHistoryEntry, json!({"id": id})))),
+                ("POST", "cancel-retry") => Ok(Some((CancelHistoryRetry, json!({"id": id})))),
+                ("GET", "audio-path") => Ok(Some((HistoryAudioPath, json!({"id": id})))),
+                _ => Ok(None),
+            };
+        }
+    }
+
+    if let Some(rest) = path.strip_prefix("/v1/models/") {
+        if let Some((id, action)) = rest.split_once('/') {
+            if action == "cancel-download" && method == "POST" {
+                return Ok(Some((
+                    CancelModelDownload,
+                    json!({"id": decode_path_id(id)?}),
+                )));
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -681,6 +826,34 @@ mod tests {
                 r#"{"target":"voice-canvas"}"#,
                 Operation::OpenWindow,
                 json!({"target":"voice-canvas"}),
+            ),
+            (
+                "GET",
+                "/v1/audio/devices",
+                "",
+                Operation::ListAudioDevices,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/models/rescan",
+                "",
+                Operation::RescanModels,
+                json!({}),
+            ),
+            (
+                "GET",
+                "/v1/voice/ui-state",
+                "",
+                Operation::VoiceUiState,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/history/9/retry",
+                "",
+                Operation::RetryHistoryEntry,
+                json!({"id": 9}),
             ),
             (
                 "POST",

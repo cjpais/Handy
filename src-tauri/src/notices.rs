@@ -169,6 +169,7 @@ fn publish(app: &AppHandle, active: &[Notice], raised: Option<Notice>) {
     if let Err(e) = event.emit(app) {
         warn!("Failed to emit notices-changed: {e}");
     }
+    crate::events::publish_notices_changed(app);
     if let Some(notice) = raised {
         crate::events::publish_notice(
             app,
@@ -271,6 +272,39 @@ pub fn dismiss_notice(app: AppHandle, source: NoticeSource, code: NoticeCode) {
 #[specta::specta]
 pub fn dismiss_overlay_notice(app: AppHandle) {
     overlay::dismiss_overlay_notice(&app);
+}
+
+/// Dismiss notices matching optional source and/or code. Both omitted clears
+/// every active notice.
+pub fn dismiss_filtered(
+    app: &AppHandle,
+    source: Option<NoticeSource>,
+    code: Option<NoticeCode>,
+) -> usize {
+    let sources: Vec<NoticeSource> = match source {
+        Some(source) => vec![source],
+        None => vec![
+            NoticeSource::Dictation,
+            NoticeSource::File,
+            NoticeSource::Model,
+        ],
+    };
+    let mut cleared = 0usize;
+    for source in sources {
+        let before = app.state::<NoticeStore>().lock().len();
+        clear_matching(app, source, code);
+        let after = app.state::<NoticeStore>().lock().len();
+        cleared += before.saturating_sub(after);
+    }
+    cleared
+}
+
+pub fn parse_notice_source(value: &str) -> Option<NoticeSource> {
+    serde_json::from_value(serde_json::Value::String(value.to_ascii_lowercase())).ok()
+}
+
+pub fn parse_notice_code(value: &str) -> Option<NoticeCode> {
+    serde_json::from_value(serde_json::Value::String(value.to_string())).ok()
 }
 
 #[cfg(test)]

@@ -39,6 +39,11 @@ pub struct CliArgs {
     #[arg(long)]
     pub debug: bool,
 
+    /// Keep the Tauri WebView desktop UI even when the native HUD is selected.
+    /// Runtime-only escape hatch; does not persist.
+    #[arg(long)]
+    pub legacy_webview: bool,
+
     /// Transcribe this WAV (16 kHz mono) headlessly and exit. Runs the same
     /// batch transcription path as the app — no mic, no silence removal, no
     /// download (the model must already be installed). Long audio is still

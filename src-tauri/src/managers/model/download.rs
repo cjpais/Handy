@@ -193,14 +193,25 @@ impl ModelManager {
             cancel_token,
             &move |event| {
                 let _ = match event {
-                    HttpDownloadEvent::Progress(progress) => app_handle.emit(
-                        "model-download-progress",
-                        target.progress(
+                    HttpDownloadEvent::Progress(progress) => {
+                        let payload = target.progress(
                             progress.downloaded,
                             progress.total,
                             progress.bytes_per_sec,
-                        ),
-                    ),
+                        );
+                        let fraction = if payload.total == 0 {
+                            0.0
+                        } else {
+                            (payload.downloaded as f32 / payload.total as f32).clamp(0.0, 1.0)
+                        };
+                        crate::events::publish_model_download_progress(
+                            &app_handle,
+                            payload.model_id.clone(),
+                            fraction,
+                            "downloading",
+                        );
+                        app_handle.emit("model-download-progress", payload)
+                    }
                     HttpDownloadEvent::VerificationStarted => {
                         app_handle.emit("model-verification-started", &id)
                     }

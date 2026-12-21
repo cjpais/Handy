@@ -240,6 +240,21 @@ pub(crate) fn create_main_window(app: &AppHandle) -> Result<tauri::WebviewWindow
     Ok(main_window)
 }
 
+/// Open settings or Voice Canvas. When the native HUD is ready, HandyUI owns
+/// the window and the request is stored durably until Swift acknowledges it.
+pub(crate) fn request_desktop_window(app: &AppHandle, target: &str) {
+    if crate::hud_supervisor::is_native_hud_ready(app)
+        || crate::settings::desktop_ui_mode(app) == crate::settings::DesktopUiMode::NativeDesktop
+    {
+        crate::events::request_open_window(app, target);
+        return;
+    }
+    show_main_window(app);
+    if target == "voice-canvas" {
+        request_voice_canvas_navigation(app);
+    }
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let handle = app.clone();
@@ -516,7 +531,7 @@ fn initialize_core_logic(app_handle: &AppHandle) {
                     }
                 );
                 if opens_window {
-                    show_main_window(tray.app_handle());
+                    request_desktop_window(tray.app_handle(), "settings");
                 }
             });
     }
@@ -528,19 +543,19 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     let tray = tray_builder
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => {
-                show_main_window(app);
+                request_desktop_window(app, "settings");
             }
             "secure_input_warning" => {
                 // Full explanation lives in the settings-window banner
-                show_main_window(app);
+                request_desktop_window(app, "settings");
             }
             "notice" => {
-                show_main_window(app);
+                request_desktop_window(app, "settings");
             }
             "check_updates" => {
                 let settings = settings::get_settings(app);
                 if settings::update_checks_effectively_enabled(app, &settings) {
-                    show_main_window(app);
+                    request_desktop_window(app, "settings");
                     let _ = app.emit("check-for-updates", ());
                 }
             }
@@ -648,8 +663,7 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // Native HUD owns drawing once the helper is configured; skip allocating
     // the recording_overlay WebView until native HUD fails or is toggled off.
     let settings = settings::get_settings(app_handle);
-    if !hud_supervisor::should_spawn_native_hud(settings.hud_renderer, settings.control_api_enabled)
-    {
+    if !hud_supervisor::should_spawn_native_hud(settings.hud_renderer) {
         utils::create_recording_overlay(app_handle);
     }
 }
@@ -1226,7 +1240,7 @@ pub fn run(cli_args: CliArgs) {
                 // tray icon (#1948).
                 #[cfg(target_os = "macos")]
                 tray::recreate_tray_icon(app);
-                show_main_window(app);
+                request_desktop_window(app, "settings");
             }
         }));
     }
@@ -1323,7 +1337,10 @@ pub fn run(cli_args: CliArgs) {
             // Create main window programmatically so we can set data_directory
             // for portable mode (redirects WebView2 cache to portable Data dir).
             // `lazy_main_window` defers that WebView until the first show.
-            if !settings.lazy_main_window {
+            if !settings.lazy_main_window
+                && settings::desktop_ui_mode_from(settings.hud_renderer, cli_args.legacy_webview)
+                    != settings::DesktopUiMode::NativeDesktop
+            {
                 create_main_window(app.handle()).map_err(|e| {
                     Box::<dyn std::error::Error>::from(std::io::Error::other(e))
                 })?;
@@ -1383,6 +1400,7 @@ pub fn run(cli_args: CliArgs) {
                 control_api::start(app_handle.clone(), settings.control_api_port);
             }
 
+            control_api::start_ui_ipc(app_handle.clone());
             hud_supervisor::start_if_configured(&app_handle);
 
             // Pre-warm GPU/accelerator enumeration on a background thread. The first
@@ -1404,7 +1422,7 @@ pub fn run(cli_args: CliArgs) {
             // Permission onboarding always opens the window.
             let should_force_show = should_force_show_permissions_window(&app_handle);
             if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
-                show_main_window(&app_handle);
+                request_desktop_window(&app_handle, "settings");
             }
 
             // Handy wasn't running, so no single-instance callback handles this flag; do it here (#2554).
@@ -1468,6 +1486,7 @@ pub fn run(cli_args: CliArgs) {
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
             hud_supervisor::shutdown(app);
+            control_api::stop_ui_ipc();
             if let Some(runtime) = app.try_state::<Arc<editor::EditorRuntime>>() {
                 tauri::async_runtime::block_on(runtime.shutdown());
             }
@@ -1504,7 +1523,7 @@ pub fn run(cli_args: CliArgs) {
             if !window_visible {
                 tray::recreate_tray_icon(app);
             }
-            show_main_window(app);
+            request_desktop_window(app, "settings");
         }
         // No transcription teardown on exit: transcribe.cpp runs only in the
         // worker process, which exits by itself as soon as this process's end

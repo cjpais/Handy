@@ -432,8 +432,7 @@ pub fn voice_resume_conversation(app: AppHandle) -> Result<VoiceUiState, String>
 #[tauri::command]
 #[specta::specta]
 pub fn voice_open_main_window(app: AppHandle) {
-    crate::show_main_window(&app);
-    crate::request_voice_canvas_navigation(&app);
+    crate::request_desktop_window(&app, "voice-canvas");
 }
 
 #[tauri::command]
