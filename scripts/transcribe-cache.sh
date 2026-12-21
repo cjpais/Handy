@@ -34,7 +34,7 @@ handy_clean_stale_cmake_generators() {
 }
 
 handy_transcribe_cache_key() {
-  local version arch sdk deploy_target cmake_args_hash
+  local version arch sdk_version sdk_root deploy_target build_inputs_hash feature_lines
   version=$(awk '
     /^name = "transcribe-cpp-sys"$/ { found = 1; next }
     found && /^version = "/ {
@@ -46,10 +46,25 @@ handy_transcribe_cache_key() {
   [[ -n $version ]] || return 1
 
   arch=$(uname -m)
-  sdk=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo unknown)
+  sdk_version=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo unknown)
+  sdk_root=${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || echo default)}
   deploy_target=${MACOSX_DEPLOYMENT_TARGET:-default}
-  cmake_args_hash=$(printf '%s\0%s' "${TRANSCRIBE_CMAKE_ARGS:-}" "${CMAKE_ARGS:-}" | shasum -a 256 | awk '{print substr($1, 1, 12)}')
-  printf '%s-%s-sdk%s-min%s-%s' "$version" "$arch" "$sdk" "$deploy_target" "$cmake_args_hash"
+  feature_lines=$(grep -h 'transcribe-cpp' backend/Cargo.toml backend/crates/handy-engine-supervisor/Cargo.toml 2>/dev/null || true)
+
+  build_inputs_hash=$(
+    printf '%s\0' \
+      "$sdk_root" \
+      "${CC:-}" \
+      "${CXX:-}" \
+      "${CFLAGS:-}" \
+      "${CXXFLAGS:-}" \
+      "${CMAKE_ARGS:-}" \
+      "${TRANSCRIBE_CMAKE_ARGS:-}" \
+      "${CMAKE_TOOLCHAIN_FILE:-}" \
+      "$feature_lines" \
+      | shasum -a 256 | awk '{print substr($1, 1, 16)}'
+  )
+  printf '%s-%s-sdk%s-min%s-%s' "$version" "$arch" "$sdk_version" "$deploy_target" "$build_inputs_hash"
 }
 
 handy_transcribe_cache_prepare() {
@@ -72,13 +87,26 @@ handy_transcribe_cache_prepare() {
 
 handy_transcribe_cache_save() {
   local profile_dir=$1
+  local start_marker=${2:-}
   if [[ -z ${HANDY_TRANSCRIBE_CACHE_TARGET:-} || -f "$HANDY_TRANSCRIBE_CACHE_TARGET/lib/transcribe-link.json" ]]; then
     return 0
   fi
   [[ -d "$profile_dir/build" ]] || return 0
 
-  local manifest out_dir parent stage
-  manifest=$(find "$profile_dir/build" -maxdepth 6 -path '*transcribe-cpp-sys*/out/lib/transcribe-link.json' -print 2>/dev/null | head -n 1)
+  local manifest out_dir parent stage lock_dir
+  if [[ -n $start_marker && -e $start_marker ]]; then
+    manifest=$(
+      find "$profile_dir/build" -maxdepth 6 \
+        -path '*transcribe-cpp-sys*/out/lib/transcribe-link.json' \
+        -newer "$start_marker" -print 2>/dev/null | head -n 1
+    )
+  else
+    manifest=$(
+      find "$profile_dir/build" -maxdepth 6 \
+        -path '*transcribe-cpp-sys*/out/lib/transcribe-link.json' \
+        -print 2>/dev/null | head -n 1
+    )
+  fi
   [[ -n $manifest ]] || return 0
   out_dir=$(dirname "$(dirname "$manifest")")
   [[ -d "$out_dir/lib" && -d "$out_dir/include" ]] || return 0
@@ -86,13 +114,21 @@ handy_transcribe_cache_save() {
   parent=$(dirname "$HANDY_TRANSCRIBE_CACHE_TARGET")
   mkdir -p "$parent"
   stage=$(mktemp -d "$parent/.stage.XXXXXX")
-  if cp -R "$out_dir/lib" "$out_dir/include" "$stage/" \
-    && [[ -f "$stage/lib/transcribe-link.json" ]]; then
-    if mv "$stage" "$HANDY_TRANSCRIBE_CACHE_TARGET" 2>/dev/null; then
-      export TRANSCRIBE_DIR="$HANDY_TRANSCRIBE_CACHE_TARGET"
+  if ! cp -R "$out_dir/lib" "$out_dir/include" "$stage/" \
+    || [[ ! -f "$stage/lib/transcribe-link.json" ]]; then
+    rm -rf "$stage"
+    return 0
+  fi
+
+  lock_dir="${HANDY_TRANSCRIBE_CACHE_TARGET}.lock"
+  if mkdir "$lock_dir" 2>/dev/null; then
+    if [[ ! -f "$HANDY_TRANSCRIBE_CACHE_TARGET/lib/transcribe-link.json" ]]; then
+      rm -rf "$HANDY_TRANSCRIBE_CACHE_TARGET"
+      mv "$stage" "$HANDY_TRANSCRIBE_CACHE_TARGET"
     else
       rm -rf "$stage"
     fi
+    rmdir "$lock_dir" 2>/dev/null || true
   else
     rm -rf "$stage"
   fi

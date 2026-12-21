@@ -14,17 +14,16 @@ With [mise](https://mise.jdx.dev/), review `mise.toml`, then run `mise trust`, `
 
 ## Faster local builds
 
-`./scripts/build-macos.sh` and `./scripts/check.sh` run Rust and Swift builds in parallel, use `ninja` when installed (`brew install ninja`), and cache the compiled `transcribe-cpp` native libraries under `~/Library/Caches/com.pais.handy/transcribe-cpp`. Set `HANDY_NO_TRANSCRIBE_CACHE=1` to bypass that cache.
+`./scripts/build-macos.sh` and `./scripts/check.sh` run Rust and Swift compilation in parallel, use `ninja` when installed (`brew install ninja`), and cache the compiled `transcribe-cpp` native libraries under `~/Library/Caches/com.pais.handy/transcribe-cpp`. Set `HANDY_NO_TRANSCRIBE_CACHE=1` to bypass that cache.
 
-If you work across multiple git worktrees, share build outputs and compiler caches through environment variables:
+If you work across multiple git worktrees, keep per-worktree build directories (`backend/target` and `macos-ui/.build`) so concurrent builds cannot overwrite each other's executables, and share compilation results with `sccache`:
 
 ```sh
-export CARGO_TARGET_DIR="$HOME/Library/Caches/com.pais.handy/cargo-target"
-export HANDY_SWIFT_SCRATCH_PATH="$HOME/Library/Caches/com.pais.handy/swift-build"
-export RUSTC_WRAPPER="$(command -v sccache)" # optional: brew install sccache
+brew install ninja sccache
+export RUSTC_WRAPPER="$(command -v sccache)"
 ```
 
-When `RUSTC_WRAPPER` points to `sccache`, the build scripts also set `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to `sccache`. The assembled `Handy.app` bundle still lands at `backend/target/<configuration>/Handy.app`.
+When `RUSTC_WRAPPER` points to `sccache`, the build scripts also set `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to `sccache`.
 
 ## Local installation
 
