@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Local state for the About section. Kept off SwiftUI `@State` macros so
@@ -18,7 +19,7 @@ final class AboutState {
         }
     }
 
-    func quit(client: ControlApiClient) async {
+    func quit(client: ControlApiClient, connected: Bool) async {
         guard !quitting else { return }
         quitting = true
         defer { quitting = false }
@@ -26,7 +27,11 @@ final class AboutState {
             _ = try await client.quit()
             lastError = nil
         } catch {
-            lastError = MainWindowModel.errorMessage(error)
+            if connected {
+                lastError = MainWindowModel.errorMessage(error)
+            } else {
+                NSApp.terminate(nil)
+            }
         }
     }
 }
@@ -77,7 +82,7 @@ struct AboutView: View {
                 }
 
                 Button(role: .destructive) {
-                    Task { await state.quit(client: client) }
+                    Task { await state.quit(client: client, connected: model.connected) }
                 } label: {
                     Text(state.quitting ? "Quitting…" : "Quit Handy")
                         .frame(minWidth: 120)

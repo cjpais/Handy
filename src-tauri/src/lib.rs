@@ -1491,7 +1491,7 @@ pub fn run(cli_args: CliArgs) {
                 let needs_onboarding = !settings.onboarding_completed || {
                     #[cfg(target_os = "macos")]
                     {
-                        !accessibility_trusted()
+                        !accessibility_trusted() || macos_microphone_denied() == Some(true)
                     }
                     #[cfg(not(target_os = "macos"))]
                     {
@@ -1499,7 +1499,7 @@ pub fn run(cli_args: CliArgs) {
                     }
                 };
                 if needs_onboarding {
-                    crate::events::request_open_window(&app_handle, "onboarding");
+                    request_desktop_window(&app_handle, "onboarding");
                 } else if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
                     request_desktop_window(&app_handle, "settings");
                 }

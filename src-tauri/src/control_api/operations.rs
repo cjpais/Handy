@@ -1470,6 +1470,7 @@ fn apply_runtime_settings(
     }
     if previous.show_tray_icon != current.show_tray_icon {
         crate::tray::set_tray_visibility(app, crate::tray::tray_enabled_for(app));
+        crate::hud_supervisor::reconcile_menubar(app);
     }
     if previous.app_language != current.app_language {
         crate::tray::update_tray_menu(app);

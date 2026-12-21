@@ -247,7 +247,7 @@ final class MainWindowModel {
         do {
             let status = try await client.getPermissions()
             didEvaluateOnboarding = true
-            if !status.onboardingCompleted || !status.accessibility {
+            if status.needsOnboarding {
                 showPermissionsOnboarding = true
             }
         } catch {

@@ -265,6 +265,9 @@ struct AdvancedSettingsView: View {
                     .disabled(state.controlApiPortDraft == String(state.settings?.controlApiPort ?? -1))
                 }
             }
+            Text("Changing the Control API port takes effect after restarting Handy.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Picker(
                 "HUD Renderer",

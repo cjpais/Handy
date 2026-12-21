@@ -106,6 +106,8 @@ struct PhaseN4VoiceTests {
         #expect(state.pendingApprovals[0].taskId == "task-1")
         #expect(state.pendingApprovals[0].approvalId == "approval-7")
         #expect(state.pendingApprovals[0].summary == "Allow cargo test")
+        #expect(state.pendingApprovals[0].choices == ["once", "session", "always", "deny"])
+        #expect(state.pendingApprovals[0].allowedDecisions == [.once, .session, .always, .deny])
         #expect(state.activeTasks.count == 1)
         #expect(state.planItems.contains(where: { $0.text == "Wire approvals" && !$0.done }))
         #expect(state.planItems.contains(where: { $0.text == "Decode ui-state" && $0.done }))
@@ -153,6 +155,15 @@ struct PhaseN4VoiceTests {
         )
         #expect(denied.microphone == "denied")
         #expect(!denied.microphoneAuthorized)
+        #expect(denied.needsOnboarding)
+
+        let restricted = try decoder.decode(
+            PermissionsStatus.self,
+            from: Data(#"{"accessibility":true,"microphone":"restricted","onboarding_completed":true}"#.utf8)
+        )
+        #expect(restricted.microphoneBlocked)
+        #expect(restricted.needsOnboarding)
+        #expect(!granted.needsOnboarding)
     }
 
     @Test func hermesApprovalPayloadUsesWireDecisions() throws {
@@ -172,6 +183,21 @@ struct PhaseN4VoiceTests {
         #expect(HermesApprovalDecision.session.rawValue == "session")
         #expect(HermesApprovalDecision.always.rawValue == "always")
         #expect(HermesApprovalDecision.deny.rawValue == "deny")
+
+        let missingChoices = try decoder.decode(
+            VoiceApprovalDto.self,
+            from: Data(#"{"description":"Run","command":null,"request_id":"a1"}"#.utf8)
+        )
+        #expect(missingChoices.choices == ["once", "deny"])
+        let pending = VoicePendingApproval(
+            taskId: "t",
+            approvalId: "a1",
+            summary: "Run",
+            command: nil,
+            choices: missingChoices.choices,
+            label: "Task"
+        )
+        #expect(pending.allowedDecisions == [.once, .deny])
 
         let encoded = try HandyJSON.encoder.encode(
             HermesApprovalRespondRequest(taskId: "t", approvalId: "a", decision: .session)

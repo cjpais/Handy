@@ -19,7 +19,7 @@ struct VoiceApprovalDto: Codable, Equatable, Sendable {
     init(
         description: String,
         command: String? = nil,
-        choices: [String] = [],
+        choices: [String] = ["once", "deny"],
         requestId: String? = nil
     ) {
         self.description = description
@@ -32,7 +32,7 @@ struct VoiceApprovalDto: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         description = try container.decodeIfPresent(String.self, forKey: .description) ?? ""
         command = try container.decodeIfPresent(String.self, forKey: .command)
-        choices = try container.decodeIfPresent([String].self, forKey: .choices) ?? []
+        choices = try container.decodeIfPresent([String].self, forKey: .choices) ?? ["once", "deny"]
         requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
     }
 }
@@ -385,12 +385,13 @@ struct VoiceUiState: Codable, Equatable, Sendable {
             let summary = approval.description.isEmpty
                 ? (task.summary ?? task.label)
                 : approval.description
+            let choices = approval.choices.isEmpty ? ["once", "deny"] : approval.choices
             return VoicePendingApproval(
                 taskId: task.taskId,
                 approvalId: approvalId,
                 summary: summary,
                 command: approval.command,
-                choices: approval.choices,
+                choices: choices,
                 label: task.label
             )
         }
@@ -417,6 +418,12 @@ struct VoicePendingApproval: Equatable, Sendable, Identifiable {
     var label: String
 
     var id: String { "\(taskId):\(approvalId)" }
+
+    /// Server-allowed Hermes decisions, defaulting to once/deny when omitted.
+    var allowedDecisions: [HermesApprovalDecision] {
+        let raw = choices.isEmpty ? ["once", "deny"] : choices
+        return raw.compactMap { HermesApprovalDecision(rawValue: $0) }
+    }
 }
 
 struct VoicePlanItem: Equatable, Sendable, Identifiable {
@@ -495,7 +502,7 @@ struct VoiceSessionRecordSummary: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-enum HermesApprovalDecision: String, Codable, Equatable, Sendable, CaseIterable {
+enum HermesApprovalDecision: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
     case once
     case session
     case always
@@ -594,6 +601,14 @@ struct PermissionsStatus: Codable, Equatable, Sendable {
 
     var isReady: Bool {
         accessibility && microphoneAuthorized
+    }
+
+    var microphoneBlocked: Bool {
+        microphone == "denied" || microphone == "restricted"
+    }
+
+    var needsOnboarding: Bool {
+        !onboardingCompleted || !accessibility || microphoneBlocked
     }
 }
 

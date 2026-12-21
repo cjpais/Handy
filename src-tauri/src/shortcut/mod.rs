@@ -1531,6 +1531,7 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
 
     // `--no-tray` keeps the icon hidden for this run.
     tray::set_tray_visibility(&app, tray::tray_enabled_for(&app));
+    crate::hud_supervisor::reconcile_menubar(&app);
 
     Ok(())
 }

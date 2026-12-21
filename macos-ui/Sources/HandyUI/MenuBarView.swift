@@ -77,7 +77,7 @@ struct MenuBarView: View {
         HudGlassContainer(enabled: !reduceTransparency) {
             VStack(alignment: .leading, spacing: 10) {
                 statusRow
-                if !hud.connected, let error = menu.lastError, !error.isEmpty {
+                if let error = menu.lastError, !error.isEmpty {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -224,8 +224,13 @@ struct MenuBarView: View {
     private func quitHandy() async {
         do {
             _ = try await client.quit()
+            menu.lastError = nil
         } catch {
-            NSApp.terminate(nil)
+            if hud.connected {
+                menu.lastError = String(describing: error)
+            } else {
+                NSApp.terminate(nil)
+            }
         }
     }
 

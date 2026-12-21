@@ -46,7 +46,6 @@ final class VoiceModeModel {
     var incompleteSilenceMs: Double = 2100
     var t3ThreadId = ""
 
-    private var pollTask: Task<Void, Never>?
     private var copiedResetTask: Task<Void, Never>?
 
     var currentDiagram: VoiceDiagramDto? {
@@ -54,21 +53,6 @@ final class VoiceModeModel {
         guard !diagrams.isEmpty else { return nil }
         let index = min(max(selectedDiagramIndex, 0), diagrams.count - 1)
         return diagrams[index]
-    }
-
-    func startPolling(client: ControlApiClient) {
-        pollTask?.cancel()
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.refresh(client: client)
-                try? await Task.sleep(nanoseconds: 450_000_000)
-            }
-        }
-    }
-
-    func stopPolling() {
-        pollTask?.cancel()
-        pollTask = nil
     }
 
     func refresh(client: ControlApiClient) async {
@@ -83,7 +67,7 @@ final class VoiceModeModel {
         }
     }
 
-    func loadSettings(client: ControlApiClient) async {
+    func loadSettings(client: ControlApiClient, reloadSessions: Bool = true) async {
         do {
             let payload = try await client.getVoiceSettings()
             settings = payload
@@ -96,7 +80,9 @@ final class VoiceModeModel {
             fastSilenceMs = Double(payload.voiceFastSilenceMs ?? 550)
             incompleteSilenceMs = Double(payload.voiceIncompleteSilenceMs ?? 2100)
             t3ThreadId = payload.voiceT3ThreadId ?? uiState.savedT3ThreadId ?? ""
-            sessions = try await client.listVoiceSessions(limit: 20)
+            if reloadSessions {
+                sessions = try await client.listVoiceSessions(limit: 20)
+            }
             lastError = nil
         } catch {
             lastError = MainWindowModel.errorMessage(error)
@@ -204,10 +190,14 @@ final class VoiceModeModel {
         }
     }
 
-    func patchSettings(_ patch: SettingsPatch, client: ControlApiClient) async {
+    func patchSettings(
+        _ patch: SettingsPatch,
+        client: ControlApiClient,
+        reloadSessions: Bool = true
+    ) async {
         do {
             _ = try await client.patchSettings(patch)
-            await loadSettings(client: client)
+            await loadSettings(client: client, reloadSessions: reloadSessions)
         } catch {
             lastError = MainWindowModel.errorMessage(error)
         }
@@ -257,12 +247,15 @@ struct VoiceModeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
-            await model.refresh(client: client)
             await model.loadSettings(client: client)
-            model.startPolling(client: client)
-        }
-        .onDisappear {
-            model.stopPolling()
+            while !Task.isCancelled {
+                await model.refresh(client: client)
+                do {
+                    try await Task.sleep(nanoseconds: 450_000_000)
+                } catch {
+                    break
+                }
+            }
         }
     }
 
@@ -497,14 +490,10 @@ struct VoiceModeView: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                Button("Allow Once") {
-                    Task { await model.respond(to: approval, decision: .once, client: client) }
-                }
-                Button("Allow Session") {
-                    Task { await model.respond(to: approval, decision: .session, client: client) }
-                }
-                Button("Deny") {
-                    Task { await model.respond(to: approval, decision: .deny, client: client) }
+                ForEach(approval.allowedDecisions, id: \.self) { decision in
+                    Button(approvalButtonTitle(decision)) {
+                        Task { await model.respond(to: approval, decision: decision, client: client) }
+                    }
                 }
             }
             .controlSize(.small)
@@ -699,10 +688,18 @@ struct VoiceModeView: View {
 
             Section("Piper TTS") {
                 LabeledContent("Volume") {
-                    Slider(value: ttsVolumeBinding, in: 0...1)
+                    Slider(value: ttsVolumeBinding, in: 0...1) { editing in
+                        if !editing {
+                            Task { await commitTtsVolume() }
+                        }
+                    }
                 }
                 LabeledContent("Speed") {
-                    Slider(value: ttsSpeedBinding, in: 0.5...2)
+                    Slider(value: ttsSpeedBinding, in: 0.5...2) { editing in
+                        if !editing {
+                            Task { await commitTtsSpeed() }
+                        }
+                    }
                 }
                 Text(model.uiState.piperAvailable ? "Piper is available." : "Piper is not available.")
                     .font(.caption)
@@ -711,13 +708,21 @@ struct VoiceModeView: View {
 
             Section("Silence Thresholds") {
                 LabeledContent("Fast silence (ms)") {
-                    Slider(value: fastSilenceBinding, in: 200...2000, step: 50)
+                    Slider(value: fastSilenceBinding, in: 350...1500, step: 50) { editing in
+                        if !editing {
+                            Task { await commitFastSilence() }
+                        }
+                    }
                 }
                 Text("\(Int(model.fastSilenceMs)) ms")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 LabeledContent("Incomplete silence (ms)") {
-                    Slider(value: incompleteSilenceBinding, in: 500...5000, step: 50)
+                    Slider(value: incompleteSilenceBinding, in: 1200...4000, step: 50) { editing in
+                        if !editing {
+                            Task { await commitIncompleteSilence() }
+                        }
+                    }
                 }
                 Text("\(Int(model.incompleteSilenceMs)) ms")
                     .font(.caption)
@@ -799,61 +804,70 @@ struct VoiceModeView: View {
     private var ttsVolumeBinding: Binding<Double> {
         Binding(
             get: { model.ttsVolume },
-            set: { value in
-                model.ttsVolume = value
-                Task {
-                    await model.patchSettings(
-                        SettingsPatch(["voice_tts_volume": .double(value)]),
-                        client: client
-                    )
-                }
-            }
+            set: { model.ttsVolume = $0 }
         )
     }
 
     private var ttsSpeedBinding: Binding<Double> {
         Binding(
             get: { model.ttsSpeed },
-            set: { value in
-                model.ttsSpeed = value
-                Task {
-                    await model.patchSettings(
-                        SettingsPatch(["voice_tts_length_scale": .double(value)]),
-                        client: client
-                    )
-                }
-            }
+            set: { model.ttsSpeed = $0 }
         )
     }
 
     private var fastSilenceBinding: Binding<Double> {
         Binding(
             get: { model.fastSilenceMs },
-            set: { value in
-                model.fastSilenceMs = value
-                Task {
-                    await model.patchSettings(
-                        SettingsPatch(["voice_fast_silence_ms": .int(Int(value))]),
-                        client: client
-                    )
-                }
-            }
+            set: { model.fastSilenceMs = $0 }
         )
     }
 
     private var incompleteSilenceBinding: Binding<Double> {
         Binding(
             get: { model.incompleteSilenceMs },
-            set: { value in
-                model.incompleteSilenceMs = value
-                Task {
-                    await model.patchSettings(
-                        SettingsPatch(["voice_incomplete_silence_ms": .int(Int(value))]),
-                        client: client
-                    )
-                }
-            }
+            set: { model.incompleteSilenceMs = $0 }
         )
+    }
+
+    private func commitTtsVolume() async {
+        await model.patchSettings(
+            SettingsPatch(["voice_tts_volume": .double(model.ttsVolume)]),
+            client: client,
+            reloadSessions: false
+        )
+    }
+
+    private func commitTtsSpeed() async {
+        await model.patchSettings(
+            SettingsPatch(["voice_tts_length_scale": .double(model.ttsSpeed)]),
+            client: client,
+            reloadSessions: false
+        )
+    }
+
+    private func commitFastSilence() async {
+        await model.patchSettings(
+            SettingsPatch(["voice_fast_silence_ms": .int(Int(model.fastSilenceMs))]),
+            client: client,
+            reloadSessions: false
+        )
+    }
+
+    private func commitIncompleteSilence() async {
+        await model.patchSettings(
+            SettingsPatch(["voice_incomplete_silence_ms": .int(Int(model.incompleteSilenceMs))]),
+            client: client,
+            reloadSessions: false
+        )
+    }
+
+    private func approvalButtonTitle(_ decision: HermesApprovalDecision) -> String {
+        switch decision {
+        case .once: return "Allow Once"
+        case .session: return "Allow Session"
+        case .always: return "Allow Always"
+        case .deny: return "Deny"
+        }
     }
 
     private func persistHermesUrl() async {

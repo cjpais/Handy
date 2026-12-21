@@ -94,6 +94,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         Task { [model, client] in
             await model.cancelShortcutRecording(client: client)
         }
+        // Drop the SwiftUI hierarchy so every view `.task` / poll loop cancels
+        // immediately. `open(...)` recreates the window on the next request.
+        window?.contentView = nil
+        hostingView = nil
+        window?.delegate = nil
+        window = nil
         NSApp.setActivationPolicy(.accessory)
     }
 

@@ -61,9 +61,10 @@ pub fn should_run_native_desktop(app: &AppHandle) -> bool {
     crate::settings::desktop_ui_mode(app) == crate::settings::DesktopUiMode::NativeDesktop
 }
 
-/// `--no-menubar` is passed unless HandyUI owns the native MenuBar popover.
-pub fn should_pass_no_menubar(mode: crate::settings::DesktopUiMode) -> bool {
-    mode != crate::settings::DesktopUiMode::NativeDesktop
+/// `--no-menubar` is passed unless HandyUI owns the native MenuBar popover
+/// and the tray is enabled (`show_tray_icon` and no `--no-tray`).
+pub fn should_pass_no_menubar(mode: crate::settings::DesktopUiMode, tray_enabled: bool) -> bool {
+    mode != crate::settings::DesktopUiMode::NativeDesktop || !tray_enabled
 }
 
 /// Bounded crash-restart accounting. A restart is allowed when fewer than
@@ -243,6 +244,18 @@ pub fn reconcile(app: &AppHandle) {
     restore_webview_overlay(app);
 }
 
+/// Restart `HandyUI` so spawn args pick up the current tray visibility.
+///
+/// `--no-menubar` is a launch flag, so toggling `show_tray_icon` (or starting
+/// with `--no-tray`) requires a helper restart while native desktop owns the UI.
+pub fn reconcile_menubar(app: &AppHandle) {
+    if !should_run_native_desktop(app) {
+        return;
+    }
+    shutdown(app);
+    start_if_configured(app);
+}
+
 /// Stop the helper if the supervisor is in Tauri state.
 pub fn shutdown(app: &AppHandle) {
     if let Some(supervisor) = app.try_state::<HudSupervisor>() {
@@ -420,7 +433,10 @@ fn spawn_and_handshake(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if should_pass_no_menubar(crate::settings::desktop_ui_mode(app)) {
+    if should_pass_no_menubar(
+        crate::settings::desktop_ui_mode(app),
+        crate::tray::tray_enabled_for(app),
+    ) {
         command.arg("--no-menubar");
     }
     let mut child = command
@@ -640,10 +656,20 @@ mod tests {
     #[test]
     fn no_menubar_only_outside_native_desktop() {
         assert!(!should_pass_no_menubar(
-            crate::settings::DesktopUiMode::NativeDesktop
+            crate::settings::DesktopUiMode::NativeDesktop,
+            true
         ));
         assert!(should_pass_no_menubar(
-            crate::settings::DesktopUiMode::LegacyWebview
+            crate::settings::DesktopUiMode::NativeDesktop,
+            false
+        ));
+        assert!(should_pass_no_menubar(
+            crate::settings::DesktopUiMode::LegacyWebview,
+            true
+        ));
+        assert!(should_pass_no_menubar(
+            crate::settings::DesktopUiMode::LegacyWebview,
+            false
         ));
     }
 
