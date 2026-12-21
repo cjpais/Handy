@@ -803,6 +803,36 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
     }
 }
 
+/// Hides the overlay before a paste and waits (bounded) until its window is
+/// unmapped.
+///
+/// The overlay is a separate window. On Wayland, xdg-shell has no "never take
+/// keyboard focus" hint, so while the overlay is mapped the injected paste keys
+/// can be delivered to it instead of the target app (#315, #1969, #2316,
+/// #2739). Unmapping it first hands keyboard focus back to the previous window,
+/// so wait for that before typing.
+pub fn hide_overlay_before_paste(app_handle: &AppHandle) {
+    if !OVERLAY_SESSION_SHOWING.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") else {
+        return;
+    };
+    // Invalidate any delayed hide still in flight from hide_recording_overlay.
+    OVERLAY_SHOW_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let _ = overlay_window.emit("hide-overlay", ());
+    let _ = overlay_window.hide();
+    // Bounded wait for the compositor to unmap the surface, plus a short
+    // settle time for it to hand keyboard focus back to the previous window.
+    for _ in 0..30 {
+        if !overlay_window.is_visible().unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+}
+
 // Cached "overlay is enabled" flag, kept in sync with overlay_style. Avoids
 // reading the Tauri store on every audio callback (~24 Hz during recording).
 // Defaults to false so the audio path doesn't emit until lib.rs::setup
