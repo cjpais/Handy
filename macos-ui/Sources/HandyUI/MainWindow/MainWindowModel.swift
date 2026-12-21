@@ -1,0 +1,702 @@
+import AppKit
+import AVFoundation
+import Foundation
+import Observation
+
+/// Sidebar sections of the native macOS main window. Targets from the backend
+/// (`settings`, `voice-canvas`, `onboarding`, …) resolve onto these sections.
+enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case general
+    case history
+    case models
+    case postProcessing
+    case automation
+    case voiceMode
+    case advanced
+    case debug
+    case about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .history: return "History"
+        case .models: return "Models"
+        case .postProcessing: return "Post-Processing"
+        case .automation: return "Automation"
+        case .voiceMode: return "Voice Mode"
+        case .advanced: return "Advanced"
+        case .debug: return "Debug"
+        case .about: return "About"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: return "gearshape"
+        case .history: return "clock.arrow.circlepath"
+        case .models: return "cpu"
+        case .postProcessing: return "wand.and.stars"
+        case .automation: return "bolt"
+        case .voiceMode: return "waveform.circle"
+        case .advanced: return "slider.horizontal.3"
+        case .debug: return "ladybug"
+        case .about: return "info.circle"
+        }
+    }
+
+    static func resolve(target: String) -> MainWindowSection {
+        let normalized = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "history":
+            return .history
+        case "models":
+            return .models
+        case "post-processing", "post_processing", "postprocessing":
+            return .postProcessing
+        case "automation":
+            return .automation
+        case "voice-canvas", "voice_canvas", "voice-mode", "voice_mode", "voicemode":
+            return .voiceMode
+        case "advanced":
+            return .advanced
+        case "debug":
+            return .debug
+        case "about":
+            return .about
+        case "settings", "general", "onboarding":
+            return .general
+        default:
+            return .general
+        }
+    }
+}
+
+enum ModelsFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case downloaded
+    case available
+    case recommended
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .downloaded: return "Downloaded"
+        case .available: return "Available"
+        case .recommended: return "Recommended"
+        }
+    }
+}
+
+struct DownloadProgress: Equatable, Sendable {
+    var progress: Float
+    var status: String
+    var updatedAt: Date = Date()
+}
+
+private final class HistoryPlaybackDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    private let id: Int64
+    private let onFinish: @Sendable (Int64) -> Void
+
+    init(id: Int64, onFinish: @escaping @Sendable (Int64) -> Void) {
+        self.id = id
+        self.onFinish = onFinish
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinish(id)
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        onFinish(id)
+    }
+}
+
+/// State backing the native SwiftUI main window: settings, audio devices,
+/// history, models, live download progress, and transient UI state (no SwiftUI
+/// `@State` macros so CLT builds keep working).
+@MainActor
+@Observable
+final class MainWindowModel {
+    var connected = false
+    var selectedSection: MainWindowSection = .general
+
+    var settings: SettingsPayload?
+    var audioDevices: AudioDevicesResponse?
+    var history: [HistoryEntry] = []
+    var historyQuery = ""
+    var historyDropTargeted = false
+    var isTranscribingFile = false
+    var copiedHistoryId: Int64?
+    var playingHistoryId: Int64?
+
+    var models: [ModelInfo] = []
+    var modelsQuery = ""
+    var modelsFilter: ModelsFilter = .all
+    var downloadProgress: [String: DownloadProgress] = [:]
+    var isRescanningModels = false
+    var isUnloadingModel = false
+
+    var recordingShortcut: ShortcutBindingInfo?
+    var shortcutCapturePreview = ""
+    var shortcutCaptureError: String?
+    var lastError: String?
+
+    private var audioPlayer: AVAudioPlayer?
+    private var playbackDelegate: HistoryPlaybackDelegate?
+    private var keyMonitor: Any?
+    private var copiedResetTask: Task<Void, Never>?
+
+    // MARK: - Derived state
+
+    var selectedModelId: String {
+        settings?.selectedModel ?? ""
+    }
+
+    var shortcutBindings: [ShortcutBindingInfo] {
+        let values = Array((settings?.bindings ?? [:]).values)
+        let preferredOrder = [
+            "transcribe",
+            "transcribe_with_post_process",
+            "edit_selection",
+            "reedit_last",
+            "voice_mode",
+            "cancel",
+        ]
+        return values.sorted { lhs, rhs in
+            let left = preferredOrder.firstIndex(of: lhs.id) ?? Int.max
+            let right = preferredOrder.firstIndex(of: rhs.id) ?? Int.max
+            if left != right { return left < right }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    var filteredHistory: [HistoryEntry] {
+        let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return history }
+        return history.filter { entry in
+            entry.title.localizedCaseInsensitiveContains(query)
+                || entry.displayText.localizedCaseInsensitiveContains(query)
+                || entry.transcriptionText.localizedCaseInsensitiveContains(query)
+                || (entry.sourceName?.localizedCaseInsensitiveContains(query) ?? false)
+                || (entry.language?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    var filteredModels: [ModelInfo] {
+        let query = modelsQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return models.filter { model in
+            let matchesFilter: Bool
+            switch modelsFilter {
+            case .all:
+                matchesFilter = true
+            case .downloaded:
+                matchesFilter = model.isDownloaded
+            case .available:
+                matchesFilter = !model.isDownloaded
+            case .recommended:
+                matchesFilter = model.isRecommended
+            }
+            guard matchesFilter else { return false }
+            guard !query.isEmpty else { return true }
+            return model.name.localizedCaseInsensitiveContains(query)
+                || model.description.localizedCaseInsensitiveContains(query)
+                || model.id.localizedCaseInsensitiveContains(query)
+                || model.supportedLanguages.contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        }
+    }
+
+    var downloadedModels: [ModelInfo] {
+        filteredModels.filter(\.isDownloaded)
+    }
+
+    var availableModels: [ModelInfo] {
+        filteredModels.filter { !$0.isDownloaded }
+    }
+
+    func downloadState(for model: ModelInfo) -> DownloadProgress? {
+        if let record = downloadProgress[model.id] { return record }
+        if model.isDownloading {
+            let total = Double(model.sizeMb) * 1_000_000
+            let normalized = total > 0 ? Float(min(1, max(0, Double(model.partialSize) / total))) : 0
+            return DownloadProgress(progress: normalized, status: "downloading")
+        }
+        return nil
+    }
+
+    // MARK: - Refresh
+
+    func refresh(for section: MainWindowSection, client: ControlApiClient) async {
+        switch section {
+        case .general:
+            await refreshSettings(client: client)
+            await refreshAudioDevices(client: client)
+        case .history:
+            if settings == nil { await refreshSettings(client: client) }
+            await refreshHistory(client: client)
+        case .models:
+            if settings == nil { await refreshSettings(client: client) }
+            await refreshModels(client: client)
+        case .postProcessing, .automation, .voiceMode, .advanced, .debug, .about:
+            break
+        }
+    }
+
+    func refreshAll(client: ControlApiClient) async {
+        await refreshSettings(client: client)
+        await refreshAudioDevices(client: client)
+        await refreshHistory(client: client)
+        await refreshModels(client: client)
+    }
+
+    func refreshSettings(client: ControlApiClient) async {
+        do {
+            settings = try await client.getSettings()
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func refreshAudioDevices(client: ControlApiClient) async {
+        do {
+            audioDevices = try await client.getAudioDevices()
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func refreshHistory(client: ControlApiClient) async {
+        do {
+            let page = try await client.getHistory(limit: 100)
+            history = page.entries
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func refreshModels(client: ControlApiClient) async {
+        do {
+            let entries = try await client.getModels()
+            models = entries
+            pruneDownloadProgress(against: entries)
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    private func pruneDownloadProgress(against entries: [ModelInfo]) {
+        guard !entries.isEmpty else {
+            downloadProgress.removeAll()
+            return
+        }
+        let downloadingIds = Set(entries.filter(\.isDownloading).map(\.id))
+        for id in Array(downloadProgress.keys) {
+            guard let record = downloadProgress[id] else { continue }
+            if let entry = entries.first(where: { $0.id == id }) {
+                if entry.isDownloaded {
+                    downloadProgress.removeValue(forKey: id)
+                } else if record.status == "downloading",
+                          !downloadingIds.contains(id),
+                          Date().timeIntervalSince(record.updatedAt) > 2.0
+                {
+                    downloadProgress.removeValue(forKey: id)
+                }
+            } else {
+                downloadProgress.removeValue(forKey: id)
+            }
+        }
+    }
+
+    // MARK: - Settings
+
+    func updateSettings(_ patch: SettingsPatch, client: ControlApiClient) async {
+        let previous = settings
+        if let current = settings {
+            settings = patch.applying(to: current)
+        }
+        do {
+            settings = try await client.patchSettings(patch)
+            lastError = nil
+        } catch {
+            settings = previous
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func playTestSound(client: ControlApiClient) async {
+        do {
+            _ = try await client.playTestSound(kind: "start")
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    // MARK: - Shortcut capture
+
+    func presentShortcutRecorder(for binding: ShortcutBindingInfo) {
+        stopKeyMonitor()
+        recordingShortcut = binding
+        shortcutCapturePreview = ""
+        shortcutCaptureError = nil
+    }
+
+    func beginShortcutCapture(client: ControlApiClient) async {
+        guard let binding = recordingShortcut, keyMonitor == nil else { return }
+        do {
+            _ = try await client.suspendShortcuts(id: binding.id, timeoutSecs: 30)
+            shortcutCaptureError = nil
+        } catch {
+            shortcutCaptureError = Self.errorMessage(error)
+        }
+        guard recordingShortcut?.id == binding.id else {
+            _ = try? await client.resumeShortcuts(id: binding.id)
+            return
+        }
+        installKeyMonitor(client: client)
+    }
+
+    func commitShortcut(_ bindingString: String, client: ControlApiClient) async {
+        guard let binding = recordingShortcut else {
+            stopKeyMonitor()
+            return
+        }
+        stopKeyMonitor()
+        do {
+            let response = try await client.changeShortcut(id: binding.id, binding: bindingString)
+            if response.success {
+                if let updated = response.binding {
+                    mutateSettings { payload in
+                        var bindings = payload.bindings ?? [:]
+                        bindings[updated.id] = updated
+                        payload.bindings = bindings
+                    }
+                }
+                lastError = nil
+            } else if let message = response.error {
+                lastError = message
+            }
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+        recordingShortcut = nil
+        shortcutCapturePreview = ""
+        shortcutCaptureError = nil
+        _ = try? await client.resumeShortcuts(id: binding.id)
+    }
+
+    func cancelShortcutRecording(client: ControlApiClient) async {
+        stopKeyMonitor()
+        shortcutCapturePreview = ""
+        shortcutCaptureError = nil
+        guard let binding = recordingShortcut else { return }
+        recordingShortcut = nil
+        _ = try? await client.resumeShortcuts(id: binding.id)
+    }
+
+    func resetShortcut(id: String, client: ControlApiClient) async {
+        do {
+            let response = try await client.resetShortcut(id: id)
+            if let updated = response.binding {
+                mutateSettings { payload in
+                    var bindings = payload.bindings ?? [:]
+                    bindings[updated.id] = updated
+                    payload.bindings = bindings
+                }
+            }
+            if let message = response.error {
+                lastError = message
+            } else {
+                lastError = nil
+            }
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    private func installKeyMonitor(client: ControlApiClient) {
+        stopKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            let type = event.type
+            let keyCode = event.keyCode
+            let modifiersRawValue = event.modifierFlags.rawValue
+            let isRepeat = event.isARepeat
+            MainActor.assumeIsolated {
+                self?.handleKeyEvent(
+                    type: type,
+                    keyCode: keyCode,
+                    modifiersRawValue: modifiersRawValue,
+                    isRepeat: isRepeat,
+                    client: client
+                )
+            }
+            return nil
+        }
+    }
+
+    private func stopKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private func handleKeyEvent(
+        type: NSEvent.EventType,
+        keyCode: UInt16,
+        modifiersRawValue: UInt,
+        isRepeat: Bool,
+        client: ControlApiClient
+    ) {
+        let modifiers = NSEvent.ModifierFlags(rawValue: modifiersRawValue)
+        switch type {
+        case .flagsChanged:
+            shortcutCapturePreview = ShortcutKeyFormatter.preview(modifiers: modifiers) ?? ""
+        case .keyDown:
+            if keyCode == 53 {
+                stopKeyMonitor()
+                Task { await self.cancelShortcutRecording(client: client) }
+                return
+            }
+            if isRepeat { return }
+            guard let binding = ShortcutKeyFormatter.binding(
+                modifiers: modifiers,
+                keyCode: keyCode
+            ) else {
+                shortcutCapturePreview = "Add a modifier key"
+                return
+            }
+            stopKeyMonitor()
+            shortcutCapturePreview = ShortcutKeyFormatter.displayName(for: binding)
+            Task { await self.commitShortcut(binding, client: client) }
+        default:
+            break
+        }
+    }
+
+    // MARK: - History
+
+    func toggleSaved(_ entry: HistoryEntry, client: ControlApiClient) async {
+        do {
+            _ = try await client.saveHistoryEntry(id: entry.id, saved: !entry.saved)
+            await refreshHistory(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func deleteHistoryEntry(_ entry: HistoryEntry, client: ControlApiClient) async {
+        let wasPlaying = playingHistoryId == entry.id
+        do {
+            _ = try await client.deleteHistoryEntry(id: entry.id)
+            if wasPlaying { stopPlayback() }
+            await refreshHistory(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func retryHistoryEntry(_ entry: HistoryEntry, client: ControlApiClient) async {
+        do {
+            _ = try await client.retryHistoryEntry(id: entry.id)
+            await refreshHistory(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func cancelHistoryRetry(_ entry: HistoryEntry, client: ControlApiClient) async {
+        do {
+            _ = try await client.cancelHistoryRetry(id: entry.id)
+            await refreshHistory(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func transcribeFile(path: String, client: ControlApiClient) async {
+        isTranscribingFile = true
+        defer { isTranscribingFile = false }
+        do {
+            _ = try await client.transcribeFile(path: path)
+            lastError = nil
+            await refreshHistory(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func togglePlayback(for entry: HistoryEntry, client: ControlApiClient) async {
+        if playingHistoryId == entry.id {
+            stopPlayback()
+            return
+        }
+        stopPlayback()
+        do {
+            let response = try await client.historyAudioPath(id: entry.id)
+            let url = URL(fileURLWithPath: response.path)
+            let player = try AVAudioPlayer(contentsOf: url)
+            let delegate = HistoryPlaybackDelegate(id: entry.id) { [weak self] id in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if self.playingHistoryId == id {
+                        self.stopPlayback()
+                    }
+                }
+            }
+            player.delegate = delegate
+            guard player.prepareToPlay(), player.play() else {
+                lastError = "Could not play the recording."
+                return
+            }
+            audioPlayer = player
+            playbackDelegate = delegate
+            playingHistoryId = entry.id
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func stopPlayback() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+        playbackDelegate = nil
+        playingHistoryId = nil
+    }
+
+    func copyHistoryEntry(_ entry: HistoryEntry) {
+        let text = entry.displayText
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedHistoryId = entry.id
+        copiedResetTask?.cancel()
+        copiedResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.copiedHistoryId == entry.id {
+                self?.copiedHistoryId = nil
+            }
+        }
+    }
+
+    // MARK: - Models
+
+    func downloadModel(_ model: ModelInfo, client: ControlApiClient) async {
+        do {
+            let response = try await client.downloadModel(model.id)
+            if response.queued || model.isDownloading {
+                downloadProgress[model.id] = DownloadProgress(progress: 0, status: "downloading")
+            }
+            lastError = nil
+            await refreshModels(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func cancelModelDownload(_ model: ModelInfo, client: ControlApiClient) async {
+        do {
+            _ = try await client.cancelModelDownload(id: model.id)
+            downloadProgress.removeValue(forKey: model.id)
+            lastError = nil
+            await refreshModels(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func selectModel(_ model: ModelInfo, client: ControlApiClient) async {
+        do {
+            let response = try await client.selectModel(model.id)
+            mutateSettings { payload in
+                payload.selectedModel = response.selectedModel
+            }
+            lastError = nil
+            await refreshModels(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func deleteModel(_ model: ModelInfo, client: ControlApiClient) async {
+        do {
+            _ = try await client.deleteModel(id: model.id)
+            downloadProgress.removeValue(forKey: model.id)
+            lastError = nil
+            await refreshModels(client: client)
+            await refreshSettings(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func unloadModel(client: ControlApiClient) async {
+        isUnloadingModel = true
+        defer { isUnloadingModel = false }
+        do {
+            _ = try await client.unloadModel()
+            lastError = nil
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func rescanModels(client: ControlApiClient) async {
+        isRescanningModels = true
+        defer { isRescanningModels = false }
+        do {
+            _ = try await client.rescanModels()
+            lastError = nil
+            await refreshModels(client: client)
+        } catch {
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func applyModelDownloadProgress(modelId: String, progress: Float, status: String) {
+        if status == "downloading" {
+            let clamped = progress.isFinite ? min(1, max(0, progress)) : 0
+            downloadProgress[modelId] = DownloadProgress(progress: clamped, status: status)
+        } else {
+            downloadProgress.removeValue(forKey: modelId)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func mutateSettings(_ body: (inout SettingsPayload) -> Void) {
+        var current = settings ?? SettingsPayload()
+        body(&current)
+        settings = current
+    }
+
+    nonisolated static func errorMessage(_ error: Error) -> String {
+        if let apiError = error as? ControlApiError {
+            switch apiError {
+            case .discoveryMissing:
+                return "Handy is not running or the native UI IPC is unavailable."
+            case .invalidDiscovery:
+                return "Handy's UI discovery file is invalid."
+            case .unauthorized:
+                return "Not authorized to talk to Handy."
+            case .forbidden:
+                return "Handy refused the request."
+            case .httpStatus(_, let message):
+                return message
+            case .invalidResponse:
+                return "Handy returned an unexpected response."
+            case .cancelled:
+                return "Request cancelled."
+            }
+        }
+        return error.localizedDescription
+    }
+}

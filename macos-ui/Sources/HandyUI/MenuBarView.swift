@@ -70,6 +70,7 @@ struct MenuBarView: View {
     @Bindable var hud: HudState
     @Bindable var menu: MenuBarModel
     let client: ControlApiClient
+    var onOpenWindow: (@MainActor (String) -> Void)? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -166,13 +167,13 @@ struct MenuBarView: View {
                 Divider()
                 HStack {
                     Button("Open Settings") {
-                        Task { _ = try? await client.openWindow(target: "settings") }
+                        openWindow(target: "settings")
                     }
                     .buttonStyle(MenuBarHoverButtonStyle())
                     .help("Open Settings")
                     Spacer()
                     Button("Open Voice Canvas") {
-                        Task { _ = try? await client.openWindow(target: "voice-canvas") }
+                        openWindow(target: "voice-canvas")
                     }
                     .buttonStyle(MenuBarHoverButtonStyle())
                     .help("Open Voice Canvas")
@@ -203,6 +204,14 @@ struct MenuBarView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func openWindow(target: String) {
+        if let onOpenWindow {
+            onOpenWindow(target)
+        } else {
+            Task { _ = try? await client.openWindow(target: target) }
+        }
     }
 
     private var modelBinding: Binding<String> {

@@ -354,7 +354,8 @@ final class HudState {
             snapshot.hermesPendingCount = pendingCount
             snapshot.hermesApprovalId = approvalId
             snapshot.hermesSummary = summary
-        case .settingsChanged:
+        case .settingsChanged, .openWindow(_, _), .historyChanged, .noticesChanged,
+             .voiceUiChanged, .modelDownloadProgress(_, _, _):
             break
         }
         if !isRecordingLike {

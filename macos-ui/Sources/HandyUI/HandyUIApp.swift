@@ -5,10 +5,12 @@ import SwiftUI
 struct LaunchOptions: Equatable, Sendable {
     var showMenuBar: Bool
     var readyFile: String?
+    var uiDiscovery: String?
 
     static func parse(_ arguments: [String] = CommandLine.arguments) -> LaunchOptions {
         var showMenuBar = true
         var readyFile: String?
+        var uiDiscovery: String?
         var index = 1
         while index < arguments.count {
             let arg = arguments[index]
@@ -21,10 +23,19 @@ struct LaunchOptions: Equatable, Sendable {
                 }
             } else if arg.hasPrefix("--ready-file=") {
                 readyFile = String(arg.dropFirst("--ready-file=".count))
+            } else if arg == "--ui-discovery" {
+                index += 1
+                if index < arguments.count {
+                    let value = arguments[index]
+                    uiDiscovery = value.isEmpty ? nil : value
+                }
+            } else if arg.hasPrefix("--ui-discovery=") {
+                let value = String(arg.dropFirst("--ui-discovery=".count))
+                uiDiscovery = value.isEmpty ? nil : value
             }
             index += 1
         }
-        return LaunchOptions(showMenuBar: showMenuBar, readyFile: readyFile)
+        return LaunchOptions(showMenuBar: showMenuBar, readyFile: readyFile, uiDiscovery: uiDiscovery)
     }
 }
 
@@ -33,18 +44,45 @@ final class AppRuntime {
     let options: LaunchOptions
     let hud = HudState()
     let menu = MenuBarModel()
+    let windowModel: MainWindowModel
     let client: ControlApiClient
+    let mainWindow: MainWindowController
+    let windowRouter: WindowRequestRouter
     var panel: NotchPanelController?
     private var signalSources: [DispatchSourceSignal] = []
 
     init(options: LaunchOptions = .parse()) {
         self.options = options
-        self.client = ControlApiClient(readyFile: options.readyFile)
+        let windowModel = MainWindowModel()
+        let client = ControlApiClient(readyFile: options.readyFile, discoveryOverride: options.uiDiscovery)
+        let mainWindow = MainWindowController(model: windowModel, client: client)
+        self.windowModel = windowModel
+        self.client = client
+        self.mainWindow = mainWindow
+        self.windowRouter = WindowRequestRouter(
+            open: { [weak mainWindow] target in
+                mainWindow?.open(target: target)
+            },
+            ack: { [client] id in
+                _ = try? await client.ackWindow(id: id)
+            }
+        )
+    }
+
+    func openWindow(target: String) {
+        mainWindow.open(target: target)
     }
 
     func start() {
         NSApp.setActivationPolicy(.accessory)
-        let panel = NotchPanelController(state: hud, client: client)
+        let controller = mainWindow
+        let panel = NotchPanelController(
+            state: hud,
+            client: client,
+            onOpenWindow: { [weak controller] target in
+                controller?.open(target: target)
+            }
+        )
         self.panel = panel
         menu.fetchesEnabled = options.showMenuBar
         installSignals()
@@ -57,14 +95,17 @@ final class AppRuntime {
         let hud = self.hud
         let menu = self.menu
         let client = self.client
+        let windowModel = self.windowModel
+        let windowRouter = self.windowRouter
         let showMenuBar = options.showMenuBar
-        Task { [weak hud, weak menu, weak client] in
+        Task { [weak hud, weak menu, weak client, weak windowModel, weak windowRouter] in
             guard let client else { return }
             await client.start(
                 handlers: ControlApiClient.Handlers(
-                    onConnected: { [weak hud, weak menu, weak client] in
+                    onConnected: { [weak hud, weak menu, weak client, weak windowModel] in
                         Task { @MainActor in
                             hud?.setConnected(true)
+                            windowModel?.connected = true
                             if let client, let settings = try? await client.getSettings() {
                                 hud?.apply(settings: settings)
                                 menu?.settings = settings
@@ -72,16 +113,46 @@ final class AppRuntime {
                             if showMenuBar, let menu, let client {
                                 await menu.refresh(client: client)
                             }
+                            if let client, let windowModel {
+                                Task { await windowModel.refreshAll(client: client) }
+                            }
                         }
                     },
-                    onDisconnected: { [weak hud] in
+                    onDisconnected: { [weak hud, weak windowModel] in
                         Task { @MainActor in
                             hud?.setConnected(false)
+                            windowModel?.connected = false
                         }
                     },
-                    onEnvelope: { [weak hud, weak menu, weak client] envelope in
+                    onEnvelope: { [weak hud, weak menu, weak client, weak windowModel, weak windowRouter] envelope in
                         Task { @MainActor in
-                            hud?.apply(envelope: envelope)
+                            let accepted = hud?.apply(envelope: envelope) ?? false
+                            switch envelope.event {
+                            case .snapshot(let snapshot) where accepted:
+                                _ = windowRouter?.handlePending(in: snapshot)
+                            case .openWindow(let id, let target) where accepted:
+                                _ = windowRouter?.handle(WindowRequest(id: id, target: target))
+                            case .historyChanged:
+                                if let client, let windowModel {
+                                    Task { await windowModel.refreshHistory(client: client) }
+                                }
+                            case .modelDownloadProgress(let modelId, let progress, let status):
+                                if let windowModel {
+                                    windowModel.applyModelDownloadProgress(
+                                        modelId: modelId,
+                                        progress: progress,
+                                        status: status
+                                    )
+                                    if status != "downloading" || progress >= 0.999, let client {
+                                        Task {
+                                            try? await Task.sleep(nanoseconds: 700_000_000)
+                                            await windowModel.refreshModels(client: client)
+                                        }
+                                    }
+                                }
+                            default:
+                                break
+                            }
                             if case .finalText = envelope.event, showMenuBar, let menu, let client {
                                 menu.invalidate()
                                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -94,11 +165,14 @@ final class AppRuntime {
                             hud?.apply(micLevel: level)
                         }
                     },
-                    onSettingsChanged: { [weak hud, weak menu, weak client] in
+                    onSettingsChanged: { [weak hud, weak menu, weak client, weak windowModel] in
                         Task { @MainActor in
                             if let client, let settings = try? await client.getSettings() {
                                 hud?.apply(settings: settings)
                                 menu?.settings = settings
+                            }
+                            if let client, let windowModel {
+                                await windowModel.refreshSettings(client: client)
                             }
                             if showMenuBar, let menu, let client {
                                 menu.invalidate()
@@ -114,6 +188,7 @@ final class AppRuntime {
     func shutdown() {
         hud.onLayoutChange = nil
         panel?.shutdown()
+        mainWindow.shutdown()
         Task { await client.stop() }
         for source in signalSources {
             source.cancel()
@@ -165,7 +240,10 @@ struct HandyUIApp: App {
             MenuBarView(
                 hud: delegate.runtime.hud,
                 menu: delegate.runtime.menu,
-                client: delegate.runtime.client
+                client: delegate.runtime.client,
+                onOpenWindow: { target in
+                    delegate.runtime.openWindow(target: target)
+                }
             )
         }
         .menuBarExtraStyle(.window)

@@ -6,6 +6,7 @@ struct NotchHudView: View {
     @Bindable var state: HudState
     let client: ControlApiClient
     @Bindable var chrome: NotchChrome
+    var onOpenWindow: (@MainActor (String) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -234,7 +235,7 @@ struct NotchHudView: View {
     private func voicePill(orbDate: Date?) -> some View {
         HStack(spacing: 10) {
             Button {
-                Task { try? await client.openWindow(target: "voice-canvas") }
+                openVoiceCanvas()
             } label: {
                 voiceOrb(date: orbDate)
             }
@@ -253,7 +254,7 @@ struct NotchHudView: View {
             Spacer(minLength: 0)
             if state.snapshot.hermesPendingCount > 0 {
                 Button {
-                    Task { try? await client.openWindow(target: "voice-canvas") }
+                    openVoiceCanvas()
                 } label: {
                     Text("\(state.snapshot.hermesPendingCount)")
                         .font(.system(size: 10, weight: .bold))
@@ -293,6 +294,14 @@ struct NotchHudView: View {
         .padding(.horizontal, 10)
         .frame(height: 48)
         .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
+    }
+
+    private func openVoiceCanvas() {
+        if let onOpenWindow {
+            onOpenWindow("voice-canvas")
+        } else {
+            Task { try? await client.openWindow(target: "voice-canvas") }
+        }
     }
 
     private var waveform: some View {

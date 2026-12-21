@@ -30,10 +30,17 @@ actor ControlApiClient {
     private var reconnectDelay: TimeInterval = 0.25
     private let readyFile: String?
     private let readyFd: Int32?
+    private let discoveryOverride: String?
 
-    init(readyFile: String? = nil, readyFd: Int32? = nil, session: URLSession? = nil) {
+    init(
+        readyFile: String? = nil,
+        readyFd: Int32? = nil,
+        discoveryOverride: String? = nil,
+        session: URLSession? = nil
+    ) {
         self.readyFile = readyFile
         self.readyFd = readyFd
+        self.discoveryOverride = discoveryOverride
         if let session {
             self.session = session
         } else {
@@ -67,41 +74,62 @@ actor ControlApiClient {
 
     // MARK: - Discovery
 
+    /// Ordered discovery file candidates:
+    /// 1. `--ui-discovery <path>` CLI override (authoritative).
+    /// 2. `HANDY_UI_IPC_DISCOVERY` environment override (authoritative).
+    /// 3. `~/Library/Application Support/com.pais.handy/ui_ipc.json`.
+    /// 4. `~/Library/Application Support/com.pais.handy/control_api.json`
+    ///    (or `HANDY_CONTROL_API_DISCOVERY` when that legacy override is set).
+    static func discoveryCandidates(
+        cliPath: String? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: String = NSHomeDirectory()
+    ) -> [String] {
+        if let cliPath, !cliPath.isEmpty {
+            return [cliPath]
+        }
+        if let override = environment["HANDY_UI_IPC_DISCOVERY"], !override.isEmpty {
+            return [override]
+        }
+        let directory = (home as NSString)
+            .appendingPathComponent("Library/Application Support/com.pais.handy")
+        var candidates = [(directory as NSString).appendingPathComponent("ui_ipc.json")]
+        if let legacy = environment["HANDY_CONTROL_API_DISCOVERY"], !legacy.isEmpty {
+            candidates.append(legacy)
+        } else {
+            candidates.append((directory as NSString).appendingPathComponent("control_api.json"))
+        }
+        return candidates
+    }
+
     static func discoveryPath(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory()
     ) -> String {
-        if let override = environment["HANDY_CONTROL_API_DISCOVERY"], !override.isEmpty {
-            return override
-        }
-        return (home as NSString)
-            .appendingPathComponent("Library/Application Support/com.pais.handy/control_api.json")
+        discoveryCandidates(environment: environment, home: home).first ?? ""
     }
 
     func loadDiscovery() throws -> ControlDiscovery {
-        let path = Self.discoveryPath()
-        let url = URL(fileURLWithPath: path)
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            throw ControlApiError.discoveryMissing
-        }
-        do {
-            let decoded = try HandyJSON.decoder.decode(ControlDiscovery.self, from: data)
-            guard !decoded.url.isEmpty,
+        let candidates = Self.discoveryCandidates(cliPath: discoveryOverride)
+        var sawExistingFile = false
+        for path in candidates {
+            let url = URL(fileURLWithPath: path)
+            guard let data = try? Data(contentsOf: url) else { continue }
+            sawExistingFile = true
+            guard let decoded = try? HandyJSON.decoder.decode(ControlDiscovery.self, from: data),
+                  !decoded.url.isEmpty,
+                  URL(string: decoded.url) != nil,
                   decoded.token.count == 64,
-                  decoded.token.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdefABCDEF").contains($0) })
+                  decoded.token.unicodeScalars.allSatisfy({
+                      CharacterSet(charactersIn: "0123456789abcdefABCDEF").contains($0)
+                  })
             else {
-                throw ControlApiError.invalidDiscovery
+                continue
             }
             discovery = decoded
             return decoded
-        } catch let error as ControlApiError {
-            throw error
-        } catch {
-            throw ControlApiError.invalidDiscovery
         }
+        throw sawExistingFile ? ControlApiError.invalidDiscovery : ControlApiError.discoveryMissing
     }
 
     // MARK: - REST
@@ -118,8 +146,14 @@ actor ControlApiClient {
         try await get("/v1/profiles")
     }
 
-    func getHistory(limit: Int = 8) async throws -> HistoryPage {
-        try await get("/v1/history?limit=\(limit)")
+    func getHistory(limit: Int = 8, query: String? = nil) async throws -> HistoryPage {
+        var path = "/v1/history?limit=\(limit)"
+        if let query, !query.isEmpty,
+           let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        {
+            path += "&q=\(encoded)"
+        }
+        return try await get(path)
     }
 
     func getSettings() async throws -> SettingsPayload {
@@ -135,7 +169,96 @@ actor ControlApiClient {
     }
 
     func patchPostProcessEnabled(_ enabled: Bool) async throws -> SettingsPayload {
-        try await patch("/v1/settings", body: SettingsPatch(postProcessEnabled: enabled))
+        try await patchSettings(SettingsPatch(postProcessEnabled: enabled))
+    }
+
+    func patchSettings(_ settingsPatch: SettingsPatch) async throws -> SettingsPayload {
+        try await patch("/v1/settings", body: settingsPatch)
+    }
+
+    // MARK: - Native main window endpoints
+
+    func getAudioDevices() async throws -> AudioDevicesResponse {
+        try await get("/v1/audio/devices")
+    }
+
+    func playTestSound(kind: String = "start") async throws -> OkResponse {
+        try await post("/v1/audio/test-sound", body: TestSoundRequest(kind: kind))
+    }
+
+    func saveHistoryEntry(id: Int64, saved: Bool) async throws -> HistorySaveResponse {
+        try await post("/v1/history/\(id)/save", body: HistorySaveRequest(saved: saved))
+    }
+
+    func deleteHistoryEntry(id: Int64) async throws -> OkResponse {
+        try await delete("/v1/history/\(id)")
+    }
+
+    func retryHistoryEntry(id: Int64) async throws -> OkResponse {
+        try await postEmpty("/v1/history/\(id)/retry")
+    }
+
+    func cancelHistoryRetry(id: Int64) async throws -> OkResponse {
+        try await postEmpty("/v1/history/\(id)/cancel-retry")
+    }
+
+    func historyAudioPath(id: Int64) async throws -> HistoryAudioPathResponse {
+        try await get("/v1/history/\(id)/audio-path")
+    }
+
+    func downloadModel(_ modelId: String) async throws -> DownloadModelResponse {
+        try await post("/v1/models/download", body: SelectModelRequest(modelId: modelId))
+    }
+
+    func deleteModel(id: String) async throws -> OkResponse {
+        try await delete("/v1/models/\(Self.pathComponent(id))")
+    }
+
+    func cancelModelDownload(id: String) async throws -> OkResponse {
+        try await postEmpty("/v1/models/\(Self.pathComponent(id))/cancel-download")
+    }
+
+    func rescanModels() async throws -> OkResponse {
+        try await postEmpty("/v1/models/rescan")
+    }
+
+    func unloadModel() async throws -> OkResponse {
+        try await postEmpty("/v1/models/unload")
+    }
+
+    func changeShortcut(id: String, binding: String) async throws -> BindingResponse {
+        try await post("/v1/ui/shortcuts/change", body: ShortcutChangeRequest(id: id, binding: binding))
+    }
+
+    func resetShortcut(id: String) async throws -> BindingResponse {
+        try await post("/v1/ui/shortcuts/reset", body: ShortcutIdRequest(id: id))
+    }
+
+    func suspendShortcuts(id: String, timeoutSecs: UInt64? = nil) async throws -> OkResponse {
+        try await post(
+            "/v1/ui/shortcuts/suspend",
+            body: ShortcutSuspendRequest(id: id, timeoutSecs: timeoutSecs)
+        )
+    }
+
+    func resumeShortcuts(id: String) async throws -> OkResponse {
+        try await post("/v1/ui/shortcuts/resume", body: ShortcutIdRequest(id: id))
+    }
+
+    func ackWindow(id: UInt64) async throws -> WindowAckResponse {
+        try await post("/v1/ui/window-ack", body: WindowAckRequest(id: id))
+    }
+
+    func quit() async throws -> OkResponse {
+        try await postEmpty("/v1/ui/quit")
+    }
+
+    func transcribeFile(path: String) async throws -> HistoryEntry {
+        try await post("/v1/transcribe/file", body: TranscribeFileRequest(path: path))
+    }
+
+    static func pathComponent(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? raw
     }
 
     func openWindow(target: String) async throws -> OpenWindowResponse {
@@ -335,6 +458,14 @@ actor ControlApiClient {
     private func patch<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
         let data = try HandyJSON.encoder.encode(body)
         return try await send(method: "PATCH", path: path, body: data)
+    }
+
+    private func delete<T: Decodable>(_ path: String) async throws -> T {
+        try await send(method: "DELETE", path: path, body: nil)
+    }
+
+    private func postEmpty<T: Decodable>(_ path: String) async throws -> T {
+        try await send(method: "POST", path: path, body: Data("{}".utf8))
     }
 
     private func send<T: Decodable>(method: String, path: String, body: Data?) async throws -> T {

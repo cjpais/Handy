@@ -1,0 +1,95 @@
+import AppKit
+import SwiftUI
+
+/// Owns the native SwiftUI settings/main window (`NavigationSplitView`).
+/// The app runs as an `.accessory` menu-bar helper; the Dock icon appears only
+/// while this window is open by switching to `.regular` and restoring
+/// `.accessory` on close.
+@MainActor
+final class MainWindowController: NSObject, NSWindowDelegate {
+    static let initialSize = NSSize(width: 880, height: 620)
+    static let minimumSize = NSSize(width: 720, height: 500)
+
+    let model: MainWindowModel
+    let client: ControlApiClient
+    private var window: NSWindow?
+    private var hostingView: NSHostingView<MainWindowView>?
+    private(set) var isOpen = false
+
+    init(model: MainWindowModel, client: ControlApiClient) {
+        self.model = model
+        self.client = client
+        super.init()
+    }
+
+    /// Open/focus the main window on the section matching a backend target.
+    func open(target: String) {
+        open(section: MainWindowSection.resolve(target: target))
+    }
+
+    func open(section: MainWindowSection) {
+        if window == nil {
+            window = makeWindow()
+        }
+        model.selectedSection = section
+        NSApp.setActivationPolicy(.regular)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        isOpen = true
+    }
+
+    func close() {
+        window?.close()
+    }
+
+    func shutdown() {
+        model.stopPlayback()
+        window?.delegate = nil
+        window?.orderOut(nil)
+        window?.close()
+        window = nil
+        hostingView = nil
+        isOpen = false
+    }
+
+    private func makeWindow() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: Self.initialSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Handy"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = false
+        window.tabbingMode = .disallowed
+        window.minSize = Self.minimumSize
+        window.delegate = self
+
+        let hosting = NSHostingView(rootView: MainWindowView(model: model, client: client))
+        hosting.frame = NSRect(origin: .zero, size: Self.initialSize)
+        hosting.autoresizingMask = [.width, .height]
+        window.contentView = hosting
+        hostingView = hosting
+        window.setContentSize(Self.initialSize)
+        window.center()
+        return window
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        isOpen = false
+        model.stopPlayback()
+        Task { [model, client] in
+            await model.cancelShortcutRecording(client: client)
+        }
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        isOpen = true
+    }
+}

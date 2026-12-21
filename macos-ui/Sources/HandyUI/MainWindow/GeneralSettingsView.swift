@@ -1,0 +1,455 @@
+import SwiftUI
+
+enum LanguageCatalog {
+    static let auto = "auto"
+
+    static let commonCodes: [String] = [
+        "auto", "en", "ru", "de", "fr", "es", "it", "pt", "nl", "pl", "uk",
+        "tr", "ja", "ko", "zh", "ar", "hi", "he", "sv", "no", "da", "fi",
+        "cs", "el", "ro", "hu", "bg", "sr", "hr", "sk", "sl", "lt", "lv",
+        "et", "vi", "th", "id", "ms", "ca", "fa", "ur", "bn", "ta", "te",
+        "mr", "gu", "kn", "ml", "pa", "sw", "af", "sq", "hy", "az", "eu",
+        "be", "bs", "gl", "is", "kk", "ky", "mk", "mn", "ne", "si", "tl",
+        "uz", "cy", "ga", "mt", "la", "eo",
+    ]
+
+    static func options(including current: String?) -> [String] {
+        var codes = commonCodes
+        if let current, !current.isEmpty, !codes.contains(current) {
+            codes.append(current)
+        }
+        return codes
+    }
+
+    static func displayName(for code: String) -> String {
+        if code == auto { return "Auto-detect" }
+        if let name = Locale.current.localizedString(forLanguageCode: code), !name.isEmpty {
+            return name.prefix(1).uppercased() + name.dropFirst()
+        }
+        return code.uppercased()
+    }
+}
+
+struct GeneralSettingsView: View {
+    @Bindable var model: MainWindowModel
+    let client: ControlApiClient
+
+    var body: some View {
+        Form {
+            shortcutsSection
+            audioSection
+            languageAndBehaviorSection
+            hudAndOverlaySection
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: shortcutSheetBinding) {
+            ShortcutRecorderSheet(model: model, client: client)
+        }
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcutsSection: some View {
+        Section {
+            if model.shortcutBindings.isEmpty {
+                Text("Shortcuts appear once Handy connects.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(model.shortcutBindings) { binding in
+                    ShortcutBindingRow(binding: binding, model: model, client: client)
+                }
+            }
+        } header: {
+            Text("Shortcuts")
+        } footer: {
+            Text("Global shortcuts are suspended while you record a new key combination.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var shortcutSheetBinding: Binding<Bool> {
+        Binding(
+            get: { model.recordingShortcut != nil },
+            set: { presented in
+                if !presented {
+                    Task { await model.cancelShortcutRecording(client: client) }
+                }
+            }
+        )
+    }
+
+    // MARK: - Audio
+
+    private var audioSection: some View {
+        Section {
+            Picker("Microphone", selection: microphoneBinding) {
+                ForEach(microphoneOptions) { device in
+                    Text(device.name).tag(device.index)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Picker("Output Device", selection: outputDeviceBinding) {
+                ForEach(outputDeviceOptions) { device in
+                    Text(device.name).tag(device.index)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Picker("Clamshell Microphone", selection: clamshellMicrophoneBinding) {
+                ForEach(microphoneOptions) { device in
+                    Text(device.name).tag(device.index)
+                }
+            }
+            .pickerStyle(.menu)
+
+            toggleRow(
+                "Always-On Microphone",
+                key: "always_on_microphone",
+                value: model.settings?.alwaysOnMicrophone ?? false
+            )
+            toggleRow(
+                "Mute While Recording",
+                key: "mute_while_recording",
+                value: model.settings?.muteWhileRecording ?? false
+            )
+
+            HStack {
+                toggleRow(
+                    "Audio Feedback",
+                    key: "audio_feedback",
+                    value: model.settings?.audioFeedback ?? false
+                )
+                Spacer()
+                Button("Test Sound") {
+                    Task { await model.playTestSound(client: client) }
+                }
+                .controlSize(.small)
+            }
+        } header: {
+            Text("Audio")
+        } footer: {
+            Text("Clamshell microphone is used when the lid is closed.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var microphoneOptions: [AudioDeviceInfo] {
+        deviceOptions(
+            model.audioDevices?.microphones,
+            selected: model.settings?.selectedMicrophone ?? "default"
+        )
+    }
+
+    private var outputDeviceOptions: [AudioDeviceInfo] {
+        deviceOptions(
+            model.audioDevices?.outputDevices,
+            selected: model.settings?.selectedOutputDevice ?? "default"
+        )
+    }
+
+    private func deviceOptions(_ devices: [AudioDeviceInfo]?, selected: String) -> [AudioDeviceInfo] {
+        var options = devices ?? []
+        if !options.contains(where: { $0.index == "default" }) {
+            options.insert(AudioDeviceInfo(index: "default", name: "Default", isDefault: true), at: 0)
+        }
+        if selected != "default", !options.contains(where: { $0.index == selected }) {
+            options.append(AudioDeviceInfo(index: selected, name: selected, isDefault: false))
+        }
+        return options
+    }
+
+    private var microphoneBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.selectedMicrophone ?? "default" },
+            set: { device in
+                Task { await updateDevice("selected_microphone", device: device) }
+            }
+        )
+    }
+
+    private var outputDeviceBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.selectedOutputDevice ?? "default" },
+            set: { device in
+                Task { await updateDevice("selected_output_device", device: device) }
+            }
+        )
+    }
+
+    private var clamshellMicrophoneBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.clamshellMicrophone ?? "default" },
+            set: { device in
+                Task { await updateDevice("clamshell_microphone", device: device) }
+            }
+        )
+    }
+
+    private func updateDevice(_ key: String, device: String) async {
+        let value: SettingsPatchValue = device == "default" ? .null : .string(device)
+        await model.updateSettings(SettingsPatch([key: value]), client: client)
+    }
+
+    // MARK: - Language & Behavior
+
+    private var languageAndBehaviorSection: some View {
+        Section {
+            Picker("Language", selection: languageBinding) {
+                ForEach(LanguageCatalog.options(including: model.settings?.selectedLanguage), id: \.self) { code in
+                    Text(LanguageCatalog.displayName(for: code)).tag(code)
+                }
+            }
+            .pickerStyle(.menu)
+
+            toggleRow(
+                "Translate to English",
+                key: "translate_to_english",
+                value: model.settings?.translateToEnglish ?? false
+            )
+            Toggle("Push-to-Talk", isOn: pushToTalkBinding)
+            toggleRow(
+                "Auto-Submit",
+                key: "auto_submit",
+                value: model.settings?.autoSubmit ?? false
+            )
+            toggleRow(
+                "Start Hidden",
+                key: "start_hidden",
+                value: model.settings?.startHidden ?? false
+            )
+            toggleRow(
+                "Launch at Login",
+                key: "autostart_enabled",
+                value: model.settings?.autostartEnabled ?? false
+            )
+        } header: {
+            Text("Language & Behavior")
+        } footer: {
+            Text("Push-to-talk holds the shortcut to record; off uses toggle activation.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var languageBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.selectedLanguage ?? LanguageCatalog.auto },
+            set: { code in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch(["selected_language": .string(code)]),
+                        client: client
+                    )
+                }
+            }
+        )
+    }
+
+    private var pushToTalkBinding: Binding<Bool> {
+        Binding(
+            get: { model.settings?.shortcutActivation == "push_to_talk" },
+            set: { enabled in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch(["shortcut_activation": .string(enabled ? "push_to_talk" : "toggle")]),
+                        client: client
+                    )
+                }
+            }
+        )
+    }
+
+    // MARK: - HUD & Overlay
+
+    private var hudAndOverlaySection: some View {
+        Section {
+            Picker("HUD Renderer", selection: hudRendererBinding) {
+                Text("Native macOS HUD").tag("native_hud")
+                Text("WebView Overlay").tag("webview")
+            }
+            .pickerStyle(.menu)
+
+            Picker("Overlay Style", selection: overlayStyleBinding) {
+                Text("Live").tag("live")
+                Text("Compact").tag("minimal")
+                Text("None").tag("none")
+            }
+            .pickerStyle(.menu)
+
+            Picker("Overlay Position", selection: overlayPositionBinding) {
+                Text("Top").tag("top")
+                Text("Bottom").tag("bottom")
+            }
+            .pickerStyle(.menu)
+
+            toggleRow(
+                "Lazy Main Window",
+                key: "lazy_main_window",
+                value: model.settings?.lazyMainWindow ?? false
+            )
+        } header: {
+            Text("HUD & Overlay")
+        } footer: {
+            Text("The overlay sits under the menu bar or at the bottom of the screen on external displays.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var hudRendererBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.hudRenderer == "native_hud" ? "native_hud" : "webview" },
+            set: { value in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch(["hud_renderer": .string(value)]),
+                        client: client
+                    )
+                }
+            }
+        )
+    }
+
+    private var overlayStyleBinding: Binding<String> {
+        Binding(
+            get: {
+                let style = model.settings?.overlayStyle
+                return ["live", "minimal", "none"].contains(style ?? "") ? (style ?? "live") : "live"
+            },
+            set: { value in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch(["overlay_style": .string(value)]),
+                        client: client
+                    )
+                }
+            }
+        )
+    }
+
+    private var overlayPositionBinding: Binding<String> {
+        Binding(
+            get: { model.settings?.overlayPosition == "bottom" ? "bottom" : "top" },
+            set: { value in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch(["overlay_position": .string(value)]),
+                        client: client
+                    )
+                }
+            }
+        )
+    }
+
+    // MARK: - Shared rows
+
+    private func toggleRow(_ title: String, key: String, value: Bool) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { value },
+            set: { newValue in
+                Task {
+                    await model.updateSettings(
+                        SettingsPatch([key: .bool(newValue)]),
+                        client: client
+                    )
+                }
+            }
+        ))
+    }
+}
+
+private struct ShortcutBindingRow: View {
+    let binding: ShortcutBindingInfo
+    @Bindable var model: MainWindowModel
+    let client: ControlApiClient
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(binding.name)
+                    .font(.body.weight(.medium))
+                if !binding.description.isEmpty {
+                    Text(binding.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(ShortcutKeyFormatter.displayName(for: binding.currentBinding))
+                .font(.callout.monospaced())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                )
+            Button("Record") {
+                model.presentShortcutRecorder(for: binding)
+            }
+            .controlSize(.small)
+            Button("Reset") {
+                Task { await model.resetShortcut(id: binding.id, client: client) }
+            }
+            .controlSize(.small)
+            .disabled(binding.currentBinding == binding.defaultBinding)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct ShortcutRecorderSheet: View {
+    @Bindable var model: MainWindowModel
+    let client: ControlApiClient
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(.secondary)
+            Text("Record Shortcut")
+                .font(.headline)
+            if let binding = model.recordingShortcut {
+                Text(binding.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Text(model.shortcutCapturePreview.isEmpty ? "Press a key combination…" : model.shortcutCapturePreview)
+                .font(.title3.monospaced())
+                .frame(minWidth: 220, minHeight: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+            if let error = model.shortcutCaptureError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
+            Text("Press Escape to cancel. Existing shortcuts are suspended while recording.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    Task { await model.cancelShortcutRecording(client: client) }
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 360)
+        .task { await model.beginShortcutCapture(client: client) }
+        .onDisappear {
+            Task { await model.cancelShortcutRecording(client: client) }
+        }
+    }
+}

@@ -194,12 +194,23 @@ final class NotchPanelController {
     private var lastPanelFrame: NSRect?
     private(set) var visible = false
 
-    init(state: HudState, client: ControlApiClient) {
+    init(
+        state: HudState,
+        client: ControlApiClient,
+        onOpenWindow: (@MainActor (String) -> Void)? = nil
+    ) {
         let chrome = NotchChrome()
         self.chrome = chrome
         let size = NotchLayout.compactSize
         panel = NonActivatingPanel(contentRect: NSRect(origin: .zero, size: size))
-        hosting = NSHostingView(rootView: NotchHudView(state: state, client: client, chrome: chrome))
+        hosting = NSHostingView(
+            rootView: NotchHudView(
+                state: state,
+                client: client,
+                chrome: chrome,
+                onOpenWindow: onOpenWindow
+            )
+        )
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor

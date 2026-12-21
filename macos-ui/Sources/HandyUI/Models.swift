@@ -9,13 +9,23 @@ enum HandyJSON {
 
 // MARK: - Discovery (`control_api.json`)
 
-/// Matches `control_api::Discovery` written to `control_api.json`.
+/// Matches `control_api::Discovery` written to `control_api.json` and
+/// `control_api::ui_ipc::Discovery` written to `ui_ipc.json` (`mcp_url` is
+/// absent from the private UI IPC discovery file).
 struct ControlDiscovery: Codable, Equatable, Sendable {
     var url: String
     var mcpUrl: String
     var token: String
     var pid: UInt32
     var version: String
+
+    init(url: String, mcpUrl: String = "", token: String, pid: UInt32, version: String) {
+        self.url = url
+        self.mcpUrl = mcpUrl
+        self.token = token
+        self.pid = pid
+        self.version = version
+    }
 
     enum CodingKeys: String, CodingKey {
         case url
@@ -24,6 +34,22 @@ struct ControlDiscovery: Codable, Equatable, Sendable {
         case pid
         case version
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(String.self, forKey: .url)
+        mcpUrl = try container.decodeIfPresent(String.self, forKey: .mcpUrl) ?? ""
+        token = try container.decode(String.self, forKey: .token)
+        pid = try container.decode(UInt32.self, forKey: .pid)
+        version = try container.decode(String.self, forKey: .version)
+    }
+}
+
+/// Durable request from the backend to open the native main window. Survives
+/// SSE reconnects until `POST /v1/ui/window-ack` clears the matching `id`.
+struct WindowRequest: Codable, Equatable, Sendable, Identifiable {
+    var id: UInt64
+    var target: String
 }
 
 // MARK: - Event bus (`events.rs` + SSE `mic_level`)
@@ -80,6 +106,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
     var hermesPendingCount: Int
     var hermesApprovalId: String?
     var hermesSummary: String?
+    var pendingWindowRequest: WindowRequest?
 
     static func idle(instanceId: String = "") -> UiSnapshot {
         UiSnapshot(
@@ -107,7 +134,8 @@ struct UiSnapshot: Codable, Equatable, Sendable {
             voiceStatus: nil,
             hermesPendingCount: 0,
             hermesApprovalId: nil,
-            hermesSummary: nil
+            hermesSummary: nil,
+            pendingWindowRequest: nil
         )
     }
 
@@ -137,6 +165,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
         case hermesPendingCount = "hermes_pending_count"
         case hermesApprovalId = "hermes_approval_id"
         case hermesSummary = "hermes_summary"
+        case pendingWindowRequest = "pending_window_request"
     }
 }
 
@@ -153,6 +182,11 @@ enum UiEvent: Equatable, Sendable {
     case voiceState(active: Bool, mode: String, paused: Bool, speaking: Bool, status: String?)
     case hermesApproval(pendingCount: Int, approvalId: String?, summary: String?)
     case settingsChanged
+    case openWindow(id: UInt64, target: String)
+    case historyChanged
+    case noticesChanged
+    case voiceUiChanged
+    case modelDownloadProgress(modelId: String, progress: Float, status: String)
 
     var typeName: String {
         switch self {
@@ -167,6 +201,11 @@ enum UiEvent: Equatable, Sendable {
         case .voiceState: return "voice_state"
         case .hermesApproval: return "hermes_approval"
         case .settingsChanged: return "settings_changed"
+        case .openWindow: return "open_window"
+        case .historyChanged: return "history_changed"
+        case .noticesChanged: return "notices_changed"
+        case .voiceUiChanged: return "voice_ui_changed"
+        case .modelDownloadProgress: return "model_download_progress"
         }
     }
 }
@@ -195,6 +234,10 @@ extension UiEvent: Codable {
         case pendingCount = "pending_count"
         case approvalId = "approval_id"
         case summary
+        case id
+        case target
+        case modelId = "model_id"
+        case progress
     }
 
     init(from decoder: Decoder) throws {
@@ -252,6 +295,23 @@ extension UiEvent: Codable {
             )
         case "settings_changed":
             self = .settingsChanged
+        case "open_window":
+            self = .openWindow(
+                id: try container.decode(UInt64.self, forKey: .id),
+                target: try container.decode(String.self, forKey: .target)
+            )
+        case "history_changed":
+            self = .historyChanged
+        case "notices_changed":
+            self = .noticesChanged
+        case "voice_ui_changed":
+            self = .voiceUiChanged
+        case "model_download_progress":
+            self = .modelDownloadProgress(
+                modelId: try container.decode(String.self, forKey: .modelId),
+                progress: try container.decode(Float.self, forKey: .progress),
+                status: try container.decode(String.self, forKey: .status)
+            )
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -303,6 +363,15 @@ extension UiEvent: Codable {
             try container.encodeIfPresent(summary, forKey: .summary)
         case .settingsChanged:
             break
+        case .openWindow(let id, let target):
+            try container.encode(id, forKey: .id)
+            try container.encode(target, forKey: .target)
+        case .historyChanged, .noticesChanged, .voiceUiChanged:
+            break
+        case .modelDownloadProgress(let modelId, let progress, let status):
+            try container.encode(modelId, forKey: .modelId)
+            try container.encode(progress, forKey: .progress)
+            try container.encode(status, forKey: .status)
         }
     }
 }
@@ -528,7 +597,8 @@ enum NoticeTitles {
     }
 }
 
-/// Subset of `GET /v1/settings` used by the menu bar and HUD. Extra keys are ignored.
+/// Subset of `GET /v1/settings` used by the menu bar, HUD, and native main
+/// window. Extra keys are ignored.
 struct SettingsPayload: Codable, Equatable, Sendable {
     var selectedModel: String?
     var selectedLanguage: String?
@@ -537,6 +607,20 @@ struct SettingsPayload: Codable, Equatable, Sendable {
     var appProfiles: [AppProfile]?
     var overlayPosition: String?
     var overlayStyle: String?
+    var hudRenderer: String?
+    var selectedMicrophone: String?
+    var selectedOutputDevice: String?
+    var clamshellMicrophone: String?
+    var alwaysOnMicrophone: Bool?
+    var muteWhileRecording: Bool?
+    var audioFeedback: Bool?
+    var translateToEnglish: Bool?
+    var shortcutActivation: String?
+    var autoSubmit: Bool?
+    var startHidden: Bool?
+    var autostartEnabled: Bool?
+    var lazyMainWindow: Bool?
+    var bindings: [String: ShortcutBindingInfo]?
 
     enum CodingKeys: String, CodingKey {
         case selectedModel = "selected_model"
@@ -546,6 +630,20 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case appProfiles = "app_profiles"
         case overlayPosition = "overlay_position"
         case overlayStyle = "overlay_style"
+        case hudRenderer = "hud_renderer"
+        case selectedMicrophone = "selected_microphone"
+        case selectedOutputDevice = "selected_output_device"
+        case clamshellMicrophone = "clamshell_microphone"
+        case alwaysOnMicrophone = "always_on_microphone"
+        case muteWhileRecording = "mute_while_recording"
+        case audioFeedback = "audio_feedback"
+        case translateToEnglish = "translate_to_english"
+        case shortcutActivation = "shortcut_activation"
+        case autoSubmit = "auto_submit"
+        case startHidden = "start_hidden"
+        case autostartEnabled = "autostart_enabled"
+        case lazyMainWindow = "lazy_main_window"
+        case bindings
     }
 }
 
@@ -607,11 +705,114 @@ struct SelectModelResponse: Codable, Equatable, Sendable {
     }
 }
 
-struct SettingsPatch: Codable, Equatable, Sendable {
-    var postProcessEnabled: Bool?
+/// A single JSON value inside a settings merge patch. `.null` clears an
+/// optional device field (Rust treats `null` as "default").
+enum SettingsPatchValue: Encodable, Equatable, Sendable {
+    case string(String)
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case null
 
-    enum CodingKeys: String, CodingKey {
-        case postProcessEnabled = "post_process_enabled"
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        case .double(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+}
+
+private struct SettingsDynamicKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+
+    init(_ string: String) { stringValue = string }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+}
+
+/// JSON merge patch for `PATCH /v1/settings`. Backed by a dictionary so
+/// explicit `null` values are serialized instead of being omitted.
+struct SettingsPatch: Encodable, Equatable, Sendable {
+    private(set) var fields: [String: SettingsPatchValue]
+
+    init(_ fields: [String: SettingsPatchValue] = [:]) {
+        self.fields = fields
+    }
+
+    init(postProcessEnabled: Bool) {
+        self.fields = ["post_process_enabled": .bool(postProcessEnabled)]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: SettingsDynamicKey.self)
+        for key in fields.keys.sorted() {
+            guard let value = fields[key] else { continue }
+            try container.encode(value, forKey: SettingsDynamicKey(key))
+        }
+    }
+
+    /// Optimistically apply the patch to a cached payload so controls do not
+    /// flicker while the PATCH request is in flight.
+    func applying(to current: SettingsPayload) -> SettingsPayload {
+        var next = current
+        for (key, value) in fields {
+            switch key {
+            case "selected_model":
+                next.selectedModel = value.stringValue
+            case "selected_language":
+                next.selectedLanguage = value.stringValue
+            case "post_process_enabled":
+                next.postProcessEnabled = value.boolValue
+            case "overlay_position":
+                next.overlayPosition = value.stringValue
+            case "overlay_style":
+                next.overlayStyle = value.stringValue
+            case "hud_renderer":
+                next.hudRenderer = value.stringValue
+            case "selected_microphone":
+                next.selectedMicrophone = value.stringValue
+            case "selected_output_device":
+                next.selectedOutputDevice = value.stringValue
+            case "clamshell_microphone":
+                next.clamshellMicrophone = value.stringValue
+            case "always_on_microphone":
+                next.alwaysOnMicrophone = value.boolValue
+            case "mute_while_recording":
+                next.muteWhileRecording = value.boolValue
+            case "audio_feedback":
+                next.audioFeedback = value.boolValue
+            case "translate_to_english":
+                next.translateToEnglish = value.boolValue
+            case "shortcut_activation":
+                next.shortcutActivation = value.stringValue
+            case "auto_submit":
+                next.autoSubmit = value.boolValue
+            case "start_hidden":
+                next.startHidden = value.boolValue
+            case "autostart_enabled":
+                next.autostartEnabled = value.boolValue
+            case "lazy_main_window":
+                next.lazyMainWindow = value.boolValue
+            default:
+                break
+            }
+        }
+        return next
     }
 }
 
@@ -658,4 +859,133 @@ struct ActiveAppResponse: Codable, Equatable, Sendable {
         case appName = "app_name"
         case matchedProfileId = "matched_profile_id"
     }
+}
+
+// MARK: - Native main window payloads
+
+struct AudioDeviceInfo: Codable, Equatable, Sendable, Identifiable {
+    var index: String
+    var name: String
+    var isDefault: Bool
+
+    var id: String { index }
+
+    enum CodingKeys: String, CodingKey {
+        case index
+        case name
+        case isDefault = "is_default"
+    }
+}
+
+struct AudioDevicesResponse: Codable, Equatable, Sendable {
+    var microphones: [AudioDeviceInfo]
+    var outputDevices: [AudioDeviceInfo]
+    var selectedMicrophone: String
+    var selectedOutputDevice: String
+    var clamshellMicrophone: String
+    var selectedChannel: UInt16?
+    var channels: UInt16?
+
+    enum CodingKeys: String, CodingKey {
+        case microphones
+        case outputDevices = "output_devices"
+        case selectedMicrophone = "selected_microphone"
+        case selectedOutputDevice = "selected_output_device"
+        case clamshellMicrophone = "clamshell_microphone"
+        case selectedChannel = "selected_channel"
+        case channels
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        microphones = try container.decodeIfPresent([AudioDeviceInfo].self, forKey: .microphones) ?? []
+        outputDevices = try container.decodeIfPresent([AudioDeviceInfo].self, forKey: .outputDevices) ?? []
+        selectedMicrophone = try container.decodeIfPresent(String.self, forKey: .selectedMicrophone) ?? "default"
+        selectedOutputDevice = try container.decodeIfPresent(String.self, forKey: .selectedOutputDevice) ?? "default"
+        clamshellMicrophone = try container.decodeIfPresent(String.self, forKey: .clamshellMicrophone) ?? "default"
+        selectedChannel = try container.decodeIfPresent(UInt16.self, forKey: .selectedChannel)
+        channels = try container.decodeIfPresent(UInt16.self, forKey: .channels)
+    }
+}
+
+struct TestSoundRequest: Codable, Equatable, Sendable {
+    var kind: String
+}
+
+struct HistorySaveRequest: Codable, Equatable, Sendable {
+    var saved: Bool
+}
+
+struct HistorySaveResponse: Codable, Equatable, Sendable {
+    var id: Int64
+    var saved: Bool
+}
+
+struct HistoryAudioPathResponse: Codable, Equatable, Sendable {
+    var path: String
+}
+
+struct TranscribeFileRequest: Codable, Equatable, Sendable {
+    var path: String
+}
+
+struct DownloadModelResponse: Codable, Equatable, Sendable {
+    var modelId: String
+    var queued: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+        case queued
+    }
+}
+
+struct ShortcutBindingInfo: Codable, Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var description: String
+    var defaultBinding: String
+    var currentBinding: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case defaultBinding = "default_binding"
+        case currentBinding = "current_binding"
+    }
+}
+
+struct BindingResponse: Codable, Equatable, Sendable {
+    var success: Bool
+    var binding: ShortcutBindingInfo?
+    var error: String?
+}
+
+struct ShortcutChangeRequest: Codable, Equatable, Sendable {
+    var id: String
+    var binding: String
+}
+
+struct ShortcutIdRequest: Codable, Equatable, Sendable {
+    var id: String
+}
+
+struct ShortcutSuspendRequest: Codable, Equatable, Sendable {
+    var id: String
+    var timeoutSecs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case timeoutSecs = "timeout_secs"
+    }
+}
+
+struct WindowAckRequest: Codable, Equatable, Sendable {
+    var id: UInt64
+}
+
+struct WindowAckResponse: Codable, Equatable, Sendable {
+    var ok: Bool
+    var cleared: Bool?
+    var id: UInt64?
 }
