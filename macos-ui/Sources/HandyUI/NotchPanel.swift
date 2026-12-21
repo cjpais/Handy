@@ -40,12 +40,19 @@ final class NotchChrome {
 @MainActor
 enum NotchLayout {
     static let compactSize = NSSize(width: 196, height: 40)
+    static let compactBadgeSize = NSSize(width: 268, height: 40)
     static let workingSize = NSSize(width: 228, height: 40)
-    static let liveSize = NSSize(width: 400, height: 118)
+    static let liveWidth: CGFloat = 400
+    static let liveMaxHeight: CGFloat = 160
+    static let liveMinHeight: CGFloat = 76
     static let voiceSize = NSSize(width: 304, height: 56)
-    static let noticeSize = NSSize(width: 260, height: 40)
+    static let noticeSize = NSSize(width: 280, height: 40)
     static let externalTopGap: CGFloat = 10
+    static let externalBottomGap: CGFloat = 12
     static let fadeDuration: TimeInterval = 0.22
+    static let controlRowHeight: CGFloat = 40
+    static let previewLineHeight: CGFloat = 20
+    static let translationLineHeight: CGFloat = 17
 
     static func hasHardwareNotch(_ screen: NSScreen) -> Bool {
         if screen.safeAreaInsets.top > 0 { return true }
@@ -73,6 +80,45 @@ enum NotchLayout {
         return NSScreen.main ?? NSScreen.screens[0]
     }
 
+    static func estimatedLineCount(_ text: String, charsPerLine: Int) -> Int {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let width = max(charsPerLine, 1)
+        return trimmed.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { total, line in
+            total + max(1, Int(ceil(Double(line.count) / Double(width))))
+        }
+    }
+
+    /// Compact for one line of live text; grows with content up to `liveMaxHeight`.
+    static func livePanelHeight(
+        preview: String,
+        translated: String,
+        noticeDetail: String?,
+        hasBadges: Bool
+    ) -> CGFloat {
+        let previewLines = estimatedLineCount(preview, charsPerLine: 44)
+        let translationLines = estimatedLineCount(translated, charsPerLine: 48)
+        var textHeight: CGFloat = 20
+        if previewLines > 0 {
+            textHeight += CGFloat(previewLines) * previewLineHeight
+        }
+        if translationLines > 0 {
+            textHeight += 4 + CGFloat(translationLines) * translationLineHeight
+        }
+        if let noticeDetail, !noticeDetail.isEmpty {
+            textHeight += 4 + 16
+        }
+        if hasBadges {
+            textHeight += 16
+        }
+        let height = controlRowHeight + textHeight
+        return min(liveMaxHeight, max(liveMinHeight, height))
+    }
+
+    static func livePanelOverflows(height: CGFloat) -> Bool {
+        height >= liveMaxHeight - 0.5
+    }
+
     static func hudSize(for state: HudState) -> NSSize {
         if state.snapshot.voiceActive { return voiceSize }
         if state.snapshot.secureInput { return compactSize }
@@ -83,27 +129,53 @@ enum NotchLayout {
             return workingSize
         }
         if !state.previewText.isEmpty || !state.translatedText.isEmpty || state.noticeVisible {
-            return liveSize
+            let height = livePanelHeight(
+                preview: state.previewText,
+                translated: state.translatedText,
+                noticeDetail: state.snapshot.noticeDetail,
+                hasBadges: !state.modeBadgeLabels.isEmpty
+            )
+            return NSSize(width: liveWidth, height: height)
         }
         if state.isRecordingLike {
-            return compactSize
+            return state.modeBadgeLabels.isEmpty ? compactSize : compactBadgeSize
         }
         return compactSize
     }
 
-    static func panelFrame(size: NSSize, screen: NSScreen, hasNotch: Bool) -> NSRect {
+    static func panelOriginY(
+        height: CGFloat,
+        screenFrame: NSRect,
+        visibleFrame: NSRect,
+        hasNotch: Bool,
+        overlayPosition: OverlayPlacement
+    ) -> CGFloat {
+        if hasNotch {
+            return screenFrame.maxY - height
+        }
+        if overlayPosition == .bottom {
+            return visibleFrame.minY + externalBottomGap
+        }
+        return visibleFrame.maxY - height - externalTopGap
+    }
+
+    static func panelFrame(
+        size: NSSize,
+        screen: NSScreen,
+        hasNotch: Bool,
+        overlayPosition: OverlayPlacement
+    ) -> NSRect {
         let inset = hasNotch ? notchInset(for: screen) : 0
         let width = size.width
         let height = size.height + inset
         let x = screen.frame.midX - width / 2
-        let y: CGFloat
-        if hasNotch {
-            // Pin to the top of the display; the extra inset is the chin
-            // below the camera housing so controls stay unobscured.
-            y = screen.frame.maxY - height
-        } else {
-            y = screen.visibleFrame.maxY - height - externalTopGap
-        }
+        let y = panelOriginY(
+            height: height,
+            screenFrame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            hasNotch: hasNotch,
+            overlayPosition: overlayPosition
+        )
         return NSRect(x: x, y: y, width: width, height: height)
     }
 }
@@ -171,8 +243,14 @@ final class NotchPanelController {
         if chrome.notchInset != inset {
             chrome.notchInset = inset
         }
+        panel.hasShadow = !hasNotch
         let size = NotchLayout.hudSize(for: state)
-        let frame = NotchLayout.panelFrame(size: size, screen: screen, hasNotch: hasNotch)
+        let frame = NotchLayout.panelFrame(
+            size: size,
+            screen: screen,
+            hasNotch: hasNotch,
+            overlayPosition: state.overlayPosition
+        )
         lastScreenFrame = screen.frame
         guard lastPanelFrame != frame else { return }
         lastPanelFrame = frame

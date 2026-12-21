@@ -538,7 +538,9 @@
         "output": "Keluaran",
         "transcription": "Transkripsi",
         "history": "Riwayat",
-        "experimental": "Eksperimental"
+        "experimental": "Eksperimental",
+        "hudWindow": "HUD & Jendela",
+        "nativeEditor": "Editor Rust Native"
       },
       "experimentalToggle": {
         "label": "Fitur Eksperimental",
@@ -694,6 +696,28 @@
           "simplified": "Sederhana",
           "traditionalTw": "Tradisional (Taiwan)",
           "traditionalHk": "Tradisional (Hong Kong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Perender HUD",
+        "description": "Pilih cara Handy menggambar HUD rekaman. HUD macOS native menggunakan helper SwiftUI dan kembali ke overlay WebView jika berhenti.",
+        "options": {
+          "webview": "Overlay WebView",
+          "nativeHud": "HUD macOS Native"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Jendela Utama Lambat",
+        "description": "Biarkan WebView Pengaturan tidak dimuat sampai jendela pertama kali dibuka. Berlaku saat peluncuran berikutnya."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Editor Rust Native",
+          "description": "Jalankan editor lokal dan hook transkripsi di dalam proses Rust alih-alih sidecar LocalEditor Python."
+        },
+        "compatPort": {
+          "title": "Port Kompatibilitas",
+          "description": "Port loopback untuk listener kompatibilitas Glasshouse. Atur ke 0 untuk menonaktifkannya."
         }
       }
     },

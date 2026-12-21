@@ -538,7 +538,9 @@
         "output": "Çıktı",
         "transcription": "Transkripsiyon",
         "history": "Geçmiş",
-        "experimental": "Deneysel"
+        "experimental": "Deneysel",
+        "hudWindow": "HUD ve Pencere",
+        "nativeEditor": "Yerel Rust Düzenleyicisi"
       },
       "experimentalToggle": {
         "label": "Deneysel Özellikler",
@@ -694,6 +696,28 @@
           "simplified": "Basitleştirilmiş",
           "traditionalTw": "Geleneksel (Tayvan)",
           "traditionalHk": "Geleneksel (Hong Kong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD Oluşturucu",
+        "description": "Handy'nin kayıt HUD'unu nasıl çizeceğini seçin. Yerel macOS HUD'u SwiftUI yardımcısını kullanır ve durursa WebView katmanına geri döner.",
+        "options": {
+          "webview": "WebView Katmanı",
+          "nativeHud": "Yerel macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Tembel Ana Pencere",
+        "description": "Ayarlar WebView'ını pencere ilk kez açılana kadar yüklemeden tutun. Bir sonraki başlatmada geçerli olur."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Yerel Rust Düzenleyicisi",
+          "description": "Yerel düzenleyiciyi ve transkripsiyon kancalarını Python LocalEditor yardımcı süreci yerine Rust süreci içinde çalıştırın."
+        },
+        "compatPort": {
+          "title": "Uyumluluk Bağlantı Noktası",
+          "description": "Glasshouse uyumluluk dinleyicisi için geri döngü bağlantı noktası. Devre dışı bırakmak için 0 olarak ayarlayın."
         }
       }
     },

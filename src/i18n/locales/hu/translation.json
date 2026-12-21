@@ -538,7 +538,9 @@
         "output": "Kimenet",
         "transcription": "Átírás",
         "history": "Előzmények",
-        "experimental": "Kísérleti"
+        "experimental": "Kísérleti",
+        "hudWindow": "HUD és ablak",
+        "nativeEditor": "Natív Rust szerkesztő"
       },
       "experimentalToggle": {
         "label": "Kísérleti funkciók",
@@ -694,6 +696,28 @@
           "simplified": "Egyszerűsített",
           "traditionalTw": "Hagyományos (Tajvan)",
           "traditionalHk": "Hagyományos (Hongkong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD-megjelenítő",
+        "description": "Válaszd ki, hogyan rajzolja a Handy a felvételi HUD-ot. A natív macOS HUD a SwiftUI segédprogramot használja, és leállás esetén visszatér a WebView overlayhez.",
+        "options": {
+          "webview": "WebView overlay",
+          "nativeHud": "Natív macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Késleltetett főablak",
+        "description": "A beállítások WebView csak az ablak első megnyitásakor töltődjön be. A következő indításkor lép érvénybe."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Natív Rust szerkesztő",
+          "description": "A helyi szerkesztő és az átírási hookok futtatása a Rust folyamaton belül a Python LocalEditor sidecar helyett."
+        },
+        "compatPort": {
+          "title": "Kompatibilitási port",
+          "description": "Loopback port a Glasshouse kompatibilitási figyelőjéhez. Állítsd 0-ra a letiltáshoz."
         }
       }
     },

@@ -538,7 +538,9 @@
         "output": "เอาต์พุต",
         "transcription": "การถอดเสียง",
         "history": "ประวัติ",
-        "experimental": "ฟีเจอร์ทดลอง"
+        "experimental": "ฟีเจอร์ทดลอง",
+        "hudWindow": "HUD และหน้าต่าง",
+        "nativeEditor": "ตัวแก้ไข Rust แบบเนทีฟ"
       },
       "experimentalToggle": {
         "label": "ฟีเจอร์ทดลอง",
@@ -694,6 +696,28 @@
           "simplified": "จีนตัวย่อ",
           "traditionalTw": "จีนตัวเต็ม (ไต้หวัน)",
           "traditionalHk": "จีนตัวเต็ม (ฮ่องกง)"
+        }
+      },
+      "hudRenderer": {
+        "title": "ตัวเรนเดอร์ HUD",
+        "description": "เลือกวิธีที่ Handy วาด HUD การบันทึก HUD macOS แบบเนทีฟใช้ตัวช่วย SwiftUI และจะกลับไปใช้ WebView overlay หากหยุดทำงาน",
+        "options": {
+          "webview": "WebView overlay",
+          "nativeHud": "HUD macOS แบบเนทีฟ"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "หน้าต่างหลักแบบโหลดช้า",
+        "description": "ไม่โหลด WebView การตั้งค่าจนกว่าจะเปิดหน้าต่างครั้งแรก มีผลในการเปิดใช้งานครั้งถัดไป"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "ตัวแก้ไข Rust แบบเนทีฟ",
+          "description": "รันตัวแก้ไขภายในและฮุกถอดเสียงภายในกระบวนการ Rust แทนที่ Python LocalEditor sidecar"
+        },
+        "compatPort": {
+          "title": "พอร์ตความเข้ากันได้",
+          "description": "พอร์ต loopback สำหรับตัวรับฟังความเข้ากันได้ของ Glasshouse ตั้งเป็น 0 เพื่อปิดใช้งาน"
         }
       }
     },

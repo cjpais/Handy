@@ -538,7 +538,9 @@
         "output": "出力",
         "transcription": "文字起こし",
         "history": "履歴",
-        "experimental": "実験的"
+        "experimental": "実験的",
+        "hudWindow": "HUD とウィンドウ",
+        "nativeEditor": "ネイティブ Rust エディター"
       },
       "experimentalToggle": {
         "label": "実験的な機能",
@@ -694,6 +696,28 @@
           "simplified": "簡体字",
           "traditionalTw": "繁体字 (台湾)",
           "traditionalHk": "繁体字 (香港)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD レンダラー",
+        "description": "Handy が録音 HUD を描画する方法を選択します。ネイティブ macOS HUD は SwiftUI ヘルパーを使用し、停止すると WebView オーバーレイにフォールバックします。",
+        "options": {
+          "webview": "WebView オーバーレイ",
+          "nativeHud": "ネイティブ macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "遅延メインウィンドウ",
+        "description": "ウィンドウを初めて開くまで設定 WebView を読み込みません。次回の起動時に有効になります。"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "ネイティブ Rust エディター",
+          "description": "Python の LocalEditor サイドカーではなく、ローカルエディターと文字起こしフックを Rust プロセス内で実行します。"
+        },
+        "compatPort": {
+          "title": "互換ポート",
+          "description": "Glasshouse 互換リスナーのループバックポート。無効にするには 0 に設定します。"
         }
       }
     },

@@ -538,7 +538,9 @@
         "output": "الإخراج",
         "transcription": "التفريغ الصوتي",
         "history": "السجل",
-        "experimental": "تجريبي"
+        "experimental": "تجريبي",
+        "hudWindow": "واجهة HUD والنافذة",
+        "nativeEditor": "محرر Rust الأصلي"
       },
       "experimentalToggle": {
         "label": "الميزات التجريبية",
@@ -694,6 +696,28 @@
           "simplified": "مبسطة",
           "traditionalTw": "تقليدية (تايوان)",
           "traditionalHk": "تقليدية (هونغ كونغ)"
+        }
+      },
+      "hudRenderer": {
+        "title": "عارض HUD",
+        "description": "اختر كيفية رسم Handy لواجهة HUD أثناء التسجيل. يستخدم HUD macOS الأصلي مساعد SwiftUI ويعود إلى تراكب WebView إذا توقف.",
+        "options": {
+          "webview": "تراكب WebView",
+          "nativeHud": "HUD macOS الأصلي"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "النافذة الرئيسية المؤجلة",
+        "description": "أبقِ WebView الخاص بالإعدادات غير محمّل حتى تُفتح النافذة لأول مرة. يسري عند التشغيل التالي."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "محرر Rust الأصلي",
+          "description": "شغّل المحرر المحلي وخطافات النسخ داخل عملية Rust بدلاً من خادم LocalEditor بلغة Python."
+        },
+        "compatPort": {
+          "title": "منفذ التوافق",
+          "description": "منفذ استرجاع لمستمع توافق Glasshouse. اضبطه على 0 لتعطيله."
         }
       }
     },

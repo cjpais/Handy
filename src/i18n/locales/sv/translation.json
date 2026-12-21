@@ -538,7 +538,9 @@
         "output": "Utmatning",
         "transcription": "Transkription",
         "history": "Historik",
-        "experimental": "Experimentellt"
+        "experimental": "Experimentellt",
+        "hudWindow": "HUD och fönster",
+        "nativeEditor": "Inbyggd Rust-redigerare"
       },
       "experimentalToggle": {
         "label": "Experimentella funktioner",
@@ -694,6 +696,28 @@
           "simplified": "Förenklad",
           "traditionalTw": "Traditionell (Taiwan)",
           "traditionalHk": "Traditionell (Hongkong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD-renderare",
+        "description": "Välj hur Handy ritar inspelnings-HUD:en. Den inbyggda macOS-HUD:en använder SwiftUI-hjälparen och faller tillbaka till WebView-overlägget om den stannar.",
+        "options": {
+          "webview": "WebView-överlägg",
+          "nativeHud": "Inbyggd macOS-HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Lazy huvudfönster",
+        "description": "Håll inställningarnas WebView oinläst tills fönstret öppnas första gången. Gäller vid nästa start."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Inbyggd Rust-redigerare",
+          "description": "Kör den lokala redigeraren och transkriberingskrokarna i Rust-processen i stället för Python-sidecaren LocalEditor."
+        },
+        "compatPort": {
+          "title": "Kompatibilitetsport",
+          "description": "Loopback-port för Glasshouse-kompatibilitetslyssnaren. Ställ in på 0 för att inaktivera den."
         }
       }
     },

@@ -229,6 +229,20 @@ struct EventDecodingTests {
         )
         #expect(active.matchedProfileId == "dev-ide")
         #expect(active.appName == "Xcode")
+
+        let settings = try decoder.decode(
+            SettingsPayload.self,
+            from: Data(#"{"selected_model":"small","overlay_position":"bottom","overlay_style":"none"}"#.utf8)
+        )
+        #expect(settings.overlayPosition == "bottom")
+        #expect(settings.overlayStyle == "none")
+        #expect(OverlayPlacement.parse(settings.overlayPosition) == .bottom)
+        #expect(OverlayPlacement.parse(nil) == .top)
+        #expect(OverlayPlacement.parse("top") == .top)
+        #expect(OverlayStyleSetting.parse(settings.overlayStyle) == "none")
+        #expect(OverlayStyleSetting.parse(nil) == OverlayStyleSetting.default)
+        #expect(OverlayStyleSetting.hidesDictationHud("none"))
+        #expect(!OverlayStyleSetting.hidesDictationHud("live"))
     }
 
     @Test func sseParserReadsNamedSnapshotAndMicLevel() {

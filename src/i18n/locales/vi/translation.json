@@ -538,7 +538,9 @@
         "output": "Đầu ra",
         "transcription": "Chuyển đổi",
         "history": "Lịch sử",
-        "experimental": "Thử nghiệm"
+        "experimental": "Thử nghiệm",
+        "hudWindow": "HUD & Cửa sổ",
+        "nativeEditor": "Trình chỉnh sửa Rust gốc"
       },
       "experimentalToggle": {
         "label": "Tính năng thử nghiệm",
@@ -694,6 +696,28 @@
           "simplified": "Giản thể",
           "traditionalTw": "Phồn thể (Đài Loan)",
           "traditionalHk": "Phồn thể (Hồng Kông)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Trình kết xuất HUD",
+        "description": "Chọn cách Handy vẽ HUD ghi âm. HUD macOS gốc dùng trình trợ giúp SwiftUI và quay lại lớp phủ WebView nếu dừng.",
+        "options": {
+          "webview": "Lớp phủ WebView",
+          "nativeHud": "HUD macOS gốc"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Cửa sổ chính tải lười",
+        "description": "Giữ WebView Cài đặt chưa tải cho đến khi cửa sổ được mở lần đầu. Có hiệu lực từ lần khởi chạy tiếp theo."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Trình chỉnh sửa Rust gốc",
+          "description": "Chạy trình chỉnh sửa cục bộ và hook phiên âm trong tiến trình Rust thay vì sidecar LocalEditor bằng Python."
+        },
+        "compatPort": {
+          "title": "Cổng tương thích",
+          "description": "Cổng loopback cho trình lắng nghe tương thích Glasshouse. Đặt thành 0 để tắt."
         }
       }
     },

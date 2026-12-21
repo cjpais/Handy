@@ -538,7 +538,9 @@
         "output": "Արդյունք",
         "transcription": "Տառադարձում",
         "history": "Պատմություն",
-        "experimental": "Փորձարարական"
+        "experimental": "Փորձարարական",
+        "hudWindow": "HUD և պատուհան",
+        "nativeEditor": "Rust-ի բնիկ խմբագրիչ"
       },
       "experimentalToggle": {
         "label": "Փորձարարական հնարավորություններ",
@@ -694,6 +696,28 @@
           "simplified": "Պարզեցված",
           "traditionalTw": "Ավանդական (Թայվան)",
           "traditionalHk": "Ավանդական (Հոնկոնգ)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD արտապատկերիչ",
+        "description": "Ընտրեք, թե ինչպես Handy-ն նկարի ձայնագրման HUD-ը։ macOS-ի բնիկ HUD-ը օգտագործում է SwiftUI օգնականը և կանգ առնելու դեպքում վերադառնում է WebView overlay-ին։",
+        "options": {
+          "webview": "WebView overlay",
+          "nativeHud": "macOS-ի բնիկ HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Ծուլացված հիմնական պատուհան",
+        "description": "Կարգավորումների WebView-ը չբեռնել, մինչև պատուհանը առաջին անգամ չբացվի։ Ուժի մեջ է մտնում հաջորդ գործարկումից։"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Rust-ի բնիկ խմբագրիչ",
+          "description": "Տեղական խմբագրիչը և տրանսկրիպցիայի hook-երը գործարկել Rust գործընթացում՝ Python LocalEditor sidecar-ի փոխարեն։"
+        },
+        "compatPort": {
+          "title": "Համատեղելիության պորտ",
+          "description": "Loopback պորտ Glasshouse համատեղելիության լսողի համար։ Անջատելու համար սահմանեք 0։"
         }
       }
     },

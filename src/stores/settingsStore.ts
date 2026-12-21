@@ -11,6 +11,7 @@ import type {
   ShortcutActivation,
   VadBackend,
   LanguageDetectionMode,
+  HudRenderer,
 } from "@/bindings";
 import { commands } from "@/bindings";
 import { notify } from "@/stores/noticeStore";
@@ -221,6 +222,14 @@ const settingUpdaters: {
     }
   },
   overlay_style: (value) => commands.changeOverlayStyleSetting(value as string),
+  hud_renderer: (value) =>
+    commands.changeHudRendererSetting(value as HudRenderer),
+  lazy_main_window: (value) =>
+    commands.changeLazyMainWindowSetting(value as boolean),
+  native_editor_enabled: (value) =>
+    commands.changeNativeEditorEnabledSetting(value as boolean),
+  native_editor_compat_port: (value) =>
+    commands.changeNativeEditorCompatPortSetting(value as number),
   vad_enabled: (value) => commands.changeVadEnabledSetting(value as boolean),
   long_form_chunking: (value) =>
     commands.changeLongFormChunkingSetting(value as boolean),

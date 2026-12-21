@@ -153,6 +153,10 @@ actor ControlApiClient {
         try await post("/v1/control/cancel", body: Optional<ToggleRequest>.none)
     }
 
+    func startConversation() async throws -> ConversationStatus {
+        try await post("/v1/voice/convo/start", body: Optional<ToggleRequest>.none)
+    }
+
     func pauseConversation() async throws -> ConversationStatus {
         try await post("/v1/voice/convo/pause", body: Optional<ToggleRequest>.none)
     }

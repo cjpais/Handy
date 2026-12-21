@@ -6,7 +6,7 @@ pub mod transcription;
 pub mod voice;
 
 use crate::settings::{
-    get_settings, update_checks_forced_disabled, write_settings, AppSettings, LogLevel,
+    get_settings, update_checks_forced_disabled, write_settings, AppSettings, HudRenderer, LogLevel,
 };
 use crate::utils::cancel_current_operation;
 use tauri::{AppHandle, Manager};
@@ -216,5 +216,50 @@ pub fn complete_onboarding(app: AppHandle) -> Result<(), String> {
     let mut settings = crate::settings::get_settings(&app);
     settings.onboarding_completed = true;
     crate::settings::write_settings(&app, settings);
+    Ok(())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn change_hud_renderer_setting(app: AppHandle, renderer: HudRenderer) -> Result<(), String> {
+    let mut settings = get_settings(&app);
+    settings.hud_renderer = renderer;
+    write_settings(&app, settings);
+    crate::hud_supervisor::reconcile(&app);
+    Ok(())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub fn change_lazy_main_window_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = get_settings(&app);
+    settings.lazy_main_window = enabled;
+    write_settings(&app, settings);
+    Ok(())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn change_native_editor_enabled_setting(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut settings = get_settings(&app);
+    settings.native_editor_enabled = enabled;
+    write_settings(&app, settings);
+    crate::editor::runtime::reconcile_from_app(&app).await;
+    Ok(())
+}
+
+#[specta::specta]
+#[tauri::command]
+pub async fn change_native_editor_compat_port_setting(
+    app: AppHandle,
+    port: u16,
+) -> Result<(), String> {
+    let mut settings = get_settings(&app);
+    settings.native_editor_compat_port = port;
+    write_settings(&app, settings);
+    crate::editor::runtime::reconcile_from_app(&app).await;
     Ok(())
 }

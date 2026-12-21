@@ -12,6 +12,8 @@ final class MenuBarModel {
     var activeApp: ActiveAppResponse?
     var lastError: String?
     var fetchesEnabled = true
+    var lastRefreshAt: Date?
+    var copiedHistoryId: Int64?
 
     var selectedModelId: String {
         settings?.selectedModel ?? status?.selectedModel ?? ""
@@ -25,6 +27,20 @@ final class MenuBarModel {
         guard let id = activeApp?.matchedProfileId, !id.isEmpty else { return nil }
         return profiles.first(where: { $0.id == id })?.name
             ?? settings?.appProfiles?.first(where: { $0.id == id })?.name
+    }
+
+    var isStale: Bool {
+        guard let lastRefreshAt else { return true }
+        return Date().timeIntervalSince(lastRefreshAt) > 5
+    }
+
+    func invalidate() {
+        lastRefreshAt = nil
+    }
+
+    func refreshIfStale(client: ControlApiClient) async {
+        guard isStale else { return }
+        await refresh(client: client)
     }
 
     func refresh(client: ControlApiClient) async {
@@ -43,6 +59,7 @@ final class MenuBarModel {
             self.settings = try await settings
             self.activeApp = try await activeApp
             lastError = nil
+            lastRefreshAt = Date()
         } catch {
             lastError = String(describing: error)
         }
@@ -55,39 +72,53 @@ struct MenuBarView: View {
     let client: ControlApiClient
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             statusRow
-            Divider()
-            Button(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation") {
-                Task {
-                    _ = try? await client.toggleDictation(postProcess: menu.postProcessEnabled)
-                    await menu.refresh(client: client)
-                }
+            if !hud.connected, let error = menu.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
             }
-            .disabled(!hud.connected)
 
-            if !menu.models.isEmpty {
-                Menu("Model") {
-                    ForEach(menu.models.filter(\.isDownloaded)) { model in
-                        Button {
-                            Task {
-                                _ = try? await client.selectModel(model.id)
-                                await menu.refresh(client: client)
-                            }
-                        } label: {
-                            if model.id == menu.selectedModelId {
-                                Text("✓ \(model.name)")
-                            } else {
-                                Text(model.name)
-                            }
-                        }
+            HStack(spacing: 8) {
+                Button(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation") {
+                    Task {
+                        _ = try? await client.toggleDictation(postProcess: menu.postProcessEnabled)
+                        await menu.refresh(client: client)
                     }
                 }
+                .disabled(!hud.connected)
+                Button(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode") {
+                    Task {
+                        if hud.snapshot.voiceActive {
+                            _ = try? await client.stopConversation()
+                        } else {
+                            _ = try? await client.startConversation()
+                        }
+                        await menu.refresh(client: client)
+                    }
+                }
+                .disabled(!hud.connected)
+            }
+
+            if !menu.models.isEmpty {
+                Picker("Model", selection: modelBinding) {
+                    ForEach(menu.models.filter(\.isDownloaded)) { model in
+                        Text(model.name).tag(model.id)
+                    }
+                }
+                .disabled(!hud.connected)
             }
 
             if let profile = hud.snapshot.profile ?? menu.activeProfileName {
-                Text("Profile: \(profile)")
-                    .foregroundStyle(.secondary)
+                Text(profile)
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
             }
 
             Toggle("Post-processing", isOn: postProcessBinding)
@@ -97,24 +128,43 @@ struct MenuBarView: View {
             if menu.history.isEmpty {
                 Text("No recent dictations")
                     .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
             } else {
                 ForEach(menu.history.prefix(8)) { entry in
-                    Button(historyLabel(entry)) {
-                        copy(entry.displayText)
+                    Button {
+                        copy(entry)
+                    } label: {
+                        HStack {
+                            Text(historyLabel(entry))
+                                .lineLimit(1)
+                            Spacer()
+                            if menu.copiedHistoryId == entry.id {
+                                Text("Copied")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
             Divider()
-            Button("Open Settings") {
-                Task { _ = try? await client.openWindow(target: "settings") }
-            }
-            Button("Open Voice Canvas") {
-                Task { _ = try? await client.openWindow(target: "voice-canvas") }
+            HStack {
+                Button("Open Settings") {
+                    Task { _ = try? await client.openWindow(target: "settings") }
+                }
+                Spacer()
+                Button("Open Voice Canvas") {
+                    Task { _ = try? await client.openWindow(target: "voice-canvas") }
+                }
             }
         }
+        .padding(12)
+        .frame(width: 300)
+        .preferredColorScheme(.dark)
         .task {
-            await menu.refresh(client: client)
+            await menu.refreshIfStale(client: client)
         }
     }
 
@@ -124,13 +174,26 @@ struct MenuBarView: View {
                 .fill(hud.connected ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
             Text(hud.connected ? "Handy connected" : "Handy offline")
+                .font(.system(size: 12, weight: .semibold))
             Spacer()
             if let phase = hud.menuPhaseLabel {
                 Text(phase)
                     .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
             }
         }
-        .padding(.vertical, 4)
+    }
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { menu.selectedModelId },
+            set: { modelId in
+                Task {
+                    _ = try? await client.selectModel(modelId)
+                    await menu.refresh(client: client)
+                }
+            }
+        )
     }
 
     private var postProcessBinding: Binding<Bool> {
@@ -152,9 +215,16 @@ struct MenuBarView: View {
         return String(text.prefix(41)) + "…"
     }
 
-    private func copy(_ text: String) {
+    private func copy(_ entry: HistoryEntry) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(entry.displayText, forType: .string)
+        menu.copiedHistoryId = entry.id
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if menu.copiedHistoryId == entry.id {
+                menu.copiedHistoryId = nil
+            }
+        }
     }
 }
 

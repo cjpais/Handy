@@ -538,7 +538,9 @@
         "output": "输出",
         "transcription": "转录",
         "history": "历史",
-        "experimental": "实验性"
+        "experimental": "实验性",
+        "hudWindow": "HUD 与窗口",
+        "nativeEditor": "原生 Rust 编辑器"
       },
       "experimentalToggle": {
         "label": "实验性功能",
@@ -694,6 +696,28 @@
           "simplified": "简体",
           "traditionalTw": "繁体（台湾）",
           "traditionalHk": "繁体（香港）"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD 渲染器",
+        "description": "选择 Handy 绘制录音 HUD 的方式。原生 macOS HUD 使用 SwiftUI 辅助程序，若其停止则回退到 WebView 覆盖层。",
+        "options": {
+          "webview": "WebView 覆盖层",
+          "nativeHud": "原生 macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "延迟主窗口",
+        "description": "在首次打开窗口前不加载设置 WebView。下次启动时生效。"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "原生 Rust 编辑器",
+          "description": "在 Rust 进程内运行本地编辑器和转录钩子，替代 Python LocalEditor 边车。"
+        },
+        "compatPort": {
+          "title": "兼容端口",
+          "description": "Glasshouse 兼容监听器的回环端口。设为 0 可禁用。"
         }
       }
     },

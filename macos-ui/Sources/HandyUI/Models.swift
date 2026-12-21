@@ -487,13 +487,56 @@ struct HistoryPage: Codable, Equatable, Sendable {
     }
 }
 
-/// Subset of `GET /v1/settings` used by the menu bar. Extra keys are ignored.
+/// Overlay placement from `GET /v1/settings`. Missing or unknown values
+/// default to `"top"` so external-monitor HUDs sit under the menu bar.
+enum OverlayPlacement: String, Equatable, Sendable {
+    case top
+    case bottom
+
+    static func parse(_ raw: String?) -> OverlayPlacement {
+        raw == "bottom" ? .bottom : .top
+    }
+}
+
+/// Human-readable overlay titles for `NoticeCode` values from `notices.rs`.
+enum NoticeTitles {
+    static func title(for code: String?) -> String {
+        switch code {
+        case "TranscriptionFailed": return "Transcription Failed"
+        case "PasteFailed": return "Failed to Paste Text"
+        case "PasteCopied": return "Text Copied for Manual Paste"
+        case "ReeditUnavailable": return "No Recent Dictation"
+        case "PasteBlockedElevated": return "Can't Paste into Admin Apps"
+        case "NoMicrophone": return "No Microphone Found"
+        case "MicrophoneSilent": return "Microphone Is Silent"
+        case "MicPermissionDenied": return "Microphone Access Denied"
+        case "RecordingFailed": return "Failed to Start Recording"
+        case "ModelLoadFailed": return "Failed to Load Model"
+        case "NoModelSelected": return "No Model Selected"
+        case "PostProcessFailed": return "Pasted Without Post-Processing"
+        case "FileTranscriptionFailed": return "File Transcription Failed"
+        case "FilePostProcessFailed": return "Transcribed Without Post-Processing"
+        case let value? where !value.isEmpty:
+            return value.replacingOccurrences(
+                of: "([a-z])([A-Z])",
+                with: "$1 $2",
+                options: .regularExpression
+            )
+        default:
+            return "Notice"
+        }
+    }
+}
+
+/// Subset of `GET /v1/settings` used by the menu bar and HUD. Extra keys are ignored.
 struct SettingsPayload: Codable, Equatable, Sendable {
     var selectedModel: String?
     var selectedLanguage: String?
     var postProcessEnabled: Bool?
     var appProfilesEnabled: Bool?
     var appProfiles: [AppProfile]?
+    var overlayPosition: String?
+    var overlayStyle: String?
 
     enum CodingKeys: String, CodingKey {
         case selectedModel = "selected_model"
@@ -501,6 +544,23 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case postProcessEnabled = "post_process_enabled"
         case appProfilesEnabled = "app_profiles_enabled"
         case appProfiles = "app_profiles"
+        case overlayPosition = "overlay_position"
+        case overlayStyle = "overlay_style"
+    }
+}
+
+/// Dictation HUD visibility from `GET /v1/settings`. Missing or unknown values
+/// default to `"live"` so the overlay stays visible until settings say `"none"`.
+enum OverlayStyleSetting {
+    static let `default` = "live"
+
+    static func parse(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return `default` }
+        return raw
+    }
+
+    static func hidesDictationHud(_ raw: String) -> Bool {
+        raw == "none"
     }
 }
 

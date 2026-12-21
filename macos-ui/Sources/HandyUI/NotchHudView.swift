@@ -8,16 +8,18 @@ struct NotchHudView: View {
     @Bindable var chrome: NotchChrome
 
     private let accent = Color(red: 0.949, green: 0.549, blue: 0.733)
-    private let surface = Color.black.opacity(0.82)
     private let hairline = Color.white.opacity(0.10)
     private let muted = Color.white.opacity(0.62)
-    private let faint = Color.white.opacity(0.40)
 
     var body: some View {
         Group {
-            if state.waveformAnimating {
+            if state.hudContent == .voice, state.voiceOrbAnimating {
+                TimelineView(.animation(minimumInterval: 1 / 45, paused: false)) { timeline in
+                    hud(orbDate: timeline.date)
+                }
+            } else if state.waveformAnimating {
                 TimelineView(.animation(minimumInterval: 1 / 90, paused: false)) { timeline in
-                    hud
+                    hud(orbDate: nil)
                         .onChange(of: timeline.date) { _, date in
                             state.tickWaveform(now: date.timeIntervalSinceReferenceDate)
                         }
@@ -26,19 +28,20 @@ struct NotchHudView: View {
                         }
                 }
             } else {
-                hud
+                hud(orbDate: nil)
             }
         }
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder
-    private var hud: some View {
+    private func hud(orbDate: Date?) -> some View {
         Group {
             switch state.hudContent {
             case .hidden:
                 EmptyView()
             case .voice:
-                voicePill
+                voicePill(orbDate: orbDate)
             case .secure:
                 securePill
             case .notice:
@@ -53,6 +56,17 @@ struct NotchHudView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: chrome.hasNotch ? .bottom : .center)
         .padding(.top, chrome.hasNotch ? chrome.notchInset : 0)
+        .background {
+            if chrome.hasNotch {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 18,
+                    bottomTrailingRadius: 18,
+                    topTrailingRadius: 0
+                )
+                .fill(Color.black)
+            }
+        }
     }
 
     private var recordingPill: some View {
@@ -62,6 +76,7 @@ struct NotchHudView: View {
                 .frame(width: 7, height: 7)
                 .shadow(color: accent.opacity(0.55), radius: 4)
             waveform
+            modeBadges
             cancelButton
         }
         .padding(.horizontal, 12)
@@ -86,8 +101,15 @@ struct NotchHudView: View {
     }
 
     private var livePanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            previewBlock
+        let height = NotchLayout.livePanelHeight(
+            preview: state.previewText,
+            translated: state.translatedText,
+            noticeDetail: state.snapshot.noticeDetail,
+            hasBadges: !state.modeBadgeLabels.isEmpty
+        )
+        let overflowing = NotchLayout.livePanelOverflows(height: height)
+        return VStack(alignment: .leading, spacing: 0) {
+            previewBlock(overflowing: overflowing)
             Divider().overlay(hairline)
             HStack(spacing: 8) {
                 if state.isWorking {
@@ -103,6 +125,7 @@ struct NotchHudView: View {
                         .frame(width: 7, height: 7)
                     waveform
                 }
+                modeBadges
                 Spacer(minLength: 0)
                 if state.noticeVisible {
                     noticeBadge
@@ -115,44 +138,69 @@ struct NotchHudView: View {
         .background(capsuleBackground(radius: 16))
     }
 
-    private var previewBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !state.previewText.isEmpty {
-                Text(state.previewText)
-                    .font(.system(size: 15).italic())
-                    .foregroundStyle(.white)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    private func previewBlock(overflowing: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                if !state.previewText.isEmpty {
+                    Text(state.previewText)
+                        .font(.system(size: 15).italic())
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !state.translatedText.isEmpty {
+                    Text(state.translatedText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if state.noticeVisible, let detail = state.snapshot.noticeDetail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(muted)
+                        .lineLimit(2)
+                }
             }
-            if !state.translatedText.isEmpty {
-                Text(state.translatedText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(muted)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if state.noticeVisible, let detail = state.snapshot.noticeDetail, !detail.isEmpty {
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(muted)
-                    .lineLimit(2)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .defaultScrollAnchor(overflowing ? .bottom : .top)
+        .scrollIndicators(.hidden)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: overflowing ? .bottomLeading : .topLeading)
+        .clipped()
+        .mask {
+            if overflowing {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.16),
+                        .init(color: .black, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                Color.black
+            }
+        }
     }
 
     private var noticePill: some View {
-        HStack(spacing: 7) {
-            noticeBadge
-            Text(noticeTitle)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(1)
+        Button {
+            state.dismissNoticeLocally()
+        } label: {
+            HStack(spacing: 7) {
+                noticeBadge
+                Text(state.noticeTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 40)
+            .background(capsuleBackground(radius: 20))
         }
-        .padding(.horizontal, 13)
-        .frame(height: 40)
-        .background(capsuleBackground(radius: 20))
+        .buttonStyle(.plain)
     }
 
     private var securePill: some View {
@@ -169,14 +217,15 @@ struct NotchHudView: View {
         .background(capsuleBackground(radius: 20))
     }
 
-    private var voicePill: some View {
+    private func voicePill(orbDate: Date?) -> some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(voiceOrb)
-                .frame(width: 28, height: 28)
-                .overlay {
-                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 1)
-                }
+            Button {
+                Task { try? await client.openWindow(target: "voice-canvas") }
+            } label: {
+                voiceOrb(date: orbDate)
+            }
+            .buttonStyle(.plain)
+            .help("Open Voice Canvas")
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.voiceStatusLabel)
                     .font(.system(size: 12, weight: .semibold))
@@ -234,16 +283,102 @@ struct NotchHudView: View {
     }
 
     private var waveform: some View {
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(0..<HudState.barCount, id: \.self) { index in
-                let value = index < state.waveformBars.count ? state.waveformBars[index] : 0
-                Capsule()
-                    .fill(accent)
-                    .frame(width: 4, height: max(3, min(18, 3 + CGFloat(value) * 15)))
+        let bars = state.waveformBars
+        let accent = self.accent
+        return Canvas { context, size in
+            let count = HudState.barCount
+            let barWidth: CGFloat = 4
+            let spacing: CGFloat = 3
+            let total = CGFloat(count) * barWidth + CGFloat(count - 1) * spacing
+            var x = max(0, (size.width - total) / 2)
+            for index in 0..<count {
+                let value = index < bars.count ? bars[index] : 0
+                let height = max(3, min(18, 3 + CGFloat(value) * 15))
+                let y = (size.height - height) / 2
+                let rect = CGRect(x: x, y: y, width: barWidth, height: height)
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: 2),
+                    with: .color(accent)
+                )
+                x += barWidth + spacing
             }
         }
-        .frame(height: 18)
-        .animation(.linear(duration: 0.08), value: state.waveformBars)
+        .frame(width: 60, height: 18)
+    }
+
+    private func voiceOrb(date: Date?) -> some View {
+        let paused = state.snapshot.voicePaused
+        let speaking = state.snapshot.voiceSpeaking || state.snapshot.ttsSpeaking
+        let energy = paused ? 0 : min(1, CGFloat(state.micRMS) * 3.4)
+        let pulse: CGFloat
+        if let date, !paused {
+            pulse = 0.5 + 0.5 * CGFloat(sin(date.timeIntervalSinceReferenceDate * 4.2))
+        } else {
+            pulse = 0
+        }
+        return Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            if !paused, energy > 0 || speaking {
+                let halo = 13 + energy * 6 + pulse * 3
+                let haloRect = CGRect(
+                    x: center.x - halo,
+                    y: center.y - halo,
+                    width: halo * 2,
+                    height: halo * 2
+                )
+                context.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .color((speaking ? accent : Color.cyan).opacity(0.22 + Double(pulse) * 0.18))
+                )
+            }
+            let core: CGFloat = 14
+            let coreRect = CGRect(
+                x: center.x - core,
+                y: center.y - core,
+                width: core * 2,
+                height: core * 2
+            )
+            let colors: [Color]
+            if paused {
+                colors = [Color.gray.opacity(0.9), Color.gray.opacity(0.4)]
+            } else if speaking {
+                colors = [Color(red: 1, green: 0.89, blue: 0.95), accent, Color.purple]
+            } else {
+                colors = [Color(red: 0.88, green: 0.97, blue: 1), Color(red: 0.41, green: 0.79, blue: 1), Color.blue]
+            }
+            context.fill(
+                Path(ellipseIn: coreRect),
+                with: .radialGradient(
+                    Gradient(colors: colors),
+                    center: CGPoint(x: coreRect.minX + 8, y: coreRect.minY + 8),
+                    startRadius: 1,
+                    endRadius: 18
+                )
+            )
+            context.stroke(
+                Path(ellipseIn: coreRect),
+                with: .color(Color.white.opacity(0.18)),
+                lineWidth: 1
+            )
+        }
+        .frame(width: 32, height: 32)
+    }
+
+    @ViewBuilder
+    private var modeBadges: some View {
+        let labels = state.modeBadgeLabels
+        if !labels.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(labels, id: \.self) { label in
+                    Text(label)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+            }
+        }
     }
 
     private var cancelButton: some View {
@@ -265,48 +400,17 @@ struct NotchHudView: View {
             .foregroundStyle(state.snapshot.noticeLevel == "warning" ? Color.orange : Color.red.opacity(0.9))
     }
 
-    private var noticeTitle: String {
-        if let code = state.snapshot.noticeCode, !code.isEmpty {
-            return code.replacingOccurrences(
-                of: "([a-z])([A-Z])",
-                with: "$1 $2",
-                options: .regularExpression
-            )
-        }
-        return state.snapshot.noticeDetail ?? "Notice"
-    }
-
-    private var voiceOrb: RadialGradient {
-        if state.snapshot.voicePaused {
-            return RadialGradient(
-                colors: [Color.gray.opacity(0.9), Color.gray.opacity(0.4)],
-                center: .center,
-                startRadius: 1,
-                endRadius: 16
-            )
-        }
-        if state.snapshot.voiceSpeaking || state.snapshot.ttsSpeaking {
-            return RadialGradient(
-                colors: [Color(red: 1, green: 0.89, blue: 0.95), accent, Color.purple],
-                center: .topLeading,
-                startRadius: 1,
-                endRadius: 18
-            )
-        }
-        return RadialGradient(
-            colors: [Color(red: 0.88, green: 0.97, blue: 1), Color(red: 0.41, green: 0.79, blue: 1), Color.blue],
-            center: .topLeading,
-            startRadius: 1,
-            endRadius: 18
-        )
-    }
-
+    @ViewBuilder
     private func capsuleBackground(radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: chrome.hasNotch ? max(12, radius - 4) : radius, style: .continuous)
-            .fill(surface)
-            .overlay {
-                RoundedRectangle(cornerRadius: chrome.hasNotch ? max(12, radius - 4) : radius, style: .continuous)
-                    .stroke(hairline, lineWidth: 1)
-            }
+        if chrome.hasNotch {
+            Color.clear
+        } else {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(hairline, lineWidth: 1)
+                }
+        }
     }
 }

@@ -26,16 +26,28 @@ final class HudState {
     var micRMS: Float = 0
     var micPeak: Float = 0
     var waveformBars: [Float] = Array(repeating: 0, count: barCount)
+    var overlayPosition: OverlayPlacement = .top
+    var overlayStyle: String = OverlayStyleSetting.default
+    var noticeDismissedLocally = false
 
     /// Fired when visibility, layout mode, or live text/phase changes.
     var onLayoutChange: (() -> Void)?
 
     private var barTargets: [Float] = Array(repeating: 0, count: barCount)
     private var lastTick: TimeInterval = 0
+    private var dismissedNotice: DismissedNoticeFingerprint?
+
+    private struct DismissedNoticeFingerprint: Equatable {
+        var instanceId: String
+        var code: String
+        var detail: String?
+    }
 
     var phase: String { snapshot.phase }
     var voiceActive: Bool { snapshot.voiceActive }
-    var noticeVisible: Bool { !snapshot.noticeCleared && snapshot.noticeCode != nil }
+    var noticeVisible: Bool {
+        !noticeDismissedLocally && !snapshot.noticeCleared && snapshot.noticeCode != nil
+    }
     var isRecordingLike: Bool {
         switch snapshot.phase {
         case "recording", "streaming", "listening", "locked":
@@ -58,12 +70,28 @@ final class HudState {
         }
     }
 
+    var overlayHidesDictationHud: Bool {
+        OverlayStyleSetting.hidesDictationHud(overlayStyle)
+    }
+
+    var isNoticePhase: Bool {
+        snapshot.phase == "notice"
+            || snapshot.phase == "live_notice"
+            || snapshot.overlayState == "notice"
+            || snapshot.overlayState == "live_notice"
+    }
+
     /// HUD stays on screen while dictation, voice mode, a notice, or secure
-    /// input is active. Idle, hidden, and cancelled hide the panel.
+    /// input is active. Idle, hidden, cancelled, dismissed notice phases, and
+    /// `overlay_style == "none"` hide ordinary dictation chrome.
     var shouldShowHud: Bool {
         if snapshot.voiceActive { return true }
         if noticeVisible { return true }
         if snapshot.secureInput { return true }
+        if overlayHidesDictationHud { return false }
+        if noticeDismissedLocally && isNoticePhase && !isRecordingLike && !isWorking {
+            return false
+        }
         let phase = snapshot.phase
         if phase.isEmpty || phase == "idle" || phase == "hidden" || phase == "cancelled" {
             return false
@@ -98,17 +126,53 @@ final class HudState {
         return .recording
     }
 
-    /// Waveform is on screen and should tick: recording/locked, or active
-    /// unpaused voice. Notices, Secure Input, paused voice, and working stay still.
+    /// Waveform bars tick while recording/locked. Voice Mode uses the orb
+    /// timeline instead, and only while speech or mic energy is present.
     var waveformAnimating: Bool {
         guard shouldShowHud else { return false }
-        if snapshot.voiceActive {
-            return !snapshot.voicePaused
-        }
+        if snapshot.voiceActive { return false }
         if snapshot.secureInput { return false }
         if isWorking { return false }
         if noticeVisible && !isRecordingLike { return false }
         return isRecordingLike
+    }
+
+    /// Voice orb pulse/halo runs at 30–60 Hz only while speaking, TTS, or
+    /// mic RMS is above the silence floor. Quiet or paused Voice Mode stays still.
+    var voiceOrbAnimating: Bool {
+        guard shouldShowHud, snapshot.voiceActive, !snapshot.voicePaused else { return false }
+        return snapshot.voiceSpeaking || snapshot.ttsSpeaking || micRMS > 0.015
+    }
+
+    var noticeTitle: String {
+        NoticeTitles.title(for: snapshot.noticeCode)
+    }
+
+    var modeBadgeLabels: [String] {
+        var labels: [String] = []
+        if let profile = snapshot.profile, !profile.isEmpty {
+            labels.append(profile)
+        }
+        if let lang = snapshot.lang, !lang.isEmpty {
+            labels.append(lang)
+        }
+        if snapshot.phase == "locked" || snapshot.overlayState == "locked" {
+            labels.append("Locked")
+        }
+        return labels
+    }
+
+    func apply(settings: SettingsPayload) {
+        overlayPosition = OverlayPlacement.parse(settings.overlayPosition)
+        overlayStyle = OverlayStyleSetting.parse(settings.overlayStyle)
+        notifyLayoutChange()
+    }
+
+    func dismissNoticeLocally() {
+        guard noticeVisible else { return }
+        noticeDismissedLocally = true
+        dismissedNotice = currentNoticeFingerprint()
+        notifyLayoutChange()
     }
 
     var workingLabel: String {
@@ -172,12 +236,28 @@ final class HudState {
         snapshot = snap
         instanceId = snap.instanceId
         lastRevision = snap.revision
+        reconcileNoticeDismissal()
     }
 
     func apply(micLevel: MicLevel) {
-        micRMS = micLevel.rms.isFinite ? max(0, micLevel.rms) : 0
-        micPeak = micLevel.peak.isFinite ? max(0, micLevel.peak) : 0
-        refreshBarTargets()
+        let incomingRms = micLevel.rms.isFinite ? max(0, micLevel.rms) : 0
+        let incomingPeak = micLevel.peak.isFinite ? max(0, micLevel.peak) : 0
+        if snapshot.voiceActive && !isRecordingLike
+            && !snapshot.voiceSpeaking && !snapshot.ttsSpeaking
+            && incomingRms <= 0.015
+        {
+            if micRMS == 0 && micPeak == 0 {
+                return
+            }
+            micRMS = 0
+            micPeak = 0
+            return
+        }
+        micRMS = incomingRms
+        micPeak = incomingPeak
+        if hudContent != .voice {
+            refreshBarTargets()
+        }
     }
 
     func setConnected(_ value: Bool) {
@@ -251,11 +331,13 @@ final class HudState {
                 snapshot.noticeLevel = nil
                 snapshot.noticeDetail = nil
                 snapshot.noticeCleared = true
+                clearNoticeDismissal()
             } else {
                 snapshot.noticeCode = code
                 snapshot.noticeLevel = level
                 snapshot.noticeDetail = detail
                 snapshot.noticeCleared = false
+                reconcileNoticeDismissal()
             }
         case .secureInput(let active):
             snapshot.secureInput = active
@@ -306,6 +388,35 @@ final class HudState {
             let wobble = 0.82 + 0.18 * sin(Float(index) * 1.7 + micPeak * 9)
             barTargets[index] = max(0, min(1, shaped * envelope * wobble))
         }
+    }
+
+    private func currentNoticeFingerprint() -> DismissedNoticeFingerprint? {
+        guard let code = snapshot.noticeCode, !code.isEmpty else { return nil }
+        return DismissedNoticeFingerprint(
+            instanceId: instanceId.isEmpty ? snapshot.instanceId : instanceId,
+            code: code,
+            detail: snapshot.noticeDetail
+        )
+    }
+
+    private func reconcileNoticeDismissal() {
+        if snapshot.noticeCleared || snapshot.noticeCode == nil {
+            clearNoticeDismissal()
+            return
+        }
+        guard let dismissed = dismissedNotice, let current = currentNoticeFingerprint() else {
+            noticeDismissedLocally = false
+            return
+        }
+        noticeDismissedLocally = dismissed == current
+        if !noticeDismissedLocally {
+            dismissedNotice = nil
+        }
+    }
+
+    private func clearNoticeDismissal() {
+        noticeDismissedLocally = false
+        dismissedNotice = nil
     }
 
     private func notifyLayoutChange() {

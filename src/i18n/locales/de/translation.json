@@ -538,7 +538,9 @@
         "output": "Ausgabe",
         "transcription": "Transkription",
         "history": "Verlauf",
-        "experimental": "Experimentell"
+        "experimental": "Experimentell",
+        "hudWindow": "HUD & Fenster",
+        "nativeEditor": "Nativer Rust-Editor"
       },
       "experimentalToggle": {
         "label": "Experimentelle Funktionen",
@@ -694,6 +696,28 @@
           "simplified": "Vereinfacht",
           "traditionalTw": "Traditionell (Taiwan)",
           "traditionalHk": "Traditionell (Hongkong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD-Renderer",
+        "description": "Wähle, wie Handy das Aufnahme-HUD darstellt. Das native macOS-HUD verwendet den SwiftUI-Helfer und fällt bei einem Fehler auf das WebView-Overlay zurück.",
+        "options": {
+          "webview": "WebView-Overlay",
+          "nativeHud": "Nativer macOS-HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Lazy-Hauptfenster",
+        "description": "Das Einstellungs-WebView erst laden, wenn das Fenster zum ersten Mal geöffnet wird. Wird beim nächsten Start wirksam."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Nativer Rust-Editor",
+          "description": "Lokalen Editor und Transkriptions-Hooks prozessintern in Rust statt im Python-LocalEditor-Sidecar ausführen."
+        },
+        "compatPort": {
+          "title": "Kompatibilitätsport",
+          "description": "Loopback-Port für den Glasshouse-Kompatibilitätslistener. Auf 0 setzen, um ihn zu deaktivieren."
         }
       }
     },

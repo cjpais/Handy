@@ -538,7 +538,9 @@
         "output": "출력",
         "transcription": "전사",
         "history": "히스토리",
-        "experimental": "실험적"
+        "experimental": "실험적",
+        "hudWindow": "HUD 및 창",
+        "nativeEditor": "네이티브 Rust 편집기"
       },
       "experimentalToggle": {
         "label": "실험적 기능",
@@ -694,6 +696,28 @@
           "simplified": "간체",
           "traditionalTw": "번체 (대만)",
           "traditionalHk": "번체 (홍콩)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD 렌더러",
+        "description": "Handy가 녹음 HUD를 그리는 방식을 선택합니다. 네이티브 macOS HUD는 SwiftUI 도우미를 사용하며 중지되면 WebView 오버레이로 폴백합니다.",
+        "options": {
+          "webview": "WebView 오버레이",
+          "nativeHud": "네이티브 macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "지연 메인 창",
+        "description": "창을 처음 열 때까지 설정 WebView를 로드하지 않습니다. 다음 실행 시 적용됩니다."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "네이티브 Rust 편집기",
+          "description": "Python LocalEditor 사이드카 대신 Rust 프로세스 내에서 로컬 편집기와 전사 후크를 실행합니다."
+        },
+        "compatPort": {
+          "title": "호환성 포트",
+          "description": "Glasshouse 호환성 리스너용 루프백 포트입니다. 비활성화하려면 0으로 설정하십시오."
         }
       }
     },

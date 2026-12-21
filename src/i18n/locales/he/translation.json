@@ -538,7 +538,9 @@
         "output": "פלט",
         "transcription": "תמלול",
         "history": "היסטוריה",
-        "experimental": "ניסיוני"
+        "experimental": "ניסיוני",
+        "hudWindow": "HUD וחלון",
+        "nativeEditor": "עורך Rust מקורי"
       },
       "experimentalToggle": {
         "label": "תכונות ניסיוניות",
@@ -694,6 +696,28 @@
           "simplified": "מפושט",
           "traditionalTw": "מסורתית (טייוואן)",
           "traditionalHk": "מסורתית (הונג קונג)"
+        }
+      },
+      "hudRenderer": {
+        "title": "מציג HUD",
+        "description": "בחר כיצד Handy מצייר את ה-HUD של ההקלטה. ה-HUD המקורי של macOS משתמש בעוזר SwiftUI וחוזר לשכבת WebView אם הוא נעצר.",
+        "options": {
+          "webview": "שכבת WebView",
+          "nativeHud": "HUD מקורי של macOS"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "חלון ראשי עצל",
+        "description": "השאר את WebView של ההגדרות לא טעון עד שהחלון נפתח לראשונה. נכנס לתוקף בהפעלה הבאה."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "עורך Rust מקורי",
+          "description": "הפעל את העורך המקומי ואת ווי התמלול בתהליך Rust במקום ב-sidecar של LocalEditor בפייתון."
+        },
+        "compatPort": {
+          "title": "יציאת תאימות",
+          "description": "יציאת loopback למאזין התאימות של Glasshouse. הגדר ל-0 כדי להשבית אותו."
         }
       }
     },

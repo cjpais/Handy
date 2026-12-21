@@ -538,7 +538,9 @@
         "output": "Uitvoer",
         "transcription": "Transcriptie",
         "history": "Geschiedenis",
-        "experimental": "Experimenteel"
+        "experimental": "Experimenteel",
+        "hudWindow": "HUD en venster",
+        "nativeEditor": "Native Rust-editor"
       },
       "experimentalToggle": {
         "label": "Experimentele functies",
@@ -694,6 +696,28 @@
           "simplified": "Vereenvoudigd",
           "traditionalTw": "Traditioneel (Taiwan)",
           "traditionalHk": "Traditioneel (Hongkong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD-renderer",
+        "description": "Kies hoe Handy de opname-HUD tekent. De native macOS-HUD gebruikt de SwiftUI-helper en valt terug op de WebView-overlay als deze stopt.",
+        "options": {
+          "webview": "WebView-overlay",
+          "nativeHud": "Native macOS-HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Lazy hoofdvenster",
+        "description": "Houd de instellingen-WebView niet geladen tot het venster voor het eerst wordt geopend. Wordt van kracht bij de volgende start."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Native Rust-editor",
+          "description": "Voer de lokale editor en transcriptiehooks uit binnen het Rust-proces in plaats van de Python LocalEditor-sidecar."
+        },
+        "compatPort": {
+          "title": "Compatibiliteitspoort",
+          "description": "Loopback-poort voor de Glasshouse-compatibiliteitslistener. Stel in op 0 om deze uit te schakelen."
         }
       }
     },

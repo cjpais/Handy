@@ -538,7 +538,9 @@
         "output": "Sortida",
         "transcription": "Transcripció",
         "history": "Historial",
-        "experimental": "Experimental"
+        "experimental": "Experimental",
+        "hudWindow": "HUD i finestra",
+        "nativeEditor": "Editor natiu de Rust"
       },
       "experimentalToggle": {
         "label": "Funcions experimentals",
@@ -694,6 +696,28 @@
           "simplified": "Simplificat",
           "traditionalTw": "Tradicional (Taiwan)",
           "traditionalHk": "Tradicional (Hong Kong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Renderitzador del HUD",
+        "description": "Tria com dibuixa Handy el HUD de gravació. El HUD natiu de macOS utilitza l'ajudant SwiftUI i torna a l'overlay WebView si s'atura.",
+        "options": {
+          "webview": "Overlay WebView",
+          "nativeHud": "HUD natiu de macOS"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Finestra principal diferida",
+        "description": "Manté el WebView de configuració sense carregar fins que la finestra s'obre per primera vegada. S'aplica al pròxim inici."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Editor natiu de Rust",
+          "description": "Executa l'editor local i els hooks de transcripció dins del procés de Rust en lloc del sidecar LocalEditor de Python."
+        },
+        "compatPort": {
+          "title": "Port de compatibilitat",
+          "description": "Port de bucle local per a l'oient de compatibilitat de Glasshouse. Defineix-lo a 0 per desactivar-lo."
         }
       }
     },

@@ -538,7 +538,9 @@
         "output": "Вивід",
         "transcription": "Транскрипція",
         "history": "Історія",
-        "experimental": "Експериментальне"
+        "experimental": "Експериментальне",
+        "hudWindow": "HUD і вікно",
+        "nativeEditor": "Нативний редактор на Rust"
       },
       "experimentalToggle": {
         "label": "Експериментальні функції",
@@ -694,6 +696,28 @@
           "simplified": "Спрощені",
           "traditionalTw": "Традиційні (Тайвань)",
           "traditionalHk": "Традиційні (Гонконг)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Відображення HUD",
+        "description": "Виберіть, як Handy малює HUD запису. Нативний HUD macOS використовує помічник SwiftUI і в разі зупинки повертається до оверлею WebView.",
+        "options": {
+          "webview": "Оверлей WebView",
+          "nativeHud": "Нативний HUD macOS"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Ліниве головне вікно",
+        "description": "Не завантажувати WebView налаштувань до першого відкриття вікна. Застосовується під час наступного запуску."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Нативний редактор на Rust",
+          "description": "Запускати локальний редактор і хуки транскрипції в процесі Rust замість Python-сайдкара LocalEditor."
+        },
+        "compatPort": {
+          "title": "Порт сумісності",
+          "description": "Loopback-порт для слухача сумісності Glasshouse. Встановіть 0, щоб вимкнути його."
         }
       }
     },

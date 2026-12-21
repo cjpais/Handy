@@ -538,7 +538,9 @@
         "output": "आउटपुट",
         "transcription": "ट्रांसक्रिप्शन",
         "history": "इतिहास",
-        "experimental": "प्रायोगिक"
+        "experimental": "प्रायोगिक",
+        "hudWindow": "HUD और विंडो",
+        "nativeEditor": "नेटिव Rust एडिटर"
       },
       "experimentalToggle": {
         "label": "प्रायोगिक सुविधाएं",
@@ -694,6 +696,28 @@
           "simplified": "सरलीकृत",
           "traditionalTw": "पारंपरिक (ताइवान)",
           "traditionalHk": "पारंपरिक (हांगकांग)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD रेंडरर",
+        "description": "चुनें कि Handy रिकॉर्डिंग HUD कैसे बनाता है। नेटिव macOS HUD SwiftUI helper का उपयोग करता है और रुकने पर WebView overlay पर वापस आ जाता है।",
+        "options": {
+          "webview": "WebView ओवरले",
+          "nativeHud": "नेटिव macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "लेज़ी मुख्य विंडो",
+        "description": "विंडो पहली बार खुलने तक सेटिंग्स WebView को लोड न रखें। अगले लॉन्च पर लागू होगा।"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "नेटिव Rust एडिटर",
+          "description": "Python LocalEditor साइडकार के बजाय स्थानीय एडिटर और ट्रांसक्रिप्शन हुक्स को Rust प्रक्रिया के अंदर चलाएँ।"
+        },
+        "compatPort": {
+          "title": "संगतता पोर्ट",
+          "description": "Glasshouse संगतता लिसनर के लिए लूपबैक पोर्ट। इसे अक्षम करने के लिए 0 सेट करें।"
         }
       }
     },

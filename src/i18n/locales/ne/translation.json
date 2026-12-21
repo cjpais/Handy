@@ -538,7 +538,9 @@
         "output": "आउटपुट",
         "transcription": "ट्रान्सक्रिप्सन",
         "history": "हिस्ट्री",
-        "experimental": "प्रयोगात्मक"
+        "experimental": "प्रयोगात्मक",
+        "hudWindow": "HUD र विन्डो",
+        "nativeEditor": "नेटिभ Rust सम्पादक"
       },
       "experimentalToggle": {
         "label": "प्रयोगात्मक सुविधाहरू",
@@ -694,6 +696,28 @@
           "simplified": "सरलीकृत",
           "traditionalTw": "परम्परागत (ताइवान)",
           "traditionalHk": "परम्परागत (हङकङ)"
+        }
+      },
+      "hudRenderer": {
+        "title": "HUD रेन्डरर",
+        "description": "Handy ले रेकर्डिङ HUD कसरी बनाउने भनेर छान्नुहोस्। नेटिभ macOS HUD ले SwiftUI helper प्रयोग गर्छ र रोकिएमा WebView overlay मा फर्कन्छ।",
+        "options": {
+          "webview": "WebView ओभरले",
+          "nativeHud": "नेटिभ macOS HUD"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "लेजी मुख्य विन्डो",
+        "description": "विन्डो पहिलो पटक खोल्दासम्म सेटिङ्स WebView लोड नगर्नुहोस्। अर्को लन्चमा लागू हुन्छ।"
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "नेटिभ Rust सम्पादक",
+          "description": "Python LocalEditor sidecar को सट्टा Rust प्रक्रिया भित्र स्थानीय सम्पादक र ट्रान्स्क्रिप्शन हुकहरू चलाउनुहोस्।"
+        },
+        "compatPort": {
+          "title": "कम्प्याटिबिलिटी पोर्ट",
+          "description": "Glasshouse कम्प्याटिबिलिटी listener का लागि loopback पोर्ट। अक्षम गर्न 0 सेट गर्नुहोस्।"
         }
       }
     },

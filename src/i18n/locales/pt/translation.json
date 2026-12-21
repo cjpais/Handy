@@ -538,7 +538,9 @@
         "output": "Saída",
         "transcription": "Transcrição",
         "history": "Histórico",
-        "experimental": "Experimental"
+        "experimental": "Experimental",
+        "hudWindow": "HUD e janela",
+        "nativeEditor": "Editor Rust nativo"
       },
       "experimentalToggle": {
         "label": "Recursos Experimentais",
@@ -694,6 +696,28 @@
           "simplified": "Simplificado",
           "traditionalTw": "Tradicional (Taiwan)",
           "traditionalHk": "Tradicional (Hong Kong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Renderizador do HUD",
+        "description": "Escolha como o Handy desenha o HUD de gravação. O HUD nativo do macOS usa o auxiliar SwiftUI e volta ao overlay WebView se parar.",
+        "options": {
+          "webview": "Overlay WebView",
+          "nativeHud": "HUD nativo do macOS"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Janela principal preguiçosa",
+        "description": "Mantém o WebView das configurações sem carregar até a janela ser aberta pela primeira vez. Tem efeito na próxima inicialização."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Editor Rust nativo",
+          "description": "Executa o editor local e os hooks de transcrição dentro do processo Rust em vez do sidecar LocalEditor em Python."
+        },
+        "compatPort": {
+          "title": "Porta de compatibilidade",
+          "description": "Porta de loopback para o listener de compatibilidade Glasshouse. Defina como 0 para desativá-la."
         }
       }
     },

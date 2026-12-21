@@ -65,6 +65,10 @@ final class AppRuntime {
                     onConnected: { [weak hud, weak menu, weak client] in
                         Task { @MainActor in
                             hud?.setConnected(true)
+                            if let client, let settings = try? await client.getSettings() {
+                                hud?.apply(settings: settings)
+                                menu?.settings = settings
+                            }
                             if showMenuBar, let menu, let client {
                                 await menu.refresh(client: client)
                             }
@@ -75,9 +79,14 @@ final class AppRuntime {
                             hud?.setConnected(false)
                         }
                     },
-                    onEnvelope: { [weak hud] envelope in
+                    onEnvelope: { [weak hud, weak menu, weak client] envelope in
                         Task { @MainActor in
                             hud?.apply(envelope: envelope)
+                            if case .finalText = envelope.event, showMenuBar, let menu, let client {
+                                menu.invalidate()
+                                try? await Task.sleep(nanoseconds: 400_000_000)
+                                await menu.refresh(client: client)
+                            }
                         }
                     },
                     onMicLevel: { [weak hud] level in
@@ -85,9 +94,14 @@ final class AppRuntime {
                             hud?.apply(micLevel: level)
                         }
                     },
-                    onSettingsChanged: { [weak menu, weak client] in
+                    onSettingsChanged: { [weak hud, weak menu, weak client] in
                         Task { @MainActor in
+                            if let client, let settings = try? await client.getSettings() {
+                                hud?.apply(settings: settings)
+                                menu?.settings = settings
+                            }
                             if showMenuBar, let menu, let client {
+                                menu.invalidate()
                                 await menu.refresh(client: client)
                             }
                         }
@@ -154,7 +168,7 @@ struct HandyUIApp: App {
                 client: delegate.runtime.client
             )
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
     }
 
     private var menuBarInserted: Binding<Bool> {

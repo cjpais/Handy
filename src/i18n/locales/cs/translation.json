@@ -538,7 +538,9 @@
         "output": "Výstup",
         "transcription": "Přepis",
         "history": "Historie",
-        "experimental": "Experimentální"
+        "experimental": "Experimentální",
+        "hudWindow": "HUD a okno",
+        "nativeEditor": "Nativní editor v Rustu"
       },
       "experimentalToggle": {
         "label": "Experimentální funkce",
@@ -694,6 +696,28 @@
           "simplified": "Zjednodušené",
           "traditionalTw": "Tradiční (Tchaj-wan)",
           "traditionalHk": "Tradiční (Hongkong)"
+        }
+      },
+      "hudRenderer": {
+        "title": "Vykreslování HUD",
+        "description": "Vyberte, jak Handy kreslí HUD nahrávání. Nativní HUD macOS používá pomocníka SwiftUI a při zastavení se vrátí k překrytí WebView.",
+        "options": {
+          "webview": "Překrytí WebView",
+          "nativeHud": "Nativní HUD macOS"
+        }
+      },
+      "lazyMainWindow": {
+        "label": "Odložené hlavní okno",
+        "description": "Nechá WebView nastavení nenačtené, dokud se okno poprvé neotevře. Projeví se při příštím spuštění."
+      },
+      "nativeEditor": {
+        "toggle": {
+          "label": "Nativní editor v Rustu",
+          "description": "Spouštět místní editor a hooky přepisu v procesu Rustu místo vedlejšího procesu LocalEditor v Pythonu."
+        },
+        "compatPort": {
+          "title": "Port kompatibility",
+          "description": "Smyčkový port pro listener kompatibility Glasshouse. Pro vypnutí nastavte 0."
         }
       }
     },
