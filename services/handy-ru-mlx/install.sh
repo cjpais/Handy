@@ -68,7 +68,7 @@ if [[ "$SKIP_BREW" -eq 0 ]] && command -v brew >/dev/null 2>&1; then
 fi
 
 if [[ ! -d "/Applications/Handy.app" ]]; then
-  echo "[info] /Applications/Handy.app not found. Build and install this fork via 'bun run install:local' (do not install stock Handy via Homebrew)."
+  echo "[info] /Applications/Handy.app not found. Build and install this fork via './scripts/install-local.sh' (do not install stock Handy via Homebrew)."
 fi
 
 PYTHON_BIN=""
@@ -261,7 +261,7 @@ Installation complete!
 Final manual step on macOS (TCC privacy permissions):
   1. System Settings -> Privacy & Security -> Microphone -> enable Handy.app
   2. System Settings -> Privacy & Security -> Accessibility -> enable Handy.app
-  3. Build/install Handy from this repo with 'bun run install:local' and restart Handy.app.
+  3. Build/install Handy from this repo with './scripts/install-local.sh' and restart Handy.app.
 
 Default push-to-talk hotkeys (editable in Handy settings):
   - Right Command: fast transcription + RU IT dictionary hook

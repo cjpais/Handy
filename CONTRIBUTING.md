@@ -2,11 +2,9 @@
 
 Thank you for your interest in contributing to Handy! This guide will help you get started with contributing to this open source speech-to-text application.
 
-## ⚠️ Feature Freeze
+## ℹ️ Fork Notes
 
-**Handy is currently undergoing a feature freeze.** If you are submitting a PR which is a new feature that the community has not asked for, it will be rejected. If the community has asked for it, or you have explicitly gathered support, it may still be considered.
-
-**Bug fixes are the top priority.** There are 60+ issues to fix. Please focus your contributions on fixing bugs and improving stability.
+This repository (`dadg-tech/Handy`) is a macOS 15+ native SwiftUI + Rust fork of [cjpais/Handy](https://github.com/cjpais/Handy). See [AGENTS.md](AGENTS.md) and [BUILD.md](BUILD.md) for the native architecture and build instructions.
 
 ## 📖 Philosophy
 
@@ -19,83 +17,16 @@ Handy aims to be the most forkable speech-to-text app. The goal is to create bot
 
 ## 🚀 Getting Started
 
-### Prerequisites
-
-Before you begin, ensure you have the following installed:
-
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) package manager
-- Platform-specific build tools (see [BUILD.md](BUILD.md))
-
-### Setting Up Your Development Environment
-
-1. **Fork the repository** on GitHub
-
-2. **Clone your fork**:
-
-   ```bash
-   git clone git@github.com:YOUR_USERNAME/Handy.git
-   cd Handy
-   ```
-
-3. **Add upstream remote**:
-
-   ```bash
-   git remote add upstream git@github.com:cjpais/Handy.git
-   ```
-
-4. **Install dependencies**:
-
-   ```bash
-   bun install
-   ```
-
-5. **Download required models**:
-
-   ```bash
-   mkdir -p src-tauri/resources/models
-   curl -L -o src-tauri/resources/models/silero-vad-v6.2-F32.gguf https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf
-   ```
-
-6. **Run in development mode**:
-   ```bash
-   bun run tauri dev
-   # On macOS if you encounter cmake errors:
-   CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri dev
-   ```
-
-For detailed platform-specific setup instructions, see [BUILD.md](BUILD.md).
-
-### Understanding the Codebase
-
-Handy follows a clean architecture pattern:
-
-**Backend (Rust - `src-tauri/src/`):**
-
-- `lib.rs` - Main application entry point with Tauri setup
-- `managers/` - Core business logic (audio, model, transcription)
-- `audio_toolkit/` - Low-level audio processing (recording, VAD)
-- `commands/` - Tauri command handlers for frontend communication
-- `shortcut.rs` - Global keyboard shortcut handling
-- `settings.rs` - Application settings management
-
-**Frontend (React/TypeScript - `src/`):**
-
-- `App.tsx` - Main application component
-- `components/` - React UI components
-- `hooks/` - Reusable React hooks
-- `lib/types.ts` - Shared TypeScript types
-
-For more details, see the Architecture section in [README.md](README.md) or [AGENTS.md](AGENTS.md).
+See [BUILD.md](BUILD.md) for the native macOS build and test workflow.
 
 ## 🐛 Reporting Bugs
 
 ### Before Submitting a Bug Report
 
-1. **Search existing issues** at [github.com/cjpais/Handy/issues](https://github.com/cjpais/Handy/issues)
-2. **Check discussions** at [github.com/cjpais/Handy/discussions](https://github.com/cjpais/Handy/discussions)
-3. **Try the latest release** to see if the issue has been fixed
-4. **Enable debug mode** (`Cmd/Ctrl+Shift+D`) to gather diagnostic information
+1. **Search existing issues** at [github.com/dadg-tech/Handy/issues](https://github.com/dadg-tech/Handy/issues)
+2. **Check existing pull requests** at [github.com/dadg-tech/Handy/pulls](https://github.com/dadg-tech/Handy/pulls)
+3. **Try the latest build** to see if the issue has been fixed
+4. **Enable debug mode** (`Cmd+Shift+D`) to gather diagnostic information
 
 ### Submitting a Bug Report
 
@@ -104,9 +35,8 @@ When creating a bug report, please include:
 **System Information:**
 
 - App version (found in settings or about section)
-- Operating System (e.g., macOS 14.1, Windows 11, Ubuntu 22.04)
-- CPU (e.g., Apple M2, Intel i7-12700K, AMD Ryzen 7 5800X)
-- GPU (e.g., Apple M2 GPU, NVIDIA RTX 4080, Intel UHD Graphics)
+- macOS version (e.g., macOS 15.4)
+- Mac chip / CPU (e.g., Apple M3, Apple M1 Pro, Intel)
 
 **Bug Details:**
 
@@ -148,10 +78,10 @@ We use GitHub Discussions for feature requests rather than issues. This keeps is
 **This is critical:** Before writing any code, please do the following:
 
 1. **Search existing issues and PRs** - Check both open AND closed issues and pull requests. Someone may have already addressed this, or there may be a reason it was closed.
-   - [Open issues](https://github.com/cjpais/Handy/issues)
-   - [Closed issues](https://github.com/cjpais/Handy/issues?q=is%3Aissue+is%3Aclosed)
-   - [Open PRs](https://github.com/cjpais/Handy/pulls)
-   - [Closed PRs](https://github.com/cjpais/Handy/pulls?q=is%3Apr+is%3Aclosed)
+   - [Open issues](https://github.com/dadg-tech/Handy/issues)
+   - [Closed issues](https://github.com/dadg-tech/Handy/issues?q=is%3Aissue+is%3Aclosed)
+   - [Open PRs](https://github.com/dadg-tech/Handy/pulls)
+   - [Closed PRs](https://github.com/dadg-tech/Handy/pulls?q=is%3Apr+is%3Aclosed)
 
 2. **If something was previously closed** - If you want to revisit a closed issue or PR, you need to:
    - Provide a strong argument for why it should be reconsidered
@@ -215,18 +145,15 @@ Community feedback is essential to keeping Handy the best it can be for everyone
    ```
 
 7. **Create a Pull Request**:
-   - Go to the [Handy repository](https://github.com/cjpais/Handy)
+   - Go to the [dadg-tech/Handy repository](https://github.com/dadg-tech/Handy)
    - Click "New Pull Request"
-   - Select your fork and branch
+   - Select your branch
    - Fill out the PR template completely, including:
      - Clear description of changes
      - Links to related issues or discussions
-     - **Community feedback** (especially important for features)
      - How you tested the changes
      - Screenshots/videos if applicable
      - Breaking changes (if any)
-
-   **Remember:** PRs with community support are prioritized. If you haven't already, start a [discussion](https://github.com/cjpais/Handy/discussions) to gather feedback before or alongside your PR. It is not explicitly required to gather feedback, but it certainly helps your PR get merged faster.
 
 ### AI Assistance Disclosure
 
@@ -248,14 +175,6 @@ In your PR description, please include:
 - Add doc comments for public APIs
 - Handle errors explicitly (avoid unwrap in production code)
 
-**TypeScript/React:**
-
-- Use TypeScript strictly, avoid `any` types
-- Follow React hooks best practices
-- Use functional components
-- Keep components small and focused
-- Use Tailwind CSS for styling
-
 **General:**
 
 - Write self-documenting code
@@ -267,16 +186,14 @@ In your PR description, please include:
 
 **Manual Testing:**
 
-- Run the app in development mode: `bun run tauri dev`
 - Test your changes with debug mode enabled
-- Verify on multiple platforms if possible
 - Test with different audio devices
 - Try various transcription scenarios
 
 **Building for Production:**
 
 ```bash
-bun run tauri build
+./scripts/build-macos.sh
 ```
 
 Test the production build to ensure it works as expected.
@@ -320,3 +237,4 @@ By contributing to Handy, you agree that your contributions will be licensed und
 ---
 
 **Thank you for contributing to Handy!** Your efforts help make speech-to-text technology more accessible, private, and extensible for everyone.
+

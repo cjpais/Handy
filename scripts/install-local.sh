@@ -1,62 +1,82 @@
-#!/usr/bin/env bash
-# Build, sign with a persistent local macOS certificate (preserving hardened
-# runtime + entitlements so Microphone & Accessibility TCC persist across
-# rebuilds), atomically install into /Applications/Handy.app, and launch.
+#!/bin/bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_SRC="$ROOT_DIR/src-tauri/target/release/bundle/macos/Handy.app"
-APP_DST="/Applications/Handy.app"
-APP_STAGE="/Applications/Handy.app.new"
-APP_ORIG="/Applications/Handy.orig.app"
-IDENTITY="${HANDY_SIGN_IDENTITY:-}"
-
-if [ -z "$IDENTITY" ]; then
-  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
-fi
-if [ -z "$IDENTITY" ]; then
-  IDENTITY="Handy Local Dev"
-fi
-
-cd "$ROOT_DIR"
-
-echo "==> Building release Handy.app..."
-CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
-
-if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$IDENTITY\""; then
-  echo "==> Signing Handy.app with persistent certificate: $IDENTITY"
-  ENT_TMP="$(mktemp /tmp/handy-entitlements.XXXXXX.plist)"
-  trap 'rm -f "$ENT_TMP"; rm -rf "$APP_STAGE"' EXIT
-  if codesign -d --entitlements - --xml "$APP_SRC" > "$ENT_TMP" 2>/dev/null && [ -s "$ENT_TMP" ]; then
-    codesign --force --deep --options runtime --entitlements "$ENT_TMP" --sign "$IDENTITY" --timestamp=none "$APP_SRC"
-  else
-    codesign --force --deep --options runtime --sign "$IDENTITY" --timestamp=none "$APP_SRC"
+if [[ -z ${HANDY_SIGN_IDENTITY:-} ]]; then
+  identities=$(security find-identity -v -p codesigning)
+  HANDY_SIGN_IDENTITY=$(awk -F '"' '$2 ~ /^Apple Development:/ { print $2; exit }' <<< "$identities")
+  if [[ -z $HANDY_SIGN_IDENTITY && $identities == *'"Handy Local Dev"'* ]]; then
+    HANDY_SIGN_IDENTITY='Handy Local Dev'
   fi
-else
-  trap 'rm -rf "$APP_STAGE"' EXIT
-  echo "==> Certificate '$IDENTITY' not found in Keychain; keeping ad-hoc signature."
+  if [[ -z $HANDY_SIGN_IDENTITY && ${HANDY_ALLOW_ADHOC:-0} != 1 ]]; then
+    echo 'Set HANDY_SIGN_IDENTITY to an installed certificate or HANDY_ALLOW_ADHOC=1 to accept permission resets.' >&2
+    exit 1
+  fi
 fi
+export HANDY_SIGN_IDENTITY
+./scripts/build-macos.sh release
 
-echo "==> Staging $APP_SRC -> $APP_STAGE"
-rm -rf "$APP_STAGE"
-cp -R "$APP_SRC" "$APP_STAGE"
+destination=/Applications/Handy.app
+stage=$(mktemp -d /Applications/.handy.XXXXXX)
+cleanup() {
+  if [[ -d $stage/previous.app && ! -e $destination ]]; then
+    mv "$stage/previous.app" "$destination" || return 1
+  fi
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+ditto backend/target/release/Handy.app "$stage/Handy.app"
+codesign --verify --deep --strict "$stage/Handy.app"
 
-echo "==> Stopping running Handy..."
-osascript -e 'quit app "Handy"' 2>/dev/null || true
-sleep 1
-pkill -f "Handy.app/Contents/MacOS/handy" 2>/dev/null || true
-sleep 0.5
+list_running_pids() {
+  local filter=$1
+  local ps_out
+  ps_out=$(ps -axo pid=,args=) || return
+  awk -v root="$destination/Contents/" -v helper="$destination/Contents/Helpers/HandyUI" -v filter="$filter" '
+    {
+      pid = $1
+      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+      if (index($0, root) != 1) next
+      rest = substr($0, length(root) + 1)
+      # Preserve live MCP stdio bridges regardless of executable name (exact first arg == mcp-stdio).
+      if (rest ~ /^MacOS\/[^[:space:]]+[[:space:]]+mcp-stdio([[:space:]]|$)/) next
+      is_legacy_helper = (substr($0, 1, length(helper)) == helper) && (length($0) == length(helper) || substr($0, length(helper) + 1, 1) == " ")
+      if (filter == "non-helper" && !is_legacy_helper) print pid
+      else if (filter == "legacy-helper" && is_legacy_helper) print pid
+      else if (filter == "all") print pid
+    }' <<< "$ps_out"
+}
 
-if [ -d "$APP_DST" ] && [ ! -d "$APP_ORIG" ]; then
-  echo "==> Backing up original Handy.app -> $APP_ORIG"
-  mv "$APP_DST" "$APP_ORIG"
-elif [ -d "$APP_DST" ]; then
-  rm -rf "$APP_DST"
+if [[ -d $destination ]]; then
+  osascript -e 'if application id "com.pais.handy" is running then tell application id "com.pais.handy" to quit' || true
+  non_helper=""
+  for _ in $(seq 1 25); do
+    non_helper=$(list_running_pids non-helper)
+    [[ -z $non_helper ]] && break
+    sleep 0.2
+  done
+  if [[ -z $non_helper ]]; then
+    legacy_helpers=$(list_running_pids legacy-helper)
+    while IFS= read -r pid; do
+      [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
+    done <<< "$legacy_helpers"
+    if [[ -n $legacy_helpers ]]; then
+      for _ in $(seq 1 10); do
+        legacy_helpers=$(list_running_pids legacy-helper)
+        [[ -z $legacy_helpers ]] && break
+        sleep 0.2
+      done
+    fi
+  fi
+  remaining=$(list_running_pids all)
+  if [[ -n $remaining ]]; then
+    echo 'Quit Handy and its engine before reinstalling.' >&2
+    exit 1
+  fi
+  mv "$destination" "$stage/previous.app"
 fi
-
-echo "==> Promoting $APP_STAGE -> $APP_DST"
-mv "$APP_STAGE" "$APP_DST"
-
-echo "==> Launching /Applications/Handy.app..."
-open "$APP_DST"
-echo "==> Done!"
+mv "$stage/Handy.app" "$destination"
+if [[ -d $stage/previous.app && ! -e /Applications/Handy.orig.app ]]; then
+  mv "$stage/previous.app" /Applications/Handy.orig.app
+fi
+open "$destination"

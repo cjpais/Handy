@@ -1,1 +1,1 @@
-src-tauri/src/catalog/catalog.json -text
+backend/src/catalog/catalog.json -text
