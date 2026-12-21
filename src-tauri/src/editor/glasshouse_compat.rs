@@ -15,13 +15,13 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::channel;
-use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::watch;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, timeout_at, Duration};
@@ -34,7 +34,9 @@ const STREAM_CHANNEL_CAPACITY: usize = 32;
 
 pub struct GlasshouseServer {
     address: SocketAddr,
-    task: JoinHandle<()>,
+    shutdown: watch::Sender<bool>,
+    task: Mutex<Option<JoinHandle<()>>>,
+    connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
     service: Arc<EditorService>,
 }
 
@@ -42,29 +44,54 @@ impl GlasshouseServer {
     pub async fn start(service: Arc<EditorService>, port: u16) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let address = listener.local_addr()?;
+        if address.port() == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                "listener bound to port 0",
+            ));
+        }
         service.set_bound_port(address.port());
+        service.ensure_session_file(true);
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
         let service_clone = Arc::clone(&service);
+        let connections = Arc::new(Mutex::new(Vec::new()));
+        let connections_for_loop = Arc::clone(&connections);
         let task = tokio::spawn(async move {
-            let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+            let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
             loop {
-                match listener.accept().await {
-                    Ok((socket, _)) => {
-                        let Ok(permit) = Arc::clone(&connections).acquire_owned().await else {
+                tokio::select! {
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
                             break;
-                        };
-                        let service = Arc::clone(&service_clone);
-                        tokio::spawn(async move {
-                            let _permit = permit;
-                            let _ = handle_connection(service, socket).await;
-                        });
+                        }
                     }
-                    Err(_) => break,
+                    accepted = listener.accept() => {
+                        match accepted {
+                            Ok((socket, _)) => {
+                                let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
+                                    break;
+                                };
+                                let service = Arc::clone(&service_clone);
+                                let handle = tokio::spawn(async move {
+                                    let _permit = permit;
+                                    let _ = handle_connection(service, socket).await;
+                                });
+                                connections_for_loop
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .push(handle);
+                            }
+                            Err(_) => break,
+                        }
+                    }
                 }
             }
         });
         Ok(Self {
             address,
-            task,
+            shutdown,
+            task: Mutex::new(Some(task)),
+            connections,
             service,
         })
     }
@@ -81,14 +108,53 @@ impl GlasshouseServer {
         &self.service
     }
 
-    pub fn shutdown(&self) {
-        self.task.abort();
+    pub async fn shutdown(&self) {
+        let _ = self.shutdown.send(true);
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+        let handles = {
+            let mut connections = self
+                .connections
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *connections)
+        };
+        for handle in handles {
+            handle.abort();
+            let _ = handle.await;
+        }
+        self.service.clear_session_file();
     }
 }
 
 impl Drop for GlasshouseServer {
     fn drop(&mut self) {
-        self.task.abort();
+        let _ = self.shutdown.send(true);
+        if let Some(task) = self
+            .task
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            task.abort();
+        }
+        let handles = {
+            let mut connections = self
+                .connections
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *connections)
+        };
+        for handle in handles {
+            handle.abort();
+        }
     }
 }
 
@@ -285,37 +351,23 @@ async fn finish_chunked(stream: &mut TcpStream) -> io::Result<()> {
     write_response_bytes(stream, b"0\r\n\r\n").await
 }
 
-fn send_stream_delta(
+async fn send_stream_delta(
     sender: &tokio::sync::mpsc::Sender<String>,
     delta: String,
     cancel: &super::cache::CancellationToken,
 ) -> bool {
-    let mut delta = delta;
-    loop {
-        if cancel.is_set() {
-            return false;
-        }
-        match sender.try_send(delta) {
-            Ok(()) => return true,
-            Err(TrySendError::Closed(_)) => return false,
-            Err(TrySendError::Full(value)) => {
-                delta = value;
-                // Backpressure: wait for the consumer to drain a slot without
-                // holding the Tokio worker when the runtime supports it.
-                let multi_thread = tokio::runtime::Handle::try_current()
-                    .map(|handle| {
-                        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
-                    })
-                    .unwrap_or(false);
-                if multi_thread {
-                    tokio::task::block_in_place(|| {
-                        std::thread::sleep(Duration::from_micros(100));
-                    });
-                } else {
-                    std::thread::sleep(Duration::from_micros(100));
-                }
-            }
-        }
+    if cancel.is_set() {
+        return false;
+    }
+    tokio::select! {
+        result = sender.send(delta) => result.is_ok(),
+        _ = wait_for_cancel(cancel) => false,
+    }
+}
+
+async fn wait_for_cancel(cancel: &super::cache::CancellationToken) {
+    while !cancel.is_set() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -668,11 +720,13 @@ async fn handle_session_endpoint(
         }
         let started = Instant::now();
         let quick = super::route::quick_detailed(&text, &original);
+        let remote_text = service.redact_for_remote(&text);
+        let remote_original = service.redact_for_remote(&original);
         let result = match quick {
             Some(quick) => quick,
             None => match service
                 .backend
-                .classify_route(&text, &original, false, None)
+                .classify_route(&remote_text, &remote_original, false, None)
                 .await
             {
                 Some(result) => result,
@@ -765,6 +819,7 @@ async fn handle_session_endpoint(
         }
         let cancel = super::cache::CancellationToken::new();
         let (sender, mut receiver) = channel::<String>(STREAM_CHANNEL_CAPACITY);
+        let (producer_tx, mut producer_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker_cancel = cancel.clone();
         let worker_service = Arc::clone(service);
         let worker_mode = mode.to_string();
@@ -775,11 +830,22 @@ async fn handle_session_endpoint(
                 if delta.is_empty() {
                     return !delta_cancel.is_set();
                 }
-                send_stream_delta(&sender, delta.to_string(), &delta_cancel)
+                if delta_cancel.is_set() {
+                    return false;
+                }
+                producer_tx.send(delta.to_string()).is_ok()
             };
             worker_service
                 .prompt_stream(&worker_mode, &worker_text, worker_cancel, &mut on_delta)
                 .await
+        });
+        let forward_cancel = cancel.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(delta) = producer_rx.recv().await {
+                if !send_stream_delta(&sender, delta, &forward_cancel).await {
+                    break;
+                }
+            }
         });
         let mut chunks = Vec::new();
         let mut disconnected = false;
@@ -797,12 +863,14 @@ async fn handle_session_endpoint(
         if disconnected {
             receiver.close();
             worker.abort();
+            forwarder.abort();
             return Ok(());
         }
         let outcome = match worker.await {
             Ok(outcome) => outcome,
             Err(_) => StreamOutcome::default(),
         };
+        let _ = forwarder.await;
         let _ = finish_chunked(stream).await;
         if outcome.completed && !cancel.is_set() {
             let full = prompts::clean_output(&chunks.join(""));
@@ -856,6 +924,7 @@ async fn handle_session_endpoint(
         }
         let cancel = super::cache::CancellationToken::new();
         let (sender, mut receiver) = channel::<String>(STREAM_CHANNEL_CAPACITY);
+        let (producer_tx, mut producer_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker_cancel = cancel.clone();
         let worker_service = Arc::clone(service);
         let worker_text = text.clone();
@@ -865,12 +934,23 @@ async fn handle_session_endpoint(
                 if delta.is_empty() {
                     return !delta_cancel.is_set();
                 }
-                send_stream_delta(&sender, delta.to_string(), &delta_cancel)
+                if delta_cancel.is_set() {
+                    return false;
+                }
+                producer_tx.send(delta.to_string()).is_ok()
             };
             worker_service
                 .backend
                 .translate_stream(&worker_text, Some(worker_cancel), &mut on_delta)
                 .await
+        });
+        let forward_cancel = cancel.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(delta) = producer_rx.recv().await {
+                if !send_stream_delta(&sender, delta, &forward_cancel).await {
+                    break;
+                }
+            }
         });
         let mut chunks = Vec::new();
         let mut headers_sent = false;
@@ -897,12 +977,14 @@ async fn handle_session_endpoint(
         if disconnected {
             receiver.close();
             worker.abort();
+            forwarder.abort();
             return Ok(());
         }
         let outcome: TranslateOutcome = match worker.await {
             Ok(outcome) => outcome,
             Err(_) => TranslateOutcome::default(),
         };
+        let _ = forwarder.await;
         if !headers_sent {
             if cancel.is_set() {
                 return Ok(());
@@ -1212,6 +1294,13 @@ mod tests {
         assert_eq!(service.session_token.len(), 64);
         assert_ne!(service.session_token, service.bearer_token);
         let session_file = ticket_dir.join("handy-session.json");
+        assert!(
+            !session_file.exists(),
+            "session file is published only after a successful bind"
+        );
+        let server = GlasshouseServer::start(Arc::clone(&service), 0)
+            .await
+            .unwrap();
         assert!(session_file.exists());
         let content: Value =
             serde_json::from_str(&std::fs::read_to_string(&session_file).unwrap()).unwrap();
@@ -1226,9 +1315,6 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600);
         }
-        let server = GlasshouseServer::start(Arc::clone(&service), 0)
-            .await
-            .unwrap();
         // The editor bearer token must not unlock Glasshouse session endpoints.
         let wrong_body = format!("{}\nabc", service.bearer_token);
         let (status, _, _) = raw_request(
@@ -1240,7 +1326,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, 403);
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1361,7 +1447,7 @@ mod tests {
         assert_eq!(meta["original"], "Проверь логи");
         assert!(meta["hints"].is_array());
 
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1497,7 +1583,7 @@ mod tests {
         // Wrong digest / wrong body size fail.
         let (status, _, _) = raw_request(&server, "POST", "/voice/route", b"short", &headers).await;
         assert_eq!(status, 403);
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1602,7 +1688,7 @@ mod tests {
             serde_json::from_slice::<Value>(&response).unwrap(),
             json!({"translation": "git status --short", "backend": "passthrough"})
         );
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1624,7 +1710,7 @@ mod tests {
         .await;
         assert_eq!(status, 204);
         assert!(response.is_empty());
-        cold.server.shutdown();
+        cold.server.shutdown().await;
 
         let busy = start_test_server(json!({
             "post_process_mode": "en_prompt",
@@ -1655,7 +1741,7 @@ mod tests {
             serde_json::from_slice::<Value>(&response).unwrap(),
             json!({})
         );
-        busy.server.shutdown();
+        busy.server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1712,7 +1798,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, 403);
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1769,7 +1855,7 @@ mod tests {
             reply["choices"][0]["message"]["content"],
             "Проверь логи в main.rs."
         );
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1798,7 +1884,7 @@ mod tests {
             serde_json::from_slice::<Value>(&response).unwrap(),
             json!({"error": "upstream_unavailable"})
         );
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1830,7 +1916,7 @@ mod tests {
         let (status, _, _) =
             request_with_auth(server, service, "POST", "/memory/event", invalid.as_bytes()).await;
         assert_eq!(status, 400);
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[test]

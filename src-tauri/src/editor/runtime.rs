@@ -81,41 +81,60 @@ impl EditorRuntime {
         self.reconcile_with_paths(&app_data, &settings).await;
     }
 
+    pub async fn shutdown(&self) {
+        let mut inner = self.inner.lock().await;
+        stop_locked(&mut inner).await;
+    }
+
     pub async fn reconcile_with_paths(&self, app_data: &Path, settings: &AppSettings) {
         let mut inner = self.inner.lock().await;
         if !settings.native_editor_enabled {
-            stop_locked(&mut inner);
+            stop_locked(&mut inner).await;
             return;
         }
 
         if !inner.migrated {
-            migrate_secrets(app_data);
+            migrate_secrets(app_data, false);
             inner.migrated = true;
         }
 
         if inner.service.is_none() {
-            match EditorService::load_from_app_data(app_data, Some(SecretStore::system_default())) {
+            match EditorService::load_from_app_data_with_policy(
+                app_data,
+                Some(SecretStore::system_default()),
+                settings.privacy_mode_ram_only,
+                settings.redact_secrets_before_llm,
+            ) {
                 Ok(service) => {
                     inner.service = Some(Arc::new(service));
                 }
                 Err(error) => {
                     warn!("Native editor failed to load: {error}");
-                    stop_locked(&mut inner);
+                    stop_locked(&mut inner).await;
                     return;
                 }
             }
+        } else if let Some(service) = inner.service.as_ref() {
+            service.apply_host_policy(
+                settings.privacy_mode_ram_only,
+                settings.redact_secrets_before_llm,
+            );
         }
 
         let wanted_port = settings.native_editor_compat_port;
         let current_port = inner.server.as_ref().map(GlasshouseServer::port);
         if wanted_port == 0 {
-            inner.server.take();
+            if let Some(server) = inner.server.take() {
+                server.shutdown().await;
+            }
             return;
         }
         if current_port == Some(wanted_port) {
             return;
         }
-        inner.server.take();
+        if let Some(server) = inner.server.take() {
+            server.shutdown().await;
+        }
         let Some(service) = inner.service.clone() else {
             return;
         };
@@ -186,14 +205,16 @@ impl EditorRuntime {
     }
 }
 
-fn stop_locked(inner: &mut RuntimeInner) {
-    inner.server.take();
+async fn stop_locked(inner: &mut RuntimeInner) {
+    if let Some(server) = inner.server.take() {
+        server.shutdown().await;
+    }
     if let Some(service) = inner.service.take() {
         service.clear_session_file();
     }
 }
 
-fn migrate_secrets(app_data: &Path) {
+fn migrate_secrets(app_data: &Path, scrub_legacy: bool) {
     let store = SecretStore::system_default();
     let local_json = app_data.join("LocalEditor").join("local.json");
     let settings_store = settings_store_path(app_data);
@@ -201,7 +222,7 @@ fn migrate_secrets(app_data: &Path) {
         &store,
         Some(local_json.as_path()),
         Some(settings_store.as_path()),
-        true,
+        scrub_legacy,
     );
     if !report.errors.is_empty() {
         warn!(
@@ -241,6 +262,39 @@ pub fn spawn_reconcile(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         reconcile_from_app(&app).await;
     });
+}
+
+/// Copy legacy secrets into the Keychain and blank the plaintext copies.
+/// Used when the Python editor is retired; startup migration never scrubs.
+pub fn scrub_legacy_secrets(app: &AppHandle) {
+    let Ok(app_data) = crate::portable::app_data_dir(app) else {
+        warn!("Native editor secret scrub skipped: app data directory unavailable");
+        return;
+    };
+    migrate_secrets(&app_data, false);
+    let local_json = app_data.join("LocalEditor").join("local.json");
+    let store = SecretStore::system_default();
+    let report = migrate_legacy_files(&store, Some(local_json.as_path()), None, true);
+    if !report.errors.is_empty() {
+        warn!(
+            "Native editor legacy file scrub finished with errors: {}",
+            report.errors.join("; ")
+        );
+    }
+    scrub_settings_store_via_tauri(app);
+}
+
+fn scrub_settings_store_via_tauri(app: &AppHandle) {
+    let mut settings = get_settings(app);
+    let custom_is_editor = settings
+        .post_process_provider("custom")
+        .is_some_and(|provider| provider.is_editor_target());
+    if custom_is_editor {
+        settings
+            .post_process_api_keys
+            .insert("custom".to_string(), String::new());
+        crate::settings::write_settings(app, settings);
+    }
 }
 
 #[cfg(test)]
@@ -314,5 +368,59 @@ mod tests {
         settings.native_editor_compat_port = 0;
         runtime.reconcile_with_paths(dir.path(), &settings).await;
         assert!(runtime.service().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn ram_only_disables_transcript_disk_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let editor_dir = dir.path().join("LocalEditor");
+        std::fs::create_dir_all(&editor_dir).unwrap();
+        std::fs::create_dir_all(dir.path().join("hooks")).unwrap();
+        std::fs::write(
+            editor_dir.join("local.json"),
+            serde_json::json!({ "persist_cache": true, "port": 61966 }).to_string(),
+        )
+        .unwrap();
+        let runtime = EditorRuntime::new();
+        let mut settings = get_default_settings();
+        settings.native_editor_enabled = true;
+        settings.native_editor_compat_port = 0;
+        settings.privacy_mode_ram_only = true;
+        runtime.reconcile_with_paths(dir.path(), &settings).await;
+        let service = runtime.service().await.expect("service");
+        service.edit_cache.put("clear", "привет", "Привет");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!editor_dir.join("edit_cache.json").exists());
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn occupied_compat_port_does_not_publish_session_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let ticket_dir = dir.path().join("dist");
+        std::fs::create_dir_all(&ticket_dir).unwrap();
+        std::fs::create_dir_all(dir.path().join("LocalEditor")).unwrap();
+        std::fs::create_dir_all(dir.path().join("hooks")).unwrap();
+        std::fs::write(
+            dir.path().join("LocalEditor").join("local.json"),
+            serde_json::json!({ "ticket_dir": ticket_dir.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let session_file = ticket_dir.join("handy-session.json");
+        std::fs::write(&session_file, r#"{"token":"python-session"}"#).unwrap();
+
+        let runtime = EditorRuntime::new();
+        let mut settings = get_default_settings();
+        settings.native_editor_enabled = true;
+        settings.native_editor_compat_port = port;
+        runtime.reconcile_with_paths(dir.path(), &settings).await;
+        assert!(runtime.service().await.is_some());
+        assert!(!runtime.compat_running().await);
+        let kept = std::fs::read_to_string(&session_file).unwrap();
+        assert!(kept.contains("python-session"));
+        runtime.shutdown().await;
+        drop(occupied);
     }
 }

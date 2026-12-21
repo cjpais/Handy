@@ -1304,7 +1304,7 @@ pub fn originals_norm(text: &str) -> String {
 /// `/voice/original_meta`.
 pub struct OriginalsStore {
     path: Option<PathBuf>,
-    persist: bool,
+    persist: std::sync::atomic::AtomicBool,
     map: Mutex<Vec<(String, String)>>,
 }
 
@@ -1312,15 +1312,24 @@ impl OriginalsStore {
     pub fn new(path: Option<PathBuf>, persist: bool) -> Self {
         let store = Self {
             path,
-            persist,
+            persist: std::sync::atomic::AtomicBool::new(persist),
             map: Mutex::new(Vec::new()),
         };
         store.load();
         store
     }
 
+    pub fn set_persist(&self, persist: bool) {
+        self.persist
+            .store(persist, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn persist_enabled(&self) -> bool {
+        self.persist.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn load(&self) {
-        if !self.persist {
+        if !self.persist_enabled() {
             return;
         }
         let Some(path) = &self.path else { return };
@@ -1397,7 +1406,7 @@ impl OriginalsStore {
             }
             object
         };
-        if self.persist {
+        if self.persist_enabled() {
             if let Some(path) = &self.path {
                 let value = serde_json::Value::Object(snapshot);
                 let path = path.clone();

@@ -818,9 +818,12 @@ fn update(
 
     let previous = get_settings(app);
     let mut settings = previous.clone();
+    let mut editor_keys_in_patch = false;
     let result = match operation {
         Operation::PatchSettings => {
             let PatchArgs { patch } = decode(arguments)?;
+            editor_keys_in_patch = patch.get("native_editor_enabled").is_some()
+                || patch.get("native_editor_compat_port").is_some();
             settings = apply_patch(&previous, patch)?;
             validate_model_change(app, &previous, &settings)?;
             serialize(redact(settings.clone()))?
@@ -874,7 +877,7 @@ fn update(
             if let Err(error) = apply_audio_settings(app, &settings, &restored) {
                 log::warn!("Could not restore audio settings: {error}");
             }
-            apply_runtime_settings(app, &previous, &restored);
+            apply_runtime_settings(app, &previous, &restored, editor_keys_in_patch);
             settings_changed(
                 app,
                 previous.selected_microphone != restored.selected_microphone,
@@ -886,7 +889,7 @@ fn update(
         operation,
         Operation::PatchSettings | Operation::SwitchPostProcessing
     ) {
-        apply_runtime_settings(app, &previous, &settings);
+        apply_runtime_settings(app, &previous, &settings, editor_keys_in_patch);
     }
     settings_changed(
         app,
@@ -1089,7 +1092,12 @@ fn rollback_audio_settings(
     );
 }
 
-fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &AppSettings) {
+fn apply_runtime_settings(
+    app: &AppHandle,
+    previous: &AppSettings,
+    current: &AppSettings,
+    editor_keys_in_patch: bool,
+) {
     if previous.control_api_enabled && !current.control_api_enabled {
         super::notify_control_api_disabled();
     }
@@ -1101,8 +1109,11 @@ fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &App
     {
         crate::hud_supervisor::reconcile(app);
     }
-    if previous.native_editor_enabled != current.native_editor_enabled
+    if editor_keys_in_patch
+        || previous.native_editor_enabled != current.native_editor_enabled
         || previous.native_editor_compat_port != current.native_editor_compat_port
+        || previous.privacy_mode_ram_only != current.privacy_mode_ram_only
+        || previous.redact_secrets_before_llm != current.redact_secrets_before_llm
     {
         tauri::async_runtime::block_on(crate::editor::runtime::reconcile_from_app(app));
     }

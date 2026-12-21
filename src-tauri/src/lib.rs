@@ -1464,6 +1464,9 @@ pub fn run(cli_args: CliArgs) {
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
             hud_supervisor::shutdown(app);
+            if let Some(runtime) = app.try_state::<Arc<editor::EditorRuntime>>() {
+                tauri::async_runtime::block_on(runtime.shutdown());
+            }
             if let Some(convo) = app.try_state::<Arc<voice::VoiceConversationManager>>() {
                 let _ = convo.stop();
             }

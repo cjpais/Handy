@@ -126,14 +126,40 @@ pub struct PostProcessProvider {
     pub is_editor_provider: bool,
 }
 
+/// True when `base_url` points at the local editor listener on loopback `:61966`.
+pub fn loopback_port_61966(base_url: &str) -> bool {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let Ok(url) = reqwest::Url::parse(&candidate) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    loopback && url.port() == Some(61966)
+}
+
 impl PostProcessProvider {
     /// True when this provider is the local dictation editor: the explicit
     /// capability flag, the `local-ru-editor` id, or a loopback `:61966` URL.
-    pub fn is_native_editor_target(&self) -> bool {
+    pub fn is_editor_target(&self) -> bool {
         self.is_editor_provider
             || self.id == "local-ru-editor"
-            || self.base_url.contains("127.0.0.1:61966")
-            || self.base_url.contains("localhost:61966")
+            || loopback_port_61966(&self.base_url)
+    }
+
+    /// Compatibility alias for [`Self::is_editor_target`].
+    pub fn is_native_editor_target(&self) -> bool {
+        self.is_editor_target()
     }
 }
 
@@ -2586,15 +2612,26 @@ mod tests {
         assert_eq!(settings.native_editor_compat_port, 61966);
         let custom = settings.post_process_provider("custom").unwrap();
         assert!(!custom.is_editor_provider);
+        assert!(!custom.is_editor_target());
         assert!(!custom.is_native_editor_target());
 
         let mut flagged = custom.clone();
         flagged.is_editor_provider = true;
-        assert!(flagged.is_native_editor_target());
+        assert!(flagged.is_editor_target());
 
         let mut loopback = custom.clone();
         loopback.base_url = "http://127.0.0.1:61966/v1".into();
-        assert!(loopback.is_native_editor_target());
+        assert!(loopback.is_editor_target());
+
+        let mut named = custom.clone();
+        named.id = "local-ru-editor".into();
+        assert!(named.is_editor_target());
+
+        let mut spoofed = custom.clone();
+        spoofed.base_url = "https://evil.example/?next=127.0.0.1:61966".into();
+        assert!(!spoofed.is_editor_target());
+        assert!(loopback_port_61966("http://localhost:61966/v1"));
+        assert!(!loopback_port_61966("http://localhost:11434/v1"));
     }
 
     #[test]

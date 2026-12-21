@@ -4,8 +4,9 @@
 //! the native `Security.framework` API, so plaintext secret material never
 //! appears in process arguments. Nothing in this module writes a plaintext
 //! secret to disk; legacy JSON sources (`local.json`, `settings_store.json`)
-//! are only read during an explicit migration and are scrubbed once the
-//! Keychain copy succeeds.
+//! are only read during an explicit migration. Startup copies secrets into
+//! the Keychain without scrubbing so the Python editor can still roll back;
+//! scrubbing is reserved for final Python retirement.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -543,19 +544,62 @@ fn json_clear_at(root: &mut Value, path: &[&str]) -> bool {
     true
 }
 
-/// Read legacy secrets from `local.json` / `settings_store.json`, store them in
-/// the Keychain, and blank the migrated fields once storage succeeds.
+fn provider_entries(root: &Value) -> Option<&Vec<Value>> {
+    root.get("settings")
+        .and_then(|settings| settings.get("post_process_providers"))
+        .or_else(|| root.get("post_process_providers"))
+        .and_then(Value::as_array)
+}
+
+/// True when `settings_store.json` identifies `custom` as the local editor.
+/// Unrelated third-party `custom` API keys must never be treated as the
+/// editor bearer.
+pub fn custom_provider_is_editor(root: &Value) -> bool {
+    let Some(providers) = provider_entries(root) else {
+        return false;
+    };
+    providers.iter().any(|provider| {
+        if provider.get("id").and_then(Value::as_str) != Some("custom") {
+            return false;
+        }
+        if provider
+            .get("is_editor_provider")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        provider
+            .get("base_url")
+            .and_then(Value::as_str)
+            .is_some_and(crate::settings::loopback_port_61966)
+    })
+}
+
+fn settings_editor_bearer_paths(root: &Value) -> Vec<Vec<&'static str>> {
+    let mut paths = vec![vec!["settings", "editor_bearer_token"]];
+    if custom_provider_is_editor(root) {
+        paths.push(vec!["settings", "post_process_api_keys", "custom"]);
+        paths.push(vec!["post_process_api_keys", "custom"]);
+    }
+    paths
+}
+
+/// Read legacy secrets from `local.json` / `settings_store.json` and store them
+/// in the Keychain. When `scrub_legacy` is true, blank the migrated fields once
+/// storage succeeds. Startup copies with `scrub_legacy = false` so Python
+/// rollback still has the original files.
 ///
 /// `local.json` may carry `opencode_api_key`, `editor_bearer_token`, or the
 /// legacy `token` field. `settings_store.json` may carry the same keys under
-/// its top-level `settings` object, plus the legacy editor bearer copy in
-/// `settings.post_process_api_keys.custom` (or a top-level
-/// `post_process_api_keys.custom`).
+/// its top-level `settings` object. The legacy `post_process_api_keys.custom`
+/// copy is migrated only when the `custom` provider is actually the local
+/// editor.
 pub fn migrate_legacy_files(
     store: &SecretStore,
     local_json: Option<&Path>,
     settings_store: Option<&Path>,
-    scrub_files: bool,
+    scrub_legacy: bool,
 ) -> MigrationReport {
     let mut report = MigrationReport {
         migrated: Vec::new(),
@@ -610,14 +654,7 @@ pub fn migrate_legacy_files(
         } else {
             vec![
                 (OPENCODE_API_KEY, vec![vec!["settings", "opencode_api_key"]]),
-                (
-                    EDITOR_BEARER_TOKEN,
-                    vec![
-                        vec!["settings", "editor_bearer_token"],
-                        vec!["settings", "post_process_api_keys", "custom"],
-                        vec!["post_process_api_keys", "custom"],
-                    ],
-                ),
+                (EDITOR_BEARER_TOKEN, settings_editor_bearer_paths(&root)),
             ]
         };
 
@@ -652,7 +689,7 @@ pub fn migrate_legacy_files(
             if !report.migrated.contains(&account.to_string()) {
                 report.migrated.push(account.to_string());
             }
-            if scrub_files {
+            if scrub_legacy {
                 for path in &paths {
                     if json_clear_at(&mut root, path) {
                         changed = true;
@@ -661,7 +698,7 @@ pub fn migrate_legacy_files(
             }
         }
 
-        if changed && scrub_files {
+        if changed && scrub_legacy {
             match write_private_json(path, &root) {
                 Ok(()) => report.scrubbed_files.push(path.display().to_string()),
                 Err(error) => report.errors.push(format!("{label}: {error}")),
@@ -798,6 +835,11 @@ mod tests {
             serde_json::json!({
                 "settings": {
                     "post_process_api_keys": { "custom": nested_secret, "openai": "sk-other" },
+                    "post_process_providers": [{
+                        "id": "custom",
+                        "base_url": "http://127.0.0.1:61966/v1",
+                        "is_editor_provider": true
+                    }],
                     "opencode_api_key": "nested-opencode",
                 }
             })
@@ -827,7 +869,11 @@ mod tests {
         std::fs::write(
             &top,
             serde_json::json!({
-                "post_process_api_keys": { "custom": top_secret }
+                "post_process_api_keys": { "custom": top_secret },
+                "post_process_providers": [{
+                    "id": "custom",
+                    "base_url": "http://localhost:61966/v1"
+                }]
             })
             .to_string(),
         )
@@ -892,5 +938,60 @@ mod tests {
         let text = std::fs::read_to_string(&local).unwrap();
         assert!(text.contains("legacy-secret"));
         assert!(store.delete(OPENCODE_API_KEY).is_err());
+    }
+
+    #[test]
+    fn migration_leaves_unrelated_custom_api_keys_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("settings_store.json");
+        let third_party = "sk-third-party-custom-key";
+        std::fs::write(
+            &store_path,
+            serde_json::json!({
+                "settings": {
+                    "post_process_api_keys": { "custom": third_party, "openai": "sk-other" },
+                    "post_process_providers": [{
+                        "id": "custom",
+                        "base_url": "http://localhost:11434/v1",
+                        "is_editor_provider": false
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = SecretStore::memory();
+        let report = migrate_legacy_files(&store, None, Some(&store_path), true);
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(store.load(EDITOR_BEARER_TOKEN).unwrap(), None);
+        let text = std::fs::read_to_string(&store_path).unwrap();
+        assert!(text.contains(third_party));
+        assert!(text.contains("sk-other"));
+    }
+
+    #[test]
+    fn startup_copy_does_not_scrub_legacy_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.json");
+        std::fs::write(
+            &local,
+            serde_json::json!({
+                "opencode_api_key": "synthetic-api-key",
+                "token": "a".repeat(64),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = SecretStore::memory();
+        let report = migrate_legacy_files(&store, Some(&local), None, false);
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(report.scrubbed_files.is_empty());
+        assert_eq!(
+            store.load(OPENCODE_API_KEY).unwrap().as_deref(),
+            Some("synthetic-api-key")
+        );
+        let text = std::fs::read_to_string(&local).unwrap();
+        assert!(text.contains("synthetic-api-key"));
+        assert!(text.contains(&"a".repeat(64)));
     }
 }

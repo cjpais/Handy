@@ -264,6 +264,8 @@ pub struct EditorService {
     pub hook_pipeline: HookPipeline,
     pub model_gate: Arc<Semaphore>,
     local_model_loaded: AtomicBool,
+    ram_only: AtomicBool,
+    redact_secrets: AtomicBool,
     bg: Mutex<BgState>,
     preroute_timer: AtomicU64,
 }
@@ -279,7 +281,7 @@ impl EditorService {
         secret_store: SecretStore,
         local_backend: Option<Arc<dyn LlmBackend>>,
     ) -> Self {
-        Self::try_new_with_local_backend(config, paths, secret_store, local_backend)
+        Self::try_new_with_local_backend(config, paths, secret_store, local_backend, false)
             .expect("OS randomness is unavailable")
     }
 
@@ -288,6 +290,7 @@ impl EditorService {
         paths: EditorPaths,
         secret_store: SecretStore,
         local_backend: Option<Arc<dyn LlmBackend>>,
+        ram_only: bool,
     ) -> Result<Self, String> {
         let asr_hints_path = config
             .asr_hints_path
@@ -317,7 +320,7 @@ impl EditorService {
         let ticket_path = route::resolve_ticket_path(config.ticket_dir.as_deref());
         let handoff = RouteHandoff::new(ticket_path);
 
-        let persist = config.persist_cache();
+        let persist = config.persist_cache() && !ram_only;
         let base_dir = paths.base_dir.clone();
         let edit_cache = EditCache::new(Some(base_dir.join("edit_cache.json")), persist);
         let originals = OriginalsStore::new(Some(base_dir.join("originals.json")), persist);
@@ -365,6 +368,8 @@ impl EditorService {
             hook_pipeline: HookPipeline::new(paths.hooks_dir.clone()),
             model_gate: Arc::new(Semaphore::new(1)),
             local_model_loaded: AtomicBool::new(local_loaded),
+            ram_only: AtomicBool::new(ram_only),
+            redact_secrets: AtomicBool::new(false),
             bg: Mutex::new(BgState {
                 key: None,
                 cancel: None,
@@ -373,7 +378,6 @@ impl EditorService {
             }),
             preroute_timer: AtomicU64::new(0),
         };
-        service.ensure_session_file(true);
         Ok(service)
     }
 
@@ -389,7 +393,26 @@ impl EditorService {
             EditorConfig::default()
         };
         let store = secret_store.unwrap_or_else(SecretStore::system_default);
-        Self::try_new_with_local_backend(config, paths, store, None)
+        Self::try_new_with_local_backend(config, paths, store, None, false)
+    }
+
+    pub fn load_from_app_data_with_policy(
+        app_data_dir: &Path,
+        secret_store: Option<SecretStore>,
+        ram_only: bool,
+        redact_secrets: bool,
+    ) -> Result<Self, String> {
+        let paths = EditorPaths::from_app_data(app_data_dir);
+        let config_path = paths.base_dir.join("local.json");
+        let config = if config_path.is_file() {
+            EditorConfig::load(&config_path)?
+        } else {
+            EditorConfig::default()
+        };
+        let store = secret_store.unwrap_or_else(SecretStore::system_default);
+        let service = Self::try_new_with_local_backend(config, paths, store, None, ram_only)?;
+        service.apply_host_policy(ram_only, redact_secrets);
+        Ok(service)
     }
 
     pub fn config(&self) -> EditorConfig {
@@ -414,6 +437,23 @@ impl EditorService {
 
     pub fn secret_store(&self) -> &SecretStore {
         &self.secret_store
+    }
+
+    /// Apply Handy privacy settings that the editor must honor at runtime.
+    pub fn apply_host_policy(&self, ram_only: bool, redact_secrets: bool) {
+        self.ram_only.store(ram_only, Ordering::SeqCst);
+        self.redact_secrets.store(redact_secrets, Ordering::SeqCst);
+        let persist = self.config().persist_cache() && !ram_only;
+        self.edit_cache.set_persist(persist);
+        self.originals.set_persist(persist);
+    }
+
+    fn redact_for_remote(&self, text: &str) -> String {
+        if !self.redact_secrets.load(Ordering::SeqCst) {
+            return text.to_string();
+        }
+        let ([redacted], _) = crate::audio_toolkit::text::redact_secret_fields([text]);
+        redacted
     }
 
     pub fn set_bound_port(&self, port: u16) {
@@ -1001,9 +1041,11 @@ impl EditorService {
             }
             let result = 'routing: {
                 let started = Instant::now();
+                let remote_text = service.redact_for_remote(&reg.text);
+                let remote_original = service.redact_for_remote(&reg.original);
                 let remote = service
                     .backend
-                    .classify_route(&reg.text, &reg.original, false, Some(token.clone()))
+                    .classify_route(&remote_text, &remote_original, false, Some(token.clone()))
                     .await;
                 let outcome = match remote {
                     Some(value) => value,

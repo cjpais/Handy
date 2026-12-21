@@ -525,7 +525,7 @@ async fn native_editor_post_process(
         return None;
     }
     let provider = settings.active_post_process_provider()?;
-    if !provider.is_native_editor_target() {
+    if !provider.is_editor_target() {
         return None;
     }
     let app = app?;

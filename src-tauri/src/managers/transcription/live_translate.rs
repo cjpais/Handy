@@ -228,7 +228,7 @@ impl LiveTranslator {
             return None;
         }
         let provider = settings.active_post_process_provider()?;
-        let use_native = settings.native_editor_enabled && provider.is_native_editor_target();
+        let use_native = settings.native_editor_enabled && provider.is_editor_target();
         if !use_native && !llm_client::is_loopback(&provider.base_url) {
             return None;
         }

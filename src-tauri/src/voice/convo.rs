@@ -71,10 +71,7 @@ Stay brief (1 to 2 spoken sentences). Speak only to answer direct questions, req
 /// Returns true if the provider points at Handy's local dictation cleaner
 /// (`LocalEditor/server.py` on port 61966), which is not a conversational chat LLM.
 pub(crate) fn is_local_editor_provider(provider: &PostProcessProvider) -> bool {
-    provider.is_editor_provider
-        || (provider.id == "custom"
-            && (provider.base_url.contains("127.0.0.1:61966")
-                || provider.base_url.contains("localhost:61966")))
+    provider.is_editor_target()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

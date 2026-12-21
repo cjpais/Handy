@@ -93,7 +93,7 @@ fn save_json_private(path: &Path, value: &Value) {
 
 pub struct EditCache {
     path: Option<PathBuf>,
-    persist: bool,
+    persist: AtomicBool,
     entries: Mutex<Vec<(String, String)>>,
 }
 
@@ -101,15 +101,23 @@ impl EditCache {
     pub fn new(path: Option<PathBuf>, persist: bool) -> Self {
         let cache = Self {
             path,
-            persist,
+            persist: AtomicBool::new(persist),
             entries: Mutex::new(Vec::new()),
         };
         cache.load();
         cache
     }
 
+    pub fn set_persist(&self, persist: bool) {
+        self.persist.store(persist, Ordering::SeqCst);
+    }
+
+    fn persist_enabled(&self) -> bool {
+        self.persist.load(Ordering::SeqCst)
+    }
+
     fn load(&self) {
-        if !self.persist {
+        if !self.persist_enabled() {
             return;
         }
         let Some(path) = &self.path else { return };
@@ -135,7 +143,7 @@ impl EditCache {
     }
 
     fn save_snapshot(&self) {
-        if !self.persist {
+        if !self.persist_enabled() {
             return;
         }
         let Some(path) = &self.path else { return };
