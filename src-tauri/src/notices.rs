@@ -164,11 +164,44 @@ fn headline(active: &[Notice]) -> Option<&Notice> {
 fn publish(app: &AppHandle, active: &[Notice], raised: Option<Notice>) {
     let event = NoticesChanged {
         notices: active.to_vec(),
-        raised,
+        raised: raised.clone(),
     };
     if let Err(e) = event.emit(app) {
         warn!("Failed to emit notices-changed: {e}");
     }
+    if let Some(notice) = raised {
+        crate::events::publish_notice(
+            app,
+            notice_code_name(notice.code),
+            notice_level_name(notice.level),
+            notice.detail,
+            false,
+        );
+    } else if let Some(notice) = headline(active) {
+        crate::events::publish_notice(
+            app,
+            notice_code_name(notice.code),
+            notice_level_name(notice.level),
+            notice.detail.clone(),
+            false,
+        );
+    } else {
+        crate::events::publish_notice(app, "", "", None, true);
+    }
+}
+
+fn notice_code_name(code: NoticeCode) -> String {
+    serde_json::to_value(code)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{code:?}"))
+}
+
+fn notice_level_name(level: NoticeLevel) -> String {
+    serde_json::to_value(level)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{level:?}").to_ascii_lowercase())
 }
 
 /// Replaces the source's previous notice. A dictation notice also replaces the

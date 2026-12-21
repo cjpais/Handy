@@ -336,9 +336,15 @@ impl LiveTranslator {
                                 let _ = app_handle.emit(
                                     STREAM_TRANSLATION_EVENT,
                                     StreamTranslationPayload {
-                                        committed,
-                                        tentative,
+                                        committed: committed.clone(),
+                                        tentative: tentative.clone(),
                                     },
+                                );
+                                let mut translated_text = committed;
+                                translated_text.push_str(&tentative);
+                                crate::events::publish_partial_translation(
+                                    &app_handle,
+                                    translated_text,
                                 );
                             }
                         }

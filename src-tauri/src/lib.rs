@@ -14,6 +14,7 @@ mod control_api;
 mod dictation_history;
 mod dictation_perf;
 pub mod engine_supervisor;
+pub(crate) mod events;
 mod helpers;
 mod input;
 mod language_detection;
@@ -116,7 +117,7 @@ fn build_console_filter() -> env_filter::Filter {
     builder.build()
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(main_window) = app.get_webview_window("main") {
         if let Err(e) = main_window.unminimize() {
             log::error!("Failed to unminimize webview window: {}", e);
@@ -1176,6 +1177,7 @@ pub fn run(cli_args: CliArgs) {
             let _ = tauri::async_runtime::handle();
             WEBVIEW_LOG_STREAMING.store(settings.debug_mode, Ordering::Relaxed);
             let app_handle = app.handle().clone();
+            app.manage(std::sync::Arc::new(events::UiEventBus::new()));
             app.manage(TranscriptionCoordinator::new(app_handle.clone()));
 
             initialize_core_logic(&app_handle);

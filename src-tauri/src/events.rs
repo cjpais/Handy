@@ -1,0 +1,635 @@
+//! Revisioned UI event bus for native HUD and Control API SSE subscribers.
+//!
+//! Snapshot mutations and broadcasts share one mutex so a subscriber that
+//! subscribes *before* reading [`UiSnapshot`] can drop
+//! `envelope.revision <= snapshot.revision` without gaps or reordering.
+//! Microphone levels use a separate latest-value watch channel: audio
+//! callbacks must never acquire the snapshot mutex or touch sockets.
+
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tauri::{AppHandle, Manager};
+use tokio::sync::{broadcast, watch};
+
+const EVENT_CAPACITY: usize = 256;
+
+/// Latest microphone meter sample. Updated from the audio path without locking
+/// the snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MicLevel {
+    pub rms: f32,
+    pub peak: f32,
+    pub seq: u64,
+}
+
+/// Authoritative UI projection. `revision` is monotonic for this process;
+/// `generation` increments on a new recording or conversation turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UiSnapshot {
+    pub instance_id: String,
+    pub revision: u64,
+    pub generation: u64,
+    pub phase: String,
+    pub profile: Option<String>,
+    pub lang: Option<String>,
+    pub overlay_state: Option<String>,
+    pub partial_text: Option<String>,
+    pub translated: Option<String>,
+    pub final_text: Option<String>,
+    pub original: Option<String>,
+    pub notice_code: Option<String>,
+    pub notice_level: Option<String>,
+    pub notice_detail: Option<String>,
+    pub notice_cleared: bool,
+    pub secure_input: bool,
+    pub tts_speaking: bool,
+    pub voice_active: bool,
+    pub voice_mode: String,
+    pub voice_paused: bool,
+    pub voice_speaking: bool,
+    pub voice_status: Option<String>,
+    pub hermes_pending_count: usize,
+    pub hermes_approval_id: Option<String>,
+    pub hermes_summary: Option<String>,
+}
+
+impl UiSnapshot {
+    fn new(instance_id: String) -> Self {
+        Self {
+            instance_id,
+            revision: 0,
+            generation: 0,
+            phase: "idle".into(),
+            profile: None,
+            lang: None,
+            overlay_state: None,
+            partial_text: None,
+            translated: None,
+            final_text: None,
+            original: None,
+            notice_code: None,
+            notice_level: None,
+            notice_detail: None,
+            notice_cleared: true,
+            secure_input: false,
+            tts_speaking: false,
+            voice_active: false,
+            voice_mode: "off".into(),
+            voice_paused: false,
+            voice_speaking: false,
+            voice_status: None,
+            hermes_pending_count: 0,
+            hermes_approval_id: None,
+            hermes_summary: None,
+        }
+    }
+}
+
+/// Tagged UI events. Serialized as `{ "type": "<snake_case>", ... }`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiEvent {
+    Snapshot(UiSnapshot),
+    Phase {
+        phase: String,
+        profile: Option<String>,
+        lang: Option<String>,
+        overlay_state: Option<String>,
+    },
+    MicLevel {
+        rms: f32,
+        peak: f32,
+    },
+    PartialText {
+        text: String,
+        translated: Option<String>,
+    },
+    FinalText {
+        text: String,
+        original: Option<String>,
+    },
+    Notice {
+        code: String,
+        level: String,
+        detail: Option<String>,
+        cleared: bool,
+    },
+    SecureInput {
+        active: bool,
+    },
+    TtsState {
+        speaking: bool,
+    },
+    VoiceState {
+        active: bool,
+        mode: String,
+        paused: bool,
+        speaking: bool,
+        status: Option<String>,
+    },
+    HermesApproval {
+        pending_count: usize,
+        approval_id: Option<String>,
+        summary: Option<String>,
+    },
+    SettingsChanged,
+}
+
+impl UiEvent {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Snapshot(_) => "snapshot",
+            Self::Phase { .. } => "phase",
+            Self::MicLevel { .. } => "mic_level",
+            Self::PartialText { .. } => "partial_text",
+            Self::FinalText { .. } => "final_text",
+            Self::Notice { .. } => "notice",
+            Self::SecureInput { .. } => "secure_input",
+            Self::TtsState { .. } => "tts_state",
+            Self::VoiceState { .. } => "voice_state",
+            Self::HermesApproval { .. } => "hermes_approval",
+            Self::SettingsChanged => "settings_changed",
+        }
+    }
+}
+
+/// Broadcast payload. Subscribers discard `revision <= snapshot.revision`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UiEventEnvelope {
+    pub instance_id: String,
+    pub revision: u64,
+    pub generation: u64,
+    pub event: UiEvent,
+}
+
+struct BusState {
+    snapshot: UiSnapshot,
+}
+
+/// Process-wide UI event bus. Managed as `Arc<UiEventBus>` in Tauri state.
+pub struct UiEventBus {
+    instance_id: String,
+    state: Mutex<BusState>,
+    events: broadcast::Sender<UiEventEnvelope>,
+    mic_level: watch::Sender<MicLevel>,
+}
+
+impl UiEventBus {
+    pub fn new() -> Self {
+        let instance_id = random_instance_id();
+        let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let (mic_level, _) = watch::channel(MicLevel::default());
+        Self {
+            instance_id: instance_id.clone(),
+            state: Mutex::new(BusState {
+                snapshot: UiSnapshot::new(instance_id),
+            }),
+            events,
+            mic_level,
+        }
+    }
+
+    pub fn subscribe(
+        &self,
+    ) -> (
+        broadcast::Receiver<UiEventEnvelope>,
+        watch::Receiver<MicLevel>,
+    ) {
+        (self.events.subscribe(), self.mic_level.subscribe())
+    }
+
+    pub fn snapshot(&self) -> UiSnapshot {
+        self.lock().snapshot.clone()
+    }
+
+    /// Increment generation for a new recording or conversation turn.
+    pub fn bump_generation(&self) -> u64 {
+        let mut state = self.lock();
+        state.snapshot.generation = state.snapshot.generation.saturating_add(1);
+        state.snapshot.generation
+    }
+
+    /// Latest-value meter update. Never takes the snapshot mutex.
+    pub fn update_mic_level(&self, rms: f32, peak: f32) {
+        let seq = self.mic_level.borrow().seq.saturating_add(1);
+        self.mic_level.send_replace(MicLevel {
+            rms: finite_or_zero(rms),
+            peak: finite_or_zero(peak),
+            seq,
+        });
+    }
+
+    pub fn publish_phase(
+        &self,
+        phase: impl Into<String>,
+        profile: Option<String>,
+        lang: Option<String>,
+        overlay_state: Option<String>,
+    ) {
+        let phase = phase.into();
+        self.commit(|snapshot| {
+            snapshot.phase = phase.clone();
+            snapshot.profile = profile.clone();
+            snapshot.lang = lang.clone();
+            snapshot.overlay_state = overlay_state.clone();
+            UiEvent::Phase {
+                phase,
+                profile,
+                lang,
+                overlay_state,
+            }
+        });
+    }
+
+    pub fn publish_partial_text(&self, text: impl Into<String>, translated: Option<String>) {
+        let text = text.into();
+        self.commit(|snapshot| {
+            snapshot.partial_text = Some(text.clone());
+            if translated.is_some() {
+                snapshot.translated = translated.clone();
+            }
+            UiEvent::PartialText {
+                text,
+                translated: translated.or_else(|| snapshot.translated.clone()),
+            }
+        });
+    }
+
+    pub fn publish_partial_translation(&self, translated: impl Into<String>) {
+        let translated = translated.into();
+        self.commit(|snapshot| {
+            snapshot.translated = Some(translated.clone());
+            UiEvent::PartialText {
+                text: snapshot.partial_text.clone().unwrap_or_default(),
+                translated: Some(translated),
+            }
+        });
+    }
+
+    pub fn publish_final_text(&self, text: impl Into<String>, original: Option<String>) {
+        let text = text.into();
+        self.commit(|snapshot| {
+            snapshot.final_text = Some(text.clone());
+            snapshot.original = original.clone();
+            snapshot.partial_text = None;
+            snapshot.translated = None;
+            UiEvent::FinalText { text, original }
+        });
+    }
+
+    pub fn publish_notice(
+        &self,
+        code: impl Into<String>,
+        level: impl Into<String>,
+        detail: Option<String>,
+        cleared: bool,
+    ) {
+        let code = code.into();
+        let level = level.into();
+        self.commit(|snapshot| {
+            if cleared {
+                snapshot.notice_code = None;
+                snapshot.notice_level = None;
+                snapshot.notice_detail = None;
+                snapshot.notice_cleared = true;
+            } else {
+                snapshot.notice_code = Some(code.clone());
+                snapshot.notice_level = Some(level.clone());
+                snapshot.notice_detail = detail.clone();
+                snapshot.notice_cleared = false;
+            }
+            UiEvent::Notice {
+                code,
+                level,
+                detail,
+                cleared,
+            }
+        });
+    }
+
+    pub fn publish_secure_input(&self, active: bool) {
+        self.commit(|snapshot| {
+            snapshot.secure_input = active;
+            UiEvent::SecureInput { active }
+        });
+    }
+
+    pub fn publish_tts_state(&self, speaking: bool) {
+        self.commit(|snapshot| {
+            snapshot.tts_speaking = speaking;
+            snapshot.voice_speaking = speaking;
+            UiEvent::TtsState { speaking }
+        });
+    }
+
+    pub fn publish_voice_state(
+        &self,
+        active: bool,
+        mode: impl Into<String>,
+        paused: bool,
+        speaking: bool,
+        status: Option<String>,
+    ) {
+        let mode = mode.into();
+        self.commit(|snapshot| {
+            snapshot.voice_active = active;
+            snapshot.voice_mode = mode.clone();
+            snapshot.voice_paused = paused;
+            snapshot.voice_speaking = speaking;
+            snapshot.voice_status = status.clone();
+            UiEvent::VoiceState {
+                active,
+                mode,
+                paused,
+                speaking,
+                status,
+            }
+        });
+    }
+
+    pub fn publish_hermes_approval(
+        &self,
+        pending_count: usize,
+        approval_id: Option<String>,
+        summary: Option<String>,
+    ) {
+        self.commit(|snapshot| {
+            snapshot.hermes_pending_count = pending_count;
+            snapshot.hermes_approval_id = approval_id.clone();
+            snapshot.hermes_summary = summary.clone();
+            UiEvent::HermesApproval {
+                pending_count,
+                approval_id,
+                summary,
+            }
+        });
+    }
+
+    pub fn publish_settings_changed(&self) {
+        self.commit(|_| UiEvent::SettingsChanged);
+    }
+
+    fn commit(&self, mutate: impl FnOnce(&mut UiSnapshot) -> UiEvent) {
+        let mut state = self.lock();
+        let event = mutate(&mut state.snapshot);
+        state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+        let envelope = UiEventEnvelope {
+            instance_id: self.instance_id.clone(),
+            revision: state.snapshot.revision,
+            generation: state.snapshot.generation,
+            event,
+        };
+        // Broadcast inside the same critical section as the snapshot write so a
+        // subscriber that subscribed first can drop revision <= snapshot.revision.
+        let _ = self.events.send(envelope);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BusState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Default for UiEventBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn bus(app: &AppHandle) -> Option<Arc<UiEventBus>> {
+    app.try_state::<Arc<UiEventBus>>()
+        .map(|state| Arc::clone(state.inner()))
+}
+
+pub fn publish_phase(
+    app: &AppHandle,
+    phase: impl Into<String>,
+    profile: Option<String>,
+    lang: Option<String>,
+    overlay_state: Option<String>,
+) {
+    if let Some(bus) = bus(app) {
+        bus.publish_phase(phase, profile, lang, overlay_state);
+    }
+}
+
+pub fn publish_partial_text(app: &AppHandle, text: impl Into<String>, translated: Option<String>) {
+    if let Some(bus) = bus(app) {
+        bus.publish_partial_text(text, translated);
+    }
+}
+
+pub fn publish_partial_translation(app: &AppHandle, translated: impl Into<String>) {
+    if let Some(bus) = bus(app) {
+        bus.publish_partial_translation(translated);
+    }
+}
+
+pub fn publish_final_text(app: &AppHandle, text: impl Into<String>, original: Option<String>) {
+    if let Some(bus) = bus(app) {
+        bus.publish_final_text(text, original);
+    }
+}
+
+pub fn publish_notice(
+    app: &AppHandle,
+    code: impl Into<String>,
+    level: impl Into<String>,
+    detail: Option<String>,
+    cleared: bool,
+) {
+    if let Some(bus) = bus(app) {
+        bus.publish_notice(code, level, detail, cleared);
+    }
+}
+
+pub fn publish_secure_input(app: &AppHandle, active: bool) {
+    if let Some(bus) = bus(app) {
+        bus.publish_secure_input(active);
+    }
+}
+
+pub fn publish_tts_state(app: &AppHandle, speaking: bool) {
+    if let Some(bus) = bus(app) {
+        bus.publish_tts_state(speaking);
+    }
+}
+
+pub fn publish_voice_state(
+    app: &AppHandle,
+    active: bool,
+    mode: impl Into<String>,
+    paused: bool,
+    speaking: bool,
+    status: Option<String>,
+) {
+    if let Some(bus) = bus(app) {
+        bus.publish_voice_state(active, mode, paused, speaking, status);
+    }
+}
+
+pub fn publish_hermes_approval(
+    app: &AppHandle,
+    pending_count: usize,
+    approval_id: Option<String>,
+    summary: Option<String>,
+) {
+    if let Some(bus) = bus(app) {
+        bus.publish_hermes_approval(pending_count, approval_id, summary);
+    }
+}
+
+pub fn publish_settings_changed(app: &AppHandle) {
+    if let Some(bus) = bus(app) {
+        bus.publish_settings_changed();
+    }
+}
+
+pub fn update_mic_level(app: &AppHandle, rms: f32, peak: f32) {
+    if let Some(bus) = bus(app) {
+        bus.update_mic_level(rms, peak);
+    }
+}
+
+pub fn bump_generation(app: &AppHandle) -> Option<u64> {
+    bus(app).map(|bus| bus.bump_generation())
+}
+
+fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+fn random_instance_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        let fallback = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        return format!("{fallback:032x}");
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    #[test]
+    fn instance_id_is_hex_and_unique_per_bus() {
+        let first = UiEventBus::new();
+        let second = UiEventBus::new();
+        assert_eq!(first.snapshot().instance_id.len(), 32);
+        assert!(first
+            .snapshot()
+            .instance_id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first.snapshot().instance_id, second.snapshot().instance_id);
+        assert_eq!(first.snapshot().revision, 0);
+    }
+
+    #[test]
+    fn subscribe_before_snapshot_discards_stale_revisions_without_gaps() {
+        let bus = UiEventBus::new();
+        bus.publish_phase("recording", None, None, Some("recording".into()));
+        let (mut rx, _) = bus.subscribe();
+        let snapshot = bus.snapshot();
+        bus.publish_partial_text("hello", None);
+        bus.publish_final_text("hello world", Some("hello world".into()));
+
+        let mut seen = Vec::new();
+        loop {
+            match rx.try_recv() {
+                Ok(envelope) => {
+                    if envelope.revision <= snapshot.revision {
+                        continue;
+                    }
+                    seen.push(envelope);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(error) => panic!("unexpected recv error: {error}"),
+            }
+        }
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].revision, snapshot.revision + 1);
+        assert_eq!(seen[1].revision, snapshot.revision + 2);
+        assert!(matches!(seen[0].event, UiEvent::PartialText { .. }));
+        assert!(matches!(seen[1].event, UiEvent::FinalText { .. }));
+        assert_eq!(bus.snapshot().revision, seen[1].revision);
+        assert_eq!(bus.snapshot().final_text.as_deref(), Some("hello world"));
+    }
+
+    #[test]
+    fn revisions_are_monotonic_and_generation_bumps_independently() {
+        let bus = UiEventBus::new();
+        let (mut rx, _) = bus.subscribe();
+        assert_eq!(bus.bump_generation(), 1);
+        bus.publish_phase("recording", None, None, Some("recording".into()));
+        bus.publish_secure_input(true);
+        let first = rx.try_recv().unwrap();
+        let second = rx.try_recv().unwrap();
+        assert_eq!(first.revision, 1);
+        assert_eq!(second.revision, 2);
+        assert_eq!(first.generation, 1);
+        assert_eq!(second.generation, 1);
+        assert_eq!(bus.snapshot().generation, 1);
+    }
+
+    #[tokio::test]
+    async fn lagged_receiver_must_resync_from_snapshot() {
+        let bus = UiEventBus::new();
+        let (mut rx, _) = bus.subscribe();
+        for index in 0..(EVENT_CAPACITY + 8) {
+            bus.publish_partial_text(format!("t{index}"), None);
+        }
+        match rx.recv().await {
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let snapshot = bus.snapshot();
+                assert_eq!(snapshot.revision, (EVENT_CAPACITY + 8) as u64);
+                assert_eq!(
+                    snapshot.partial_text.as_deref(),
+                    Some(format!("t{}", EVENT_CAPACITY + 7).as_str())
+                );
+            }
+            other => panic!("expected lagged receiver, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mic_level_watch_does_not_touch_snapshot_revision() {
+        let bus = UiEventBus::new();
+        let (_, mut mic) = bus.subscribe();
+        bus.update_mic_level(0.25, 0.8);
+        assert!(mic.has_changed().unwrap());
+        let sample = *mic.borrow_and_update();
+        assert_eq!(sample.rms, 0.25);
+        assert_eq!(sample.peak, 0.8);
+        assert_eq!(sample.seq, 1);
+        assert_eq!(bus.snapshot().revision, 0);
+        bus.update_mic_level(f32::NAN, f32::INFINITY);
+        assert!(mic.has_changed().unwrap());
+        let sample = *mic.borrow_and_update();
+        assert_eq!(sample.rms, 0.0);
+        assert_eq!(sample.peak, 0.0);
+        assert_eq!(sample.seq, 2);
+    }
+
+    #[test]
+    fn ui_event_serializes_with_snake_case_tag() {
+        let event = UiEvent::Phase {
+            phase: "recording".into(),
+            profile: None,
+            lang: Some("en".into()),
+            overlay_state: Some("recording".into()),
+        };
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["type"], "phase");
+        assert_eq!(value["phase"], "recording");
+        assert_eq!(event.type_name(), "phase");
+    }
+}

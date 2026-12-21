@@ -1,6 +1,8 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mcp_stdio;
+
 use clap::Parser;
 use handy_app_lib::CliArgs;
 
@@ -33,6 +35,12 @@ fn main() {
     // above so the worker inherits it (e.g. the Vulkan layer opt-out).
     if handy_app_lib::engine_supervisor::is_worker_invocation() {
         std::process::exit(handy_app_lib::engine_supervisor::run_worker());
+    }
+
+    // Native stdio-to-HTTP MCP bridge: never touches Tauri, the CLI, or
+    // single-instance handling, so it can stay alive alongside the app.
+    if std::env::args().nth(1).as_deref() == Some("mcp-stdio") {
+        std::process::exit(mcp_stdio::run());
     }
 
     let cli_args = CliArgs::parse();

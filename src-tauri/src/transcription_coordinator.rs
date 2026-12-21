@@ -39,6 +39,16 @@ fn emit_recording_phase(app: &AppHandle, phase: RecordingPhase) {
     if let Err(e) = (RecordingStateEvent { phase }).emit(app) {
         warn!("Failed to emit recording state {phase:?}: {e}");
     }
+    let phase_name = match phase {
+        RecordingPhase::Started => "recording",
+        RecordingPhase::Locked => "locked",
+        RecordingPhase::Stopped => "transcribing",
+        RecordingPhase::Cancelled => "cancelled",
+    };
+    if matches!(phase, RecordingPhase::Started) {
+        crate::events::bump_generation(app);
+    }
+    crate::events::publish_phase(app, phase_name, None, None, Some(phase_name.into()));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

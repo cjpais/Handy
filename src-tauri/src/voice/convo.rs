@@ -660,7 +660,7 @@ impl VoiceConversationManager {
         let _ = self.tts.stop_now("convo_stop");
         let _ = self.session.stop();
         crate::overlay::hide_voice_overlay(&self.app);
-        let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+        emit_voice_state_changed(&self.app);
         status
     }
 
@@ -759,7 +759,7 @@ impl VoiceConversationManager {
         })();
         drop(inner);
         if changed {
-            let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+            emit_voice_state_changed(&self.app);
         }
         result
     }
@@ -1004,7 +1004,7 @@ impl VoiceConversationManager {
                 .unwrap_or_else(|e| e.into_inner())
                 .delegated_tasks
                 .push(record.clone());
-            let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+            emit_voice_state_changed(&self.app);
             return Ok(record);
         }
         let bridge = self
@@ -1213,7 +1213,7 @@ impl VoiceConversationManager {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             upsert_diagram_locked(&mut st, id, title, mermaid)
         };
-        let _ = self.app.emit(VOICE_STATE_CHANGED, ());
+        emit_voice_state_changed(&self.app);
         diagram
     }
 
@@ -1456,7 +1456,7 @@ impl VoiceConversationManager {
                         }
                         let _ = tts.stop_now("session_stopped");
                         crate::overlay::hide_voice_overlay(&app);
-                        let _ = app.emit(VOICE_STATE_CHANGED, ());
+                        emit_voice_state_changed(&app);
                         break;
                     }
                     _ => {}
@@ -2211,7 +2211,50 @@ pub(crate) fn publish_voice_overlay_and_event(
     } else {
         crate::overlay::update_voice_overlay(app, payload);
     }
+    emit_voice_state_changed(app);
+}
+
+fn emit_voice_state_changed(app: &AppHandle) {
     let _ = app.emit(VOICE_STATE_CHANGED, ());
+    publish_convo_ui_events(app);
+}
+
+fn publish_convo_ui_events(app: &AppHandle) {
+    let Some(convo) = app.try_state::<Arc<VoiceConversationManager>>() else {
+        return;
+    };
+    let status = convo.status();
+    let speaking = app
+        .try_state::<Arc<TtsManager>>()
+        .is_some_and(|tts| tts.status().speaking);
+    let mode = serde_json::to_value(status.mode)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "brainstorm".into());
+    let state = serde_json::to_value(status.state)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned));
+    crate::events::publish_voice_state(
+        app,
+        status.active,
+        mode,
+        status.state == ConversationState::Paused,
+        speaking,
+        state.or(status.last_error.clone()),
+    );
+
+    let tasks = convo.list_delegated_tasks();
+    let pending: Vec<_> = tasks
+        .iter()
+        .filter_map(|task| task.pending_approval.as_ref())
+        .collect();
+    let first = pending.first().copied();
+    crate::events::publish_hermes_approval(
+        app,
+        pending.len(),
+        first.and_then(|approval| approval.request_id.clone()),
+        first.map(|approval| approval.description.clone()),
+    );
 }
 
 pub(crate) fn overlay_payload_locked(inner: &ConvoInner, active: bool) -> VoiceOverlayPayload {

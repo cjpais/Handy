@@ -747,7 +747,7 @@ pub(crate) async fn process_transcription_output(
     transcription: &str,
     post_process: bool,
 ) -> ProcessedTranscription {
-    process_output(
+    let processed = process_output(
         &get_settings(app),
         transcription,
         post_process,
@@ -755,7 +755,13 @@ pub(crate) async fn process_transcription_output(
         None,
         &[],
     )
-    .await
+    .await;
+    crate::events::publish_final_text(
+        app,
+        processed.final_text.clone(),
+        Some(transcription.to_string()),
+    );
+    processed
 }
 
 async fn process_output(

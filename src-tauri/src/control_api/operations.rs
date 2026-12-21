@@ -102,8 +102,11 @@ pub(crate) enum Operation {
     VoicePollEvents,
     VoiceConvoStart,
     VoiceConvoStop,
+    VoiceConvoPause,
+    VoiceConvoResume,
     VoiceConvoStatus,
     VoiceConvoSend,
+    OpenWindow,
     VoiceT3Threads,
     VoiceGetPlan,
     VoiceSearchSessions,
@@ -142,6 +145,10 @@ impl Control {
 
     pub fn enabled(&self) -> bool {
         get_settings(&self.app).control_api_enabled
+    }
+
+    pub(super) fn app(&self) -> &AppHandle {
+        &self.app
     }
 
     pub async fn run(&self, operation: Operation, arguments: Value) -> Result<Value, ApiError> {
@@ -479,6 +486,50 @@ impl Control {
                     .await
                     .map_err(ApiError::internal)?;
                 serialize(status)
+            }
+            VoiceConvoPause => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                serialize(convo.pause())
+            }
+            VoiceConvoResume => {
+                let convo = app
+                    .try_state::<Arc<crate::voice::VoiceConversationManager>>()
+                    .ok_or_else(|| {
+                        ApiError(503, "Voice conversation manager unavailable".into())
+                    })?;
+                serialize(convo.resume())
+            }
+            OpenWindow => {
+                #[derive(Deserialize, Default)]
+                struct OpenWindowArgs {
+                    target: Option<String>,
+                }
+                let args: OpenWindowArgs = if arguments.is_null()
+                    || arguments
+                        .as_object()
+                        .is_some_and(|object| object.is_empty())
+                {
+                    OpenWindowArgs::default()
+                } else {
+                    decode(arguments)?
+                };
+                if let Some(target) = args.target.as_deref() {
+                    if target != "settings" && target != "voice-canvas" {
+                        return Err(ApiError::bad(
+                            "target must be \"settings\" or \"voice-canvas\"",
+                        ));
+                    }
+                }
+                crate::show_main_window(app);
+                if args.target.as_deref() == Some("voice-canvas") {
+                    // Existing frontend listener; `navigate-voice-canvas` is not wired in src/.
+                    let _ = app.emit("navigate-voice-mode", ());
+                }
+                Ok(json!({"ok": true, "target": args.target.unwrap_or_else(|| "settings".into())}))
             }
             VoiceConvoStatus => {
                 let convo = app
@@ -947,6 +998,7 @@ fn settings_changed(app: &AppHandle, microphone_changed: bool) {
         json!({})
     };
     let _ = app.emit("settings-changed", payload);
+    crate::events::publish_settings_changed(app);
 }
 
 fn validate_model_change(

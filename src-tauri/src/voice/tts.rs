@@ -332,6 +332,13 @@ impl Shared {
     fn emit_state_changed(&self) {
         if let Some(app) = &self.app {
             let _ = app.emit(VOICE_STATE_CHANGED, ());
+            let speaking = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .playback_state
+                == PlaybackState::Speaking;
+            crate::events::publish_tts_state(app, speaking);
         }
     }
 

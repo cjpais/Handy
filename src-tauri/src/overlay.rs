@@ -541,6 +541,13 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
 }
 
 fn show_overlay_state(app_handle: &AppHandle, state: &str) {
+    // Native HUD / SSE subscribers still need the phase even when the webview
+    // overlay is disabled (`overlay_style: none`).
+    crate::events::publish_phase(app_handle, state, None, None, Some(state.to_string()));
+    if state == "recording" || state == "streaming" {
+        crate::events::bump_generation(app_handle);
+    }
+
     // Whether the overlay shows at all is governed by overlay_style; position
     // only chooses Top vs Bottom placement. Checked here (off the main thread)
     // so the common overlay-disabled case never pays for a main-thread hop.
@@ -700,6 +707,7 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
 /// Shows the always-on-top floating Voice Mode orb pill and pushes its initial state.
 /// Always shows regardless of dictation `overlay_style` so active Voice Mode is visibly indicated.
 pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    publish_voice_overlay_state(app_handle, &payload);
     VOICE_OVERLAY_ACTIVE.store(true, Ordering::SeqCst);
     OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
@@ -714,6 +722,7 @@ pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) 
 /// Pushes an updated Voice Mode state (listening/thinking/speaking/paused/tasks)
 /// to the visible floating orb without re-running window geometry placement.
 pub fn update_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
+    publish_voice_overlay_state(app_handle, &payload);
     if !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
@@ -873,6 +882,7 @@ static OVERLAY_SESSION_LIVE: AtomicBool = AtomicBool::new(false);
 
 /// Hides the recording overlay window with fade-out animation
 pub fn hide_recording_overlay(app_handle: &AppHandle) {
+    crate::events::publish_phase(app_handle, "idle", None, None, Some("hidden".into()));
     OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
     // Always hide the overlay regardless of settings - if setting was changed while recording,
@@ -921,7 +931,48 @@ pub fn update_overlay_enabled_cache(enabled: bool) {
     OVERLAY_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+/// Publish live preview text to the UI event bus. Overlay Tauri events stay
+/// unchanged; this is the native-HUD / SSE path.
+pub fn publish_live_preview(app_handle: &AppHandle, text: &str, translated: Option<String>) {
+    crate::events::publish_partial_text(app_handle, text, translated);
+}
+
+fn publish_voice_overlay_state(app_handle: &AppHandle, payload: &VoiceOverlayPayload) {
+    let mode = serde_json::to_value(payload.mode)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "brainstorm".into());
+    let status = serde_json::to_value(payload.state)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let paused = matches!(payload.state, crate::voice::ConversationState::Paused);
+    let speaking = matches!(payload.state, crate::voice::ConversationState::Speaking);
+    crate::events::publish_voice_state(app_handle, payload.active, mode, paused, speaking, status);
+}
+
+fn mic_level_from_bars(levels: &[f32]) -> (f32, f32) {
+    if levels.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut sum_squares = 0.0f32;
+    let mut peak = 0.0f32;
+    for &level in levels {
+        let value = if level.is_finite() { level.abs() } else { 0.0 };
+        sum_squares += value * value;
+        if value > peak {
+            peak = value;
+        }
+    }
+    ((sum_squares / levels.len() as f32).sqrt(), peak)
+}
+
 pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
+    // Audio callbacks must never acquire the snapshot mutex or touch sockets.
+    // The watch channel is latest-value and independent of overlay_style so a
+    // native HUD still receives meters when the webview overlay is off.
+    let (rms, peak) = mic_level_from_bars(levels);
+    crate::events::update_mic_level(app_handle, rms, peak);
+
     // Skip emission when the overlay is disabled. The recording_overlay
     // window is created at boot regardless of overlay_style, so without this
     // guard a hidden overlay's WebKit subprocess still

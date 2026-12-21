@@ -2,6 +2,7 @@
 mod http;
 mod mcp;
 pub(crate) mod operations;
+mod sse;
 
 use self::http::{ApiError, Request, Response};
 use operations::{Control, Operation};
@@ -148,23 +149,89 @@ async fn serve(app: AppHandle, port: u16) -> anyhow::Result<()> {
 
     let control = Arc::new(Control::new(app));
     let connections = Arc::new(Semaphore::new(32));
+    let sse_connections = Arc::new(Semaphore::new(sse::SSE_CAPACITY));
     loop {
         let permit = connections.clone().acquire_owned().await?;
         let (mut socket, _) = listener.accept().await?;
-        let (control, token, authority) = (control.clone(), token.clone(), authority.clone());
+        let (control, token, authority, sse_connections) = (
+            control.clone(),
+            token.clone(),
+            authority.clone(),
+            sse_connections.clone(),
+        );
         tokio::spawn(async move {
-            let _permit = permit;
-            let response =
+            let request =
                 match timeout(IO_TIMEOUT, Request::read(&mut socket, &token, &authority)).await {
-                    Ok(Ok(request)) => timeout(ROUTE_TIMEOUT, route(&control, request))
-                        .await
-                        .unwrap_or_else(|_| ApiError(504, "Operation timed out".into()).into()),
-                    Ok(Err(error)) => error.into(),
-                    Err(_) => ApiError(408, "Request timed out".into()).into(),
+                    Ok(Ok(request)) => request,
+                    Ok(Err(error)) => {
+                        let _ = timeout(IO_TIMEOUT, Response::from(error).write(&mut socket)).await;
+                        return;
+                    }
+                    Err(_) => {
+                        let _ = timeout(
+                            IO_TIMEOUT,
+                            Response::from(ApiError(408, "Request timed out".into()))
+                                .write(&mut socket),
+                        )
+                        .await;
+                        return;
+                    }
                 };
+
+            if is_events_request(&request) {
+                handle_events(socket, permit, sse_connections, control, request).await;
+                return;
+            }
+
+            let _permit = permit;
+            let response = timeout(ROUTE_TIMEOUT, route(&control, request))
+                .await
+                .unwrap_or_else(|_| ApiError(504, "Operation timed out".into()).into());
             let _ = timeout(IO_TIMEOUT, response.write(&mut socket)).await;
         });
     }
+}
+
+fn is_events_request(request: &Request) -> bool {
+    let path = request
+        .target
+        .split_once('?')
+        .map(|(path, _)| path)
+        .unwrap_or(&request.target);
+    path == "/v1/events"
+}
+
+async fn handle_events(
+    mut socket: tokio::net::TcpStream,
+    general_permit: tokio::sync::OwnedSemaphorePermit,
+    sse_connections: Arc<Semaphore>,
+    control: Arc<Control>,
+    request: Request,
+) {
+    if request.method != "GET" {
+        sse::write_error(&mut socket, ApiError(405, "Method Not Allowed".into())).await;
+        return;
+    }
+    if !control.enabled() {
+        sse::write_error(&mut socket, ApiError(503, "Control API disabled".into())).await;
+        return;
+    }
+    let sse_permit = match sse::try_acquire_sse_permit(sse_connections) {
+        Ok(permit) => permit,
+        Err(error) => {
+            sse::write_error(&mut socket, error).await;
+            return;
+        }
+    };
+    drop(general_permit);
+    let bus = match sse::bus_from_control(&control) {
+        Ok(bus) => bus,
+        Err(error) => {
+            sse::write_error(&mut socket, error).await;
+            return;
+        }
+    };
+    sse::serve_events(&mut socket, &control, bus, sse_permit).await;
 }
 
 async fn route(control: &Control, request: Request) -> Response {
@@ -230,6 +297,7 @@ fn rest_operation(
         ("POST", "/v1/control/toggle") => Toggle,
         ("POST", "/v1/control/cancel") => Cancel,
         ("POST", "/v1/control/reedit-last") => ReeditLast,
+        ("POST", "/v1/control/open-window") => OpenWindow,
         ("POST", "/v1/voice/speak") => VoiceSpeak,
         ("POST", "/v1/voice/diagram") => VoiceDrawDiagram,
         ("POST", "/v1/voice/stop") => VoiceStop,
@@ -242,6 +310,8 @@ fn rest_operation(
         ("GET", "/v1/voice/events") => VoicePollEvents,
         ("POST", "/v1/voice/convo/start") => VoiceConvoStart,
         ("POST", "/v1/voice/convo/stop") => VoiceConvoStop,
+        ("POST", "/v1/voice/convo/pause") => VoiceConvoPause,
+        ("POST", "/v1/voice/convo/resume") => VoiceConvoResume,
         ("GET", "/v1/voice/convo/status") => VoiceConvoStatus,
         ("POST", "/v1/voice/convo/send") => VoiceConvoSend,
         ("GET", "/v1/voice/t3/threads") => VoiceT3Threads,
@@ -306,8 +376,11 @@ fn rest_operation(
         Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
         | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
         | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus | VoiceConvoStop
-        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan | VoiceListTasks => json!({}),
-        Toggle | VoiceSessionStart | VoiceConvoStart if request.body.is_empty() => json!({}),
+        | VoiceConvoPause | VoiceConvoResume | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan
+        | VoiceListTasks => json!({}),
+        Toggle | VoiceSessionStart | VoiceConvoStart | OpenWindow if request.body.is_empty() => {
+            json!({})
+        }
         Operation::PatchSettings => {
             let patch = serde_json::from_slice::<Value>(&request.body)
                 .map_err(|_| ApiError::bad("Invalid JSON body"))?;
@@ -558,6 +631,34 @@ mod tests {
                 "",
                 Operation::ReeditLast,
                 json!({}),
+            ),
+            (
+                "POST",
+                "/v1/voice/convo/pause",
+                "",
+                Operation::VoiceConvoPause,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/voice/convo/resume",
+                "",
+                Operation::VoiceConvoResume,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/control/open-window",
+                "",
+                Operation::OpenWindow,
+                json!({}),
+            ),
+            (
+                "POST",
+                "/v1/control/open-window",
+                r#"{"target":"voice-canvas"}"#,
+                Operation::OpenWindow,
+                json!({"target":"voice-canvas"}),
             ),
             (
                 "POST",

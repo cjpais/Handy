@@ -283,6 +283,7 @@ mod imp {
         if let Err(e) = app.emit("secure-input-changed", &payload) {
             error!("Failed to emit secure-input-changed: {e}");
         }
+        crate::events::publish_secure_input(app, payload.enabled);
     }
 
     fn refresh_tray(app: &AppHandle) {

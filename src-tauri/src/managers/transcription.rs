@@ -1261,6 +1261,13 @@ impl TranscriptionManager {
             kind: Some(kind),
         }
         .emit(&self.app_handle);
+        crate::events::publish_phase(
+            &self.app_handle,
+            "working",
+            None,
+            None,
+            Some("working".into()),
+        );
     }
 
     /// Transcribe a whole clip in batch: a re-transcribed history entry, or
@@ -1821,6 +1828,9 @@ fn emit_stream_text(app_handle: &AppHandle, committed: &str, tentative: &str) {
         tentative: tentative.to_string(),
     }
     .emit(app_handle);
+    let mut text = committed.to_string();
+    text.push_str(tentative);
+    crate::overlay::publish_live_preview(app_handle, &text, None);
 }
 
 fn lock_perf(perf: &Mutex<StreamPerf>) -> MutexGuard<'_, StreamPerf> {

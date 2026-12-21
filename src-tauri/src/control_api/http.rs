@@ -8,6 +8,9 @@ use tokio::io::{
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 
+/// Dedicated SSE writer headers. Finite REST/MCP responses keep `Content-Length`.
+pub(super) const EVENT_STREAM_HEADERS: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n";
+
 pub(super) struct Request {
     pub method: String,
     pub target: String,
