@@ -12,6 +12,20 @@ For a release build, run `./scripts/build-macos.sh`. Open `backend/target/releas
 
 With [mise](https://mise.jdx.dev/), review `mise.toml`, then run `mise trust`, `mise install`, and `mise run setup`. Use `mise run dev` to build and open the debug app, `mise run test` for both test suites, `mise run check` for all checks, and `mise run build` for the release bundle.
 
+## Faster local builds
+
+`./scripts/build-macos.sh` and `./scripts/check.sh` run Rust and Swift builds in parallel, use `ninja` when installed (`brew install ninja`), and cache the compiled `transcribe-cpp` native libraries under `~/Library/Caches/com.pais.handy/transcribe-cpp`. Set `HANDY_NO_TRANSCRIBE_CACHE=1` to bypass that cache.
+
+If you work across multiple git worktrees, share build outputs and compiler caches through environment variables:
+
+```sh
+export CARGO_TARGET_DIR="$HOME/Library/Caches/com.pais.handy/cargo-target"
+export HANDY_SWIFT_SCRATCH_PATH="$HOME/Library/Caches/com.pais.handy/swift-build"
+export RUSTC_WRAPPER="$(command -v sccache)" # optional: brew install sccache
+```
+
+When `RUSTC_WRAPPER` points to `sccache`, the build scripts also set `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to `sccache`. The assembled `Handy.app` bundle still lands at `backend/target/<configuration>/Handy.app`.
+
 ## Local installation
 
 Quit Handy before installation. `./scripts/install-local.sh` (or `mise run install`) builds, verifies, installs and opens `/Applications/Handy.app`. It saves the first previous installation as `/Applications/Handy.orig.app`.

@@ -15,11 +15,37 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
+    env:
+      HANDY_TRANSCRIBE_CACHE_DIR: ${{ runner.temp }}/transcribe-cpp-cache
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Ensure Ninja is installed
+        run: command -v ninja >/dev/null || brew install ninja
+      - name: Compute cache keys
+        id: cache-keys
+        run: |
+          source scripts/transcribe-cache.sh
+          echo "transcribe=$(handy_transcribe_cache_key)" >> "$GITHUB_OUTPUT"
+          echo "swift=$(swift --version 2>&1 | shasum -a 256 | awk '{print substr($1, 1, 12)}')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.HANDY_TRANSCRIBE_CACHE_DIR }}
+          key: transcribe-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.transcribe }}
+      - uses: actions/cache@v4
+        with:
+          path: macos-ui/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-${{ hashFiles('macos-ui/Package.swift') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-
       - run: ./scripts/check.sh
       - run: ./scripts/build-macos.sh
       - run: ditto -c -k --keepParent backend/target/release/Handy.app Handy.zip
