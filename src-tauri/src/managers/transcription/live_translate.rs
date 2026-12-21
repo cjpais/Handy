@@ -228,16 +228,21 @@ impl LiveTranslator {
             return None;
         }
         let provider = settings.active_post_process_provider()?;
-        if !llm_client::is_loopback(&provider.base_url) {
+        let use_native = settings.native_editor_enabled && provider.is_native_editor_target();
+        if !use_native && !llm_client::is_loopback(&provider.base_url) {
             return None;
         }
-        let endpoint_url = preview_endpoint_url(&provider.base_url)?;
+        let endpoint_url = if use_native {
+            String::new()
+        } else {
+            preview_endpoint_url(&provider.base_url)?
+        };
         let api_key = settings
             .post_process_api_keys
             .get(&provider.id)
             .cloned()
             .unwrap_or_default();
-        if api_key.trim().is_empty() {
+        if !use_native && api_key.trim().is_empty() {
             return None;
         }
         let client = reqwest::Client::builder()
@@ -256,6 +261,7 @@ impl LiveTranslator {
             let cancelled = stopped;
             let mut stabilizer = LiveTranslationStabilizer::new();
             let mut last_sent = None;
+            let use_native = use_native;
             while let Some(ru_suffix) = next_snapshot(&mut rx, &stabilizer, last_sent).await {
                 if cancelled.load(Ordering::Acquire) {
                     break;
@@ -269,6 +275,48 @@ impl LiveTranslator {
                     (ru_suffix, Vec::new())
                 };
                 let started = Instant::now();
+                if use_native {
+                    let Some(runtime) = crate::editor::runtime::runtime_from_app(&app_handle)
+                    else {
+                        continue;
+                    };
+                    match runtime.live_preview(&sent_ru).await {
+                        crate::editor::PreviewOutcome::Empty204 => break,
+                        crate::editor::PreviewOutcome::Busy409 => {
+                            // Native editor model lock busy; skip silently without tripping breaker.
+                        }
+                        crate::editor::PreviewOutcome::Json(value) => {
+                            if cancelled.load(Ordering::Acquire) {
+                                continue;
+                            }
+                            let Some(translation) =
+                                value.get("translation").and_then(|item| item.as_str())
+                            else {
+                                stabilizer.record_error();
+                                continue;
+                            };
+                            let translated = if placeholders.is_empty() {
+                                translation.to_string()
+                            } else {
+                                let Some(restored) = restore_secrets(translation, &placeholders)
+                                else {
+                                    continue;
+                                };
+                                restored
+                            };
+                            apply_preview_update(
+                                &app_handle,
+                                &cancelled,
+                                &mut stabilizer,
+                                seq,
+                                started,
+                                &translated,
+                            );
+                        }
+                    }
+                    continue;
+                }
+
                 let req = client
                     .post(&endpoint_url)
                     .bearer_auth(&api_key)
@@ -326,28 +374,14 @@ impl LiveTranslator {
                             };
                             restored
                         };
-                        let rtt = started.elapsed();
-                        let update = {
-                            stabilizer.record_rtt(rtt);
-                            stabilizer.apply_response(seq, &translated)
-                        };
-                        if let Some((committed, tentative)) = update {
-                            if !cancelled.load(Ordering::Acquire) {
-                                let _ = app_handle.emit(
-                                    STREAM_TRANSLATION_EVENT,
-                                    StreamTranslationPayload {
-                                        committed: committed.clone(),
-                                        tentative: tentative.clone(),
-                                    },
-                                );
-                                let mut translated_text = committed;
-                                translated_text.push_str(&tentative);
-                                crate::events::publish_partial_translation(
-                                    &app_handle,
-                                    translated_text,
-                                );
-                            }
-                        }
+                        apply_preview_update(
+                            &app_handle,
+                            &cancelled,
+                            &mut stabilizer,
+                            seq,
+                            started,
+                            &translated,
+                        );
                     }
                     _ => {
                         stabilizer.record_error();
@@ -373,6 +407,35 @@ impl LiveTranslator {
     pub(super) fn stop(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.worker.abort();
+    }
+}
+
+fn apply_preview_update(
+    app_handle: &AppHandle,
+    cancelled: &AtomicBool,
+    stabilizer: &mut LiveTranslationStabilizer,
+    seq: u64,
+    started: Instant,
+    translated: &str,
+) {
+    let rtt = started.elapsed();
+    let update = {
+        stabilizer.record_rtt(rtt);
+        stabilizer.apply_response(seq, translated)
+    };
+    if let Some((committed, tentative)) = update {
+        if !cancelled.load(Ordering::Acquire) {
+            let _ = app_handle.emit(
+                STREAM_TRANSLATION_EVENT,
+                StreamTranslationPayload {
+                    committed: committed.clone(),
+                    tentative: tentative.clone(),
+                },
+            );
+            let mut translated_text = committed;
+            translated_text.push_str(&tentative);
+            crate::events::publish_partial_translation(app_handle, translated_text);
+        }
     }
 }
 

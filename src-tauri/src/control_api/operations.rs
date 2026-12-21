@@ -61,6 +61,7 @@ fn voice_turn_busy(app: &AppHandle) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
     Status,
+    EditorStatus,
     GetSettings,
     PatchSettings,
     ListModels,
@@ -195,6 +196,19 @@ impl Control {
                     "voice_session": voice_session,
                     "voice_convo": voice_convo,
                 }))
+            }
+            EditorStatus => {
+                let settings = get_settings(app);
+                if let Some(runtime) = crate::editor::runtime::runtime_from_app(app) {
+                    Ok(runtime.status_json(&settings).await)
+                } else {
+                    Ok(json!({
+                        "native_editor_enabled": settings.native_editor_enabled,
+                        "compat_port": settings.native_editor_compat_port,
+                        "compat_running": false,
+                        "service_running": false,
+                    }))
+                }
             }
             GetSettings => serialize(redact(get_settings(app))),
             ListModels => serialize(app.state::<Arc<ModelManager>>().get_available_models()),
@@ -1086,6 +1100,11 @@ fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &App
         || previous.hud_renderer != current.hud_renderer
     {
         crate::hud_supervisor::reconcile(app);
+    }
+    if previous.native_editor_enabled != current.native_editor_enabled
+        || previous.native_editor_compat_port != current.native_editor_compat_port
+    {
+        tauri::async_runtime::block_on(crate::editor::runtime::reconcile_from_app(app));
     }
     let cli = app.state::<crate::cli::CliArgs>();
     let level: tauri_plugin_log::LogLevel = if cli.debug {

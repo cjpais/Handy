@@ -297,6 +297,7 @@ fn rest_operation(
     use Operation::*;
     let operation = match (request.method.as_str(), path) {
         ("GET", "/v1/status") => Status,
+        ("GET", "/v1/editor/status") => EditorStatus,
         ("GET", "/v1/settings") => GetSettings,
         ("PATCH", "/v1/settings") => PatchSettings,
         ("GET", "/v1/models") => ListModels,
@@ -394,11 +395,11 @@ fn rest_operation(
             }
             Value::Object(args)
         }
-        Status | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel | GetActiveApp
-        | ListProfiles | ListReplacements | ListSnippets | ReeditLast | VoiceStop | VoicePause
-        | VoiceResume | VoiceStatus | VoiceSessionStop | VoiceSessionStatus | VoiceConvoStop
-        | VoiceConvoPause | VoiceConvoResume | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan
-        | VoiceListTasks => json!({}),
+        Status | EditorStatus | GetSettings | ListModels | GetDictionary | GetPrompts | Cancel
+        | GetActiveApp | ListProfiles | ListReplacements | ListSnippets | ReeditLast
+        | VoiceStop | VoicePause | VoiceResume | VoiceStatus | VoiceSessionStop
+        | VoiceSessionStatus | VoiceConvoStop | VoiceConvoPause | VoiceConvoResume
+        | VoiceConvoStatus | VoiceT3Threads | VoiceGetPlan | VoiceListTasks => json!({}),
         Toggle | VoiceSessionStart | VoiceConvoStart | OpenWindow if request.body.is_empty() => {
             json!({})
         }

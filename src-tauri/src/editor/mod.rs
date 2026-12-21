@@ -9,6 +9,9 @@ pub mod hook_pipeline;
 pub mod opencode;
 pub mod prompts;
 pub mod route;
+pub mod runtime;
+
+pub use runtime::EditorRuntime;
 
 use crate::secrets::{SecretStore, EDITOR_BEARER_TOKEN, OPENCODE_API_KEY};
 use cache::{
@@ -226,6 +229,7 @@ struct BgState {
     key: Option<(String, String)>,
     cancel: Option<CancellationToken>,
     done: Option<Arc<AtomicBool>>,
+    cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,11 +274,21 @@ impl EditorService {
     }
 
     pub fn new_with_local_backend(
-        mut config: EditorConfig,
+        config: EditorConfig,
         paths: EditorPaths,
         secret_store: SecretStore,
         local_backend: Option<Arc<dyn LlmBackend>>,
     ) -> Self {
+        Self::try_new_with_local_backend(config, paths, secret_store, local_backend)
+            .expect("OS randomness is unavailable")
+    }
+
+    fn try_new_with_local_backend(
+        mut config: EditorConfig,
+        paths: EditorPaths,
+        secret_store: SecretStore,
+        local_backend: Option<Arc<dyn LlmBackend>>,
+    ) -> Result<Self, String> {
         let asr_hints_path = config
             .asr_hints_path
             .as_deref()
@@ -324,7 +338,7 @@ impl EditorService {
         let local_backend: Arc<dyn LlmBackend> =
             local_backend.unwrap_or_else(|| Arc::new(DegradedFallbackBackend::new()));
         let local_loaded = !config.lazy_local_model();
-        let session_token = random_hex_32();
+        let session_token = random_hex_32()?;
         let service = Self {
             config: RwLock::new(config),
             paths: paths.clone(),
@@ -355,11 +369,12 @@ impl EditorService {
                 key: None,
                 cancel: None,
                 done: None,
+                cancelled: false,
             }),
             preroute_timer: AtomicU64::new(0),
         };
         service.ensure_session_file(true);
-        service
+        Ok(service)
     }
 
     pub fn load_from_app_data(
@@ -374,7 +389,7 @@ impl EditorService {
             EditorConfig::default()
         };
         let store = secret_store.unwrap_or_else(SecretStore::system_default);
-        Ok(Self::new(config, paths, store))
+        Self::try_new_with_local_backend(config, paths, store, None)
     }
 
     pub fn config(&self) -> EditorConfig {
@@ -385,9 +400,16 @@ impl EditorService {
     }
 
     pub fn update_config(&self, config: EditorConfig) {
+        let opencode_api_key = self.secret_store.resolve(
+            OPENCODE_API_KEY,
+            "OPENCODE_API_KEY",
+            config.opencode_api_key.as_deref(),
+        );
+        let opencode_config = OpenCodeConfig::from_editor_config(&config, opencode_api_key);
         if let Ok(mut guard) = self.config.write() {
             *guard = config;
         }
+        self.backend.update_config(opencode_config);
     }
 
     pub fn secret_store(&self) -> &SecretStore {
@@ -494,6 +516,12 @@ impl EditorService {
 
     pub fn context_terms(&self, cwd: &str) -> Option<Vec<String>> {
         let terms = self.context.context(cwd)?;
+        self.workspace.set(&terms);
+        Some(terms)
+    }
+
+    pub async fn context_terms_async(&self, cwd: &str) -> Option<Vec<String>> {
+        let terms = self.context.context_async(cwd).await?;
         self.workspace.set(&terms);
         Some(terms)
     }
@@ -1008,6 +1036,7 @@ impl EditorService {
             if except_key.is_none() || bg.key.as_ref() != except_key {
                 if let Some(cancel) = bg.cancel.take() {
                     cancel.cancel();
+                    bg.cancelled = true;
                 }
             }
         }
@@ -1035,6 +1064,7 @@ impl EditorService {
                 return;
             };
             if bg.key.as_ref() == Some(&key)
+                && !bg.cancelled
                 && bg
                     .done
                     .as_ref()
@@ -1051,6 +1081,7 @@ impl EditorService {
             bg.key = Some(key.clone());
             bg.cancel = Some(cancel.clone());
             bg.done = Some(done.clone());
+            bg.cancelled = false;
             let service = Arc::clone(self);
             let text_worker = text.clone();
             let mode_worker = mode.to_string();
@@ -1075,10 +1106,20 @@ impl EditorService {
                         }
                     }
                 }
-                if !res.is_empty() {
-                    service.prompt_cache.put(&mode_worker, &text_worker, &res);
+                {
+                    let bg = service
+                        .bg
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    // Hold the background-state lock while checking the token
+                    // and publishing the result so a concurrent cancellation
+                    // cannot race a cancelled prompt into the cache.
+                    if !res.is_empty() && !cancel.is_set() {
+                        service.prompt_cache.put(&mode_worker, &text_worker, &res);
+                    }
+                    done.store(true, Ordering::SeqCst);
+                    drop(bg);
                 }
-                done.store(true, Ordering::SeqCst);
             });
         }
     }
@@ -1090,11 +1131,12 @@ impl EditorService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let waiting = bg.key.as_ref() == Some(&key)
+            && !bg.cancelled
             && bg
                 .done
                 .as_ref()
                 .is_some_and(|done| !done.load(Ordering::SeqCst))
-            && bg.cancel.as_ref().is_none_or(|cancel| !cancel.is_set());
+            && bg.cancel.as_ref().is_some_and(|cancel| !cancel.is_set());
         (waiting, bg.done.clone())
     }
 
@@ -1105,18 +1147,30 @@ impl EditorService {
         timeout: Duration,
     ) -> Option<String> {
         let (waiting, done) = self.bg_prompt_state(mode, text);
-        if waiting {
-            if let Some(done) = done {
-                let deadline = Instant::now() + timeout;
-                while !done.load(Ordering::SeqCst) && Instant::now() < deadline {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                if done.load(Ordering::SeqCst) {
-                    return self.prompt_cache.get(mode, text);
-                }
-            }
+        if !waiting {
+            return None;
         }
-        None
+        let mut done = done?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if done.load(Ordering::SeqCst) {
+                return self.prompt_cache.get(mode, text);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let (still_waiting, current) = self.bg_prompt_state(mode, text);
+            if !still_waiting {
+                if let Some(current) = current {
+                    if current.load(Ordering::SeqCst) {
+                        return self.prompt_cache.get(mode, text);
+                    }
+                }
+                return None;
+            }
+            done = current?;
+        }
     }
 
     pub async fn draft_prompt(
@@ -1127,13 +1181,30 @@ impl EditorService {
     ) -> Result<String, PromptResponse> {
         self.preview.begin_final_work();
         self.cancel_bg_prompt(None);
-        let permit = self.acquire_model_permit().await;
-        let amended = self
-            .local_backend
-            .rewrite(text, mode, Some(cancel.clone()))
-            .await
-            .map_err(|_| PromptResponse::NotFound)?;
-        drop(permit);
+        let mut amended = String::new();
+        if self.backend.is_enabled(mode) {
+            match self.backend.rewrite(text, mode, Some(cancel.clone())).await {
+                Ok(out) if !out.is_empty() => amended = out,
+                Ok(_) => {}
+                Err(_) => {
+                    if cancel.is_set() {
+                        return Err(PromptResponse::NotFound);
+                    }
+                }
+            }
+        }
+        if amended.is_empty() {
+            if cancel.is_set() {
+                return Err(PromptResponse::NotFound);
+            }
+            let permit = self.acquire_model_permit().await;
+            let result = self
+                .local_backend
+                .rewrite(text, mode, Some(cancel.clone()))
+                .await;
+            drop(permit);
+            amended = result.map_err(|_| PromptResponse::NotFound)?;
+        }
         if amended.is_empty()
             || amended.starts_with('/')
             || amended.starts_with('$')
@@ -1141,6 +1212,13 @@ impl EditorService {
             || amended.starts_with("<|")
         {
             return Err(PromptResponse::NotFound);
+        }
+        if mode == "revise" {
+            if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(amended.trim()) {
+                if object.contains_key("draft") && object.contains_key("correction") {
+                    return Err(PromptResponse::NotFound);
+                }
+            }
         }
         Ok(amended)
     }
@@ -1156,12 +1234,28 @@ impl EditorService {
         self.cancel_preroute();
         self.cancel_bg_prompt(None);
         if self.backend.is_enabled(mode) {
-            let outcome = self
-                .backend
-                .rewrite_stream(text, mode, Some(cancel.clone()), on_delta)
-                .await;
+            let mut emitted = false;
+            let outcome = {
+                let mut tracked = |delta: &str| {
+                    if !delta.is_empty() {
+                        emitted = true;
+                    }
+                    on_delta(delta)
+                };
+                self.backend
+                    .rewrite_stream(text, mode, Some(cancel.clone()), &mut tracked)
+                    .await
+            };
             if outcome.completed || outcome.cancelled {
                 return outcome;
+            }
+            if emitted {
+                // OpenCode already streamed partial text to the client; never
+                // append a second local backend answer or cache the fragment.
+                return opencode::StreamOutcome {
+                    completed: false,
+                    cancelled: cancel.is_set(),
+                };
             }
         }
         if cancel.is_set() {
@@ -1289,26 +1383,10 @@ impl EditorService {
     }
 }
 
-fn random_hex_32() -> String {
+fn random_hex_32() -> Result<String, String> {
     let mut bytes = [0u8; 32];
-    if getrandom::fill(&mut bytes).is_err() {
-        let seed = SystemTimeKey::now_nanos() as u128;
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = ((seed >> (index % 16 * 4)) & 0xff) as u8;
-        }
-    }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-struct SystemTimeKey;
-
-impl SystemTimeKey {
-    fn now_nanos() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default()
-    }
+    getrandom::fill(&mut bytes).map_err(|error| format!("OS randomness unavailable: {error}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn unix_seconds() -> u64 {

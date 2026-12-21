@@ -1,13 +1,14 @@
 //! Secret storage for the local editor.
 //!
-//! On macOS secrets live in the login Keychain behind `/usr/bin/security`.
-//! Nothing in this module writes a plaintext secret to disk; legacy JSON
-//! sources (`local.json`, `settings_store.json`) are only read during an
-//! explicit migration and are scrubbed once the Keychain copy succeeds.
+//! On macOS secrets live in the login Keychain and are read/written through
+//! the native `Security.framework` API, so plaintext secret material never
+//! appears in process arguments. Nothing in this module writes a plaintext
+//! secret to disk; legacy JSON sources (`local.json`, `settings_store.json`)
+//! are only read during an explicit migration and are scrubbed once the
+//! Keychain copy succeeds.
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -46,13 +47,222 @@ pub trait KeychainBackend: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> SecretResult<()>;
 }
 
-/// macOS Keychain access through `/usr/bin/security`.
+/// macOS Keychain access through the native `Security.framework` API.
+///
+/// Using the framework directly keeps secrets out of process argv (where
+/// `/usr/bin/security -w <secret>` would expose them to `ps`) and lets us
+/// distinguish `errSecItemNotFound` from real Keychain failures.
 #[derive(Debug, Default, Clone)]
 pub struct SecurityCliBackend;
 
-impl SecurityCliBackend {
-    fn security_path() -> &'static str {
-        "/usr/bin/security"
+#[cfg(target_os = "macos")]
+mod macos_keychain {
+    use super::{SecretError, SecretResult};
+    use std::os::raw::{c_char, c_void};
+
+    type OSStatus = i32;
+    type SecKeychainRef = *mut c_void;
+    type SecKeychainItemRef = *mut c_void;
+
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
+    const ERR_SEC_DUPLICATE_ITEM: OSStatus = -25299;
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        fn SecKeychainAddGenericPassword(
+            keychain: SecKeychainRef,
+            service_name_length: u32,
+            service_name: *const c_char,
+            account_name_length: u32,
+            account_name: *const c_char,
+            password_length: u32,
+            password_data: *const c_void,
+            item_ref: *mut SecKeychainItemRef,
+        ) -> OSStatus;
+        fn SecKeychainFindGenericPassword(
+            keychain: SecKeychainRef,
+            service_name_length: u32,
+            service_name: *const c_char,
+            account_name_length: u32,
+            account_name: *const c_char,
+            password_length: *mut u32,
+            password_data: *mut *mut c_void,
+            item_ref: *mut SecKeychainItemRef,
+        ) -> OSStatus;
+        fn SecKeychainItemModifyAttributesAndData(
+            item_ref: SecKeychainItemRef,
+            attr_list: *const c_void,
+            length: u32,
+            data: *const c_void,
+        ) -> OSStatus;
+        fn SecKeychainItemDelete(item_ref: SecKeychainItemRef) -> OSStatus;
+        fn SecKeychainItemFreeContent(attr_list: *mut c_void, data: *mut c_void) -> OSStatus;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    struct KeychainItem(SecKeychainItemRef);
+
+    impl KeychainItem {
+        fn new(ptr: SecKeychainItemRef) -> Self {
+            Self(ptr)
+        }
+
+        fn raw(&self) -> SecKeychainItemRef {
+            self.0
+        }
+    }
+
+    impl Drop for KeychainItem {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0 as *const c_void) };
+            }
+        }
+    }
+
+    fn status_error(operation: &str, status: OSStatus) -> SecretError {
+        SecretError::Backend(format!("{operation} failed with OSStatus {status}"))
+    }
+
+    fn byte_len(value: &str) -> SecretResult<u32> {
+        u32::try_from(value.len())
+            .map_err(|_| SecretError::Backend("Keychain field is too large".into()))
+    }
+
+    fn find_item(
+        service: &str,
+        account: &str,
+    ) -> SecretResult<Option<(Option<Vec<u8>>, KeychainItem)>> {
+        let service_len = byte_len(service)?;
+        let account_len = byte_len(account)?;
+        let mut password_len: u32 = 0;
+        let mut password_data: *mut c_void = std::ptr::null_mut();
+        let mut item_ref: SecKeychainItemRef = std::ptr::null_mut();
+        let status = unsafe {
+            SecKeychainFindGenericPassword(
+                std::ptr::null_mut(),
+                service_len,
+                service.as_ptr() as *const c_char,
+                account_len,
+                account.as_ptr() as *const c_char,
+                &mut password_len,
+                &mut password_data,
+                &mut item_ref,
+            )
+        };
+        if status == ERR_SEC_ITEM_NOT_FOUND {
+            if !item_ref.is_null() {
+                drop(KeychainItem::new(item_ref));
+            }
+            return Ok(None);
+        }
+        if status != ERR_SEC_SUCCESS {
+            if !item_ref.is_null() {
+                drop(KeychainItem::new(item_ref));
+            }
+            if !password_data.is_null() {
+                unsafe {
+                    SecKeychainItemFreeContent(std::ptr::null_mut(), password_data);
+                }
+            }
+            return Err(status_error("SecKeychainFindGenericPassword", status));
+        }
+        let item = KeychainItem::new(item_ref);
+        let mut data = None;
+        if !password_data.is_null() {
+            if password_len > 0 {
+                let bytes = unsafe {
+                    std::slice::from_raw_parts(password_data as *const u8, password_len as usize)
+                };
+                data = Some(bytes.to_vec());
+            }
+            let free_status =
+                unsafe { SecKeychainItemFreeContent(std::ptr::null_mut(), password_data) };
+            if free_status != ERR_SEC_SUCCESS {
+                return Err(status_error("SecKeychainItemFreeContent", free_status));
+            }
+        }
+        Ok(Some((data, item)))
+    }
+
+    pub(super) fn get(service: &str, account: &str) -> SecretResult<Option<String>> {
+        let Some((data, _item)) = find_item(service, account)? else {
+            return Ok(None);
+        };
+        let value = data
+            .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
+            .unwrap_or_default();
+        Ok((!value.is_empty()).then_some(value))
+    }
+
+    pub(super) fn set(service: &str, account: &str, secret: &str) -> SecretResult<()> {
+        if secret.is_empty() {
+            return Err(SecretError::Backend(
+                "refusing to store an empty secret".into(),
+            ));
+        }
+        let service_len = byte_len(service)?;
+        let account_len = byte_len(account)?;
+        let secret_len = byte_len(secret)?;
+        let mut item_ref: SecKeychainItemRef = std::ptr::null_mut();
+        let add_status = unsafe {
+            SecKeychainAddGenericPassword(
+                std::ptr::null_mut(),
+                service_len,
+                service.as_ptr() as *const c_char,
+                account_len,
+                account.as_ptr() as *const c_char,
+                secret_len,
+                secret.as_ptr() as *const c_void,
+                &mut item_ref,
+            )
+        };
+        let added_item = KeychainItem::new(item_ref);
+        if add_status == ERR_SEC_SUCCESS {
+            return Ok(());
+        }
+        if add_status != ERR_SEC_DUPLICATE_ITEM {
+            return Err(status_error("SecKeychainAddGenericPassword", add_status));
+        }
+        drop(added_item);
+        let Some((_data, existing)) = find_item(service, account)? else {
+            return Err(SecretError::Backend(
+                "Keychain reported a duplicate item that could not be found".into(),
+            ));
+        };
+        let modify_status = unsafe {
+            SecKeychainItemModifyAttributesAndData(
+                existing.raw(),
+                std::ptr::null(),
+                secret_len,
+                secret.as_ptr() as *const c_void,
+            )
+        };
+        if modify_status == ERR_SEC_SUCCESS {
+            Ok(())
+        } else {
+            Err(status_error(
+                "SecKeychainItemModifyAttributesAndData",
+                modify_status,
+            ))
+        }
+    }
+
+    pub(super) fn delete(service: &str, account: &str) -> SecretResult<()> {
+        let Some((_data, item)) = find_item(service, account)? else {
+            return Ok(());
+        };
+        let status = unsafe { SecKeychainItemDelete(item.raw()) };
+        if status == ERR_SEC_SUCCESS || status == ERR_SEC_ITEM_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(status_error("SecKeychainItemDelete", status))
+        }
     }
 }
 
@@ -60,18 +270,7 @@ impl KeychainBackend for SecurityCliBackend {
     fn get(&self, service: &str, account: &str) -> SecretResult<Option<String>> {
         #[cfg(target_os = "macos")]
         {
-            let output = Command::new(Self::security_path())
-                .args(["find-generic-password", "-a", account, "-s", service, "-w"])
-                .output()
-                .map_err(|error| SecretError::Backend(error.to_string()))?;
-            if !output.status.success() {
-                // `security` exits non-zero when the item does not exist.
-                return Ok(None);
-            }
-            let value = String::from_utf8_lossy(&output.stdout)
-                .trim_end_matches(['\r', '\n'])
-                .to_string();
-            Ok((!value.is_empty()).then_some(value))
+            macos_keychain::get(service, account)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -83,33 +282,7 @@ impl KeychainBackend for SecurityCliBackend {
     fn set(&self, service: &str, account: &str, secret: &str) -> SecretResult<()> {
         #[cfg(target_os = "macos")]
         {
-            if secret.is_empty() {
-                return Err(SecretError::Backend(
-                    "refusing to store an empty secret".into(),
-                ));
-            }
-            let status = Command::new(Self::security_path())
-                .args([
-                    "add-generic-password",
-                    "-U",
-                    "-a",
-                    account,
-                    "-s",
-                    service,
-                    "-w",
-                    secret,
-                ])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map_err(|error| SecretError::Backend(error.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(SecretError::Backend(format!(
-                    "security add-generic-password exited with {status}"
-                )))
-            }
+            macos_keychain::set(service, account, secret)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -123,15 +296,7 @@ impl KeychainBackend for SecurityCliBackend {
     fn delete(&self, service: &str, account: &str) -> SecretResult<()> {
         #[cfg(target_os = "macos")]
         {
-            let status = Command::new(Self::security_path())
-                .args(["delete-generic-password", "-a", account, "-s", service])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map_err(|error| SecretError::Backend(error.to_string()))?;
-            // Missing items are not an error for delete.
-            let _ = status;
-            Ok(())
+            macos_keychain::delete(service, account)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -343,19 +508,60 @@ fn write_private_json(path: &Path, value: &Value) -> SecretResult<()> {
     Ok(())
 }
 
+fn json_string_at<'a>(root: &'a Value, path: &[&str]) -> Option<&'a str> {
+    let mut value = root;
+    for key in path {
+        value = value.get(*key)?;
+    }
+    value.as_str()
+}
+
+fn json_clear_at(root: &mut Value, path: &[&str]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut current = root;
+    for key in parents {
+        let Some(object) = current.as_object_mut() else {
+            return false;
+        };
+        let Some(child) = object.get_mut(*key) else {
+            return false;
+        };
+        current = child;
+    }
+    let Some(object) = current.as_object_mut() else {
+        return false;
+    };
+    let Some(slot) = object.get_mut(*last) else {
+        return false;
+    };
+    if slot.as_str() == Some("") {
+        return false;
+    }
+    *slot = Value::String(String::new());
+    true
+}
+
 /// Read legacy secrets from `local.json` / `settings_store.json`, store them in
 /// the Keychain, and blank the migrated fields once storage succeeds.
 ///
 /// `local.json` may carry `opencode_api_key`, `editor_bearer_token`, or the
 /// legacy `token` field. `settings_store.json` may carry the same keys under
-/// its top-level `settings` object.
+/// its top-level `settings` object, plus the legacy editor bearer copy in
+/// `settings.post_process_api_keys.custom` (or a top-level
+/// `post_process_api_keys.custom`).
 pub fn migrate_legacy_files(
     store: &SecretStore,
     local_json: Option<&Path>,
     settings_store: Option<&Path>,
     scrub_files: bool,
 ) -> MigrationReport {
-    let mut report = MigrationReport::default();
+    let mut report = MigrationReport {
+        migrated: Vec::new(),
+        scrubbed_files: Vec::new(),
+        errors: Vec::new(),
+    };
 
     for (label, path) in [
         ("local.json", local_json),
@@ -379,49 +585,62 @@ pub fn migrate_legacy_files(
                 continue;
             }
         };
-        let scope = if label == "local.json" {
-            root.as_object_mut()
-        } else {
-            root.as_object_mut()
-                .and_then(|object| object.get_mut("settings"))
-                .and_then(Value::as_object_mut)
-        };
-        let Some(scope) = scope else {
-            if label == "settings_store.json" {
-                // `settings_store.json` without a `settings` object has nothing to migrate.
-                continue;
+        if !root.is_object() {
+            if label == "local.json" {
+                report
+                    .errors
+                    .push(format!("{label}: expected a JSON object"));
             }
-            report
-                .errors
-                .push(format!("{label}: expected a JSON object"));
             continue;
-        };
+        }
 
-        let candidates = [
-            (OPENCODE_API_KEY, vec![OPENCODE_API_KEY.to_string()]),
-            (
-                EDITOR_BEARER_TOKEN,
-                vec![
-                    EDITOR_BEARER_TOKEN.to_string(),
-                    // Existing local.json used `token` for the editor bearer.
-                    "token".to_string(),
-                ],
-            ),
-        ];
+        let candidates: Vec<(&str, Vec<Vec<&str>>)> = if label == "local.json" {
+            vec![
+                (OPENCODE_API_KEY, vec![vec!["opencode_api_key"]]),
+                (
+                    EDITOR_BEARER_TOKEN,
+                    vec![
+                        vec!["editor_bearer_token"],
+                        // Existing local.json used `token` for the editor bearer.
+                        vec!["token"],
+                        vec!["post_process_api_keys", "custom"],
+                    ],
+                ),
+            ]
+        } else {
+            vec![
+                (OPENCODE_API_KEY, vec![vec!["settings", "opencode_api_key"]]),
+                (
+                    EDITOR_BEARER_TOKEN,
+                    vec![
+                        vec!["settings", "editor_bearer_token"],
+                        vec!["settings", "post_process_api_keys", "custom"],
+                        vec!["post_process_api_keys", "custom"],
+                    ],
+                ),
+            ]
+        };
 
         let mut changed = false;
-        for (account, keys) in candidates {
-            let Some((_field, secret)) = keys.iter().find_map(|key| {
-                scope
-                    .get(key)
-                    .and_then(Value::as_str)
+        for (account, paths) in candidates {
+            let secret = paths.iter().find_map(|path| {
+                json_string_at(&root, path)
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
-                    .map(|value| (key.clone(), value.to_string()))
-            }) else {
+                    .map(str::to_string)
+            });
+            let Some(secret) = secret else {
                 continue;
             };
-            let existing = store.load(account).ok().flatten();
+            let existing = match store.load(account) {
+                Ok(existing) => existing,
+                Err(error) => {
+                    // Never scrub or overwrite a real Keychain secret when
+                    // lookup failed for a transient backend reason.
+                    report.errors.push(format!("{label}: {error}"));
+                    continue;
+                }
+            };
             if existing.is_none() {
                 if let Err(error) = store.store(account, &secret) {
                     report.errors.push(format!("{label}: {error}"));
@@ -434,9 +653,8 @@ pub fn migrate_legacy_files(
                 report.migrated.push(account.to_string());
             }
             if scrub_files {
-                for key in &keys {
-                    if let Some(slot) = scope.get_mut(key) {
-                        *slot = Value::String(String::new());
+                for path in &paths {
+                    if json_clear_at(&mut root, path) {
                         changed = true;
                     }
                 }
@@ -568,5 +786,111 @@ mod tests {
         assert!(!scrubbed.contains("legacy-value"));
         let parsed: Value = serde_json::from_str(&scrubbed).unwrap();
         assert_eq!(parsed["opencode_api_key"], "");
+    }
+
+    #[test]
+    fn migration_migrates_and_scrubs_nested_and_top_level_custom_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("settings_store.json");
+        let nested_secret = "c".repeat(64);
+        std::fs::write(
+            &nested,
+            serde_json::json!({
+                "settings": {
+                    "post_process_api_keys": { "custom": nested_secret, "openai": "sk-other" },
+                    "opencode_api_key": "nested-opencode",
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = SecretStore::memory();
+        let report = migrate_legacy_files(&store, None, Some(&nested), true);
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(
+            store.load(EDITOR_BEARER_TOKEN).unwrap().as_deref(),
+            Some(nested_secret.as_str())
+        );
+        assert_eq!(
+            store.load(OPENCODE_API_KEY).unwrap().as_deref(),
+            Some("nested-opencode")
+        );
+        let text = std::fs::read_to_string(&nested).unwrap();
+        assert!(!text.contains(&nested_secret));
+        assert!(!text.contains("nested-opencode"));
+        assert!(text.contains("sk-other"));
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["settings"]["post_process_api_keys"]["custom"], "");
+
+        let top = dir.path().join("top.json");
+        let top_secret = "e".repeat(64);
+        std::fs::write(
+            &top,
+            serde_json::json!({
+                "post_process_api_keys": { "custom": top_secret }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let top_store = SecretStore::memory();
+        let top_report = migrate_legacy_files(&top_store, None, Some(&top), true);
+        assert!(top_report.errors.is_empty(), "{top_report:?}");
+        assert_eq!(
+            top_store.load(EDITOR_BEARER_TOKEN).unwrap().as_deref(),
+            Some(top_secret.as_str())
+        );
+        let top_text = std::fs::read_to_string(&top).unwrap();
+        assert!(!top_text.contains(&top_secret));
+    }
+
+    struct FailingBackend {
+        fail_get: bool,
+        fail_delete: bool,
+    }
+
+    impl KeychainBackend for FailingBackend {
+        fn get(&self, _service: &str, _account: &str) -> SecretResult<Option<String>> {
+            if self.fail_get {
+                Err(SecretError::Backend("keychain locked".into()))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn set(&self, _service: &str, _account: &str, _secret: &str) -> SecretResult<()> {
+            Ok(())
+        }
+
+        fn delete(&self, _service: &str, _account: &str) -> SecretResult<()> {
+            if self.fail_delete {
+                Err(SecretError::Backend("delete denied".into()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn backend_errors_abort_migration_scrub_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.json");
+        std::fs::write(
+            &local,
+            serde_json::json!({ "opencode_api_key": "legacy-secret" }).to_string(),
+        )
+        .unwrap();
+        let store = SecretStore::with_backend(
+            DEFAULT_SERVICE,
+            Arc::new(FailingBackend {
+                fail_get: true,
+                fail_delete: true,
+            }),
+        );
+        let report = migrate_legacy_files(&store, Some(&local), None, true);
+        assert!(!report.errors.is_empty());
+        assert!(!report.migrated.contains(&OPENCODE_API_KEY.to_string()));
+        let text = std::fs::read_to_string(&local).unwrap();
+        assert!(text.contains("legacy-secret"));
+        assert!(store.delete(OPENCODE_API_KEY).is_err());
     }
 }

@@ -451,6 +451,7 @@ async fn post_process_transcription(
     transcription: &str,
     app_context: Option<&ActiveAppContext>,
     recent: &[String],
+    app: Option<&AppHandle>,
 ) -> PostProcessOutcome {
     if is_blank_transcription(transcription) {
         debug!("Post-processing skipped because the transcription is empty");
@@ -492,7 +493,65 @@ async fn post_process_transcription(
         } else {
             user_message
         };
+    if let Some(outcome) = native_editor_post_process(settings, &user_message, app).await {
+        return restore_native_outcome(outcome, &placeholders);
+    }
     run_output_model(settings, system_prompt, &user_message, false, &placeholders).await
+}
+
+fn restore_native_outcome(
+    outcome: PostProcessOutcome,
+    placeholders: &[(String, String)],
+) -> PostProcessOutcome {
+    match outcome {
+        PostProcessOutcome::Done(text) => {
+            let Some(restored) = crate::audio_toolkit::text::restore_secrets(&text, placeholders)
+            else {
+                warn!("Post-processing reply lost a secret placeholder");
+                return PostProcessOutcome::Failed;
+            };
+            PostProcessOutcome::Done(strip_invisible_chars(&restored))
+        }
+        other => other,
+    }
+}
+
+async fn native_editor_post_process(
+    settings: &AppSettings,
+    user_message: &str,
+    app: Option<&AppHandle>,
+) -> Option<PostProcessOutcome> {
+    if !settings.native_editor_enabled {
+        return None;
+    }
+    let provider = settings.active_post_process_provider()?;
+    if !provider.is_native_editor_target() {
+        return None;
+    }
+    let app = app?;
+    let runtime = crate::editor::runtime::runtime_from_app(app)?;
+    let model = settings
+        .post_process_models
+        .get(&provider.id)
+        .cloned()
+        .unwrap_or_default();
+    if model.trim().is_empty() {
+        debug!(
+            "Native editor post-processing skipped because provider '{}' has no model configured",
+            provider.id
+        );
+        return Some(PostProcessOutcome::Failed);
+    }
+    match runtime.post_process(&model, user_message).await {
+        Ok(content) if !content.trim().is_empty() => Some(PostProcessOutcome::Done(
+            strip_think_block(&content).to_owned(),
+        )),
+        Ok(_) => Some(PostProcessOutcome::Failed),
+        Err(error) => {
+            error!("Native editor post-processing failed: {error}");
+            Some(PostProcessOutcome::Failed)
+        }
+    }
 }
 
 fn redact_output_fields<const N: usize>(
@@ -754,6 +813,7 @@ pub(crate) async fn process_transcription_output(
         None,
         None,
         &[],
+        Some(app),
     )
     .await
 }
@@ -765,6 +825,7 @@ async fn process_output(
     selected_text: Option<&str>,
     app_context: Option<&ActiveAppContext>,
     recent: &[String],
+    app: Option<&AppHandle>,
 ) -> ProcessedTranscription {
     let mut final_text = transcription.to_owned();
     let mut post_processed_text: Option<String> = None;
@@ -805,7 +866,7 @@ async fn process_output(
         // A reply that's blank once cleaned is no better than none.
         let outcome = match tokio::time::timeout(
             POST_PROCESS_TIMEOUT,
-            post_process_transcription(settings, &final_text, app_context, recent),
+            post_process_transcription(settings, &final_text, app_context, recent, app),
         )
         .await
         {
@@ -958,6 +1019,7 @@ async fn send_partial_chunks(
                 None,
                 Some(&app_context),
                 &recent,
+                Some(&app),
             ),
             cancelled,
         )
@@ -1551,6 +1613,7 @@ impl ShortcutAction for TranscribeAction {
                                     selected_text.as_deref(),
                                     Some(&app_context),
                                     &recent,
+                                    Some(&ah),
                                 ),
                                 || !identity.is_active(&rm),
                             )
@@ -1986,6 +2049,7 @@ pub(crate) fn reedit_last(app: &AppHandle) {
                 None,
                 Some(&current),
                 &recent,
+                Some(&app),
             ),
             inactive,
         )
@@ -2247,6 +2311,7 @@ mod tests {
             transcription,
             None,
             &[],
+            None,
         ))
     }
 
@@ -2298,6 +2363,7 @@ mod tests {
             secret,
             Some(&app),
             &[format!("{} {secret}", "h".repeat(189))],
+            None,
         ));
         let request = request.join().unwrap();
         let user = request["messages"][1]["content"].as_str().unwrap();
@@ -2323,6 +2389,7 @@ mod tests {
                 None,
                 None,
                 &[],
+                None,
             ));
             assert_eq!(output.final_text, original);
             assert!(output.post_process_failed);
@@ -2345,6 +2412,7 @@ mod tests {
             Some("ghp_abcdefghijklmnopqrst"),
             None,
             &[],
+            None,
         ));
         assert!(output.final_text.is_empty());
         assert!(output.post_process_failed);
@@ -2379,6 +2447,7 @@ mod tests {
                 "target",
                 Some(&app),
                 &["private history".into()],
+                None,
             ));
             assert!(matches!(result, PostProcessOutcome::Done(_)));
             let body = request.join().unwrap();
@@ -2411,6 +2480,7 @@ mod tests {
                 "target",
                 None,
                 &["earlier".into()],
+                None,
             ));
             let request = request.join().unwrap();
             let messages = request["messages"].as_array().unwrap();
@@ -2438,6 +2508,7 @@ mod tests {
             Some(selected),
             None,
             &[],
+            None,
         ));
         assert_eq!(
             output.final_text,
@@ -2497,6 +2568,7 @@ mod tests {
             Some("draft text"),
             None,
             &[],
+            None,
         ));
         assert_eq!(output.final_text, "Edited text");
         assert!(!output.post_process_failed);
@@ -2522,6 +2594,7 @@ mod tests {
             Some("draft text"),
             None,
             &[],
+            None,
         ));
         assert!(output.final_text.is_empty());
         assert!(output.post_process_failed);

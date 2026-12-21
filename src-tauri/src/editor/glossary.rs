@@ -817,7 +817,7 @@ static ONLY_FILLER: Lazy<Regex> = Lazy::new(|| {
 });
 static LEADING_FILLER: Lazy<Regex> = Lazy::new(|| {
     Regex::new(&format!(
-        r"(?i)(^\s*|[.!?]\s+)(?:{FILLER_BASE}[, …:]*\s*)+([а-яё]?)"
+        r"(?i)(^\s*|[.!?]\s+)(?:{FILLER_BASE}\b[, …:]*\s*)+([а-яё]?)"
     ))
     .expect("leading filler regex")
 });
@@ -1269,6 +1269,7 @@ mod tests {
             "Ну, проверь логи"
         );
         assert_eq!(clean_dictated_pauses("эм, проверь логи"), "Проверь логи");
+        assert_eq!(clean_dictated_pauses("Эм, это пример"), "Это пример");
         assert_eq!(clean_dictated_pauses("напиши слово эм"), "напиши слово эм");
         assert_eq!(clean_dictated_pauses("ну, давай"), "ну, давай");
         assert_eq!(clean_dictated_pauses("обычный текст"), "обычный текст");

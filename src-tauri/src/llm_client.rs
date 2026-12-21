@@ -1275,6 +1275,7 @@ mod tests {
             models_endpoint: None,
             supports_structured_output: false,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         }
     }
 

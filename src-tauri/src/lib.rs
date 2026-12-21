@@ -1311,6 +1311,8 @@ pub fn run(cli_args: CliArgs) {
 
             app.manage(FrontendUiState::default());
             app.manage(hud_supervisor::HudSupervisor::new());
+            let editor_runtime = std::sync::Arc::new(editor::EditorRuntime::new());
+            app.manage(editor_runtime);
 
             let mut settings = get_settings(app.handle());
 
@@ -1353,6 +1355,7 @@ pub fn run(cli_args: CliArgs) {
             app.manage(TranscriptionCoordinator::new(app_handle.clone()));
 
             initialize_core_logic(&app_handle);
+            editor::runtime::spawn_reconcile(app_handle.clone());
 
             // Secure Input monitor (macOS): detects stuck secure input that
             // silently blocks keyed shortcuts, warns the user, and activates

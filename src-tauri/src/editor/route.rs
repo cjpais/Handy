@@ -397,7 +397,9 @@ pub fn quick_detailed(text: &str, original: &str) -> Option<RouteResult> {
                 continue;
             };
             if candidates.iter().any(|candidate| regex.is_match(candidate)) {
-                if (*skill == "technical-writing" || *skill == "tdd") && is_ro {
+                if (*skill == "technical-writing" || *skill == "tdd" || *skill == "poteto-mode")
+                    && is_ro
+                {
                     return Some(RouteResult {
                         route: String::new(),
                         mode: "none".into(),
@@ -483,20 +485,19 @@ pub fn parse_llm_route(raw: &str, text: &str, original: &str, min_confidence: f6
             }
         }
     } else {
-        for ch in value.chars() {
-            if ('0'..='7').contains(&ch) {
-                if ch != '0' {
-                    if let Some(index) = ch.to_digit(10) {
-                        route = ROUTES[index as usize].to_string();
-                        confidence = 0.85;
-                    }
+        let trimmed = value.trim();
+        if trimmed.chars().count() == 1 {
+            let ch = trimmed.chars().next().unwrap_or('\0');
+            if ('0'..='7').contains(&ch) && ch != '0' {
+                if let Some(index) = ch.to_digit(10) {
+                    route = ROUTES[index as usize].to_string();
+                    confidence = 0.85;
                 }
-                break;
             }
         }
     }
 
-    if route.is_empty() || confidence < min_confidence {
+    if route.is_empty() || !confidence.is_finite() || confidence < min_confidence {
         return RouteResult {
             route: String::new(),
             mode: "none".into(),
@@ -538,27 +539,45 @@ pub fn detect_direct_pstack(text: &str) -> (String, String) {
         .chars()
         .map(|ch| if ch == 'ё' { 'е' } else { ch })
         .collect::<String>();
-    if SKIP_CMD_RE.is_match(&lower) {
+    if SKIP_CMD_RE.is_match(&lower)
+        || NO_SKILL_RE.is_match(&lower)
+        || NO_REVIEW_RE.is_match(&lower)
+        || SKIP_META_RE.is_match(&lower)
+    {
         return (String::new(), trimmed.to_string());
     }
+    let is_ro = readonly(&lower);
     for (route, pattern) in DIRECT {
-        let Ok(regex) = Regex::new(pattern) else {
+        let Ok(regex) = Regex::new(&format!(r"\b(?:{pattern})")) else {
             continue;
         };
-        if let Some(found) = regex.find(&lower) {
-            let mut rest = trimmed.to_string();
-            if STRIP_TRIGGER_ROUTES.contains(route)
-                && lower[..found.start()].chars().count() <= 14
-                && TRIGGER_LEAD_RE.is_match(&lower[..found.start()])
-            {
-                let after = &trimmed[found.end()..];
-                let candidate = LEADING_SEP_RE.replace(after, "").trim().to_string();
-                if !candidate.is_empty() || lower.split_whitespace().count() <= 3 {
-                    rest = candidate;
-                }
-            }
-            return ((*route).to_string(), rest);
+        let Some(found) = regex.find(&lower) else {
+            continue;
+        };
+        // Only treat a direct trigger at the beginning of the dictation (or
+        // after an allowed leading trigger phrase) as a slash-command route.
+        let prefix = &lower[..found.start()];
+        if !prefix.is_empty() && !TRIGGER_LEAD_RE.is_match(prefix) {
+            continue;
         }
+        if (*route == "poteto-mode" || *route == "technical-writing" || *route == "tdd") && is_ro {
+            return (String::new(), trimmed.to_string());
+        }
+        if *route == "reframe" && REFRAME_GUARD_RE.is_match(&lower) {
+            continue;
+        }
+        if *route == "sharpen" && SHARPEN_CODE_RE.is_match(&lower) {
+            continue;
+        }
+        let mut rest = trimmed.to_string();
+        if STRIP_TRIGGER_ROUTES.contains(route) {
+            let after = &trimmed[found.end()..];
+            let candidate = LEADING_SEP_RE.replace(after, "").trim().to_string();
+            if !candidate.is_empty() || lower.split_whitespace().count() <= 3 {
+                rest = candidate;
+            }
+        }
+        return ((*route).to_string(), rest);
     }
     (String::new(), trimmed.to_string())
 }
@@ -570,19 +589,10 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     bool::from(left.ct_eq(right))
 }
 
-fn random_hex(bytes: usize) -> String {
+fn random_hex(bytes: usize) -> Option<String> {
     let mut buffer = vec![0u8; bytes];
-    if getrandom::fill(&mut buffer).is_err() {
-        // Extremely unlikely; use a monotonic fallback so a ticket is never empty.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        for (index, slot) in buffer.iter_mut().enumerate() {
-            *slot = ((now >> (index % 16 * 4)) & 0xff) as u8;
-        }
-    }
-    buffer.iter().map(|byte| format!("{byte:02x}")).collect()
+    getrandom::fill(&mut buffer).ok()?;
+    Some(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub fn sha256_hex(text: &str) -> String {
@@ -599,6 +609,7 @@ struct HandoffEventInner {
 pub struct HandoffEvent {
     inner: Mutex<HandoffEventInner>,
     cond: Condvar,
+    notify: tokio::sync::Notify,
 }
 
 impl HandoffEvent {
@@ -609,6 +620,7 @@ impl HandoffEvent {
                 finished: false,
             }),
             cond: Condvar::new(),
+            notify: tokio::sync::Notify::new(),
         }
     }
 
@@ -619,7 +631,34 @@ impl HandoffEvent {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         inner.value = Some(value);
         inner.finished = true;
+        drop(inner);
         self.cond.notify_all();
+        self.notify.notify_waiters();
+    }
+
+    pub async fn wait_async(&self, timeout: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let inner = self
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if inner.finished {
+                    return true;
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .finished;
+            }
+        }
     }
 
     pub fn wait(&self, timeout: Duration) -> bool {
@@ -756,7 +795,7 @@ impl RouteHandoff {
             return None;
         }
         let original = original.unwrap_or("").trim().to_string();
-        let nonce = random_hex(32);
+        let nonce = random_hex(32)?;
         let digest = sha256_hex(&text);
         let event = Arc::new(HandoffEvent::new());
         let ticket_path = self.ticket_path();
@@ -827,6 +866,29 @@ impl RouteHandoff {
         }
         if let Some(event) = event {
             if event.wait(Duration::from_millis(1500)) {
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state.preroute_digest.as_deref() == Some(digest) {
+                    return state.preroute_value.clone().flatten();
+                }
+            }
+        }
+        None
+    }
+
+    pub async fn read_preroute_async(
+        &self,
+        digest: &str,
+        event: Option<&Arc<HandoffEvent>>,
+        value: Option<Option<RouteResult>>,
+    ) -> Option<RouteResult> {
+        if let Some(Some(route)) = value {
+            return Some(route);
+        }
+        if let Some(event) = event {
+            if event.wait_async(Duration::from_millis(1500)).await {
                 let state = self
                     .state
                     .lock()
@@ -1076,5 +1138,39 @@ mod tests {
         let (route, rest) = detect_direct_pstack("проверь логи");
         assert_eq!(route, "");
         assert_eq!(rest, "проверь логи");
+    }
+
+    #[test]
+    fn direct_pstack_applies_guards_and_anchor() {
+        assert_eq!(detect_direct_pstack("don't reframe this").0, "");
+        assert_eq!(detect_direct_pstack("не переосмысли это").0, "");
+        assert_eq!(
+            detect_direct_pstack("через tdd, только посмотри логи").0,
+            ""
+        );
+        assert_eq!(detect_direct_pstack("I want to reframe this").0, "");
+        assert_eq!(detect_direct_pstack("reframe this").0, "reframe");
+        let readonly_poteto = quick_detailed("сделай poteto mode, только посмотри логи", "");
+        assert!(readonly_poteto.is_some());
+        assert_eq!(readonly_poteto.unwrap().route, "");
+    }
+
+    #[test]
+    fn parse_rejects_non_finite_confidence_and_malformed_digits() {
+        for raw in [
+            r#"{"route":"why","confidence":"NaN"}"#,
+            r#"{"route":"why","confidence":"inf"}"#,
+            r#"{"route":"why","confidence":"-inf"}"#,
+        ] {
+            let parsed = parse_llm_route(raw, "почему падает тест", "", ROUTE_MIN_CONFIDENCE);
+            assert_eq!(parsed.route, "", "raw={raw}");
+            assert_eq!(parsed.mode, "none");
+        }
+        for raw in ["I think 2 is best", "2.", "route=2", "9"] {
+            let parsed = parse_llm_route(raw, "почему падает тест", "", ROUTE_MIN_CONFIDENCE);
+            assert_eq!(parsed.route, "", "raw={raw}");
+        }
+        let strict = parse_llm_route("  2 ", "почему падает тест", "", ROUTE_MIN_CONFIDENCE);
+        assert_eq!(strict.route, "why");
     }
 }

@@ -566,8 +566,9 @@ impl HookPipeline {
             editor.bearer_token,
             body.len()
         );
-        stream.write_all(head.as_bytes()).ok()?;
-        stream.write_all(body).ok()?;
+        let mut request = head.into_bytes();
+        request.extend_from_slice(body);
+        stream.write_all(&request).ok()?;
         let mut response = Vec::new();
         let _ = stream.read_to_end(&mut response);
         Some(response)
@@ -625,6 +626,7 @@ impl HookPipeline {
             }
             let payload = format!("H1:{text}");
             if let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() {
+                let _ = socket.set_nonblocking(true);
                 let _ = socket.send_to(payload.as_bytes(), &socket_path);
             }
         }
@@ -655,6 +657,15 @@ impl HookPipeline {
                 let _ = Self::post_editor(editor, "/voice/register", result.text.as_bytes());
             }
         }
+        result
+    }
+
+    /// In-process hook: transform plus the local personal-learn datagram.
+    /// Metrics and `/voice/register` are applied by the caller against
+    /// `EditorService` so Handy never takes a localhost HTTP hop.
+    pub fn process_native(&self, text: &str, ctx_override: Option<&str>) -> HookResult {
+        let result = self.transform(text, ctx_override);
+        self.notify_personal(&result);
         result
     }
 }

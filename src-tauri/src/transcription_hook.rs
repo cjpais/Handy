@@ -19,6 +19,17 @@ pub async fn apply(app: &AppHandle, text: String) -> String {
     let Ok(dir) = crate::portable::app_data_dir(app) else {
         return text;
     };
+    if crate::settings::get_settings(app).native_editor_enabled {
+        if text.is_empty() {
+            return text;
+        }
+        if let Some(runtime) = crate::editor::runtime::runtime_from_app(app) {
+            return runtime.apply_hook(&dir, &text).await;
+        }
+        return crate::editor::hook_pipeline::HookPipeline::new(dir.join("hooks"))
+            .process_native(&text, None)
+            .text;
+    }
     let hook = dir.join("hooks").join("transcription");
     if text.is_empty() || !hook.is_file() {
         return text;

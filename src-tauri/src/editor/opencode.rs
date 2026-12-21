@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MODEL: &str = "opencode-go/deepseek-v4.1-flash-fast";
@@ -106,6 +106,8 @@ pub trait LlmBackend: Send + Sync {
         is_follow_up: bool,
         cancel: Option<CancellationToken>,
     ) -> BoxFuture<'a, Option<RouteResult>>;
+
+    fn update_config(&self, _config: OpenCodeConfig) {}
 }
 
 #[derive(Debug, Clone)]
@@ -246,7 +248,7 @@ pub fn apply_reasoning(payload: &mut Value, model_id: &str, reasoning: &str) {
 }
 
 pub struct OpenCodeBackend {
-    config: OpenCodeConfig,
+    config: RwLock<OpenCodeConfig>,
     client: reqwest::Client,
     status: Mutex<BackendStatus>,
 }
@@ -264,18 +266,31 @@ impl OpenCodeBackend {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            config,
+            config: RwLock::new(config),
             client,
             status: Mutex::new(BackendStatus::default()),
         }
     }
 
-    pub fn config(&self) -> &OpenCodeConfig {
-        &self.config
+    pub fn config(&self) -> OpenCodeConfig {
+        self.config_snapshot()
     }
 
-    fn api_key(&self) -> Option<&str> {
+    pub fn update_config(&self, config: OpenCodeConfig) {
+        if let Ok(mut guard) = self.config.write() {
+            *guard = config;
+        }
+    }
+
+    fn config_snapshot(&self) -> OpenCodeConfig {
         self.config
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    fn api_key_for(config: &OpenCodeConfig) -> Option<&str> {
+        config
             .api_key
             .as_deref()
             .map(str::trim)
@@ -294,29 +309,20 @@ impl OpenCodeBackend {
         }
     }
 
-    fn model_id(&self) -> String {
-        model_id_for(&self.config.base_url, &self.config.model, DEFAULT_MODEL)
-    }
-
-    fn translate_model_id(&self) -> String {
-        model_id_for(
-            &self.config.base_url,
-            &self.config.translate_model,
-            DEFAULT_TRANSLATE_MODEL,
-        )
-    }
-
     fn hints_block(&self) -> String {
-        prompts::load_hints_block(self.config.asr_hints_path.as_deref())
+        let config = self.config_snapshot();
+        prompts::load_hints_block(config.asr_hints_path.as_deref())
     }
 
     fn messages_for(&self, mode: &str, text: &str) -> Option<Vec<ChatMessage>> {
-        prompts::build_messages(mode, text, self.config.fewshots, &self.hints_block())
+        let config = self.config_snapshot();
+        prompts::build_messages(mode, text, config.fewshots, &self.hints_block())
     }
 
     fn build_payload(&self, mode: &str, text: &str, stream: bool) -> Option<Value> {
+        let config = self.config_snapshot();
         let messages = self.messages_for(mode, text)?;
-        let model_id = self.model_id();
+        let model_id = model_id_for(&config.base_url, &config.model, DEFAULT_MODEL);
         let mut payload = json!({
             "model": model_id,
             "messages": messages,
@@ -324,7 +330,7 @@ impl OpenCodeBackend {
             "temperature": 0.1,
             "stream": stream,
         });
-        apply_reasoning(&mut payload, &model_id, &self.config.reasoning);
+        apply_reasoning(&mut payload, &model_id, &config.reasoning);
         Some(payload)
     }
 
@@ -338,7 +344,8 @@ impl OpenCodeBackend {
     ) -> Option<String> {
         self.set_last_error(None);
         self.set_finish_reason(None);
-        let Some(key) = self.api_key().map(str::to_string) else {
+        let config = self.config_snapshot();
+        let Some(key) = Self::api_key_for(&config).map(str::to_string) else {
             self.set_last_error(Some("no_api_key".into()));
             return None;
         };
@@ -346,8 +353,8 @@ impl OpenCodeBackend {
             self.set_last_error(Some("cancelled".into()));
             return None;
         }
-        let endpoint = http_endpoint(&self.config.base_url);
-        let model_id = self.model_id();
+        let endpoint = http_endpoint(&config.base_url);
+        let model_id = model_id_for(&config.base_url, &config.model, DEFAULT_MODEL);
         let mut payload = json!({
             "model": model_id,
             "messages": messages,
@@ -355,8 +362,8 @@ impl OpenCodeBackend {
             "temperature": temperature,
             "stream": false,
         });
-        apply_reasoning(&mut payload, &model_id, &self.config.reasoning);
-        let request_timeout = timeout.unwrap_or(self.config.timeout).max(0.05);
+        apply_reasoning(&mut payload, &model_id, &config.reasoning);
+        let request_timeout = timeout.unwrap_or(config.timeout).max(0.05);
         let total_deadline =
             timeout.map(|seconds| Instant::now() + Duration::from_secs_f64(seconds.max(0.0)));
 
@@ -454,13 +461,14 @@ impl OpenCodeBackend {
         cancel: Option<&CancellationToken>,
         on_delta: &mut (dyn FnMut(&str) -> bool + Send),
     ) -> StreamOutcome {
-        let Some(key) = self.api_key().map(str::to_string) else {
+        let config = self.config_snapshot();
+        let Some(key) = Self::api_key_for(&config).map(str::to_string) else {
             return StreamOutcome::default();
         };
         let Some(payload) = self.build_payload(mode, text, true) else {
             return StreamOutcome::default();
         };
-        let endpoint = http_endpoint(&self.config.base_url);
+        let endpoint = http_endpoint(&config.base_url);
         let request = self
             .client
             .post(&endpoint)
@@ -468,7 +476,7 @@ impl OpenCodeBackend {
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .header("x-opencode-session", DEFAULT_SESSION_ID)
-            .timeout(Duration::from_secs_f64(self.config.timeout.max(0.05)))
+            .timeout(Duration::from_secs_f64(config.timeout.max(0.05)))
             .json(&payload);
         let response = match request.send().await {
             Ok(response) => response,
@@ -605,12 +613,17 @@ impl OpenCodeBackend {
         if text.is_empty() || !self.is_translate_enabled() {
             return TranslateOutcome::default();
         }
-        let Some(key) = self.api_key().map(str::to_string) else {
+        let config = self.config_snapshot();
+        let Some(key) = Self::api_key_for(&config).map(str::to_string) else {
             self.set_last_error(Some("no_api_key".into()));
             return TranslateOutcome::default();
         };
-        let endpoint = http_endpoint(&self.config.base_url);
-        let model_id = self.translate_model_id();
+        let endpoint = http_endpoint(&config.base_url);
+        let model_id = model_id_for(
+            &config.base_url,
+            &config.translate_model,
+            DEFAULT_TRANSLATE_MODEL,
+        );
         let mut payload = json!({
             "model": model_id,
             "messages": [
@@ -621,8 +634,8 @@ impl OpenCodeBackend {
             "temperature": 0.1,
             "stream": true,
         });
-        apply_reasoning(&mut payload, &model_id, &self.config.reasoning);
-        let timeout = self.config.timeout.max(25.0);
+        apply_reasoning(&mut payload, &model_id, &config.reasoning);
+        let timeout = config.timeout.max(25.0);
         let mut yielded = false;
         let mut finished = false;
 
@@ -780,25 +793,29 @@ impl LlmBackend for OpenCodeBackend {
         if !prompts::is_prompt_mode(mode) {
             return false;
         }
-        if self.config.prompt_backend != "opencode" && self.config.prompt_backend != "hybrid" {
+        let config = self.config_snapshot();
+        if config.prompt_backend != "opencode" && config.prompt_backend != "hybrid" {
             return false;
         }
-        if !self.config.modes.iter().any(|candidate| candidate == mode) {
+        let mode_allowed = config.modes.iter().any(|candidate| candidate == mode)
+            || (mode == "revise"
+                && (config.prompt_backend == "opencode" || config.prompt_backend == "hybrid"));
+        if !mode_allowed {
             return false;
         }
-        self.api_key().is_some()
+        Self::api_key_for(&config).is_some()
     }
 
     fn is_translate_enabled(&self) -> bool {
-        let backend = self
-            .config
+        let config = self.config_snapshot();
+        let backend = config
             .translate_backend
             .as_deref()
-            .unwrap_or(self.config.prompt_backend.as_str());
+            .unwrap_or(config.prompt_backend.as_str());
         if backend != "opencode" && backend != "hybrid" {
             return false;
         }
-        self.api_key().is_some()
+        Self::api_key_for(&config).is_some()
     }
 
     fn last_http_error(&self) -> Option<String> {
@@ -911,12 +928,10 @@ impl LlmBackend for OpenCodeBackend {
             if cancel.as_ref().is_some_and(CancellationToken::is_set) {
                 return String::new();
             }
+            let config = self.config_snapshot();
             let words = clean_text.split_whitespace().count();
             let max_tokens = ((words * 3).max(48) as u32).min(160);
-            let cfg_timeout = self
-                .config
-                .live_preview_timeout
-                .unwrap_or(self.config.timeout);
+            let cfg_timeout = config.live_preview_timeout.unwrap_or(config.timeout);
             let timeout = cfg_timeout.min(2.5).max(0.2);
             let messages = vec![
                 ChatMessage::new("system", prompts::PROMPT_EN_LIVE),
@@ -941,11 +956,12 @@ impl LlmBackend for OpenCodeBackend {
         cancel: Option<CancellationToken>,
     ) -> BoxFuture<'a, Option<RouteResult>> {
         Box::pin(async move {
-            if self.config.route_backend != "opencode" {
+            let config = self.config_snapshot();
+            if config.route_backend != "opencode" {
                 self.set_last_error(Some("route_backend_disabled".into()));
                 return None;
             }
-            if self.api_key().is_none() {
+            if Self::api_key_for(&config).is_none() {
                 self.set_last_error(Some("no_api_key".into()));
                 return None;
             }
@@ -968,9 +984,13 @@ impl LlmBackend for OpenCodeBackend {
                 &raw,
                 text,
                 original,
-                self.config.route_min_confidence,
+                config.route_min_confidence,
             ))
         })
+    }
+
+    fn update_config(&self, config: OpenCodeConfig) {
+        OpenCodeBackend::update_config(self, config);
     }
 }
 
@@ -1066,7 +1086,7 @@ impl LlmBackend for DegradedFallbackBackend {
         _cancel: Option<CancellationToken>,
     ) -> BoxFuture<'a, Result<String, BackendError>> {
         Box::pin(async move {
-            if !prompts::is_prompt_mode(mode) {
+            if !prompts::is_prompt_mode(mode) || mode == "revise" {
                 return Ok(String::new());
             }
             Ok(clean_draft_text(text))
@@ -1081,7 +1101,7 @@ impl LlmBackend for DegradedFallbackBackend {
         on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
     ) -> BoxFuture<'a, StreamOutcome> {
         Box::pin(async move {
-            if !prompts::is_prompt_mode(mode) {
+            if !prompts::is_prompt_mode(mode) || mode == "revise" {
                 return StreamOutcome::default();
             }
             if cancel.as_ref().is_some_and(CancellationToken::is_set) {

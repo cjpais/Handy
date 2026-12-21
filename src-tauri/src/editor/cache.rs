@@ -309,8 +309,12 @@ impl TranslateCache {
 /// Tracks the single in-flight live preview. A newer preview (or a final
 /// edit/completion) bumps the generation and cancels the previous one.
 pub struct PreviewCoordinator {
-    generation: GenerationCounter,
-    active: Mutex<Option<(u64, CancellationToken)>>,
+    state: Mutex<PreviewState>,
+}
+
+struct PreviewState {
+    generation: u64,
+    active: Option<(u64, CancellationToken)>,
 }
 
 impl Default for PreviewCoordinator {
@@ -322,20 +326,24 @@ impl Default for PreviewCoordinator {
 impl PreviewCoordinator {
     pub fn new() -> Self {
         Self {
-            generation: GenerationCounter::new(),
-            active: Mutex::new(None),
+            state: Mutex::new(PreviewState {
+                generation: 0,
+                active: None,
+            }),
         }
     }
 
     pub fn start_live_preview(&self) -> (u64, CancellationToken) {
-        let generation = self.generation.next();
         let token = CancellationToken::new();
-        let previous = {
-            let mut active = self
-                .active
+        let (generation, previous) = {
+            let mut state = self
+                .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            active.replace((generation, token.clone()))
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
+            let previous = state.active.replace((generation, token.clone()));
+            (generation, previous)
         };
         if let Some((_, previous_token)) = previous {
             previous_token.cancel();
@@ -344,32 +352,39 @@ impl PreviewCoordinator {
     }
 
     pub fn finish_live_preview(&self, generation: u64) {
-        let mut active = self
-            .active
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active
+        if state
+            .active
             .as_ref()
             .is_some_and(|(current, _)| *current == generation)
         {
-            *active = None;
+            state.active = None;
         }
     }
 
     pub fn cancel_live_preview(&self) {
-        self.generation.next();
-        let previous = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
+        let previous = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.generation = state.generation.wrapping_add(1);
+            state.active.take()
+        };
         if let Some((_, token)) = previous {
             token.cancel();
         }
     }
 
     pub fn is_current(&self, generation: u64) -> bool {
-        self.generation.current() == generation
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .generation
+            == generation
     }
 
     /// Final chat/prompt work takes priority over any preview.
@@ -380,11 +395,11 @@ impl PreviewCoordinator {
 
 /// Coordinates speculative pre-routing cancellation tokens and generations.
 pub struct PrerouteTracker {
-    generation: GenerationCounter,
     state: Mutex<PrerouteState>,
 }
 
 struct PrerouteState {
+    generation: u64,
     token: Option<CancellationToken>,
     digest: Option<String>,
     event: Option<Arc<super::route::HandoffEvent>>,
@@ -406,8 +421,8 @@ impl Default for PrerouteTracker {
 impl PrerouteTracker {
     pub fn new() -> Self {
         Self {
-            generation: GenerationCounter::new(),
             state: Mutex::new(PrerouteState {
+                generation: 0,
                 token: None,
                 digest: None,
                 event: None,
@@ -416,19 +431,20 @@ impl PrerouteTracker {
     }
 
     pub fn begin(&self, digest: &str, event: Arc<super::route::HandoffEvent>) -> PrerouteBegin {
-        let generation = self.generation.next();
         let token = CancellationToken::new();
-        let (previous_digest, previous_event, previous_token) = {
+        let (generation, previous_digest, previous_event, previous_token) = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
             let previous_digest = state.digest.take();
             let previous_event = state.event.take();
             let previous_token = state.token.replace(token.clone());
             state.digest = Some(digest.to_string());
             state.event = Some(event);
-            (previous_digest, previous_event, previous_token)
+            (generation, previous_digest, previous_event, previous_token)
         };
         if let Some(token) = previous_token {
             token.cancel();
@@ -447,13 +463,17 @@ impl PrerouteTracker {
         u64,
         Option<(Option<String>, Option<Arc<super::route::HandoffEvent>>)>,
     ) {
-        let generation = self.generation.next();
-        let (token, digest, event) = {
+        let (generation, token, digest, event) = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (state.token.take(), state.digest.take(), state.event.take())
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
+            let token = state.token.take();
+            let digest = state.digest.take();
+            let event = state.event.take();
+            (generation, token, digest, event)
         };
         if let Some(token) = token {
             token.cancel();
@@ -465,7 +485,11 @@ impl PrerouteTracker {
     }
 
     pub fn is_current(&self, generation: u64) -> bool {
-        self.generation.current() == generation
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .generation
+            == generation
     }
 }
 

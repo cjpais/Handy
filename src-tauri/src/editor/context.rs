@@ -902,11 +902,35 @@ fn os_path_bytes(path: &Path) -> Vec<u8> {
     }
 }
 
+struct PendingRefresh {
+    finished: Mutex<bool>,
+    cond: Condvar,
+    notify: tokio::sync::Notify,
+}
+
+impl PendingRefresh {
+    fn new() -> Self {
+        Self {
+            finished: Mutex::new(false),
+            cond: Condvar::new(),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn complete(&self) {
+        if let Ok(mut finished) = self.finished.lock() {
+            *finished = true;
+        }
+        self.cond.notify_all();
+        self.notify.notify_waiters();
+    }
+}
+
 /// Bounded, read-only vocabulary discovery with warm TTL and cold coalescing.
 pub struct ContextService {
     config: RwLock<ContextConfig>,
     cache: Arc<Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>>,
-    pending: Arc<Mutex<HashMap<PathBuf, Arc<(Mutex<bool>, Condvar)>>>>,
+    pending: Arc<Mutex<HashMap<PathBuf, Arc<PendingRefresh>>>>,
 }
 
 impl ContextService {
@@ -944,7 +968,7 @@ impl ContextService {
         config: ContextConfig,
         root: PathBuf,
         cache: Arc<Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>>,
-        pending: Arc<Mutex<HashMap<PathBuf, Arc<(Mutex<bool>, Condvar)>>>>,
+        pending: Arc<Mutex<HashMap<PathBuf, Arc<PendingRefresh>>>>,
     ) {
         let terms = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             scan_project(&config, &root)
@@ -960,62 +984,106 @@ impl ContextService {
         }
         if let Ok(mut pending) = pending.lock() {
             if let Some(done) = pending.remove(&root) {
-                if let Ok(mut finished) = done.0.lock() {
-                    *finished = true;
-                    done.1.notify_all();
-                }
+                done.complete();
             }
         }
     }
 
-    /// Serve warm results immediately, coalescing cold requests and refreshes.
-    pub fn context(&self, cwd: &str) -> Option<Vec<String>> {
-        let config = self.config();
-        let root = authorize_project(&config, cwd)?;
-        {
-            let cache = self.cache.lock().ok()?;
-            if let Some((at, terms)) = cache.get(&root) {
-                if at.elapsed() < CONTEXT_TTL {
-                    return Some(terms.clone());
-                }
-            }
-        }
+    fn pending_done(&self, root: &Path, config: &ContextConfig) -> Option<Arc<PendingRefresh>> {
         let mut spawn_refresh = false;
         let done_handle;
-        {
-            let mut pending = self.pending.lock().ok()?;
-            if pending.contains_key(&root) {
-                done_handle = pending.get(&root).cloned();
-            } else if pending.len() < 2 {
-                let done = Arc::new((Mutex::new(false), Condvar::new()));
-                pending.insert(root.clone(), done.clone());
-                done_handle = Some(done);
-                spawn_refresh = true;
-            } else {
-                done_handle = None;
-            }
+        let Ok(mut pending) = self.pending.lock() else {
+            return None;
+        };
+        if let Some(done) = pending.get(root) {
+            done_handle = Some(Arc::clone(done));
+        } else if pending.len() < 2 {
+            let done = Arc::new(PendingRefresh::new());
+            pending.insert(root.to_path_buf(), Arc::clone(&done));
+            done_handle = Some(done);
+            spawn_refresh = true;
+        } else {
+            done_handle = None;
         }
+        drop(pending);
         if spawn_refresh {
             let config_clone = config.clone();
-            let root_clone = root.clone();
+            let root_clone = root.to_path_buf();
             let cache = self.cache.clone();
             let pending = self.pending.clone();
             std::thread::spawn(move || {
                 Self::refresh(config_clone, root_clone, cache, pending);
             });
         }
-        {
-            let cache = self.cache.lock().ok()?;
-            if let Some((at, terms)) = cache.get(&root) {
-                if at.elapsed() < CONTEXT_TTL {
-                    return Some(terms.clone());
+        done_handle
+    }
+
+    fn warm_terms(&self, root: &Path) -> Option<Option<Vec<String>>> {
+        let cache = self.cache.lock().ok()?;
+        if let Some((at, terms)) = cache.get(root) {
+            if at.elapsed() < CONTEXT_TTL {
+                return Some(Some(terms.clone()));
+            }
+        }
+        None
+    }
+
+    /// Serve warm results immediately, coalescing cold requests and refreshes.
+    pub fn context(&self, cwd: &str) -> Option<Vec<String>> {
+        let config = self.config();
+        let root = authorize_project(&config, cwd)?;
+        if let Some(warm) = self.warm_terms(&root) {
+            return warm;
+        }
+        let done_handle = self.pending_done(&root, &config);
+        if let Some(warm) = self.warm_terms(&root) {
+            return warm;
+        }
+        if let Some(done) = done_handle {
+            if let Ok(finished) = done.finished.lock() {
+                if !*finished {
+                    let _ = done.cond.wait_timeout(finished, Duration::from_millis(400));
                 }
             }
         }
+        let cache = self.cache.lock().ok()?;
+        Some(
+            cache
+                .get(&root)
+                .map(|(_, terms)| terms.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Async variant that waits with `Notify` instead of blocking a Tokio
+    /// worker thread on a `Condvar`.
+    pub async fn context_async(&self, cwd: &str) -> Option<Vec<String>> {
+        let config = self.config();
+        let root = authorize_project(&config, cwd)?;
+        if let Some(warm) = self.warm_terms(&root) {
+            return warm;
+        }
+        let done_handle = self.pending_done(&root, &config);
+        if let Some(warm) = self.warm_terms(&root) {
+            return warm;
+        }
         if let Some(done) = done_handle {
-            if let Ok(finished) = done.0.lock() {
-                if !*finished {
-                    let _ = done.1.wait_timeout(finished, Duration::from_millis(400));
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+            loop {
+                let notified = done.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let finished = done
+                        .finished
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if *finished {
+                        break;
+                    }
+                }
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    break;
                 }
             }
         }

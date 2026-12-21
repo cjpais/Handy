@@ -120,6 +120,21 @@ pub struct PostProcessProvider {
     pub supports_structured_output: bool,
     #[serde(default)]
     pub api_format: PostProcessApiFormat,
+    /// Explicit editor capability so Voice Mode and native routing do not rely
+    /// solely on hardcoded `custom` + `:61966` URL detection.
+    #[serde(default)]
+    pub is_editor_provider: bool,
+}
+
+impl PostProcessProvider {
+    /// True when this provider is the local dictation editor: the explicit
+    /// capability flag, the `local-ru-editor` id, or a loopback `:61966` URL.
+    pub fn is_native_editor_target(&self) -> bool {
+        self.is_editor_provider
+            || self.id == "local-ru-editor"
+            || self.base_url.contains("127.0.0.1:61966")
+            || self.base_url.contains("localhost:61966")
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -476,6 +491,12 @@ pub struct AppSettings {
     pub control_api_enabled: bool,
     #[serde(default = "default_control_api_port")]
     pub control_api_port: u16,
+    /// When false, Handy keeps talking to the existing Python `LocalEditor`.
+    #[serde(default)]
+    pub native_editor_enabled: bool,
+    /// Loopback port for the Glasshouse compatibility listener. `0` disables it.
+    #[serde(default = "default_native_editor_compat_port")]
+    pub native_editor_compat_port: u16,
     /// Internal settings schema marker for one-time migrations. Fresh installs
     /// start at the current version; existing stores missing this key are
     /// treated as version 0 and migrated forward.
@@ -925,6 +946,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         },
         PostProcessProvider {
             id: "zai".to_string(),
@@ -934,6 +956,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         },
         PostProcessProvider {
             id: "openrouter".to_string(),
@@ -943,6 +966,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         },
         PostProcessProvider {
             id: "anthropic".to_string(),
@@ -952,6 +976,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: false,
             api_format: PostProcessApiFormat::Anthropic,
+            is_editor_provider: false,
         },
         PostProcessProvider {
             id: "groq".to_string(),
@@ -961,6 +986,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: false,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         },
         PostProcessProvider {
             id: "cerebras".to_string(),
@@ -970,6 +996,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: Some("/models".to_string()),
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         },
     ];
 
@@ -987,6 +1014,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
             models_endpoint: None,
             supports_structured_output: true,
             api_format: PostProcessApiFormat::OpenAi,
+            is_editor_provider: false,
         });
     }
 
@@ -999,6 +1027,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         models_endpoint: Some("/models".to_string()),
         supports_structured_output: true,
         api_format: PostProcessApiFormat::OpenAi,
+        is_editor_provider: false,
     });
 
     // Custom provider always comes last
@@ -1010,6 +1039,7 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         models_endpoint: Some("/models".to_string()),
         supports_structured_output: false,
         api_format: PostProcessApiFormat::OpenAi,
+        is_editor_provider: false,
     });
 
     providers
@@ -1151,6 +1181,10 @@ fn default_control_api_port() -> u16 {
     18423
 }
 
+fn default_native_editor_compat_port() -> u16 {
+    61966
+}
+
 pub fn get_default_settings() -> AppSettings {
     #[cfg(target_os = "windows")]
     let default_shortcut = "ctrl+space";
@@ -1243,6 +1277,8 @@ pub fn get_default_settings() -> AppSettings {
     AppSettings {
         control_api_enabled: default_control_api_enabled(),
         control_api_port: default_control_api_port(),
+        native_editor_enabled: false,
+        native_editor_compat_port: default_native_editor_compat_port(),
         settings_schema_version: default_settings_schema_version(),
         bindings,
         shortcut_activation: ShortcutActivation::default(),
@@ -2056,6 +2092,15 @@ mod tests {
             settings.long_form_chunking,
             "chunking is on for settings saved before it existed"
         );
+        assert!(
+            !settings.native_editor_enabled,
+            "native editor stays off until explicitly enabled"
+        );
+        assert_eq!(settings.native_editor_compat_port, 61966);
+        assert!(settings
+            .post_process_providers
+            .iter()
+            .all(|provider| !provider.is_editor_provider));
 
         // The 0.1 integer device index is cleared once for transcribe.cpp 0.2.
         // Without an exact device, the retired generic GPU choice becomes Auto.
@@ -2532,6 +2577,24 @@ mod tests {
             settings.stt_http_endpoint = "  ".into();
             assert!(!settings.uses_http_stt());
         }
+    }
+
+    #[test]
+    fn native_editor_stays_off_and_detects_editor_providers() {
+        let settings = get_default_settings();
+        assert!(!settings.native_editor_enabled);
+        assert_eq!(settings.native_editor_compat_port, 61966);
+        let custom = settings.post_process_provider("custom").unwrap();
+        assert!(!custom.is_editor_provider);
+        assert!(!custom.is_native_editor_target());
+
+        let mut flagged = custom.clone();
+        flagged.is_editor_provider = true;
+        assert!(flagged.is_native_editor_target());
+
+        let mut loopback = custom.clone();
+        loopback.base_url = "http://127.0.0.1:61966/v1".into();
+        assert!(loopback.is_native_editor_target());
     }
 
     #[test]

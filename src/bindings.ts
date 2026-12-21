@@ -1283,7 +1283,7 @@ export type AppProfile = { id: string; name: string; enabled?: boolean; app_bund
  * object, so a partial store can never fail the whole load (#1619).
  * Field-level defaults below take precedence where present.
  */
-export type AppSettings = { control_api_enabled?: boolean; control_api_port?: number;
+export type AppSettings = { control_api_enabled?: boolean; control_api_port?: number; native_editor_enabled?: boolean; native_editor_compat_port?: number;
 /**
  * Internal settings schema marker for one-time migrations. Fresh installs
  * start at the current version; existing stores missing this key are
@@ -1588,7 +1588,7 @@ export type PostProcessApiFormat =
  * Anthropic Messages (`/messages`)
  */
 "anthropic"
-export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean; api_format?: PostProcessApiFormat }
+export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean; api_format?: PostProcessApiFormat; is_editor_provider?: boolean }
 /**
  * Recording phase events for windows that follow along (onboarding's Try it).
  */

@@ -7,7 +7,7 @@
 //! Glasshouse authenticates with the per-boot session token or bearer token
 //! stored for the editor itself.
 
-use super::opencode::TranslateOutcome;
+use super::opencode::{StreamOutcome, TranslateOutcome};
 use super::prompts;
 use super::route::RouteResult;
 use super::{EditorService, PreviewOutcome};
@@ -20,13 +20,17 @@ use std::time::Instant;
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::channel;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
-use tokio::time::{timeout, Duration};
+use tokio::time::{timeout, timeout_at, Duration};
 
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_READ_BODY: usize = 128 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_CONNECTIONS: usize = 64;
+const STREAM_CHANNEL_CAPACITY: usize = 32;
 
 pub struct GlasshouseServer {
     address: SocketAddr,
@@ -41,11 +45,16 @@ impl GlasshouseServer {
         service.set_bound_port(address.port());
         let service_clone = Arc::clone(&service);
         let task = tokio::spawn(async move {
+            let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
             loop {
                 match listener.accept().await {
                     Ok((socket, _)) => {
+                        let Ok(permit) = Arc::clone(&connections).acquire_owned().await else {
+                            break;
+                        };
                         let service = Arc::clone(&service_clone);
                         tokio::spawn(async move {
+                            let _permit = permit;
                             let _ = handle_connection(service, socket).await;
                         });
                     }
@@ -156,39 +165,24 @@ async fn read_request(stream: &mut TcpStream) -> io::Result<Option<HttpRequest>>
         .unwrap_or(0);
     let mut body = Vec::new();
     let already = &data[head..];
-    if content_length >= 64 * 1024 {
+    if content_length > MAX_READ_BODY as i64 {
         // Large declared bodies are rejected by endpoint size checks; do not
         // block reading them here.
     } else if content_length > 0 {
         let length = content_length as usize;
-        if length > MAX_READ_BODY {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "body too large"));
-        }
-        let mut remaining = length.saturating_sub(already.len());
         body.extend_from_slice(&already[..already.len().min(length)]);
+        let mut remaining = length.saturating_sub(body.len());
+        // One total deadline covers the whole body, not each individual read.
+        let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
         while remaining > 0 {
-            let count = timeout(IO_TIMEOUT, stream.read(&mut buffer))
+            let count = timeout_at(deadline, stream.read(&mut buffer))
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "body timed out"))??;
             if count == 0 {
-                break;
-            }
-            let take = count.min(remaining);
-            body.extend_from_slice(&buffer[..take]);
-            remaining -= take;
-        }
-    }
-    if content_length >= 64 * 1024 && content_length <= MAX_READ_BODY as i64 {
-        // Handle the common 64..128K window (e.g. oversized preview requests).
-        let target_len = content_length as usize;
-        body.extend_from_slice(&already[..already.len().min(target_len)]);
-        let mut remaining = target_len.saturating_sub(body.len());
-        while remaining > 0 {
-            let count = timeout(IO_TIMEOUT, stream.read(&mut buffer))
-                .await
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "body timed out"))??;
-            if count == 0 {
-                break;
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "incomplete HTTP body",
+                ));
             }
             let take = count.min(remaining);
             body.extend_from_slice(&buffer[..take]);
@@ -289,6 +283,40 @@ async fn write_chunk(stream: &mut TcpStream, data: &str) -> io::Result<bool> {
 
 async fn finish_chunked(stream: &mut TcpStream) -> io::Result<()> {
     write_response_bytes(stream, b"0\r\n\r\n").await
+}
+
+fn send_stream_delta(
+    sender: &tokio::sync::mpsc::Sender<String>,
+    delta: String,
+    cancel: &super::cache::CancellationToken,
+) -> bool {
+    let mut delta = delta;
+    loop {
+        if cancel.is_set() {
+            return false;
+        }
+        match sender.try_send(delta) {
+            Ok(()) => return true,
+            Err(TrySendError::Closed(_)) => return false,
+            Err(TrySendError::Full(value)) => {
+                delta = value;
+                // Backpressure: wait for the consumer to drain a slot without
+                // holding the Tokio worker when the runtime supports it.
+                let multi_thread = tokio::runtime::Handle::try_current()
+                    .map(|handle| {
+                        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+                    })
+                    .unwrap_or(false);
+                if multi_thread {
+                    tokio::task::block_in_place(|| {
+                        std::thread::sleep(Duration::from_micros(100));
+                    });
+                } else {
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+            }
+        }
+    }
 }
 
 fn ct_equal(left: &[u8], right: &[u8]) -> bool {
@@ -631,10 +659,10 @@ async fn handle_session_endpoint(
             return send_route(service, stream, &text, None, true, accept_json, cors).await;
         }
 
-        if let Some(pre) =
-            service
-                .handoff
-                .read_preroute(digest_hex, outcome.event.as_ref(), outcome.value.clone())
+        if let Some(pre) = service
+            .handoff
+            .read_preroute_async(digest_hex, outcome.event.as_ref(), outcome.value.clone())
+            .await
         {
             return send_route(service, stream, &text, Some(pre), false, accept_json, cors).await;
         }
@@ -736,24 +764,45 @@ async fn handle_session_endpoint(
             return Ok(());
         }
         let cancel = super::cache::CancellationToken::new();
-        let (sender, mut receiver) = unbounded_channel::<String>();
-        let outcome = {
-            let mut on_delta = |delta: &str| sender.send(delta.to_string()).is_ok();
-            service
-                .prompt_stream(mode, &text, cancel.clone(), &mut on_delta)
+        let (sender, mut receiver) = channel::<String>(STREAM_CHANNEL_CAPACITY);
+        let worker_cancel = cancel.clone();
+        let worker_service = Arc::clone(service);
+        let worker_mode = mode.to_string();
+        let worker_text = text.to_string();
+        let worker = tokio::spawn(async move {
+            let delta_cancel = worker_cancel.clone();
+            let mut on_delta = |delta: &str| {
+                if delta.is_empty() {
+                    return !delta_cancel.is_set();
+                }
+                send_stream_delta(&sender, delta.to_string(), &delta_cancel)
+            };
+            worker_service
+                .prompt_stream(&worker_mode, &worker_text, worker_cancel, &mut on_delta)
                 .await
-        };
+        });
         let mut chunks = Vec::new();
-        while let Ok(delta) = receiver.try_recv() {
+        let mut disconnected = false;
+        while let Some(delta) = receiver.recv().await {
             if delta.is_empty() {
                 continue;
             }
             if !write_chunk(stream, &delta).await.unwrap_or(false) {
                 cancel.cancel();
-                return Ok(());
+                disconnected = true;
+                break;
             }
             chunks.push(delta);
         }
+        if disconnected {
+            receiver.close();
+            worker.abort();
+            return Ok(());
+        }
+        let outcome = match worker.await {
+            Ok(outcome) => outcome,
+            Err(_) => StreamOutcome::default(),
+        };
         let _ = finish_chunked(stream).await;
         if outcome.completed && !cancel.is_set() {
             let full = prompts::clean_output(&chunks.join(""));
@@ -775,7 +824,7 @@ async fn handle_session_endpoint(
     }
 
     if path == "/voice/context" {
-        let terms = service.context_terms(rest);
+        let terms = service.context_terms_async(rest).await;
         return match terms {
             Some(terms) => reply_json(stream, 200, &json!({"terms": terms}), cors).await,
             None => reply_json(stream, 403, &json!({}), cors).await,
@@ -806,37 +855,60 @@ async fn handle_session_endpoint(
             return send_text(stream, &cached, origin).await;
         }
         let cancel = super::cache::CancellationToken::new();
-        let (sender, mut receiver) = unbounded_channel::<String>();
-        let outcome: TranslateOutcome = {
-            let mut on_delta = |delta: &str| sender.send(delta.to_string()).is_ok();
-            service
+        let (sender, mut receiver) = channel::<String>(STREAM_CHANNEL_CAPACITY);
+        let worker_cancel = cancel.clone();
+        let worker_service = Arc::clone(service);
+        let worker_text = text.clone();
+        let worker = tokio::spawn(async move {
+            let delta_cancel = worker_cancel.clone();
+            let mut on_delta = |delta: &str| {
+                if delta.is_empty() {
+                    return !delta_cancel.is_set();
+                }
+                send_stream_delta(&sender, delta.to_string(), &delta_cancel)
+            };
+            worker_service
                 .backend
-                .translate_stream(&text, Some(cancel.clone()), &mut on_delta)
+                .translate_stream(&worker_text, Some(worker_cancel), &mut on_delta)
                 .await
-        };
-        let mut deltas = Vec::new();
-        while let Ok(delta) = receiver.try_recv() {
-            if !delta.is_empty() {
-                deltas.push(delta);
+        });
+        let mut chunks = Vec::new();
+        let mut headers_sent = false;
+        let mut disconnected = false;
+        while let Some(delta) = receiver.recv().await {
+            if delta.is_empty() {
+                continue;
             }
+            if !headers_sent {
+                if send_chunked_headers(stream, origin).await.is_err() {
+                    cancel.cancel();
+                    disconnected = true;
+                    break;
+                }
+                headers_sent = true;
+            }
+            if !write_chunk(stream, &delta).await.unwrap_or(false) {
+                cancel.cancel();
+                disconnected = true;
+                break;
+            }
+            chunks.push(delta);
         }
-        if deltas.is_empty() {
+        if disconnected {
+            receiver.close();
+            worker.abort();
+            return Ok(());
+        }
+        let outcome: TranslateOutcome = match worker.await {
+            Ok(outcome) => outcome,
+            Err(_) => TranslateOutcome::default(),
+        };
+        if !headers_sent {
             if cancel.is_set() {
                 return Ok(());
             }
             let reason = service.backend_error_reason();
             return reply_json(stream, 502, &json!({"error": reason}), cors).await;
-        }
-        if send_chunked_headers(stream, origin).await.is_err() {
-            return Ok(());
-        }
-        let mut chunks = Vec::new();
-        for delta in deltas {
-            if !write_chunk(stream, &delta).await.unwrap_or(false) {
-                cancel.cancel();
-                return Ok(());
-            }
-            chunks.push(delta);
         }
         let _ = finish_chunked(stream).await;
         if outcome.completed && !cancel.is_set() {
