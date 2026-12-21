@@ -865,6 +865,18 @@ async completeOnboarding() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * React calls this after the settings UI has mounted and registered listeners.
+ * Flushes any Voice Canvas navigation queued while the window was lazy or closed.
+ */
+async frontendReady() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("frontend_ready") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_models") };
@@ -1353,7 +1365,7 @@ language_detection_window_secs?: number;
  * not gated on this — that follows model capability. Migrated from the old
  * `overlay_position` (position `none` → style `None`).
  */
-overlay_style?: OverlayStyle; voice_tts_piper_path?: string | null; voice_tts_model_path?: string | null; voice_tts_length_scale?: number; voice_tts_volume?: number; voice_aec_mode?: AecMode; voice_mode_kind?: ConversationMode | null; voice_hermes_mode?: HermesMode; voice_hermes_url?: string | null; voice_t3_thread_id?: string | null; voice_llm_provider_id?: string | null; voice_llm_model?: string | null; voice_workspace_path?: string | null; voice_fast_silence_ms?: number; voice_incomplete_silence_ms?: number }
+overlay_style?: OverlayStyle; hud_renderer?: HudRenderer; lazy_main_window?: boolean; voice_tts_piper_path?: string | null; voice_tts_model_path?: string | null; voice_tts_length_scale?: number; voice_tts_volume?: number; voice_aec_mode?: AecMode; voice_mode_kind?: ConversationMode | null; voice_hermes_mode?: HermesMode; voice_hermes_url?: string | null; voice_t3_thread_id?: string | null; voice_llm_provider_id?: string | null; voice_llm_model?: string | null; voice_workspace_path?: string | null; voice_fast_silence_ms?: number; voice_incomplete_silence_ms?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AutoUnavailableReason = 
@@ -1559,6 +1571,7 @@ export type OverlayPosition = "top" | "bottom"
  * streaming mode (that is driven purely by model capability).
  */
 export type OverlayStyle = "none" | "minimal" | "live"
+export type HudRenderer = "webview" | "native_hud"
 export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
 export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
 export type PermissionAccess = "allowed" | "denied" | "unknown"

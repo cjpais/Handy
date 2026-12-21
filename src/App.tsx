@@ -111,6 +111,7 @@ function App() {
         setCurrentSection("voice");
       }).then((fn) => {
         unlisten = fn;
+        void commands.frontendReady();
       });
     });
     return () => {

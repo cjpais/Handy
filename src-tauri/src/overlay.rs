@@ -424,9 +424,19 @@ fn place_windows_overlay(
     Ok(())
 }
 
+/// True when the Swift helper owns HUD drawing. Overlay window creation and
+/// show are skipped; `UiEventBus` phase, live preview, and mic-level updates
+/// still run so the native HUD keeps receiving them.
+fn native_hud_owns_overlay(app_handle: &AppHandle) -> bool {
+    crate::hud_supervisor::is_native_hud_ready(app_handle)
+}
+
 /// Creates the recording overlay window and keeps it hidden by default
 #[cfg(not(target_os = "macos"))]
 pub fn create_recording_overlay(app_handle: &AppHandle) {
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
     // On Linux (Wayland), monitor detection often fails, but we don't need exact coordinates
     // for Layer Shell as we use anchors. On other platforms, we require a monitor.
     #[cfg(not(target_os = "linux"))]
@@ -505,6 +515,9 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
 /// Creates the recording overlay panel and keeps it hidden by default (macOS)
 #[cfg(target_os = "macos")]
 pub fn create_recording_overlay(app_handle: &AppHandle) {
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
     if let Some((x, y)) = calculate_overlay_position(app_handle, OVERLAY_WIDTH, OVERLAY_HEIGHT) {
         // PanelBuilder creates a Tauri window then converts it to NSPanel.
         // The window remains registered, so get_webview_window() still works.
@@ -554,6 +567,12 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
     }
     OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(is_live_state(state), Ordering::SeqCst);
+
+    // Native HUD already received the phase on the event bus. Skip creating
+    // or showing the Tauri WKWebView overlay window.
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
 
     // The rest queries monitors and the cursor and mutates window geometry. On
     // Linux the monitor/cursor lookups hit GDK/Xlib on the process's shared X11
@@ -668,7 +687,7 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
 /// first sample chunk. Audio feedback uses the same backend readiness signal,
 /// but this targeted event is skipped when overlays are disabled.
 pub fn emit_recording_ready(app_handle: &AppHandle) {
-    if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
+    if native_hud_owns_overlay(app_handle) || !OVERLAY_ENABLED.load(Ordering::Relaxed) {
         return;
     }
 
@@ -709,6 +728,10 @@ pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) 
     OVERLAY_SESSION_SHOWING.store(true, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
 
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
+
     let handle = app_handle.clone();
     let _ = app_handle.run_on_main_thread(move || {
         show_overlay_state_on_main(&handle, VOICE_MODE_STATE);
@@ -720,7 +743,7 @@ pub fn show_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) 
 /// to the visible floating orb without re-running window geometry placement.
 pub fn update_voice_overlay(app_handle: &AppHandle, payload: VoiceOverlayPayload) {
     publish_voice_overlay_state(app_handle, &payload);
-    if !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
+    if native_hud_owns_overlay(app_handle) || !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     let handle = app_handle.clone();
@@ -774,6 +797,9 @@ pub fn reset_voice_overlay_position(app_handle: &AppHandle) {
 /// [`NOTICE_HOLD`] unless something newer has shown. With the overlay off, it
 /// still hides the session's overlay in case the setting changed mid-session.
 pub fn show_overlay_notice(app_handle: &AppHandle, notice: &Notice) {
+    if native_hud_owns_overlay(app_handle) {
+        return;
+    }
     if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
         hide_recording_overlay(app_handle);
         return;
@@ -978,7 +1004,10 @@ pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
     // directly characterized; see issue #1279 for the investigation).
     // For users with `overlay_style: none` (the Linux default) this skip
     // eliminates the upstream driver of that accumulation.
-    if !OVERLAY_ENABLED.load(Ordering::Relaxed) && !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed) {
+    if native_hud_owns_overlay(app_handle)
+        || (!OVERLAY_ENABLED.load(Ordering::Relaxed)
+            && !VOICE_OVERLAY_ACTIVE.load(Ordering::Relaxed))
+    {
         return;
     }
 

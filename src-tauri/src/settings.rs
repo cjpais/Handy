@@ -146,6 +146,18 @@ pub enum OverlayStyle {
     Live,
 }
 
+/// Which process draws the recording HUD. `Webview` is the existing Tauri
+/// overlay. `NativeHud` asks Handy to spawn the Swift `HandyUI` helper.
+/// Independent of [`OverlayStyle`]: native HUD readiness never rewrites
+/// `overlay_style` to `none`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HudRenderer {
+    #[default]
+    Webview,
+    NativeHud,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelUnloadTimeout {
@@ -681,6 +693,13 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
+    /// HUD renderer. Missing keys deserialize as [`HudRenderer::Webview`].
+    #[serde(default)]
+    pub hud_renderer: HudRenderer,
+    /// When true, the settings `WKWebView` is created on first show instead of
+    /// at process start. Default false keeps existing startup behavior.
+    #[serde(default)]
+    pub lazy_main_window: bool,
     #[serde(default)]
     pub voice_tts_piper_path: Option<String>,
     #[serde(default)]
@@ -1311,6 +1330,8 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
+        hud_renderer: HudRenderer::Webview,
+        lazy_main_window: false,
         voice_tts_piper_path: None,
         voice_tts_model_path: None,
         voice_tts_length_scale: default_voice_tts_length_scale(),
@@ -2178,6 +2199,33 @@ mod tests {
     fn default_overlay_style_is_live_when_overlay_defaults_on() {
         let settings = get_default_settings();
         assert_eq!(settings.overlay_style, OverlayStyle::Live);
+    }
+
+    #[test]
+    fn hud_renderer_defaults_to_webview_when_missing() {
+        let settings = get_default_settings();
+        assert_eq!(settings.hud_renderer, HudRenderer::Webview);
+        assert!(!settings.lazy_main_window);
+
+        let mut stored = serde_json::to_value(settings).unwrap();
+        let fields = stored.as_object_mut().unwrap();
+        fields.remove("hud_renderer");
+        fields.remove("lazy_main_window");
+        let upgraded: AppSettings = serde_json::from_value(stored).unwrap();
+        assert_eq!(upgraded.hud_renderer, HudRenderer::Webview);
+        assert!(!upgraded.lazy_main_window);
+    }
+
+    #[test]
+    fn hud_renderer_native_hud_round_trips() {
+        let raw = serde_json::json!({ "hud_renderer": "native_hud", "lazy_main_window": true });
+        let settings: AppSettings = serde_json::from_value(raw).unwrap();
+        assert_eq!(settings.hud_renderer, HudRenderer::NativeHud);
+        assert!(settings.lazy_main_window);
+
+        let encoded = serde_json::to_value(&settings).unwrap();
+        assert_eq!(encoded["hud_renderer"], "native_hud");
+        assert_eq!(encoded["lazy_main_window"], true);
     }
 
     #[test]

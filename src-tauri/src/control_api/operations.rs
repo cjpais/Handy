@@ -527,7 +527,9 @@ impl Control {
                 crate::show_main_window(app);
                 if args.target.as_deref() == Some("voice-canvas") {
                     // Existing frontend listener; `navigate-voice-canvas` is not wired in src/.
-                    let _ = app.emit("navigate-voice-mode", ());
+                    // If the main WebView was created lazily, React has not mounted yet,
+                    // so queue the navigation until `frontend_ready`.
+                    crate::request_voice_canvas_navigation(app);
                 }
                 Ok(json!({"ok": true, "target": args.target.unwrap_or_else(|| "settings".into())}))
             }

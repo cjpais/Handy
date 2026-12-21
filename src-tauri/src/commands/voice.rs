@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::settings::{get_settings, write_settings};
 use crate::voice::{
@@ -433,7 +433,7 @@ pub fn voice_resume_conversation(app: AppHandle) -> Result<VoiceUiState, String>
 #[specta::specta]
 pub fn voice_open_main_window(app: AppHandle) {
     crate::show_main_window(&app);
-    let _ = app.emit("navigate-voice-mode", ());
+    crate::request_voice_canvas_navigation(&app);
 }
 
 #[tauri::command]

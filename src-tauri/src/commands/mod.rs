@@ -199,6 +199,15 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// React calls this after the settings UI has mounted and registered listeners.
+/// Flushes any Voice Canvas navigation queued while the window was lazy or closed.
+#[specta::specta]
+#[tauri::command]
+pub fn frontend_ready(app: AppHandle) -> Result<(), String> {
+    crate::mark_frontend_ready(&app);
+    Ok(())
+}
+
 /// Mark onboarding as finished; called when its last screen closes, so quitting
 /// midway resumes the flow.
 #[specta::specta]

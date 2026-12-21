@@ -16,6 +16,7 @@ mod dictation_perf;
 pub mod engine_supervisor;
 pub(crate) mod events;
 mod helpers;
+mod hud_supervisor;
 mod input;
 mod language_detection;
 mod languages;
@@ -117,7 +118,135 @@ fn build_console_filter() -> env_filter::Filter {
     builder.build()
 }
 
+/// Frontend readiness and any Voice Canvas navigation queued until React mounts.
+pub struct FrontendUiState {
+    pub ready: AtomicBool,
+    pub pending_navigation: std::sync::Mutex<Option<String>>,
+}
+
+impl Default for FrontendUiState {
+    fn default() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            pending_navigation: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+pub(crate) fn mark_frontend_unready(app: &AppHandle) {
+    if let Some(state) = app.try_state::<FrontendUiState>() {
+        state.ready.store(false, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn frontend_is_ready(app: &AppHandle) -> bool {
+    app.try_state::<FrontendUiState>()
+        .map(|state| state.ready.load(Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+/// Queue `navigate-voice-mode` until the settings frontend signals ready.
+pub(crate) fn request_voice_canvas_navigation(app: &AppHandle) {
+    if frontend_is_ready(app) && app.get_webview_window("main").is_some() {
+        let _ = app.emit("navigate-voice-mode", ());
+        return;
+    }
+    if let Some(state) = app.try_state::<FrontendUiState>() {
+        *state
+            .pending_navigation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some("navigate-voice-mode".into());
+    }
+}
+
+fn flush_pending_navigation(app: &AppHandle) {
+    let pending = app.try_state::<FrontendUiState>().and_then(|state| {
+        state
+            .pending_navigation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    });
+    if pending.as_deref() == Some("navigate-voice-mode") {
+        let _ = app.emit("navigate-voice-mode", ());
+    }
+}
+
+pub(crate) fn mark_frontend_ready(app: &AppHandle) {
+    if let Some(state) = app.try_state::<FrontendUiState>() {
+        state.ready.store(true, Ordering::SeqCst);
+    }
+    flush_pending_navigation(app);
+}
+
+/// Create the settings `WKWebView` if it does not already exist.
+pub(crate) fn create_main_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window("main") {
+        return Ok(existing);
+    }
+
+    mark_frontend_unready(app);
+
+    let mut win_builder =
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
+            .title("Handy")
+            .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
+            .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
+            .resizable(true)
+            .maximizable(true)
+            .visible(false);
+
+    if let Some(data_dir) = portable::data_dir() {
+        win_builder = win_builder.data_directory(data_dir.join("webview"));
+    }
+
+    let main_window = win_builder.build().map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let bar = utils::measure_title_bar(&main_window);
+        if bar > 0.0 {
+            let (width, height) = utils::MAIN_WINDOW_SIZE;
+            let size = tauri::LogicalSize::new(width, height + bar);
+            let _ = main_window.set_min_size(Some(size));
+            let _ = main_window.set_size(size);
+            let _ = main_window.center();
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = main_window.with_webview(|webview| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+            use windows::core::Interface;
+
+            let result = webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.Settings())
+                .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+                .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false));
+
+            if let Err(error) = result {
+                log::warn!("Failed to disable WebView2 browser accelerators: {error}");
+            }
+        });
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    shortcut::apply_window_theme(app, settings::get_settings(app).theme);
+
+    Ok(main_window)
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
+    if app.get_webview_window("main").is_none() {
+        if let Err(e) = create_main_window(app) {
+            log::error!("Failed to create main window: {}", e);
+            return;
+        }
+    }
+
     if let Some(main_window) = app.get_webview_window("main") {
         if let Err(e) = main_window.unminimize() {
             log::error!("Failed to unminimize webview window: {}", e);
@@ -142,6 +271,37 @@ pub(crate) fn show_main_window(app: &AppHandle) {
         "Main window not found. Webview labels: {:?}",
         webview_labels
     );
+}
+
+#[cfg(target_os = "macos")]
+fn accessibility_trusted() -> bool {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> i32;
+    }
+    unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// Initialize Enigo and global shortcuts from Rust when permissions already
+/// allow it. Idempotent: React's later `initialize_*` calls stay no-ops.
+fn maybe_initialize_input_from_rust(app: &AppHandle) {
+    let settings = settings::get_settings(app);
+    if !settings.onboarding_completed {
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    if !accessibility_trusted() {
+        log::debug!("Skipping Rust-side input init: accessibility permission is not granted");
+        return;
+    }
+
+    if let Err(e) = commands::initialize_enigo(app.clone()) {
+        log::warn!("Rust-side Enigo initialization failed: {e}");
+    }
+    if let Err(e) = commands::initialize_shortcuts(app.clone()) {
+        log::warn!("Rust-side shortcut initialization failed: {e}");
+    }
 }
 
 /// Choose the macOS activation policy the process *launches* with.
@@ -845,6 +1005,7 @@ pub fn run(cli_args: CliArgs) {
             commands::check_apple_intelligence_available,
             commands::initialize_enigo,
             commands::initialize_shortcuts,
+            commands::frontend_ready,
             commands::complete_onboarding,
             commands::models::get_available_models,
             commands::models::get_model_info,
@@ -1091,74 +1252,28 @@ pub fn run(cli_args: CliArgs) {
                 return Ok(());
             }
 
-            // Create main window programmatically so we can set data_directory
-            // for portable mode (redirects WebView2 cache to portable Data dir)
-            let mut win_builder =
-                tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
-                    .title("Handy")
-                    .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
-                    .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
-                    .resizable(true)
-                    .maximizable(true)
-                    .visible(false);
-
-            if let Some(data_dir) = portable::data_dir() {
-                win_builder = win_builder.data_directory(data_dir.join("webview"));
-            }
-
-            // Only used on macOS (to size it) and Windows (to disable WebView2
-            // browser accelerators).
-            #[cfg_attr(
-                not(any(target_os = "macos", target_os = "windows")),
-                allow(unused_variables)
-            )]
-            let main_window = win_builder.build()?;
-
-            // macOS draws the title bar inside the inner size; grow the window to fit it.
-            #[cfg(target_os = "macos")]
-            {
-                let bar = utils::measure_title_bar(&main_window);
-                if bar > 0.0 {
-                    let (width, height) = utils::MAIN_WINDOW_SIZE;
-                    let size = tauri::LogicalSize::new(width, height + bar);
-                    let _ = main_window.set_min_size(Some(size));
-                    let _ = main_window.set_size(size);
-                    let _ = main_window.center();
-                }
-            }
-
-            // Disable WebView2 browser accelerators (F5, F6, Ctrl+F, F12, ...).
-            // A settings window has no use for them, and pressing F6 while
-            // recording a shortcut was reported to turn the whole window white
-            // (cjpais/Handy#1940), likely by triggering WebView2 focus cycling.
-            // DevTools stays enabled; only the F12 accelerator is lost.
-            #[cfg(target_os = "windows")]
-            {
-                let _ = main_window.with_webview(|webview| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-                    use windows::core::Interface;
-
-                    let result = webview
-                        .controller()
-                        .CoreWebView2()
-                        .and_then(|core| core.Settings())
-                        .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
-                        .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false));
-
-                    if let Err(error) = result {
-                        log::warn!("Failed to disable WebView2 browser accelerators: {error}");
-                    }
-                });
-            }
+            app.manage(FrontendUiState::default());
+            app.manage(hud_supervisor::HudSupervisor::new());
 
             let mut settings = get_settings(app.handle());
+
+            // Create main window programmatically so we can set data_directory
+            // for portable mode (redirects WebView2 cache to portable Data dir).
+            // `lazy_main_window` defers that WebView until the first show.
+            if !settings.lazy_main_window {
+                create_main_window(app.handle()).map_err(|e| {
+                    Box::<dyn std::error::Error>::from(std::io::Error::other(e))
+                })?;
+            }
 
             // Apply the persisted appearance theme to the native title bar before
             // the window is shown, so it matches the in-app palette without a flash
             // of the wrong theme. See `apply_window_theme` for what this does per
-            // platform.
+            // platform. `create_main_window` also applies it for lazy creation.
             #[cfg(any(target_os = "windows", target_os = "macos"))]
-            shortcut::apply_window_theme(app.handle(), settings.theme);
+            if app.get_webview_window("main").is_some() {
+                shortcut::apply_window_theme(app.handle(), settings.theme);
+            }
 
             // CLI --debug flag overrides debug_mode and log level (runtime-only, not persisted)
             if cli_args.debug {
@@ -1187,6 +1302,11 @@ pub fn run(cli_args: CliArgs) {
             // the Carbon fallback. See secure_input.rs and issue #1578.
             secure_input::init(&app_handle);
 
+            // Returning users with permissions already granted must not depend
+            // on the settings WebView mounting: lazy windows and --start-hidden
+            // would otherwise leave Enigo and global shortcuts dead.
+            maybe_initialize_input_from_rust(&app_handle);
+
             // Populate the overlay-enabled cache from initial settings so the
             // audio path (overlay::emit_levels, called ~24 Hz during recording)
             // can do a single atomic load instead of reading the Tauri store.
@@ -1198,6 +1318,8 @@ pub fn run(cli_args: CliArgs) {
             if settings.control_api_enabled {
                 control_api::start(app_handle.clone(), settings.control_api_port);
             }
+
+            hud_supervisor::start_if_configured(&app_handle);
 
             // Pre-warm GPU/accelerator enumeration on a background thread. The first
             // device listing opens the GPU, which on macOS loads ggml's Metal library
@@ -1281,6 +1403,7 @@ pub fn run(cli_args: CliArgs) {
 
     app.run(|app, event| match &event {
         tauri::RunEvent::ExitRequested { .. } => {
+            hud_supervisor::shutdown(app);
             if let Some(convo) = app.try_state::<Arc<voice::VoiceConversationManager>>() {
                 let _ = convo.stop();
             }

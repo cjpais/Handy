@@ -46,6 +46,17 @@ cd "$ROOT_DIR"
 echo "==> Building release Handy.app..."
 CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
+echo "==> Building HandyUI helper..."
+swift build -c release --package-path "$ROOT_DIR/macos-ui"
+HANDY_UI_BIN="$ROOT_DIR/macos-ui/.build/release/HandyUI"
+if [ ! -f "$HANDY_UI_BIN" ]; then
+  echo "error: HandyUI helper was not produced at $HANDY_UI_BIN" >&2
+  exit 1
+fi
+mkdir -p "$APP_SRC/Contents/Helpers"
+cp "$HANDY_UI_BIN" "$APP_SRC/Contents/Helpers/HandyUI"
+chmod +x "$APP_SRC/Contents/Helpers/HandyUI"
+
 is_macho() {
   [ -f "$1" ] && [ ! -L "$1" ] && file -b "$1" 2>/dev/null | grep -Eq '^Mach-O'
 }
