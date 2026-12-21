@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "アップデートを確認中…",
     "updateAvailableShort": "アップデートあり",
+    "updateFailed": "更新に失敗しました。手動でダウンロード",
     "upToDate": "最新です",
     "updateCheckingDisabled": "アップデート確認無効",
     "downloading": "ダウンロード中… {{progress}}%",

@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "S'està comprovant si hi ha actualitzacions...",
     "updateAvailableShort": "Hi ha una actualització disponible",
+    "updateFailed": "L'actualització ha fallat. Baixeu-la manualment",
     "upToDate": "Actualitzat",
     "updateCheckingDisabled": "Comprovació d'actualitzacions desactivada",
     "downloading": "S'està baixant... {{progress}}%",

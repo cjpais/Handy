@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "กำลังตรวจสอบอัปเดต...",
     "updateAvailableShort": "มีอัปเดตใหม่",
+    "updateFailed": "อัปเดตไม่สำเร็จ ดาวน์โหลดด้วยตนเอง",
     "upToDate": "เป็นเวอร์ชันล่าสุดแล้ว",
     "updateCheckingDisabled": "การตรวจสอบอัปเดตถูกปิดอยู่",
     "downloading": "กำลังดาวน์โหลด... {{progress}}%",

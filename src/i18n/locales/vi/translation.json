@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Đang kiểm tra cập nhật...",
     "updateAvailableShort": "Có bản cập nhật",
+    "updateFailed": "Cập nhật thất bại. Tải xuống thủ công",
     "upToDate": "Đã cập nhật",
     "updateCheckingDisabled": "Đã tắt kiểm tra cập nhật",
     "downloading": "Đang tải... {{progress}}%",

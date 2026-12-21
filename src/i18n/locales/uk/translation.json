@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Перевірка оновлень...",
     "updateAvailableShort": "Доступне оновлення",
+    "updateFailed": "Не вдалося оновити. Завантажте вручну",
     "upToDate": "Актуальна версія",
     "updateCheckingDisabled": "Перевірка оновлень вимкнена",
     "downloading": "Завантаження... {{progress}}%",

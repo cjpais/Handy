@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "检查更新中...",
     "updateAvailableShort": "有可用更新",
+    "updateFailed": "更新失败，请手动下载",
     "upToDate": "已是最新版本",
     "updateCheckingDisabled": "更新检查已禁用",
     "downloading": "下载中... {{progress}}%",

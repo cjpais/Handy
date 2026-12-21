@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Controleren op updates...",
     "updateAvailableShort": "Update beschikbaar",
+    "updateFailed": "Update mislukt. Handmatig downloaden",
     "upToDate": "Up-to-date",
     "updateCheckingDisabled": "Updatecontrole uitgeschakeld",
     "downloading": "Downloaden... {{progress}}%",

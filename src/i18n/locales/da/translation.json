@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Tjekker for opdateringer...",
     "updateAvailableShort": "Opdatering tilgængelig",
+    "updateFailed": "Opdatering mislykkedes. Download manuelt",
     "upToDate": "Opdateret",
     "updateCheckingDisabled": "Tjek for opdateringer deaktiveret",
     "downloading": "Downloader... {{progress}}%",

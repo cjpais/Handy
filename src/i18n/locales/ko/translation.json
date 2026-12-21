@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "업데이트 확인 중...",
     "updateAvailableShort": "업데이트 사용 가능",
+    "updateFailed": "업데이트 실패. 직접 다운로드",
     "upToDate": "최신 상태",
     "updateCheckingDisabled": "업데이트 확인 비활성화됨",
     "downloading": "다운로드 중... {{progress}}%",

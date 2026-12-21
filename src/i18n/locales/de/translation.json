@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Suche nach Updates...",
     "updateAvailableShort": "Update verfügbar",
+    "updateFailed": "Update fehlgeschlagen. Manuell herunterladen",
     "upToDate": "Aktuell",
     "updateCheckingDisabled": "Update-Prüfung deaktiviert",
     "downloading": "Wird heruntergeladen... {{progress}}%",

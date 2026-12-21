@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "अपडेटहरू जाँच गरिँदैछ...",
     "updateAvailableShort": "अपडेट उपलब्ध छ",
+    "updateFailed": "अपडेट असफल भयो। म्यानुअल रूपमा डाउनलोड गर्नुहोस्",
     "upToDate": "अद्यावधिक छ",
     "updateCheckingDisabled": "अपडेट जाँच अफ छ",
     "downloading": "डाउनलोड गरिँदैछ... {{progress}}%",

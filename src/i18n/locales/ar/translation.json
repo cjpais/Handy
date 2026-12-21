@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "جاري التحقق من وجود تحديثات...",
     "updateAvailableShort": "تحديث متاح",
+    "updateFailed": "فشل التحديث. نزّله يدويًا",
     "upToDate": "محدث",
     "updateCheckingDisabled": "تم تعطيل التحقق من التحديث",
     "downloading": "جاري التنزيل {{progress}}%...",

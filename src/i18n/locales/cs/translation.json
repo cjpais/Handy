@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Kontroluji aktualizace...",
     "updateAvailableShort": "Dostupná aktualizace",
+    "updateFailed": "Aktualizace selhala. Stáhněte ručně",
     "upToDate": "Vše aktuální",
     "updateCheckingDisabled": "Kontrola aktualizací vypnuta",
     "downloading": "Stahování... {{progress}}%",

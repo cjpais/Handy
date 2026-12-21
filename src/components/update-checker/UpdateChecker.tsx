@@ -23,6 +23,9 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   const [isChecking, setIsChecking] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
+  // Set when downloadAndInstall/relaunch threw. Without it the footer silently
+  // falls back to "Update available" and clicking it just fails again.
+  const [installFailed, setInstallFailed] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [showUpToDate, setShowUpToDate] = useState(false);
   const [showPortableUpdateDialog, setShowPortableUpdateDialog] =
@@ -87,6 +90,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       if (update) {
         setUpdateAvailable(true);
         setShowUpToDate(false);
+        setInstallFailed(false);
         // Portable installs can't self-update in place — the manual dialog links
         // straight at the matching installer from this manifest instead.
         setPortableInstallerUrl(
@@ -94,6 +98,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
         );
       } else {
         setUpdateAvailable(false);
+        setInstallFailed(false);
 
         if (isManualCheckRef.current) {
           setShowUpToDate(true);
@@ -129,6 +134,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
 
     try {
+      setInstallFailed(false);
       setIsInstalling(true);
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
@@ -137,6 +143,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
 
       if (!update) {
         console.log("No update available during install attempt");
+        setUpdateAvailable(false);
         return;
       }
 
@@ -162,6 +169,10 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       await relaunch();
     } catch (error) {
       console.error("Failed to install update:", error);
+      // Common cause on macOS: the app runs from a read-only location (App
+      // Translocation, a mounted DMG) so the bundle cannot be replaced. Point
+      // the user at a manual download instead of looping on "Update available".
+      setInstallFailed(true);
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);
@@ -186,12 +197,15 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
     if (isChecking) return t("footer.checkingUpdates");
     if (showUpToDate) return t("footer.upToDate");
+    if (updateAvailable && installFailed) return t("footer.updateFailed");
     if (updateAvailable) return t("footer.updateAvailableShort");
     return t("footer.checkForUpdates");
   };
 
   const getUpdateStatusAction = () => {
     if (!updateChecksEnabled) return undefined;
+    if (updateAvailable && installFailed && !isInstalling)
+      return () => openUrl(PORTABLE_RELEASES_URL);
     if (updateAvailable && !isInstalling) return installUpdate;
     if (!isChecking && !isInstalling && !updateAvailable)
       return handleManualUpdateCheck;

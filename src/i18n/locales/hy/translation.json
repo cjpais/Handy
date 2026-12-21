@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Ստուգվում են թարմացումները…",
     "updateAvailableShort": "Հասանելի է թարմացում",
+    "updateFailed": "Թարմացումը ձախողվեց։ Ներբեռնեք ձեռքով",
     "upToDate": "Թարմացված է",
     "updateCheckingDisabled": "Թարմացումների ստուգումն անջատված է",
     "downloading": "Ներբեռնվում է… {{progress}}%",

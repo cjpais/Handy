@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Memeriksa pembaruan...",
     "updateAvailableShort": "Pembaruan tersedia",
+    "updateFailed": "Pembaruan gagal. Unduh secara manual",
     "upToDate": "Sudah versi terbaru",
     "updateCheckingDisabled": "Pemeriksaan Pembaruan Dinonaktifkan",
     "downloading": "Mengunduh... {{progress}}%",

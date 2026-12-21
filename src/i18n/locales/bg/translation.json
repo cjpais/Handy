@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Проверка за актуализации...",
     "updateAvailableShort": "Налична актуализация",
+    "updateFailed": "Неуспешна актуализация. Изтеглете ръчно",
     "upToDate": "Актуална версия",
     "updateCheckingDisabled": "Проверката за актуализации е изключена",
     "downloading": "Изтегля се... {{progress}}%",

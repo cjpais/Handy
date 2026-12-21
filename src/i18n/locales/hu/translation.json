@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Frissítések keresése...",
     "updateAvailableShort": "Frissítés elérhető",
+    "updateFailed": "A frissítés sikertelen. Töltse le kézzel",
     "upToDate": "Naprakész",
     "updateCheckingDisabled": "A frissítések keresése ki van kapcsolva",
     "downloading": "Letöltés... {{progress}}%",

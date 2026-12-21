@@ -905,6 +905,7 @@
   "footer": {
     "checkingUpdates": "Проверяем наличие обновлений...",
     "updateAvailableShort": "Доступно обновление",
+    "updateFailed": "Не удалось обновить. Скачайте вручную",
     "upToDate": "Не требует обновлений",
     "updateCheckingDisabled": "Проверка обновлений отключена",
     "downloading": "Загрузка... {{progress}} %",
