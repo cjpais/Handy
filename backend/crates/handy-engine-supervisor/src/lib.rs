@@ -28,10 +28,9 @@ mod supervisor;
 mod worker;
 
 pub use protocol::{DeviceInfo, DeviceSelector, LoadedInfo};
-pub(crate) use supervisor::Pcm;
 pub use supervisor::{
-    CancelMark, EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle, StreamProgress,
-    Unloading,
+    CancelMark, EngineError, EngineSupervisor, Finalized, LoadSpec, Pcm, StreamHandle,
+    StreamProgress, Unloading,
 };
 
 /// Hidden first argument that turns the executable into a worker.

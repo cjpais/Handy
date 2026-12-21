@@ -1127,8 +1127,11 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "global-hotkey",
+ "handy-editor-core",
+ "handy-engine-supervisor",
  "handy-keys",
  "handy-recorder",
+ "handy-secrets",
  "hf-hub",
  "hound",
  "httparse",
@@ -1198,6 +1201,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "handy-editor-core"
+version = "0.11.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "handy-secrets",
+ "httparse",
+ "libc",
+ "log",
+ "once_cell",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "handy-engine-supervisor"
+version = "0.11.0"
+dependencies = [
+ "hound",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "transcribe-cpp",
+]
+
+[[package]]
 name = "handy-keys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1235,6 +1272,18 @@ dependencies = [
  "rtrb",
  "rubato",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "handy-secrets"
+version = "0.11.0"
+dependencies = [
+ "once_cell",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

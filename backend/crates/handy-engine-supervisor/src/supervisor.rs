@@ -181,13 +181,13 @@ type OnProgress = Box<dyn FnMut(StreamProgress) + Send>;
 
 /// A batch or a chunk of it, shared across WAV persistence and inference retries.
 #[derive(Clone)]
-pub(crate) struct Pcm {
+pub struct Pcm {
     pub samples: Arc<Vec<f32>>,
     pub range: std::ops::Range<usize>,
 }
 
 impl Pcm {
-    pub(crate) fn samples(&self) -> &[f32] {
+    pub fn samples(&self) -> &[f32] {
         &self.samples[self.range.clone()]
     }
 }
@@ -456,7 +456,7 @@ impl EngineSupervisor {
         self.transcribe_pcm(mark, pcm.into(), run)
     }
 
-    pub(crate) fn transcribe_pcm(
+    pub fn transcribe_pcm(
         &self,
         mark: CancelMark,
         pcm: Pcm,
@@ -1660,7 +1660,11 @@ mod tests {
     }
 
     fn test_pcm() -> Vec<f32> {
-        crate::audio_toolkit::read_wav_samples(env_path("HANDY_TEST_WAV")).expect("read wav")
+        let mut reader = hound::WavReader::open(env_path("HANDY_TEST_WAV")).expect("read wav");
+        reader
+            .samples::<i16>()
+            .map(|s| s.expect("wav sample") as f32 / i16::MAX as f32)
+            .collect()
     }
 
     fn spec() -> LoadSpec {

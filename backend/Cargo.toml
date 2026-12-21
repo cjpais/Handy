@@ -1,3 +1,17 @@
+[workspace]
+members = [
+    ".",
+    "crates/handy-secrets",
+    "crates/handy-engine-supervisor",
+    "crates/handy-editor-core",
+]
+default-members = [
+    ".",
+    "crates/handy-secrets",
+    "crates/handy-engine-supervisor",
+    "crates/handy-editor-core",
+]
+
 [package]
 name = "handy"
 version = "0.11.0"
@@ -15,6 +29,9 @@ path = "src/main.rs"
 name = "handy_app_lib"
 
 [dependencies]
+handy-editor-core = { path = "crates/handy-editor-core" }
+handy-engine-supervisor = { path = "crates/handy-engine-supervisor" }
+handy-secrets = { path = "crates/handy-secrets" }
 state = "0.6"
 dispatch2 = "0.3"
 global-hotkey = "0.8"

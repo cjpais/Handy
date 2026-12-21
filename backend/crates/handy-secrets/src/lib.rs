@@ -12,12 +12,87 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const OPENCODE_API_KEY: &str = "opencode_api_key";
 pub const EDITOR_BEARER_TOKEN: &str = "editor_bearer_token";
 pub const DEFAULT_SERVICE: &str = "com.pais.handy.editor";
+
+static SECRETS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i:\bbearer\s+[A-Za-z0-9._+/=-]{20,})|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+        r"|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}",
+        r"|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
+    ))
+    .expect("valid secret patterns")
+});
+
+/// Redact each field before formatting it, sharing a placeholder namespace.
+pub fn redact_secret_fields<const N: usize>(
+    fields: [&str; N],
+) -> ([String; N], Vec<(String, String)>) {
+    let mut prefix = "__SECRET_".to_owned();
+    while fields.iter().any(|field| field.contains(&prefix)) {
+        prefix.push('_');
+    }
+    let mut placeholders = Vec::new();
+    let redacted = fields.map(|field| {
+        SECRETS
+            .replace_all(field, |matched: &regex::Captures<'_>| {
+                let placeholder = format!("{}{}__", prefix, placeholders.len());
+                placeholders.push((placeholder.clone(), matched[0].to_owned()));
+                placeholder
+            })
+            .into_owned()
+    });
+    (redacted, placeholders)
+}
+
+/// Reject a reply that dropped or rewrote any placeholder.
+pub fn restore_secrets(text: &str, placeholders: &[(String, String)]) -> Option<String> {
+    if placeholders
+        .iter()
+        .any(|(placeholder, _)| !text.contains(placeholder))
+    {
+        return None;
+    }
+    Some(
+        placeholders
+            .iter()
+            .fold(text.to_owned(), |text, (placeholder, secret)| {
+                text.replace(placeholder, secret)
+            }),
+    )
+}
+
+pub fn hide_secrets(text: &str) -> String {
+    SECRETS.replace_all(text, "[redacted]").into_owned()
+}
+
+/// True when `base_url` points at the local editor listener on loopback `:61966`.
+pub fn loopback_port_61966(base_url: &str) -> bool {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let Ok(url) = url::Url::parse(&candidate) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    loopback && url.port() == Some(61966)
+}
 
 #[derive(Debug)]
 pub enum SecretError {
@@ -582,7 +657,7 @@ pub fn custom_provider_is_editor(root: &Value) -> bool {
         provider
             .get("base_url")
             .and_then(Value::as_str)
-            .is_some_and(crate::settings::loopback_port_61966)
+            .is_some_and(loopback_port_61966)
     })
 }
 

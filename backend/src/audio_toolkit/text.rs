@@ -5,56 +5,7 @@ use strsim::levenshtein;
 
 use crate::settings::ReplacementRule;
 
-static SECRETS: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(concat!(
-        r"(?i:\bbearer\s+[A-Za-z0-9._+/=-]{20,})|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
-        r"|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}",
-        r"|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
-    ))
-    .expect("valid secret patterns")
-});
-
-/// Redact each field before formatting it, sharing a placeholder namespace.
-pub(crate) fn redact_secret_fields<const N: usize>(
-    fields: [&str; N],
-) -> ([String; N], Vec<(String, String)>) {
-    let mut prefix = "__SECRET_".to_owned();
-    while fields.iter().any(|field| field.contains(&prefix)) {
-        prefix.push('_');
-    }
-    let mut placeholders = Vec::new();
-    let redacted = fields.map(|field| {
-        SECRETS
-            .replace_all(field, |matched: &regex::Captures<'_>| {
-                let placeholder = format!("{}{}__", prefix, placeholders.len());
-                placeholders.push((placeholder.clone(), matched[0].to_owned()));
-                placeholder
-            })
-            .into_owned()
-    });
-    (redacted, placeholders)
-}
-
-/// Reject a reply that dropped or rewrote any placeholder.
-pub(crate) fn restore_secrets(text: &str, placeholders: &[(String, String)]) -> Option<String> {
-    if placeholders
-        .iter()
-        .any(|(placeholder, _)| !text.contains(placeholder))
-    {
-        return None;
-    }
-    Some(
-        placeholders
-            .iter()
-            .fold(text.to_owned(), |text, (placeholder, secret)| {
-                text.replace(placeholder, secret)
-            }),
-    )
-}
-
-pub(crate) fn hide_secrets(text: &str) -> String {
-    SECRETS.replace_all(text, "[redacted]").into_owned()
-}
+pub(crate) use handy_secrets::{hide_secrets, redact_secret_fields, restore_secrets};
 
 #[cfg(test)]
 mod secret_tests {

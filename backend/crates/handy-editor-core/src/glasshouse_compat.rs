@@ -1014,9 +1014,9 @@ async fn handle_session_endpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::context::expand_tilde;
-    use crate::editor::{EditorConfig, EditorPaths};
-    use crate::secrets::SecretStore;
+    use crate::context::expand_tilde;
+    use crate::{EditorConfig, EditorPaths};
+    use handy_secrets::SecretStore;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -1500,7 +1500,7 @@ mod tests {
         let ticket: Value =
             serde_json::from_str(&std::fs::read_to_string(&ticket_file).unwrap()).unwrap();
         let nonce = ticket["nonce"].as_str().unwrap().to_string();
-        let digest = crate::editor::route::sha256_hex(utterance);
+        let digest = crate::route::sha256_hex(utterance);
         let body = format!("{nonce}{digest}");
 
         let headers = [("Origin", "t3code://app"), ("Accept", "application/json")];
@@ -1534,7 +1534,7 @@ mod tests {
         )
         .unwrap();
         let nonce = ticket["nonce"].as_str().unwrap();
-        let digest = crate::editor::route::sha256_hex("ревью PR");
+        let digest = crate::route::sha256_hex("ревью PR");
         let route_body = format!("{nonce}{digest}");
         let (status, _, response_body) = raw_request(
             &server,
@@ -1565,7 +1565,7 @@ mod tests {
         )
         .unwrap();
         let nonce = ticket["nonce"].as_str().unwrap();
-        let digest = crate::editor::route::sha256_hex("сделай poteto mode");
+        let digest = crate::route::sha256_hex("сделай poteto mode");
         let route_body = format!("{nonce}{digest}");
         let (status, _, response_body) = raw_request(
             &server,

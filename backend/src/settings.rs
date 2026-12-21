@@ -123,27 +123,7 @@ pub struct PostProcessProvider {
     pub is_editor_provider: bool,
 }
 
-/// True when `base_url` points at the local editor listener on loopback `:61966`.
-pub fn loopback_port_61966(base_url: &str) -> bool {
-    let trimmed = base_url.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let candidate = if trimmed.contains("://") {
-        trimmed.to_string()
-    } else {
-        format!("http://{trimmed}")
-    };
-    let Ok(url) = reqwest::Url::parse(&candidate) else {
-        return false;
-    };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let host = host.to_ascii_lowercase();
-    let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
-    loopback && url.port() == Some(61966)
-}
+pub use handy_secrets::loopback_port_61966;
 
 impl PostProcessProvider {
     /// True when this provider is the local dictation editor: the explicit
