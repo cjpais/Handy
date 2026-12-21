@@ -70,9 +70,9 @@ transcribe-cpp = { version = "0.6.0", default-features = false, features = [
   "serde",
 ] }
 handy-keys = "0.3.5"
-ferrous-opencc = "0.2.3"
+ferrous-opencc = "0.4.0"
 clap = { version = "4", features = ["derive"] }
-hf-hub = { git = "https://github.com/cjpais/hf-hub", branch = "cancellable-downloads", features = [
+hf-hub = { git = "https://github.com/cjpais/hf-hub", branch = "cancellable-downloads", default-features = false, features = [
   "tokio",
 ] }
 
@@ -93,9 +93,32 @@ transcribe-cpp = { version = "0.6.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = "0.3"
-objc2-app-kit = "0.3"
-objc2-service-management = "0.3.2"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSData",
+  "NSDate",
+  "NSEnumerator",
+  "NSObject",
+  "NSRunLoop",
+  "NSString",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSEvent",
+  "NSPasteboard",
+  "NSPasteboardItem",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSWorkspace",
+] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "SMAppService",
+  "objc2",
+  "objc2-foundation",
+] }
 core-foundation = "0.10"
 block2 = "0.6"
 
