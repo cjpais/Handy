@@ -99,7 +99,13 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
 
     // Prevent duplicate registrations that would silently shadow one another
     if app.global_shortcut().is_registered(shortcut) {
-        let error_msg = format!("Shortcut '{}' is already in use", binding.current_binding);
+        let mut error_msg = format!("Shortcut '{}' is already in use", binding.current_binding);
+        #[cfg(target_os = "linux")]
+        {
+            if crate::utils::is_wayland() {
+                error_msg.push_str(". On Wayland, try Keyboard Implementation = Handy Keys (Debug settings); it needs /dev/input and /dev/uinput access.");
+            }
+        }
         warn!("register_tauri_shortcut duplicate error: {}", error_msg);
         return Err(error_msg);
     }
@@ -128,10 +134,16 @@ pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<()
             }
         })
         .map_err(|e| {
-            let error_msg = format!(
+            let mut error_msg = format!(
                 "Couldn't register shortcut '{}': {}",
                 binding.current_binding, e
             );
+            #[cfg(target_os = "linux")]
+            {
+                if crate::utils::is_wayland() {
+                    error_msg.push_str(". On Wayland, try Keyboard Implementation = Handy Keys (Debug settings); it needs /dev/input and /dev/uinput access.");
+                }
+            }
             error!("register_tauri_shortcut registration error: {}", error_msg);
             error_msg
         })?;
