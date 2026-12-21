@@ -46,7 +46,8 @@ struct RoseGlassTests {
         let russian = L10n(language: .ru)
         let surfaces = MainWindowSection.allCases.map(\.title) + SidebarGroup.allCases.map(\.rawValue)
             + ["Secure Input", "Voice Canvas", "Recent Dictations", "Dictate", "App Language",
-               "Appearance", "Active Engine", "Finish Setup", "Live Plan", "Diagram"]
+               "Appearance", "Active Engine", "Finish Setup", "Live Plan", "Diagram",
+               "Select Model", "No Downloaded Models", "Unload Model", "Manage Models…"]
         for key in surfaces {
             #expect(!english(key).isEmpty)
             #expect(!russian(key).isEmpty)
@@ -275,6 +276,22 @@ struct RoseGlassTests {
         #expect(fixtures.menu.fetchesEnabled == false)
         #expect(fixtures.hudStates.map(\.hudContent) == [.recording, .live, .working, .voice, .secure, .notice])
         #expect(LaunchOptions.parse(["HandyUI", "--render-snapshots", "/tmp/rose"]).snapshotDirectory == "/tmp/rose")
+    }
+
+    @MainActor @Test func advancedSnapshotUsesPopulatedRussianSettings() throws {
+        let fixtures = try SnapshotFixtures(theme: "dark")
+        let settings = try #require(fixtures.advanced.settings)
+        #expect(fixtures.window.appearance.appLanguage == .ru)
+        #expect(!settings.vadEnabled)
+        #expect(settings.vadBackend == "silero")
+        #expect(settings.longFormChunking)
+        #expect(settings.clipboardHandling == "copy_on_failure")
+        #expect(settings.pasteMethod == "ctrl_v")
+        #expect(settings.recordingRetentionPeriod == "preserve_limit")
+        #expect(settings.historyLimit == 250)
+        #expect(fixtures.advanced.historyLimitDraft == "250")
+        #expect(settings.controlApiPort == 18423)
+        #expect(fixtures.advanced.controlApiPortDraft == "18423")
     }
 
     @Test func paletteTokensResolveForEachAppearance() {

@@ -302,19 +302,19 @@ struct PostProcessingView: View {
 
     private var postProcessingSection: some View {
         RoseSectionCard {
-            Toggle(t("Enable Post-Processing"), isOn: postProcessEnabledBinding)
+            RoseToggleRow(title: t("Enable Post-Processing"), isOn: postProcessEnabledBinding)
 
-            Picker(t("Provider"), selection: providerBinding) {
+            RoseMenuPickerRow(t("Provider"), selection: providerBinding) {
                 ForEach(state.settings?.postProcessProviders ?? []) { provider in
                     Text(t(provider.label)).tag(provider.id)
                 }
             }
-            .pickerStyle(.menu)
 
-            LabeledContent(t("Base URL")) {
+            RoseSettingRow(title: t("Base URL")) {
                 HStack(spacing: 8) {
                     TextField(t("Base URL"), text: $state.baseURLDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
                         .disabled(!(state.selectedProvider?.allowBaseUrlEdit ?? false))
                         .onSubmit { Task { await state.saveBaseURL(client: client) } }
                     if state.selectedProvider?.allowBaseUrlEdit == true {
@@ -327,10 +327,11 @@ struct PostProcessingView: View {
                 }
             }
 
-            LabeledContent(t("Model")) {
+            RoseSettingRow(title: t("Model")) {
                 HStack(spacing: 8) {
                     TextField(t("Model"), text: $state.modelDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
                         .onSubmit { Task { await state.saveModel(client: client) } }
                     Button(t("Save")) {
                         Task { await state.saveModel(client: client) }
@@ -340,10 +341,11 @@ struct PostProcessingView: View {
                 }
             }
 
-            LabeledContent(t("API Key")) {
+            RoseSettingRow(title: t("API Key")) {
                 HStack(spacing: 8) {
                     SecureField(state.isAPIKeyConfigured ? t("Enter a new key") : t("API key"), text: $state.apiKeyDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
                         .onSubmit { Task { await state.saveAPIKey(client: client) } }
                     Button(t("Save Key")) {
                         Task { await state.saveAPIKey(client: client) }
@@ -353,6 +355,7 @@ struct PostProcessingView: View {
                     Button(t("Clear"), role: .destructive) {
                         Task { await state.clearAPIKey(client: client) }
                     }
+                    .buttonStyle(RosePillButtonStyle(tone: .destructive))
                     .controlSize(.small)
                     .disabled(!state.isAPIKeyConfigured)
                 }
@@ -372,12 +375,11 @@ struct PostProcessingView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker(t("Active Prompt"), selection: selectedPromptBinding) {
+                    RoseMenuPickerRow(t("Active Prompt"), selection: selectedPromptBinding) {
                         ForEach(state.prompts) { prompt in
                             Text(prompt.name.isEmpty ? prompt.id : prompt.name).tag(prompt.id)
                         }
                     }
-                    .pickerStyle(.menu)
                     if let selected = settings.postProcessSelectedPromptId, !selected.isEmpty {
                         Text(t("Stored selection") + ": \(selected)")
                             .font(.caption2)
@@ -510,13 +512,13 @@ struct PostProcessingView: View {
 
     private var nativeEditorSection: some View {
         RoseSectionCard {
-            Toggle(t("Use Native Rust Editor"), isOn: nativeEditorEnabledBinding)
+            RoseToggleRow(title: t("Use Native Rust Editor"), isOn: nativeEditorEnabledBinding)
 
-            LabeledContent(t("Compat Port")) {
+            RoseSettingRow(title: t("Compat Port")) {
                 HStack(spacing: 8) {
-                    TextField("0–65535", text: $state.compatPortDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 110)
+                    TextField(t("Compat Port"), text: $state.compatPortDraft, prompt: Text("0–65535"))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(width: 86)
                         .monospacedDigit()
                         .onSubmit { Task { await state.saveCompatPort(client: client) } }
                     Button(t("Apply")) {
@@ -645,12 +647,10 @@ private struct PromptEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(state.editingPromptId == nil ? t("Add Prompt") : t("Edit Prompt"))
                 .font(.headline)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(t("Name"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            RoseSettingRow(title: t("Name")) {
                 TextField(t("Prompt name"), text: $state.promptNameDraft)
-                    .textFieldStyle(.roundedBorder)
+                    .modifier(RoseTextFieldStyle())
+                    .frame(maxWidth: 220)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(t("Prompt"))
@@ -659,15 +659,9 @@ private struct PromptEditorSheet: View {
                 TextEditor(text: $state.promptTextDraft)
                     .font(.callout)
                     .frame(minHeight: 180)
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12))
-                    )
+                    .scrollContentBackground(.hidden)
+                    .modifier(RoseTextFieldStyle())
+                    .accessibilityLabel(t("Prompt"))
             }
             if let error = state.promptSheetError, !error.isEmpty {
                 Text(t(error))
@@ -691,6 +685,7 @@ private struct PromptEditorSheet: View {
                 )
             }
         }
+        .buttonStyle(RosePillButtonStyle())
         .padding(22)
         .frame(width: 460, height: 420)
     }

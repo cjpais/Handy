@@ -5,6 +5,7 @@ struct MainWindowView: View {
     let client: ControlApiClient
 
     var snapshot = false
+    var snapshotAdvancedState: AdvancedState?
     @Namespace private var sidebarSelection
     @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
@@ -81,8 +82,8 @@ struct MainWindowView: View {
                 .padding(.bottom, 10)
                 .animation(motion.glide, value: model.selectedSection)
             }
-            ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName,
-                                   active: voiceActivity)
+            ConnectionStatusFooter(model: model, client: client,
+                                   active: model.hud.isRecordingLike || model.hud.voiceOrbAnimating)
         }
         .frame(width: 188)
         .background(palette.sidebarFill)
@@ -179,7 +180,7 @@ struct MainWindowView: View {
         case .voiceMode:
             VoiceModeView(client: client, model: model.voice, snapshot: snapshot)
         case .advanced:
-            AdvancedSettingsView(model: model, client: client)
+            AdvancedSettingsView(model: model, client: client, state: snapshotAdvancedState ?? AdvancedState())
         case .debug:
             DebugSettingsView(model: model, client: client)
         case .about:
@@ -211,26 +212,84 @@ struct MainWindowView: View {
 }
 
 struct ConnectionStatusFooter: View {
-    let connected: Bool
-    let modelName: String
+    @Bindable var model: MainWindowModel
+    let client: ControlApiClient
     var active = false
     @Environment(\.strings) private var t
+    @Environment(\.roseSnapshot) private var snapshot
+
+    private var statusText: String {
+        guard model.connected else { return t("Handy Offline") }
+        let name = model.selectedModelName
+        return name.isEmpty ? t("No Model Selected") : name
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 8) {
-                RoseStatusDot(color: connected ? RoseGlass.moss : RoseGlass.amber,
-                              active: connected && active, size: 7, glow: connected)
-                Text(connected ? (modelName.isEmpty ? t("No Model Selected") : modelName) : t("Handy Offline"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            Menu {
+                let downloaded = model.models.filter(\.isDownloaded)
+                if downloaded.isEmpty {
+                    Button(t("No Downloaded Models")) {}
+                        .disabled(true)
+                }
+                ForEach(downloaded) { entry in
+                    Button {
+                        Task { await model.selectModel(entry, client: client) }
+                    } label: {
+                        if entry.id == model.selectedModelId {
+                            Label(entry.name, systemImage: "checkmark")
+                        } else {
+                            Text(entry.name)
+                        }
+                    }
+                    .disabled(model.isUnloadingModel)
+                }
+                Divider()
+                if model.modelLoadStatus?.isLoaded == true {
+                    Button(t("Unload Model")) {
+                        Task { await model.unloadModel(client: client) }
+                    }
+                    .disabled(model.isUnloadingModel)
+                }
+                Button(t("Manage Models…")) {
+                    model.selectedSection = .models
+                }
+            } label: {
+                let shape = RoundedRectangle(cornerRadius: 7)
+                HStack(spacing: 8) {
+                    RoseStatusDot(color: model.connected ? RoseGlass.moss : RoseGlass.amber,
+                                  active: model.connected && active, size: 7, glow: true)
+                    Text(statusText)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background {
+                    shape.fill(.primary.opacity(0.04))
+                    shape.strokeBorder(.primary.opacity(0.08))
+                    if model.connected && !snapshot {
+                        HoverFillOverlay(kind: .roundedRect(7), color: NSColor.labelColor.withAlphaComponent(0.08))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(shape)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .labelStyle(.titleAndIcon)
+            .accessibilityLabel(t("Select Model"))
+            .accessibilityValue(statusText)
+            .disabled(!model.connected)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
-        .accessibilityElement(children: .combine)
     }
 }

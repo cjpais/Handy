@@ -5,10 +5,21 @@ import SwiftUI
 struct SnapshotFixtures {
     static let now = Date(timeIntervalSince1970: 1_796_900_400)
     let window = MainWindowModel()
+    let advanced = AdvancedState()
     let menu: MenuBarModel
     let hudStates: [HudState]
 
     init(theme: String) throws {
+        var advancedSettings = PhaseN3Settings()
+        advancedSettings.vadEnabled = false
+        advancedSettings.appendTrailingSpace = true
+        advancedSettings.clipboardHandling = "copy_on_failure"
+        advancedSettings.historyLimit = 250
+        advancedSettings.hudRenderer = "native_hud"
+        advanced.settings = advancedSettings
+        advanced.historyLimitDraft = String(advancedSettings.historyLimit)
+        advanced.controlApiPortDraft = String(advancedSettings.controlApiPort)
+
         window.connected = true
         window.hud.setConnected(true)
         window.hud.micRMS = 0.23
@@ -158,13 +169,17 @@ enum SnapshotRenderer {
             let fixtures = try SnapshotFixtures(theme: theme)
             let dark = theme == "dark"
             let scheme: ColorScheme = dark ? .dark : .light
-            let sections: [(MainWindowSection, String)] = dark
-                ? [(.voiceMode, "voice"), (.general, "general"), (.models, "models"), (.history, "history")]
-                : [(.voiceMode, "voice"), (.general, "general")]
+            var sections: [(MainWindowSection, String)] = [
+                (.voiceMode, "voice"), (.general, "general"), (.advanced, "advanced"),
+            ]
+            if dark { sections += [(.models, "models"), (.history, "history")] }
             for (section, name) in sections {
                 fixtures.window.selectedSection = section
-                try capture(MainWindowView(model: fixtures.window, client: client, snapshot: true),
-                            size: MainWindowController.initialSize, scheme: scheme,
+                var size = MainWindowController.initialSize
+                if section == .advanced { size.height = 890 }
+                try capture(MainWindowView(model: fixtures.window, client: client, snapshot: true,
+                                           snapshotAdvancedState: fixtures.advanced),
+                            size: size, scheme: scheme,
                             name: "main-\(name)-\(theme)", directory: directory)
             }
             fixtures.window.hud.apply(snapshot: fixtures.hudStates[0].snapshot)

@@ -137,7 +137,6 @@ struct DebugSettingsView: View {
                     } label: {
                         Label(t(kind.title), systemImage: kind.systemImage)
                     }
-                    .controlSize(.regular)
                 }
                 Spacer(minLength: 8)
                 if let opened = state.openedFolder {
@@ -234,7 +233,7 @@ struct DebugSettingsView: View {
                     Button(t("Dismiss All"), role: .destructive) {
                         Task { await state.dismissAll(client: client) }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(RosePillButtonStyle(tone: .destructive))
                 }
             }
         } header: {

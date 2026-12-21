@@ -626,7 +626,9 @@ struct VoiceModeView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 160)
+                    .pickerStyle(.menu)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: 170, alignment: .trailing)
                 }
                 Button {
                     rawMermaidBinding.wrappedValue.toggle()
@@ -685,36 +687,44 @@ struct VoiceModeView: View {
     private var voiceSettings: some View {
         RoseSettingsPage {
             RoseSectionCard(t("Conversation")) {
-                Picker(t("Mode"), selection: conversationModeBinding) {
+                RoseMenuPickerRow(t("Mode"), selection: conversationModeBinding) {
                     Text(t("Brainstorm")).tag("brainstorm")
                     Text(t("Pair Programming")).tag("pair_programming")
                     Text(t("Background Companion")).tag("background_companion")
                 }
                 .disabled(model.uiState.active)
-                Picker(t("AEC"), selection: aecModeBinding) {
+                RoseMenuPickerRow(t("AEC"), selection: aecModeBinding) {
                     Text("WebRTC AEC3").tag("web_rtc_aec3")
                     Text(t("Bypass")).tag("bypass")
                 }
                 .disabled(model.uiState.active)
-                TextField(t("T3 Thread ID"), text: t3ThreadBinding)
-                    .disabled(model.uiState.active)
-                    .onSubmit {
-                        Task { await persistT3Thread() }
-                    }
+                RoseSettingRow(title: t("T3 Thread ID")) {
+                    TextField(t("T3 Thread ID"), text: t3ThreadBinding, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                        .disabled(model.uiState.active)
+                        .onSubmit {
+                            Task { await persistT3Thread() }
+                        }
+                }
             }
 
             RoseSectionCard("Hermes") {
-                Picker(t("Hermes Mode"), selection: hermesModeBinding) {
+                RoseMenuPickerRow(t("Hermes Mode"), selection: hermesModeBinding) {
                     Text(t("Hybrid")).tag("hybrid")
                     Text(t("Direct")).tag("direct")
                     Text(t("Off")).tag("off")
                 }
                 .disabled(model.uiState.active)
-                TextField(t("Gateway URL"), text: hermesUrlBinding)
-                    .disabled(model.uiState.active)
-                    .onSubmit {
-                        Task { await persistHermesUrl() }
-                    }
+                RoseSettingRow(title: t("Gateway URL")) {
+                    TextField(t("Gateway URL"), text: hermesUrlBinding, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                        .disabled(model.uiState.active)
+                        .onSubmit {
+                            Task { await persistHermesUrl() }
+                        }
+                }
                 HStack {
                     Button(model.testingHermes ? t("Testing…") : t("Test Hermes")) {
                         Task { await model.testHermes(client: client) }
@@ -729,14 +739,14 @@ struct VoiceModeView: View {
             }
 
             RoseSectionCard(t("Piper TTS")) {
-                LabeledContent(t("Volume")) {
+                sliderRow(t("Volume"), readout: model.ttsVolume.formatted(.percent.locale(t.locale))) {
                     Slider(value: ttsVolumeBinding, in: 0...1) { editing in
                         if !editing {
                             Task { await commitTtsVolume() }
                         }
                     }
                 }
-                LabeledContent(t("Speed")) {
+                sliderRow(t("Speed"), readout: model.ttsSpeed.formatted(.number.precision(.fractionLength(2)).locale(t.locale)) + "×") {
                     Slider(value: ttsSpeedBinding, in: 0.5...2) { editing in
                         if !editing {
                             Task { await commitTtsSpeed() }
@@ -749,26 +759,20 @@ struct VoiceModeView: View {
             }
 
             RoseSectionCard(t("Silence Thresholds")) {
-                LabeledContent(t("Fast silence (ms)")) {
+                sliderRow(t("Fast silence (ms)"), readout: Int(model.fastSilenceMs).formatted(.number.locale(t.locale))) {
                     Slider(value: fastSilenceBinding, in: 350...1500, step: 50) { editing in
                         if !editing {
                             Task { await commitFastSilence() }
                         }
                     }
                 }
-                Text("\(Int(model.fastSilenceMs)) " + t("ms"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                LabeledContent(t("Incomplete silence (ms)")) {
+                sliderRow(t("Incomplete silence (ms)"), readout: Int(model.incompleteSilenceMs).formatted(.number.locale(t.locale))) {
                     Slider(value: incompleteSilenceBinding, in: 1200...4000, step: 50) { editing in
                         if !editing {
                             Task { await commitIncompleteSilence() }
                         }
                     }
                 }
-                Text("\(Int(model.incompleteSilenceMs)) " + t("ms"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             RoseSectionCard(t("Archived Sessions")) {
@@ -841,6 +845,27 @@ struct VoiceModeView: View {
             get: { model.t3ThreadId },
             set: { model.t3ThreadId = $0 }
         )
+    }
+
+    private func sliderRow<Control: View>(
+        _ title: String, readout: String, @ViewBuilder slider: () -> Control
+    ) -> some View {
+        let control = slider()
+        return RoseSettingRow(title: title) {
+            HStack(spacing: 8) {
+                control
+                    .controlSize(.small)
+                    .frame(maxWidth: 200)
+                    .accessibilityLabel(title)
+                Text(readout)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 46)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var ttsVolumeBinding: Binding<Double> {

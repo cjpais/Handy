@@ -428,14 +428,17 @@ struct AutomationView: View {
     private var dictionaryForm: some View {
         RoseSettingsPage {
             RoseSectionCard {
-                HStack(spacing: 8) {
-                    TextField(t("Add a word or phrase"), text: $state.newWord)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { Task { await state.addWord(client: client) } }
-                    Button(t("Add")) {
-                        Task { await state.addWord(client: client) }
+                RoseSettingRow(title: t("Add a word or phrase")) {
+                    HStack(spacing: 8) {
+                        TextField(t("Add a word or phrase"), text: $state.newWord, prompt: Text(""))
+                            .modifier(RoseTextFieldStyle())
+                            .frame(maxWidth: 220)
+                            .onSubmit { Task { await state.addWord(client: client) } }
+                        Button(t("Add")) {
+                            Task { await state.addWord(client: client) }
+                        }
+                        .disabled(state.newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .disabled(state.newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } header: {
                 Text(t("Add Custom Word"))
@@ -462,7 +465,7 @@ struct AutomationView: View {
                             } label: {
                                 Image(systemName: "trash")
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(RosePillButtonStyle(tone: .destructive))
                             .help(t("Remove") + " \(word)")
                             .accessibilityLabel(t("Remove") + " \(word)")
                         }
@@ -478,18 +481,26 @@ struct AutomationView: View {
     private var replacementsForm: some View {
         RoseSettingsPage {
             RoseSectionCard {
-                TextField(t("Pattern"), text: $state.newPattern)
-                    .textFieldStyle(.roundedBorder)
-                TextField(t("Replacement"), text: $state.newReplacement)
-                    .textFieldStyle(.roundedBorder)
-                Toggle(t("Regular Expression"), isOn: $state.newIsRegex)
-                Toggle(t("Case Sensitive"), isOn: $state.newCaseSensitive)
-                Toggle(t("Enabled"), isOn: $state.newReplacementEnabled)
-                Button(t("Add Replacement")) {
-                    Task { await state.addReplacement(client: client) }
+                RoseSettingRow(title: t("Pattern")) {
+                    TextField(t("Pattern"), text: $state.newPattern, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
                 }
-                .controlSize(.small)
-                .disabled(state.newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                RoseSettingRow(title: t("Replacement")) {
+                    TextField(t("Replacement"), text: $state.newReplacement, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                }
+                RoseToggleRow(title: t("Regular Expression"), isOn: $state.newIsRegex)
+                RoseToggleRow(title: t("Case Sensitive"), isOn: $state.newCaseSensitive)
+                RoseToggleRow(title: t("Enabled"), isOn: $state.newReplacementEnabled)
+                HStack {
+                    Spacer()
+                    Button(t("Add Replacement")) {
+                        Task { await state.addReplacement(client: client) }
+                    }
+                    .disabled(state.newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             } header: {
                 Text(t("New Replacement"))
             } footer: {
@@ -515,17 +526,6 @@ struct AutomationView: View {
 
     private func replacementRow(_ rule: ReplacementRule) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(
-                get: { rule.enabled },
-                set: { value in
-                    Task { await state.setReplacementEnabled(rule, enabled: value, client: client) }
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .padding(.top, 2)
-
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(rule.pattern)
@@ -549,12 +549,18 @@ struct AutomationView: View {
                 }
             }
             Spacer(minLength: 8)
+            RoseSettingSwitch(title: rule.pattern, isOn: Binding(
+                get: { rule.enabled },
+                set: { value in
+                    Task { await state.setReplacementEnabled(rule, enabled: value, client: client) }
+                }
+            ))
             Button(role: .destructive) {
                 Task { await state.deleteReplacement(rule, client: client) }
             } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle(tone: .destructive))
             .help(t("Delete replacement"))
             .accessibilityLabel(t("Delete replacement"))
         }
@@ -566,15 +572,23 @@ struct AutomationView: View {
     private var snippetsForm: some View {
         RoseSettingsPage {
             RoseSectionCard {
-                TextField(t("Trigger"), text: $state.newTrigger)
-                    .textFieldStyle(.roundedBorder)
-                TextField(t("Expansion"), text: $state.newExpansion)
-                    .textFieldStyle(.roundedBorder)
-                Button(t("Add Snippet")) {
-                    Task { await state.addSnippet(client: client) }
+                RoseSettingRow(title: t("Trigger")) {
+                    TextField(t("Trigger"), text: $state.newTrigger, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
                 }
-                .controlSize(.small)
-                .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                RoseSettingRow(title: t("Expansion")) {
+                    TextField(t("Expansion"), text: $state.newExpansion, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                }
+                HStack {
+                    Spacer()
+                    Button(t("Add Snippet")) {
+                        Task { await state.addSnippet(client: client) }
+                    }
+                    .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             } header: {
                 Text(t("New Snippet"))
             } footer: {
@@ -600,17 +614,6 @@ struct AutomationView: View {
 
     private func snippetRow(_ snippet: VoiceSnippet) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(
-                get: { snippet.enabled },
-                set: { value in
-                    Task { await state.setSnippetEnabled(snippet, enabled: value, client: client) }
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .padding(.top, 2)
-
             VStack(alignment: .leading, spacing: 4) {
                 Text(snippet.trigger)
                     .font(.callout.weight(.medium))
@@ -626,12 +629,18 @@ struct AutomationView: View {
                 }
             }
             Spacer(minLength: 8)
+            RoseSettingSwitch(title: snippet.trigger, isOn: Binding(
+                get: { snippet.enabled },
+                set: { value in
+                    Task { await state.setSnippetEnabled(snippet, enabled: value, client: client) }
+                }
+            ))
             Button(role: .destructive) {
                 Task { await state.deleteSnippet(snippet, client: client) }
             } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle(tone: .destructive))
             .help(t("Delete snippet"))
             .accessibilityLabel(t("Delete snippet"))
         }
@@ -644,7 +653,7 @@ struct AutomationView: View {
         RoseSettingsPage {
             RoseSectionCard {
                 activeAppRow
-                Toggle(t("Enable App Profiles"), isOn: appProfilesEnabledBinding)
+                RoseToggleRow(title: t("Enable App Profiles"), isOn: appProfilesEnabledBinding)
             } header: {
                 Text(t("Active App"))
             } footer: {
@@ -708,17 +717,6 @@ struct AutomationView: View {
 
     private func profileRow(_ profile: AppProfile) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(
-                get: { profile.enabled },
-                set: { value in
-                    Task { await state.setProfileEnabled(profile, enabled: value, client: client) }
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .padding(.top, 2)
-
             VStack(alignment: .leading, spacing: 4) {
                 Text(profile.name)
                     .font(.body.weight(.medium))
@@ -737,12 +735,18 @@ struct AutomationView: View {
                 }
             }
             Spacer(minLength: 8)
+            RoseSettingSwitch(title: profile.name, isOn: Binding(
+                get: { profile.enabled },
+                set: { value in
+                    Task { await state.setProfileEnabled(profile, enabled: value, client: client) }
+                }
+            ))
             Button(role: .destructive) {
                 Task { await state.deleteProfile(profile, client: client) }
             } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RosePillButtonStyle(tone: .destructive))
             .help(t("Delete profile"))
             .accessibilityLabel(t("Delete profile"))
         }
@@ -836,25 +840,32 @@ private struct ProfileEditorSheet: View {
             Text(t("Add App Profile"))
                 .font(.headline)
             RoseSettingsPage {
-                TextField(t("Name"), text: $state.profileNameDraft)
-                    .textFieldStyle(.roundedBorder)
-                TextField(t("Bundle IDs (comma separated)"), text: $state.profileBundleIdsDraft)
-                    .textFieldStyle(.roundedBorder)
-                TextField(t("App Name Patterns (comma separated)"), text: $state.profileAppPatternsDraft)
-                    .textFieldStyle(.roundedBorder)
-                Picker(t("Post-Processing Override"), selection: $state.profilePostProcessOverride) {
+                RoseSettingRow(title: t("Name")) {
+                    TextField(t("Name"), text: $state.profileNameDraft, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                }
+                RoseSettingRow(title: t("Bundle IDs (comma separated)")) {
+                    TextField(t("Bundle IDs (comma separated)"), text: $state.profileBundleIdsDraft, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                }
+                RoseSettingRow(title: t("App Name Patterns (comma separated)")) {
+                    TextField(t("App Name Patterns (comma separated)"), text: $state.profileAppPatternsDraft, prompt: Text(""))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(maxWidth: 220)
+                }
+                RoseMenuPickerRow(t("Post-Processing Override"), selection: $state.profilePostProcessOverride) {
                     Text(t("Use Global")).tag("inherit")
                     Text(t("Always On")).tag("on")
                     Text(t("Always Off")).tag("off")
                 }
-                .pickerStyle(.menu)
-                Picker(t("Prompt Override"), selection: $state.profilePromptOverride) {
+                RoseMenuPickerRow(t("Prompt Override"), selection: $state.profilePromptOverride) {
                     Text(t("Use Global")).tag("")
                     ForEach(state.prompts) { prompt in
                         Text(prompt.name).tag(prompt.id)
                     }
                 }
-                .pickerStyle(.menu)
             }
 
             .frame(minHeight: 240)
@@ -877,6 +888,7 @@ private struct ProfileEditorSheet: View {
                 .disabled(state.profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .buttonStyle(RosePillButtonStyle())
         .padding(20)
         .frame(width: 480)
     }

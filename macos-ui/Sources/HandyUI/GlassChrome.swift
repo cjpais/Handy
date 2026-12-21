@@ -450,11 +450,84 @@ struct RoseSettingRow<Control: View>: View {
     @ViewBuilder var control: () -> Control
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             Text(title)
-            Spacer(minLength: 10)
+            Spacer(minLength: 12)
             control()
         }
+    }
+}
+
+struct RoseMenuPickerRow<SelectionValue: Hashable, Content: View>: View {
+    let title: String
+    @Binding var selection: SelectionValue
+    @ViewBuilder var content: () -> Content
+
+    init(_ title: String, selection: Binding<SelectionValue>, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self._selection = selection
+        self.content = content
+    }
+
+    var body: some View {
+        RoseSettingRow(title: title) {
+            Picker(title, selection: $selection, content: content)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: 250, alignment: .trailing)
+        }
+    }
+}
+
+struct RoseSettingSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(title, isOn: $isOn)
+            .controlSize(.small)
+            .toggleStyle(RoseSwitchStyle(showsLabel: false))
+    }
+}
+
+struct RoseToggleRow<Accessory: View>: View {
+    let title: String
+    @Binding var isOn: Bool
+    @ViewBuilder var accessory: () -> Accessory
+
+    var body: some View {
+        RoseSettingRow(title: title) {
+            HStack(spacing: 8) {
+                accessory()
+                RoseSettingSwitch(title: title, isOn: $isOn)
+            }
+        }
+    }
+}
+
+extension RoseToggleRow where Accessory == EmptyView {
+    init(title: String, isOn: Binding<Bool>) {
+        self.init(title: title, isOn: isOn) { EmptyView() }
+    }
+}
+
+struct RoseTextFieldStyle: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    func body(content: Content) -> some View {
+        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
+        let shape = RoundedRectangle(cornerRadius: 7)
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background {
+                if opaque { shape.fill(palette.cardFill) }
+                shape.fill(.primary.opacity(0.05))
+                shape.strokeBorder(palette.cardBorder)
+            }
     }
 }
 
@@ -516,12 +589,15 @@ struct RosePillButtonStyle: ButtonStyle {
 }
 
 struct RoseSwitchStyle: ToggleStyle {
+    var showsLabel = true
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         HStack {
-            configuration.label
-            Spacer(minLength: 8)
+            if showsLabel {
+                configuration.label
+                Spacer(minLength: 8)
+            }
             Button {
                 configuration.isOn.toggle()
             } label: {

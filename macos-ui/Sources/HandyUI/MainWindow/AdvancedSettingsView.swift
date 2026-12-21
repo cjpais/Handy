@@ -69,6 +69,7 @@ final class AdvancedState {
 
 struct AdvancedSettingsView: View {
     @Environment(\.strings) private var t
+    @Environment(\.roseSnapshot) private var snapshot
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: AdvancedState
@@ -98,6 +99,7 @@ struct AdvancedSettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
+            guard !snapshot else { return }
             await state.refresh(client: client)
         }
     }
@@ -111,7 +113,7 @@ struct AdvancedSettingsView: View {
                 key: "vad_enabled",
                 value: state.settings?.vadEnabled ?? true
             )
-            Picker(
+            RoseMenuPickerRow(
                 t("VAD Backend"),
                 selection: pickerBinding(
                     key: "vad_backend",
@@ -121,7 +123,6 @@ struct AdvancedSettingsView: View {
                 Text("Silero").tag("silero")
                 Text("Earshot").tag("earshot")
             }
-            .pickerStyle(.menu)
             toggleRow(
                 t("Long-Form Chunking"),
                 key: "long_form_chunking",
@@ -160,7 +161,7 @@ struct AdvancedSettingsView: View {
 
     private var clipboardSection: some View {
         RoseSectionCard {
-            Picker(
+            RoseMenuPickerRow(
                 t("Clipboard Handling"),
                 selection: pickerBinding(
                     key: "clipboard_handling",
@@ -171,9 +172,8 @@ struct AdvancedSettingsView: View {
                 Text(t("Copy to Clipboard")).tag("copy_to_clipboard")
                 Text(t("Copy on Failure")).tag("copy_on_failure")
             }
-            .pickerStyle(.menu)
 
-            Picker(t("Paste Method"), selection: pasteMethodBinding) {
+            RoseMenuPickerRow(t("Paste Method"), selection: pasteMethodBinding) {
                 Text("Ctrl+V").tag("ctrl_v")
                 Text(t("Direct")).tag("direct")
                 Text(t("None")).tag("none")
@@ -183,13 +183,12 @@ struct AdvancedSettingsView: View {
                     Text(t("External Script (configured locally)")).tag("external_script")
                 }
             }
-            .pickerStyle(.menu)
 
-            LabeledContent(t("History Limit")) {
+            RoseSettingRow(title: t("History Limit")) {
                 HStack(spacing: 8) {
-                    TextField("5", text: $state.historyLimitDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 90)
+                    TextField(t("History Limit"), text: $state.historyLimitDraft, prompt: Text("5"))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(width: 86)
                         .monospacedDigit()
                         .onSubmit {
                             Task { await state.saveHistoryLimit(client: client) }
@@ -202,7 +201,7 @@ struct AdvancedSettingsView: View {
                 }
             }
 
-            Picker(
+            RoseMenuPickerRow(
                 t("Recording Retention"),
                 selection: pickerBinding(
                     key: "recording_retention_period",
@@ -215,7 +214,6 @@ struct AdvancedSettingsView: View {
                 Text(t("2 Weeks")).tag("weeks2")
                 Text(t("3 Months")).tag("months3")
             }
-            .pickerStyle(.menu)
 
             toggleRow(
                 t("RAM-Only Privacy Mode"),
@@ -259,11 +257,11 @@ struct AdvancedSettingsView: View {
                 value: state.settings?.controlApiEnabled ?? true
             )
 
-            LabeledContent(t("Control API Port")) {
+            RoseSettingRow(title: t("Control API Port")) {
                 HStack(spacing: 8) {
-                    TextField("18423", text: $state.controlApiPortDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 100)
+                    TextField(t("Control API Port"), text: $state.controlApiPortDraft, prompt: Text("18423"))
+                        .modifier(RoseTextFieldStyle())
+                        .frame(width: 86)
                         .monospacedDigit()
                         .onSubmit {
                             Task { await state.saveControlAPIPort(client: client) }
@@ -279,7 +277,7 @@ struct AdvancedSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Picker(
+            RoseMenuPickerRow(
                 t("HUD Renderer"),
                 selection: pickerBinding(
                     key: "hud_renderer",
@@ -289,7 +287,6 @@ struct AdvancedSettingsView: View {
                 Text(t("Native macOS HUD")).tag("native_hud")
                 Text(t("WebView Overlay")).tag("webview")
             }
-            .pickerStyle(.menu)
 
             toggleRow(
                 t("Lazy Main Window"),
@@ -308,7 +305,7 @@ struct AdvancedSettingsView: View {
     // MARK: - Shared rows
 
     private func toggleRow(_ title: String, key: String, value: Bool) -> some View {
-        Toggle(title, isOn: Binding(
+        RoseToggleRow(title: title, isOn: Binding(
             get: { value },
             set: { newValue in
                 Task {

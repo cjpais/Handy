@@ -117,30 +117,27 @@ struct GeneralSettingsView: View {
 
     private var audioSection: some View {
         RoseSectionCard {
-            Picker(t("Microphone"), selection: microphoneBinding) {
+            RoseMenuPickerRow(t("Microphone"), selection: microphoneBinding) {
                 ForEach(microphoneOptions) { device in
                     Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
-            .pickerStyle(.menu)
 
             RoseSettingRow(title: t("Input Level")) {
                 RoseWaveformMeter(level: model.hud.micRMS, title: t("Input Level"))
             }
 
-            Picker(t("Output Device"), selection: outputDeviceBinding) {
+            RoseMenuPickerRow(t("Output Device"), selection: outputDeviceBinding) {
                 ForEach(outputDeviceOptions) { device in
                     Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
-            .pickerStyle(.menu)
 
-            Picker(t("Clamshell Microphone"), selection: clamshellMicrophoneBinding) {
+            RoseMenuPickerRow(t("Clamshell Microphone"), selection: clamshellMicrophoneBinding) {
                 ForEach(microphoneOptions) { device in
                     Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
-            .pickerStyle(.menu)
 
             toggleRow(
                 t("Always-On Microphone"),
@@ -153,13 +150,10 @@ struct GeneralSettingsView: View {
                 value: model.settings?.muteWhileRecording ?? false
             )
 
-            HStack {
-                toggleRow(
-                    t("Audio Feedback"),
-                    key: "audio_feedback",
-                    value: model.settings?.audioFeedback ?? false
-                )
-                Spacer()
+            RoseToggleRow(
+                title: t("Audio Feedback"),
+                isOn: toggleBinding(key: "audio_feedback", value: model.settings?.audioFeedback ?? false)
+            ) {
                 Button {
                     if motion.enabled { soundTestCount += 1 }
                     Task { await model.playTestSound(client: client) }
@@ -243,20 +237,18 @@ struct GeneralSettingsView: View {
 
     private var languageAndBehaviorSection: some View {
         RoseSectionCard {
-            Picker(t("Language"), selection: languageBinding) {
+            RoseMenuPickerRow(t("Language"), selection: languageBinding) {
                 ForEach(LanguageCatalog.options(including: model.settings?.selectedLanguage), id: \.self) { code in
                     Text(LanguageCatalog.displayName(for: code, language: t.language)).tag(code)
                 }
             }
-            .pickerStyle(.menu)
 
             toggleRow(
                 t("Translate to English"),
                 key: "translate_to_english",
                 value: model.settings?.translateToEnglish ?? false
             )
-            Toggle(t("Push-to-Talk"), isOn: pushToTalkBinding)
-                .toggleStyle(RoseSwitchStyle())
+            RoseToggleRow(title: t("Push-to-Talk"), isOn: pushToTalkBinding)
             toggleRow(
                 t("Auto-Submit"),
                 key: "auto_submit",
@@ -313,24 +305,21 @@ struct GeneralSettingsView: View {
 
     private var hudAndOverlaySection: some View {
         RoseSectionCard {
-            Picker(t("HUD Renderer"), selection: hudRendererBinding) {
+            RoseMenuPickerRow(t("HUD Renderer"), selection: hudRendererBinding) {
                 Text(t("Native macOS HUD")).tag("native_hud")
                 Text(t("WebView Overlay")).tag("webview")
             }
-            .pickerStyle(.menu)
 
-            Picker(t("Overlay Style"), selection: overlayStyleBinding) {
+            RoseMenuPickerRow(t("Overlay Style"), selection: overlayStyleBinding) {
                 Text(t("Live")).tag("live")
                 Text(t("Compact")).tag("minimal")
                 Text(t("None")).tag("none")
             }
-            .pickerStyle(.menu)
 
-            Picker(t("Overlay Position"), selection: overlayPositionBinding) {
+            RoseMenuPickerRow(t("Overlay Position"), selection: overlayPositionBinding) {
                 Text(t("Top")).tag("top")
                 Text(t("Bottom")).tag("bottom")
             }
-            .pickerStyle(.menu)
 
             toggleRow(
                 t("Lazy Main Window"),
@@ -394,7 +383,11 @@ struct GeneralSettingsView: View {
     // MARK: - Shared rows
 
     private func toggleRow(_ title: String, key: String, value: Bool) -> some View {
-        Toggle(title, isOn: Binding(
+        RoseToggleRow(title: title, isOn: toggleBinding(key: key, value: value))
+    }
+
+    private func toggleBinding(key: String, value: Bool) -> Binding<Bool> {
+        Binding(
             get: { value },
             set: { newValue in
                 Task {
@@ -404,8 +397,7 @@ struct GeneralSettingsView: View {
                     )
                 }
             }
-        ))
-        .toggleStyle(RoseSwitchStyle())
+        )
     }
 }
 
@@ -504,6 +496,7 @@ struct ShortcutRecorderSheet: View {
                 .keyboardShortcut(.cancelAction)
             }
         }
+        .buttonStyle(RosePillButtonStyle())
         .padding(24)
         .frame(width: 360)
         .task { await model.beginShortcutCapture(client: client) }
