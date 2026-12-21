@@ -440,17 +440,213 @@ impl EditorService {
     pub fn apply_host_policy(&self, ram_only: bool, redact_secrets: bool) {
         self.ram_only.store(ram_only, Ordering::SeqCst);
         self.redact_secrets.store(redact_secrets, Ordering::SeqCst);
+        self.backend.set_redact_secrets(redact_secrets);
         let persist = self.config().persist_cache() && !ram_only;
         self.edit_cache.set_persist(persist);
         self.originals.set_persist(persist);
     }
 
-    fn redact_for_remote(&self, text: &str) -> String {
+    fn redact_remote_input(&self, text: &str) -> (String, Vec<(String, String)>) {
+        let ([redacted], placeholders) = self.redact_remote_fields([text]);
+        (redacted, placeholders)
+    }
+
+    pub(crate) fn redact_remote_fields<const N: usize>(
+        &self,
+        fields: [&str; N],
+    ) -> ([String; N], Vec<(String, String)>) {
         if !self.redact_secrets.load(Ordering::SeqCst) {
-            return text.to_string();
+            return (fields.map(str::to_string), Vec::new());
         }
-        let ([redacted], _) = handy_secrets::redact_secret_fields([text]);
-        redacted
+        handy_secrets::redact_secret_fields(fields)
+    }
+
+    fn restore_remote_output(text: String, placeholders: &[(String, String)]) -> Option<String> {
+        Self::restore_remote_output_for_draft(text, placeholders, placeholders)
+    }
+
+    fn redact_revision_input(&self, text: &str) -> (String, Vec<(String, String)>) {
+        let Ok(Value::Object(object)) = serde_json::from_str::<Value>(text) else {
+            return self.redact_remote_input(text);
+        };
+        let draft = object.get("draft").and_then(Value::as_str).unwrap_or("");
+        let correction = object
+            .get("correction")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let ([draft, correction], placeholders) = self.redact_remote_fields([draft, correction]);
+        (
+            json!({"draft": draft, "correction": correction}).to_string(),
+            placeholders,
+        )
+    }
+
+    fn restore_surviving_placeholders(
+        text: String,
+        placeholders: &[(String, String)],
+    ) -> Option<String> {
+        if placeholders.is_empty() {
+            return Some(text);
+        }
+        let prefix = placeholders
+            .first()
+            .and_then(|(placeholder, _)| Self::placeholder_prefix(placeholder))?;
+        let mut restored = String::new();
+        let mut rest = text.as_str();
+        let mut in_identifier = false;
+        let mut after_placeholder = true;
+        while !rest.is_empty() {
+            if let Some((placeholder, secret)) = Self::issued_placeholder_at(rest, placeholders) {
+                restored.push_str(secret);
+                in_identifier = Self::identifier_state_after(secret, in_identifier);
+                rest = &rest[placeholder.len()..];
+                after_placeholder = true;
+                continue;
+            }
+            if rest.starts_with(prefix) {
+                if Self::issued_placeholder_overlaps(rest, prefix, placeholders) {
+                    let ch = rest.chars().next()?;
+                    restored.push(ch);
+                    in_identifier = Self::continues_identifier(in_identifier, ch);
+                    rest = Self::advance_char(rest);
+                    after_placeholder = false;
+                    continue;
+                }
+                return None;
+            }
+            if (after_placeholder || !in_identifier)
+                && Self::damaged_placeholder_at(rest, prefix, placeholders)
+            {
+                return None;
+            }
+            let ch = rest.chars().next()?;
+            restored.push(ch);
+            in_identifier = Self::continues_identifier(in_identifier, ch);
+            rest = Self::advance_char(rest);
+            after_placeholder = false;
+        }
+        Some(restored)
+    }
+
+    fn issued_placeholder_at<'a>(
+        text: &str,
+        placeholders: &'a [(String, String)],
+    ) -> Option<(&'a str, &'a str)> {
+        placeholders.iter().find_map(|(placeholder, secret)| {
+            text.starts_with(placeholder)
+                .then_some((placeholder.as_str(), secret.as_str()))
+        })
+    }
+
+    fn issued_placeholder_overlaps(
+        text: &str,
+        prefix: &str,
+        placeholders: &[(String, String)],
+    ) -> bool {
+        (1..prefix.len()).any(|offset| {
+            text.get(offset..).is_some_and(|candidate| {
+                Self::issued_placeholder_at(candidate, placeholders).is_some()
+            })
+        })
+    }
+
+    fn damaged_placeholder_at(text: &str, prefix: &str, placeholders: &[(String, String)]) -> bool {
+        let leading_underscores = prefix.bytes().take_while(|byte| *byte == b'_').count();
+        (1..leading_underscores).any(|dropped| {
+            let stem = &prefix[dropped..];
+            let Some(after) = text.strip_prefix(stem) else {
+                return false;
+            };
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return false;
+            }
+            let tail = &after[digits..];
+            if !Self::damaged_token_ended(tail, placeholders) {
+                return false;
+            }
+            let issued = format!("{}{}{}__", &prefix[..dropped], stem, &after[..digits]);
+            placeholders
+                .iter()
+                .any(|(placeholder, _)| placeholder == &issued)
+        })
+    }
+
+    fn damaged_token_ended(tail: &str, placeholders: &[(String, String)]) -> bool {
+        [2usize, 1, 0].into_iter().any(|underscores| {
+            let Some(rest) = tail.get(underscores..) else {
+                return false;
+            };
+            if underscores > 0
+                && !tail.as_bytes()[..underscores]
+                    .iter()
+                    .all(|byte| *byte == b'_')
+            {
+                return false;
+            }
+            Self::token_ends_at(rest) || Self::issued_placeholder_at(rest, placeholders).is_some()
+        })
+    }
+
+    fn continues_identifier(in_identifier: bool, ch: char) -> bool {
+        ch == '_'
+            || unicode_ident::is_xid_start(ch)
+            || (in_identifier && unicode_ident::is_xid_continue(ch))
+    }
+
+    fn identifier_state_after(text: &str, mut in_identifier: bool) -> bool {
+        for ch in text.chars() {
+            in_identifier = Self::continues_identifier(in_identifier, ch);
+        }
+        in_identifier
+    }
+
+    fn token_ends_at(text: &str) -> bool {
+        text.chars()
+            .next()
+            .map(|ch| !unicode_ident::is_xid_continue(ch))
+            .unwrap_or(true)
+    }
+
+    fn advance_char(text: &str) -> &str {
+        let mut chars = text.chars();
+        chars.next();
+        chars.as_str()
+    }
+
+    fn placeholder_prefix(placeholder: &str) -> Option<&str> {
+        let without_suffix = placeholder.strip_suffix("__")?;
+        let index_start = without_suffix
+            .rfind(|ch: char| !ch.is_ascii_digit())
+            .map(|index| index + 1)?;
+        (index_start < without_suffix.len()).then_some(&without_suffix[..index_start])
+    }
+
+    fn restore_remote_output_for_draft(
+        text: String,
+        placeholders: &[(String, String)],
+        required: &[(String, String)],
+    ) -> Option<String> {
+        if placeholders.is_empty() {
+            return Some(text);
+        }
+        if required
+            .iter()
+            .any(|(placeholder, _)| !text.contains(placeholder))
+        {
+            return None;
+        }
+        if placeholders.iter().any(|(placeholder, _)| {
+            text.contains(placeholder)
+                && !required
+                    .iter()
+                    .any(|(required_placeholder, _)| required_placeholder == placeholder)
+        }) {
+            return None;
+        }
+        Some(required.iter().fold(text, |text, (placeholder, secret)| {
+            text.replace(placeholder, secret)
+        }))
     }
 
     pub fn set_bound_port(&self, port: u16) {
@@ -666,31 +862,45 @@ impl EditorService {
             .unwrap_or(false)
     }
 
-    fn build_en_prompt_input(&self, text: &str, ctx: Option<&str>) -> String {
+    fn build_en_prompt_input_with_secrets(
+        &self,
+        text: &str,
+        ctx: Option<&str>,
+    ) -> (String, Vec<(String, String)>, Vec<(String, String)>) {
+        let terms = self
+            .workspace
+            .get()
+            .iter()
+            .take(36)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let recent = self.recent_turns.context();
+        let ([text, ctx, terms, recent], placeholders) =
+            self.redact_remote_fields([text, ctx.unwrap_or(""), &terms, &recent]);
+        let draft_placeholders: Vec<_> = placeholders
+            .iter()
+            .filter(|(placeholder, _)| text.contains(placeholder))
+            .cloned()
+            .collect();
+        let ctx: String = ctx.chars().take(300).collect();
+        let recent: String = recent.chars().take(400).collect();
         let mut lines = Vec::new();
-        if let Some(ctx) = ctx.filter(|ctx| !ctx.is_empty()) {
+        if !ctx.is_empty() {
             lines.push(format!("[Window context: {ctx}]"));
         }
-        let terms = self.workspace.get();
         if !terms.is_empty() {
-            lines.push(format!(
-                "[Workspace terms: {}]",
-                terms
-                    .iter()
-                    .take(36)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            lines.push(format!("[Workspace terms: {terms}]"));
         }
-        let recent = self.recent_turns.context();
         if !recent.is_empty() {
             lines.push(format!("[Recent dictations: {recent}]"));
         }
-        if lines.is_empty() {
-            return text.to_string();
-        }
-        format!("{}\n{text}", lines.join("\n"))
+        let prompt = if lines.is_empty() {
+            text
+        } else {
+            format!("{}\n{text}", lines.join("\n"))
+        };
+        (prompt, placeholders, draft_placeholders)
     }
 
     fn notify_original_async(&self, text: &str) {
@@ -821,30 +1031,51 @@ impl EditorService {
             }
         }
         if config.post_process_backend() == "opencode" && self.backend.is_enabled(pp_mode) {
-            let ocp_input = if pp_mode == "en_prompt" {
-                self.build_en_prompt_input(&s, ctx.as_deref())
-            } else if let Some(ctx) = ctx.as_deref().filter(|ctx| !ctx.is_empty()) {
-                format!("[Context: {ctx}]\n{s}")
+            let (ocp_input, placeholders, draft_required) = if pp_mode == "en_prompt" {
+                self.build_en_prompt_input_with_secrets(&s, ctx.as_deref())
             } else {
-                s.clone()
+                let ([remote_s, remote_ctx_owned], placeholders) =
+                    self.redact_remote_fields([&s, ctx.as_deref().unwrap_or("")]);
+                let draft_required = placeholders
+                    .iter()
+                    .filter(|(placeholder, _)| remote_s.contains(placeholder))
+                    .cloned()
+                    .collect();
+                let remote_ctx = ctx.as_ref().map(|_| remote_ctx_owned);
+                let clipped_ctx = remote_ctx
+                    .as_deref()
+                    .map(|ctx| ctx.chars().take(300).collect::<String>());
+                let input = if let Some(ctx) = clipped_ctx.as_deref().filter(|ctx| !ctx.is_empty())
+                {
+                    format!("[Context: {ctx}]\n{remote_s}")
+                } else {
+                    remote_s
+                };
+                (input, placeholders, draft_required)
             };
             match self.backend.rewrite(&ocp_input, pp_mode, None).await {
                 Ok(out) if !out.is_empty() => {
-                    let final_out = if !cmd_prefix.is_empty() && !out.starts_with(&cmd_prefix) {
-                        format!("{cmd_prefix} {out}")
-                    } else {
-                        out.clone()
-                    };
-                    if use_cache && self.backend.last_finish_reason().as_deref() != Some("length") {
-                        self.edit_cache.put(pp_mode, &s, &out);
+                    if let Some(out) =
+                        Self::restore_remote_output_for_draft(out, &placeholders, &draft_required)
+                    {
+                        let final_out = if !cmd_prefix.is_empty() && !out.starts_with(&cmd_prefix) {
+                            format!("{cmd_prefix} {out}")
+                        } else {
+                            out.clone()
+                        };
+                        if use_cache
+                            && self.backend.last_finish_reason().as_deref() != Some("length")
+                        {
+                            self.edit_cache.put(pp_mode, &s, &out);
+                        }
+                        if pp_mode == "en_prompt" {
+                            timings.insert("translationMs".into(), elapsed_ms(started));
+                            self.originals.put(&final_out, &s);
+                            self.recent_turns.record(&s, &final_out);
+                            self.notify_original_async(&s);
+                        }
+                        return final_out;
                     }
-                    if pp_mode == "en_prompt" {
-                        timings.insert("translationMs".into(), elapsed_ms(started));
-                        self.originals.put(&final_out, &s);
-                        self.recent_turns.record(&s, &final_out);
-                        self.notify_original_async(&s);
-                    }
-                    return final_out;
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -919,7 +1150,9 @@ impl EditorService {
                 "backend": "passthrough",
             }));
         }
-        let context_words: Vec<&str> = raw_ctx.unwrap_or("").split_whitespace().collect();
+        let ([remote_text, redacted_ctx], placeholders) =
+            self.redact_remote_fields([&text, raw_ctx.unwrap_or("")]);
+        let context_words: Vec<&str> = redacted_ctx.split_whitespace().collect();
         let start = context_words.len().saturating_sub(15);
         let context_en = context_words[start..].join(" ");
         let context_opt = if context_en.is_empty() {
@@ -930,18 +1163,28 @@ impl EditorService {
         let (generation, token) = self.preview.start_live_preview();
         let outcome = async {
             if config.post_process_backend() == "opencode" && self.backend.is_enabled("en_prompt") {
+                let draft_required: Vec<_> = placeholders
+                    .iter()
+                    .filter(|(placeholder, _)| remote_text.contains(placeholder))
+                    .cloned()
+                    .collect();
+                let remote_context = context_opt;
                 let out = self
                     .backend
-                    .translate_preview(&text, context_opt, Some(token.clone()))
+                    .translate_preview(&remote_text, remote_context.as_deref(), Some(token.clone()))
                     .await;
                 if token.is_set() || !self.preview.is_current(generation) {
                     return PreviewOutcome::Empty204;
                 }
-                if !out.is_empty() {
-                    return PreviewOutcome::Json(json!({
-                        "translation": out,
-                        "backend": "opencode",
-                    }));
+                if let Some(out) =
+                    Self::restore_remote_output_for_draft(out, &placeholders, &draft_required)
+                {
+                    if !out.is_empty() {
+                        return PreviewOutcome::Json(json!({
+                            "translation": out,
+                            "backend": "opencode",
+                        }));
+                    }
                 }
             }
             if !self.local_model_loaded()
@@ -1038,8 +1281,8 @@ impl EditorService {
             }
             let result = 'routing: {
                 let started = Instant::now();
-                let remote_text = service.redact_for_remote(&reg.text);
-                let remote_original = service.redact_for_remote(&reg.original);
+                let ([remote_text, remote_original], _) =
+                    service.redact_remote_fields([&reg.text, &reg.original]);
                 let remote = service
                     .backend
                     .classify_route(&remote_text, &remote_original, false, Some(token.clone()))
@@ -1128,10 +1371,13 @@ impl EditorService {
                 let mut res = String::new();
                 if !cancel.is_set() {
                     if service.backend.is_enabled(&mode_worker) {
+                        let (remote_text, placeholders) = service.redact_remote_input(&text_worker);
                         res = service
                             .backend
-                            .rewrite(&text_worker, &mode_worker, Some(cancel.clone()))
+                            .rewrite(&remote_text, &mode_worker, Some(cancel.clone()))
                             .await
+                            .ok()
+                            .and_then(|out| Self::restore_remote_output(out, &placeholders))
                             .unwrap_or_default();
                     }
                     if res.is_empty() && !cancel.is_set() {
@@ -1222,8 +1468,26 @@ impl EditorService {
         self.cancel_bg_prompt(None);
         let mut amended = String::new();
         if self.backend.is_enabled(mode) {
-            match self.backend.rewrite(text, mode, Some(cancel.clone())).await {
-                Ok(out) if !out.is_empty() => amended = out,
+            let (remote_text, placeholders) = if mode == "revise" {
+                self.redact_revision_input(text)
+            } else {
+                self.redact_remote_input(text)
+            };
+            match self
+                .backend
+                .rewrite(&remote_text, mode, Some(cancel.clone()))
+                .await
+            {
+                Ok(out) if !out.is_empty() => {
+                    let restored = if mode == "revise" {
+                        Self::restore_surviving_placeholders(out, &placeholders)
+                    } else {
+                        Self::restore_remote_output(out, &placeholders)
+                    };
+                    if let Some(restored) = restored {
+                        amended = restored;
+                    }
+                }
                 Ok(_) => {}
                 Err(_) => {
                     if cancel.is_set() {
@@ -1273,28 +1537,47 @@ impl EditorService {
         self.cancel_preroute();
         self.cancel_bg_prompt(None);
         if self.backend.is_enabled(mode) {
-            let mut emitted = false;
-            let outcome = {
-                let mut tracked = |delta: &str| {
-                    if !delta.is_empty() {
-                        emitted = true;
+            let (remote_text, placeholders) = self.redact_remote_input(text);
+            if placeholders.is_empty() {
+                let mut emitted = false;
+                let outcome = {
+                    let mut tracked = |delta: &str| {
+                        if !delta.is_empty() {
+                            emitted = true;
+                        }
+                        on_delta(delta)
+                    };
+                    self.backend
+                        .rewrite_stream(&remote_text, mode, Some(cancel.clone()), &mut tracked)
+                        .await
+                };
+                if outcome.completed || outcome.cancelled || emitted {
+                    return outcome;
+                }
+            } else {
+                let mut buffered = String::new();
+                let outcome = {
+                    let mut tracked = |delta: &str| {
+                        if !delta.is_empty() {
+                            buffered.push_str(delta);
+                        }
+                        true
+                    };
+                    self.backend
+                        .rewrite_stream(&remote_text, mode, Some(cancel.clone()), &mut tracked)
+                        .await
+                };
+                if outcome.cancelled {
+                    return outcome;
+                }
+                if outcome.completed {
+                    if let Some(restored) = Self::restore_remote_output(buffered, &placeholders) {
+                        if !restored.is_empty() {
+                            let _ = on_delta(&restored);
+                        }
+                        return outcome;
                     }
-                    on_delta(delta)
-                };
-                self.backend
-                    .rewrite_stream(text, mode, Some(cancel.clone()), &mut tracked)
-                    .await
-            };
-            if outcome.completed || outcome.cancelled {
-                return outcome;
-            }
-            if emitted {
-                // OpenCode already streamed partial text to the client; never
-                // append a second local backend answer or cache the fragment.
-                return opencode::StreamOutcome {
-                    completed: false,
-                    cancelled: cancel.is_set(),
-                };
+                }
             }
         }
         if cancel.is_set() {
@@ -1369,6 +1652,41 @@ impl EditorService {
         if self.should_preroute() {
             self.schedule_preroute(reg, Duration::from_millis(150));
         }
+    }
+
+    pub(crate) async fn translate_stream_redacted(
+        &self,
+        text: &str,
+        cancel: CancellationToken,
+        on_delta: &mut (dyn FnMut(&str) -> bool + Send),
+    ) -> opencode::TranslateOutcome {
+        let (remote_text, placeholders) = self.redact_remote_input(text);
+        if placeholders.is_empty() {
+            return self
+                .backend
+                .translate_stream(&remote_text, Some(cancel), on_delta)
+                .await;
+        }
+        let mut buffered = String::new();
+        let outcome = {
+            let mut tracked = |delta: &str| {
+                if !delta.is_empty() {
+                    buffered.push_str(delta);
+                }
+                true
+            };
+            self.backend
+                .translate_stream(&remote_text, Some(cancel), &mut tracked)
+                .await
+        };
+        if outcome.completed {
+            if let Some(restored) = Self::restore_remote_output(buffered, &placeholders) {
+                if !restored.is_empty() {
+                    let _ = on_delta(&restored);
+                }
+            }
+        }
+        outcome
     }
 
     pub fn translate_cache_get(&self, text: &str) -> Option<String> {

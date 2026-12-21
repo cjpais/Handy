@@ -7,7 +7,7 @@ use crate::settings::get_settings;
 use crate::voice::{
     archive::VoiceSessionRecordSummary,
     convo::VoiceUiContent,
-    hermes_bridge::{resolve_hermes_connection, HermesBridge, HermesHealthStatus, HermesMode},
+    hermes_bridge::{HermesBridge, HermesHealthStatus, HermesMode},
     TtsManager, VoiceConversationManager,
 };
 
@@ -117,7 +117,13 @@ pub async fn voice_check_hermes_status(
     let url = hermes_url
         .as_deref()
         .or(settings.voice_hermes_url.as_deref());
-    match resolve_hermes_connection(url, None).and_then(HermesBridge::new) {
+    match crate::voice::hermes_bridge::resolve_hermes_connection_for(
+        url,
+        None,
+        settings.voice_hermes_url.as_deref(),
+    )
+    .and_then(HermesBridge::new)
+    {
         Ok(bridge) => bridge.check_connection().await,
         Err(error) => HermesHealthStatus {
             ok: false,

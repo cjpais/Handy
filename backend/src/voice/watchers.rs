@@ -114,7 +114,7 @@ impl VoiceConversationManager {
 
                 let payload = {
                     let mut st = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    apply_plan_patches_locked(&mut st, patches);
+                    apply_plan_patches_locked(&app, &mut st, patches);
                     st.history.record_assistant_turn(spoken, false);
                     if st.state == ConversationState::Speaking {
                         st.state = ConversationState::Listening;
@@ -305,7 +305,13 @@ impl VoiceConversationManager {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         };
-        let reply = reply.map(|text| text.chars().take(6000).collect::<String>());
+        let reply = reply.map(|text| {
+            if get_settings(&self.app).redact_secrets_before_llm {
+                crate::audio_toolkit::text::hide_secrets(&text)
+            } else {
+                text
+            }
+        });
 
         let (stopping, payload) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -439,7 +445,15 @@ pub(crate) async fn summarize_reply_for_speech(
                 .cloned()
         })?;
 
-    let clipped_reply: String = raw_reply.chars().take(6000).collect();
+    let (user_text, redacted_reply) = if settings.redact_secrets_before_llm {
+        (
+            crate::audio_toolkit::text::hide_secrets(user_text),
+            crate::audio_toolkit::text::hide_secrets(raw_reply),
+        )
+    } else {
+        (user_text.to_owned(), raw_reply.to_owned())
+    };
+    let clipped_reply: String = redacted_reply.chars().take(6000).collect();
     let prompt_turn = ChatTurn {
         role: "user".to_string(),
         content: format!(

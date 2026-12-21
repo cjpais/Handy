@@ -720,8 +720,7 @@ async fn handle_session_endpoint(
         }
         let started = Instant::now();
         let quick = super::route::quick_detailed(&text, &original);
-        let remote_text = service.redact_for_remote(&text);
-        let remote_original = service.redact_for_remote(&original);
+        let ([remote_text, remote_original], _) = service.redact_remote_fields([&text, &original]);
         let result = match quick {
             Some(quick) => quick,
             None => match service
@@ -940,8 +939,7 @@ async fn handle_session_endpoint(
                 producer_tx.send(delta.to_string()).is_ok()
             };
             worker_service
-                .backend
-                .translate_stream(&worker_text, Some(worker_cancel), &mut on_delta)
+                .translate_stream_redacted(&worker_text, worker_cancel, &mut on_delta)
                 .await
         });
         let forward_cancel = cancel.clone();
@@ -1181,6 +1179,36 @@ mod tests {
             rest.as_bytes().to_vec()
         };
         (status, parsed_headers, body_bytes)
+    }
+
+    fn first_secret_placeholder(text: &str) -> Option<String> {
+        secret_placeholders(text).into_iter().next()
+    }
+
+    fn secret_placeholders(text: &str) -> Vec<String> {
+        let mut placeholders = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("__SECRET") {
+            let candidate = &rest[start..];
+            let bytes = candidate.as_bytes();
+            let mut end = "__SECRET".len();
+            while end < bytes.len() && bytes[end] == b'_' {
+                end += 1;
+            }
+            let digits_start = end;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > digits_start && candidate[end..].starts_with("__") {
+                placeholders.push(candidate[..end + 2].to_string());
+                rest = &candidate[end + 2..];
+            } else {
+                let mut chars = candidate.chars();
+                chars.next();
+                rest = chars.as_str();
+            }
+        }
+        placeholders
     }
 
     fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
@@ -1922,5 +1950,574 @@ mod tests {
     #[test]
     fn expand_tilde_is_available_for_tests() {
         let _ = expand_tilde("~/x");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn revise_redacts_decoded_fields_and_allows_secret_removal() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let token = "abcdefghijklmnopqrstuvwxyz12";
+        let draft = format!("Authorization: Bearer\t{token}");
+        let revision = json!({"draft": draft, "correction": "Remove the authorization header"});
+        let serialized = revision.to_string();
+        let ([serialized_redacted], _) = handy_secrets::redact_secret_fields([serialized.as_str()]);
+        assert!(
+            serialized_redacted.contains(token),
+            "JSON escaping must hide this bearer token from a serialized-string redactor"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (requests_tx, mut requests_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let replies = std::sync::Arc::new(std::sync::Mutex::new(vec![
+            "Authorization removed".to_string(),
+            String::new(),
+        ]));
+        let mock_replies = std::sync::Arc::clone(&replies);
+        let mock = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let Ok(Some(request)) = read_request(&mut socket).await else {
+                    continue;
+                };
+                let body = String::from_utf8_lossy(&request.body).to_string();
+                let mut content = mock_replies.lock().unwrap().remove(0);
+                if content == "KEEP_PLACEHOLDER" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("Keep {placeholder} in staging");
+                } else if content == "MALFORMED_PLACEHOLDER" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    let truncated = placeholder
+                        .strip_suffix('_')
+                        .expect("placeholder ends with underscore");
+                    content = format!("Keep {truncated} in staging");
+                } else if content == "KEEP_BOUNDARY" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("APP__SECRET{placeholder}");
+                } else if content == "ADJACENT_MALFORMED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "adjacent placeholder case needs two issued tokens"
+                    );
+                    content = format!("{}{}", placeholders[0], &placeholders[1][1..]);
+                } else if content == "ADJACENT_TRUNCATED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "adjacent truncated case needs two issued tokens"
+                    );
+                    let truncated = placeholders[1]
+                        .strip_suffix('_')
+                        .expect("placeholder ends with underscore");
+                    content = format!("{}{}", placeholders[0], &truncated[1..]);
+                } else if content == "KEEP_IDENTIFIER" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("Use {placeholder} with APP_SECRET_0__");
+                } else if content == "KEEP_OVERLAP_LITERAL" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "overlap literal case needs two issued tokens"
+                    );
+                    content = format!(
+                        "{} APP__SECRET{}SECRET_0__",
+                        placeholders[0], placeholders[1]
+                    );
+                } else if content == "KEEP_START_IDENTIFIER" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("_SECRET_0_LABEL uses {placeholder}");
+                } else if content == "SEPARATED_MALFORMED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "separated damage case needs two issued tokens"
+                    );
+                    content = format!("Use {} and {}", placeholders[0], &placeholders[1][1..]);
+                } else if content == "BETWEEN_MALFORMED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "between damage case needs two issued tokens"
+                    );
+                    let truncated = placeholders[1]
+                        .strip_suffix('_')
+                        .expect("placeholder ends with underscore");
+                    content = format!("{}{}{}", placeholders[0], &truncated[1..], placeholders[0]);
+                } else if content == "KEEP_UNICODE" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("Use КЛЮЧ_SECRET_0__ with {placeholder}");
+                } else if content == "KEEP_DECOMPOSED" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("Use Cafe\u{0301}_SECRET_0__ with {placeholder}");
+                } else if content == "SUPERSCRIPT_MALFORMED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "superscript damage case needs two issued tokens"
+                    );
+                    content = format!("Use {} and {}².", placeholders[0], &placeholders[1][1..]);
+                } else if content == "EMOJI_MALFORMED" {
+                    let placeholders = secret_placeholders(&body);
+                    assert!(
+                        placeholders.len() >= 2,
+                        "emoji damage case needs two issued tokens"
+                    );
+                    content = format!("Use {} and ⚠️{}.", placeholders[0], &placeholders[1][1..]);
+                } else if content == "KEEP_UNDERSCORE_IDENTIFIER" {
+                    let placeholder = first_secret_placeholder(&body)
+                        .expect("redacted revise request should carry a placeholder");
+                    content = format!("Use {placeholder} with _1_SECRET_0__.");
+                }
+                let _ = requests_tx.send(body);
+                let payload =
+                    json!({"choices":[{"message":{"content": content},"finish_reason":"stop"}]})
+                        .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let test = start_test_server(json!({
+            "prompt_backend": "opencode",
+            "opencode_api_key": "synthetic-test-key",
+            "opencode_base_url": format!("http://{address}/v1"),
+        }))
+        .await;
+        test.service.apply_host_policy(false, true);
+        let origin = test.service.origin.clone();
+        let headers = [("Origin", origin.as_str())];
+
+        let removed = format!("{}\nrevise\n{}", test.service.session_token, serialized);
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            removed.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(String::from_utf8_lossy(&response), "Authorization removed");
+        let first_request = requests_rx.recv().await.unwrap();
+        assert!(!first_request.contains(token));
+        let placeholder = first_request
+            .split("__SECRET_")
+            .nth(1)
+            .and_then(|rest| rest.split("__").next())
+            .map(|index| format!("__SECRET_{index}__"))
+            .expect("redacted revise request should carry a placeholder");
+        replies.lock().unwrap()[0] = format!("Keep {placeholder} for now");
+
+        let kept = format!("{}\nrevise\n{}", test.service.session_token, serialized);
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            kept.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Keep Bearer\t{token} for now")
+        );
+        let second_request = requests_rx.recv().await.unwrap();
+        assert!(!second_request.contains(token));
+
+        test.service.apply_host_policy(false, false);
+        replies
+            .lock()
+            .unwrap()
+            .push("Use APP__SECRET_KEY in config".to_string());
+        let literal = json!({
+            "draft": "Use APP__SECRET_KEY in config",
+            "correction": "Keep the identifier"
+        })
+        .to_string();
+        let literal_body = format!("{}\nrevise\n{}", test.service.session_token, literal);
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            literal_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            "Use APP__SECRET_KEY in config"
+        );
+        let literal_request = requests_rx.recv().await.unwrap();
+        assert!(literal_request.contains("APP__SECRET_KEY"));
+
+        test.service.apply_host_policy(false, true);
+        let embedded = "sk-abcdefghij__SECRET_KEY12xxxx";
+        let embedded_revision = json!({
+            "draft": format!("Use {embedded} in staging"),
+            "correction": "Keep the staging key"
+        })
+        .to_string();
+        replies.lock().unwrap().push("KEEP_PLACEHOLDER".to_string());
+        let embedded_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, embedded_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            embedded_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Keep {embedded} in staging")
+        );
+        let embedded_request = requests_rx.recv().await.unwrap();
+        assert!(!embedded_request.contains(embedded));
+
+        replies
+            .lock()
+            .unwrap()
+            .push("MALFORMED_PLACEHOLDER".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            embedded_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let malformed_request = requests_rx.recv().await.unwrap();
+        assert!(!malformed_request.contains(embedded));
+
+        let boundary_key = "AKIAIOSFODNN7EXAMPLE";
+        let boundary_revision = json!({
+            "draft": format!("APP__SECRET{boundary_key}"),
+            "correction": "Keep the staging key"
+        })
+        .to_string();
+        replies.lock().unwrap().push("KEEP_BOUNDARY".to_string());
+        let boundary_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, boundary_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            boundary_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("APP__SECRET{boundary_key}")
+        );
+        let boundary_request = requests_rx.recv().await.unwrap();
+        assert!(!boundary_request.contains(boundary_key));
+
+        let first_key = "sk-aaaaaaaaaaaaaaaaaaaa";
+        let second_key = "sk-bbbbbbbbbbbbbbbbbbbb";
+        let adjacent_revision = json!({
+            "draft": format!("Use {first_key} and {second_key}"),
+            "correction": "Keep both staging keys"
+        })
+        .to_string();
+        replies
+            .lock()
+            .unwrap()
+            .push("ADJACENT_MALFORMED".to_string());
+        let adjacent_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, adjacent_revision
+        );
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let adjacent_request = requests_rx.recv().await.unwrap();
+        assert!(!adjacent_request.contains(first_key));
+        assert!(!adjacent_request.contains(second_key));
+
+        let identifier_key = "sk-cccccccccccccccccccc";
+        let identifier_revision = json!({
+            "draft": format!("Use {identifier_key} with APP_SECRET_0__"),
+            "correction": "Keep the identifier"
+        })
+        .to_string();
+        replies.lock().unwrap().push("KEEP_IDENTIFIER".to_string());
+        let identifier_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, identifier_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            identifier_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Use {identifier_key} with APP_SECRET_0__")
+        );
+        let identifier_request = requests_rx.recv().await.unwrap();
+        assert!(!identifier_request.contains(identifier_key));
+
+        let overlap_first = "sk-dddddddddddddddddddd";
+        let overlap_second = "AKIAIOSFODNN7EXAMPLE";
+        let overlap_draft = format!("{overlap_first} APP__SECRET{overlap_second}SECRET_0__");
+        let overlap_revision = json!({
+            "draft": overlap_draft,
+            "correction": "Keep both keys and the trailing literal"
+        })
+        .to_string();
+        replies
+            .lock()
+            .unwrap()
+            .push("KEEP_OVERLAP_LITERAL".to_string());
+        let overlap_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, overlap_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            overlap_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(String::from_utf8_lossy(&response), overlap_draft);
+        let overlap_request = requests_rx.recv().await.unwrap();
+        assert!(!overlap_request.contains(overlap_first));
+        assert!(!overlap_request.contains(overlap_second));
+
+        replies
+            .lock()
+            .unwrap()
+            .push("ADJACENT_TRUNCATED".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let truncated_request = requests_rx.recv().await.unwrap();
+        assert!(!truncated_request.contains(first_key));
+        assert!(!truncated_request.contains(second_key));
+
+        let start_key = "sk-eeeeeeeeeeeeeeeeeeee";
+        let start_revision = json!({
+            "draft": format!("_SECRET_0_LABEL uses {start_key}"),
+            "correction": "Keep the leading identifier"
+        })
+        .to_string();
+        replies
+            .lock()
+            .unwrap()
+            .push("KEEP_START_IDENTIFIER".to_string());
+        let start_body = format!("{}\nrevise\n{}", test.service.session_token, start_revision);
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            start_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("_SECRET_0_LABEL uses {start_key}")
+        );
+        let start_request = requests_rx.recv().await.unwrap();
+        assert!(!start_request.contains(start_key));
+
+        replies
+            .lock()
+            .unwrap()
+            .push("SEPARATED_MALFORMED".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let separated_request = requests_rx.recv().await.unwrap();
+        assert!(!separated_request.contains(first_key));
+        assert!(!separated_request.contains(second_key));
+
+        replies
+            .lock()
+            .unwrap()
+            .push("BETWEEN_MALFORMED".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let between_request = requests_rx.recv().await.unwrap();
+        assert!(!between_request.contains(first_key));
+        assert!(!between_request.contains(second_key));
+
+        let unicode_key = "sk-ffffffffffffffffffff";
+        let unicode_revision = json!({
+            "draft": format!("Use КЛЮЧ_SECRET_0__ with {unicode_key}"),
+            "correction": "Keep the Unicode identifier"
+        })
+        .to_string();
+        replies.lock().unwrap().push("KEEP_UNICODE".to_string());
+        let unicode_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, unicode_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            unicode_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Use КЛЮЧ_SECRET_0__ with {unicode_key}")
+        );
+        let unicode_request = requests_rx.recv().await.unwrap();
+        assert!(!unicode_request.contains(unicode_key));
+
+        let decomposed_key = "sk-gggggggggggggggggggg";
+        let decomposed_identifier = "Cafe\u{0301}_SECRET_0__";
+        let decomposed_revision = json!({
+            "draft": format!("Use {decomposed_identifier} with {decomposed_key}"),
+            "correction": "Keep the decomposed identifier"
+        })
+        .to_string();
+        replies.lock().unwrap().push("KEEP_DECOMPOSED".to_string());
+        let decomposed_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, decomposed_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            decomposed_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Use {decomposed_identifier} with {decomposed_key}")
+        );
+        let decomposed_request = requests_rx.recv().await.unwrap();
+        assert!(!decomposed_request.contains(decomposed_key));
+
+        replies
+            .lock()
+            .unwrap()
+            .push("SUPERSCRIPT_MALFORMED".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let superscript_request = requests_rx.recv().await.unwrap();
+        assert!(!superscript_request.contains(first_key));
+        assert!(!superscript_request.contains(second_key));
+
+        replies.lock().unwrap().push("EMOJI_MALFORMED".to_string());
+        let (status, _, _) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            adjacent_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 422);
+        let emoji_request = requests_rx.recv().await.unwrap();
+        assert!(!emoji_request.contains(first_key));
+        assert!(!emoji_request.contains(second_key));
+
+        let underscore_key = "sk-hhhhhhhhhhhhhhhhhhhh";
+        let underscore_revision = json!({
+            "draft": format!("Use {underscore_key} with _1_SECRET_0__."),
+            "correction": "Keep the underscore-led identifier"
+        })
+        .to_string();
+        replies
+            .lock()
+            .unwrap()
+            .push("KEEP_UNDERSCORE_IDENTIFIER".to_string());
+        let underscore_body = format!(
+            "{}\nrevise\n{}",
+            test.service.session_token, underscore_revision
+        );
+        let (status, _, response) = raw_request(
+            &test.server,
+            "POST",
+            "/voice/prompt",
+            underscore_body.as_bytes(),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            format!("Use {underscore_key} with _1_SECRET_0__.")
+        );
+        let underscore_request = requests_rx.recv().await.unwrap();
+        assert!(!underscore_request.contains(underscore_key));
+
+        test.server.shutdown().await;
+        mock.abort();
     }
 }

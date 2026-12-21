@@ -277,7 +277,11 @@ struct GeneralSettingsView: View {
                 key: "translate_to_english",
                 value: model.settings?.translateToEnglish ?? false
             )
-            RoseToggleRow(title: t("Push-to-Talk"), isOn: pushToTalkBinding)
+            RoseMenuPickerRow(t("Shortcut Activation"), selection: shortcutActivationBinding) {
+                Text(t("Hold or Toggle")).tag("hold_or_toggle")
+                Text(t("Push-to-Talk")).tag("push_to_talk")
+                Text(t("Toggle")).tag("toggle")
+            }
             toggleRow(
                 t("Auto-Submit"),
                 key: "auto_submit",
@@ -301,7 +305,7 @@ struct GeneralSettingsView: View {
         } header: {
             Text(t("Language & Behavior"))
         } footer: {
-            Text(t("Push-to-talk holds the shortcut to record; off uses toggle activation."))
+            Text(t("Hold or Toggle records while the shortcut is held, or locks recording after a tap."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -321,13 +325,13 @@ struct GeneralSettingsView: View {
         )
     }
 
-    private var pushToTalkBinding: Binding<Bool> {
+    private var shortcutActivationBinding: Binding<String> {
         Binding(
-            get: { model.settings?.shortcutActivation == "push_to_talk" },
-            set: { enabled in
+            get: { model.settings?.shortcutActivation ?? "hold_or_toggle" },
+            set: { value in
                 Task {
                     await model.updateSettings(
-                        SettingsPatch(["shortcut_activation": .string(enabled ? "push_to_talk" : "toggle")]),
+                        SettingsPatch(["shortcut_activation": .string(value)]),
                         client: client
                     )
                 }

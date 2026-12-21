@@ -38,9 +38,14 @@ pub struct DelegatedTaskStatus {
     pub is_terminal: bool,
 }
 
-static CACHED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+struct CachedT3Token {
+    origin: (String, String, u16),
+    token: String,
+}
 
-fn cached_token_slot() -> &'static Mutex<Option<String>> {
+static CACHED_TOKEN: OnceLock<Mutex<Option<CachedT3Token>>> = OnceLock::new();
+
+fn cached_token_slot() -> &'static Mutex<Option<CachedT3Token>> {
     CACHED_TOKEN.get_or_init(|| Mutex::new(None))
 }
 
@@ -95,7 +100,10 @@ pub fn discover_t3_mcp_url(override_url: Option<&str>) -> String {
     DEFAULT_T3_MCP_URL.to_string()
 }
 
-pub fn resolve_t3_bearer_token(override_token: Option<&str>) -> Result<String, String> {
+pub fn resolve_t3_bearer_token(
+    override_token: Option<&str>,
+    origin_url: &str,
+) -> Result<String, String> {
     if let Some(token) = override_token.map(str::trim).filter(|s| !s.is_empty()) {
         return Ok(token.to_string());
     }
@@ -105,12 +113,15 @@ pub fn resolve_t3_bearer_token(override_token: Option<&str>) -> Result<String, S
             return Ok(trimmed.to_string());
         }
     }
+    let origin = t3_origin(origin_url);
     {
         let guard = cached_token_slot()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(token) = guard.as_ref() {
-            return Ok(token.clone());
+        if let (Some(cached), Some(origin)) = (guard.as_ref(), origin.as_ref()) {
+            if cached.origin == *origin {
+                return Ok(cached.token.clone());
+            }
         }
     }
 
@@ -146,10 +157,30 @@ pub fn resolve_t3_bearer_token(override_token: Option<&str>) -> Result<String, S
     if token.is_empty() {
         return Err("T3 auth session issue returned an empty token".to_string());
     }
-    *cached_token_slot()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
+    if let Some(origin) = origin {
+        *cached_token_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(CachedT3Token {
+            origin,
+            token: token.clone(),
+        });
+    }
     Ok(token)
+}
+
+fn t3_origin(url: &str) -> Option<(String, String, u16)> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let port = parsed.port_or_known_default()?;
+    Some((parsed.scheme().to_ascii_lowercase(), host, port))
+}
+
+fn t3_url_is_trusted_origin(url: &str) -> bool {
+    let Some(candidate) = t3_origin(url) else {
+        return false;
+    };
+    let trusted = discover_t3_mcp_url(None);
+    t3_origin(&trusted).is_some_and(|origin| origin == candidate)
 }
 
 pub fn resolve_t3_connection(
@@ -157,7 +188,15 @@ pub fn resolve_t3_connection(
     override_token: Option<&str>,
 ) -> Result<T3ConnectionConfig, String> {
     let url = discover_t3_mcp_url(override_url);
-    let bearer_token = resolve_t3_bearer_token(override_token)?;
+    if !t3_url_is_trusted_origin(&url) {
+        let bearer_token = override_token
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "T3 MCP requires an explicit token for that origin".to_string())?;
+        return Ok(T3ConnectionConfig { url, bearer_token });
+    }
+    let bearer_token = resolve_t3_bearer_token(override_token, &url)?;
     Ok(T3ConnectionConfig { url, bearer_token })
 }
 
@@ -269,8 +308,7 @@ impl T3Bridge {
             .await
         {
             Ok(val) => Ok(val),
-            Err(mcp_err) => cli_send_message(thread_id, text)
-                .map_err(|cli_err| format!("{mcp_err} (CLI fallback also failed: {cli_err})")),
+            Err(mcp_err) => Err(mcp_err),
         }
     }
 
@@ -571,20 +609,6 @@ fn cli_list_threads(limit: usize) -> Result<Value, String> {
     Ok(json!({ "threads": threads }))
 }
 
-/// Fallback: send a message to a T3 thread via `t3 thread send <threadId> <text> --json`.
-fn cli_send_message(thread_id: &str, text: &str) -> Result<Value, String> {
-    let cli = find_t3_cli().ok_or_else(|| "T3 CLI not found".to_string())?;
-    let output = Command::new(&cli)
-        .args(["thread", "send", thread_id, text, "--json"])
-        .output()
-        .map_err(|e| format!("Failed invoking `{cli} thread send`: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("`t3 thread send` failed: {}", stderr.trim()));
-    }
-    Ok(serde_json::from_slice(&output.stdout).unwrap_or_else(|_| json!({ "ok": true })))
-}
-
 /// Fallback: read the latest assistant message from a T3 thread via `t3 thread show`.
 fn cli_read_latest_assistant_message(thread_id: &str) -> Result<Option<String>, String> {
     let cli = find_t3_cli().ok_or_else(|| "T3 CLI not found".to_string())?;
@@ -604,6 +628,19 @@ fn cli_read_latest_assistant_message(thread_id: &str) -> Result<Option<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_t3_url_requires_an_explicit_token() {
+        let error = resolve_t3_connection(Some("https://t3.example/mcp"), None).unwrap_err();
+        assert!(error.contains("explicit token"));
+        let conn =
+            resolve_t3_connection(Some("https://t3.example/mcp"), Some("remote-token")).unwrap();
+        assert_eq!(conn.bearer_token, "remote-token");
+        let other_port =
+            resolve_t3_connection(Some("http://127.0.0.1:3999/mcp"), None).unwrap_err();
+        assert!(other_port.contains("explicit token"));
+        assert!(t3_url_is_trusted_origin(&discover_t3_mcp_url(None)));
+    }
 
     #[test]
     fn parses_plain_and_sse_wrapped_mcp_tool_results() {

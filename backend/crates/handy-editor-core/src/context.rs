@@ -190,7 +190,7 @@ pub fn split_handy_context(raw: &str) -> (Option<String>, String) {
     let context = if collapsed.is_empty() {
         None
     } else {
-        Some(collapsed.chars().take(300).collect())
+        Some(collapsed)
     };
     let transcription = captures
         .get(2)
@@ -1225,20 +1225,8 @@ impl RecentTurns {
     }
 
     pub fn record(&self, raw_ru: &str, out_en: &str) {
-        let raw: String = raw_ru
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(140)
-            .collect();
-        let out: String = out_en
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(140)
-            .collect();
+        let raw: String = raw_ru.split_whitespace().collect::<Vec<_>>().join(" ");
+        let out: String = out_en.split_whitespace().collect::<Vec<_>>().join(" ");
         if raw.is_empty() || out.is_empty() {
             return;
         }

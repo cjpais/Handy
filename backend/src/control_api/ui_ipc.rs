@@ -6,6 +6,10 @@
 
 mod meetings;
 
+pub(super) fn run_diarize_worker() -> i32 {
+    meetings::run_diarize_worker()
+}
+
 use super::{
     http::{ApiError, Request, Response},
     operations::Control,
@@ -163,6 +167,7 @@ pub(crate) fn start(app: Backend) {
 }
 
 pub(crate) fn stop() {
+    meetings::cancel_all();
     shutdown_tx().send_replace(true);
     if let Some(path) = stored_discovery_path() {
         remove_discovery_file(&path);
@@ -850,6 +855,7 @@ mod tests {
         let (operation, args) =
             super::super::rest_operation(&audio, "/v1/history/7/audio-path", "").unwrap();
         assert_eq!(operation, Operation::HistoryAudioPath);
+        assert!(operation.requires_ui_ipc());
         assert_eq!(args, json!({"id": 7}));
 
         let devices = request("GET", "/v1/audio/devices", "");

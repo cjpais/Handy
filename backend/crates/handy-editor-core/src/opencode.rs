@@ -69,6 +69,7 @@ pub trait LlmBackend: Send + Sync {
     fn is_translate_enabled(&self) -> bool;
     fn last_http_error(&self) -> Option<String>;
     fn last_finish_reason(&self) -> Option<String>;
+    fn set_redact_secrets(&self, _redact: bool) {}
 
     fn rewrite<'a>(
         &'a self,
@@ -251,6 +252,7 @@ pub struct OpenCodeBackend {
     config: RwLock<OpenCodeConfig>,
     client: reqwest::Client,
     status: Mutex<BackendStatus>,
+    redact_secrets: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -273,7 +275,13 @@ impl OpenCodeBackend {
             config: RwLock::new(config),
             client,
             status: Mutex::new(BackendStatus::default()),
+            redact_secrets: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub fn set_redact_secrets(&self, redact: bool) {
+        self.redact_secrets
+            .store(redact, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn config(&self) -> OpenCodeConfig {
@@ -315,7 +323,19 @@ impl OpenCodeBackend {
 
     fn hints_block(&self) -> String {
         let config = self.config_snapshot();
-        prompts::load_hints_block(config.asr_hints_path.as_deref())
+        let hints = prompts::load_hints_block(config.asr_hints_path.as_deref());
+        if self
+            .redact_secrets
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let mut redacted = handy_secrets::hide_secrets(&hints);
+            while redacted.contains("__SECRET") {
+                redacted = redacted.replace("__SECRET", "[HINT]");
+            }
+            redacted
+        } else {
+            hints
+        }
     }
 
     fn messages_for(&self, mode: &str, text: &str) -> Option<Vec<ChatMessage>> {
@@ -793,6 +813,10 @@ impl OpenCodeBackend {
 }
 
 impl LlmBackend for OpenCodeBackend {
+    fn set_redact_secrets(&self, redact: bool) {
+        OpenCodeBackend::set_redact_secrets(self, redact);
+    }
+
     fn is_enabled(&self, mode: &str) -> bool {
         if !prompts::is_prompt_mode(mode) {
             return false;

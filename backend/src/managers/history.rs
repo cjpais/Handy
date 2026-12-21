@@ -634,6 +634,26 @@ impl HistoryManager {
         )?)
     }
 
+    pub(super) fn recover_pending_meeting_jobs(&self) -> Result<VecDeque<i64>> {
+        let conn = self.get_connection()?;
+        let table_exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meetings')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !table_exists {
+            return Ok(VecDeque::new());
+        }
+        let mut stmt = conn.prepare(
+            "SELECT h.id FROM transcription_history h
+             JOIN meetings m ON m.history_id = h.id
+             WHERE h.job_outcome IS NULL AND h.transcription_text = ''
+             ORDER BY h.id",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(super) fn recover_watched_jobs(&self) -> Result<VecDeque<i64>> {
         let conn = self.get_connection()?;
         let mut stmt = conn.prepare(
@@ -709,11 +729,29 @@ impl HistoryManager {
             if *status != TranscriptionJobStatus::Cancelled {
                 self.ensure_disk_jobs_allowed()?;
             }
-            self.get_connection()?.execute(
+            let conn = self.get_connection()?;
+            let meetings_exist: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meetings')",
+                [],
+                |row| row.get(0),
+            )?;
+            let sql = if meetings_exist {
+                "UPDATE transcription_history SET job_outcome = ?1
+                 WHERE id = ?2 AND (NOT ?3 OR (
+                    job_outcome IS NULL AND transcription_text = ''
+                    AND (
+                        watch_folder IS NOT NULL
+                        OR EXISTS(SELECT 1 FROM meetings WHERE history_id = transcription_history.id)
+                    )
+                 ))"
+            } else {
                 "UPDATE transcription_history SET job_outcome = ?1
                  WHERE id = ?2 AND (NOT ?3 OR (
                     watch_folder IS NOT NULL AND job_outcome IS NULL AND transcription_text = ''
-                 ))",
+                 ))"
+            };
+            conn.execute(
+                sql,
                 params![serde_json::to_string(status)?, id, only_recoverable_watch],
             )?;
             Ok(())

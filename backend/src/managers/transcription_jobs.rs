@@ -146,10 +146,20 @@ impl TranscriptionJobManager {
     /// Starts the thread that runs the jobs.
     pub fn new(app: &EngineContext) -> Arc<Self> {
         let history = app.state::<Arc<HistoryManager>>();
-        let files = history.recover_watched_jobs().unwrap_or_else(|error| {
+        let mut files = history.recover_watched_jobs().unwrap_or_else(|error| {
             warn!("Could not recover watched transcription jobs: {error}");
             VecDeque::new()
         });
+        match history.recover_pending_meeting_jobs() {
+            Ok(meetings) => {
+                for id in meetings {
+                    if !files.contains(&id) {
+                        files.push_back(id);
+                    }
+                }
+            }
+            Err(error) => warn!("Could not recover meeting transcription jobs: {error}"),
+        }
         let jobs = Jobs {
             files,
             ..Jobs::default()

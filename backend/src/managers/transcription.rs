@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::watch;
 use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
 
 mod chunked;
@@ -378,6 +379,8 @@ pub struct TranscriptionManager {
     /// Handy's spoken-language detector, loaded in this process on first
     /// use and unloaded with the model.
     language_detector: Arc<LanguageDetector>,
+    http_cancel_generation: Arc<AtomicU64>,
+    http_cancel_waiters: Arc<Mutex<Vec<watch::Sender<bool>>>>,
 }
 
 /// Holds the model past microphone stop while dictation finishes decoding.
@@ -455,6 +458,8 @@ impl TranscriptionManager {
             dictation_model_users: Arc::new(Mutex::new(0)),
             job_active: Arc::new(AtomicBool::new(false)),
             language_detector: Arc::new(LanguageDetector::default()),
+            http_cancel_generation: Arc::new(AtomicU64::new(0)),
+            http_cancel_waiters: Arc::new(Mutex::new(Vec::new())),
         };
 
         // Start the idle watcher
@@ -1215,7 +1220,31 @@ impl TranscriptionManager {
     /// and any queued behind it, for an explicit user cancel. The worker doing
     /// it is stopped; the model stays loaded and the next use starts a fresh
     /// worker for it.
+    pub fn http_cancel_mark(&self) -> u64 {
+        self.http_cancel_generation.load(Ordering::Acquire)
+    }
+
+    fn begin_http_cancel(&self, mark: u64) -> watch::Receiver<bool> {
+        let mut waiters = self
+            .http_cancel_waiters
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        waiters.retain(|waiter| waiter.receiver_count() > 0);
+        let cancelled = self.http_cancel_generation.load(Ordering::Acquire) != mark;
+        let (tx, rx) = watch::channel(cancelled);
+        waiters.push(tx);
+        rx
+    }
+
     pub fn cancel_transcription(&self) {
+        {
+            let mut waiters = self
+                .http_cancel_waiters
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            self.http_cancel_generation.fetch_add(1, Ordering::AcqRel);
+            waiters.retain(|waiter| waiter.send(true).is_ok());
+        }
         self.engine.cancel();
     }
 
@@ -1251,7 +1280,14 @@ impl TranscriptionManager {
         audio: impl Into<Arc<Vec<f32>>>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
-        self.complete(Instant::now(), audio.into(), None, settings, false)
+        self.complete(
+            Instant::now(),
+            audio.into(),
+            None,
+            settings,
+            false,
+            self.http_cancel_mark(),
+        )
     }
 
     pub(crate) fn transcribe_recording_chunk(
@@ -1259,10 +1295,26 @@ impl TranscriptionManager {
         samples: Arc<Vec<f32>>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
+        self.transcribe_recording_chunk_since(samples, settings, self.http_cancel_mark())
+    }
+
+    pub(crate) fn transcribe_recording_chunk_since(
+        &self,
+        samples: Arc<Vec<f32>>,
+        settings: &AppSettings,
+        http_cancel_mark: u64,
+    ) -> Result<Transcription> {
         if !should_skip_audio(&samples, settings) {
             self.ensure_selected_model(settings)?;
         }
-        self.transcribe_batch(samples, settings)
+        self.complete(
+            Instant::now(),
+            samples,
+            None,
+            settings,
+            false,
+            http_cancel_mark,
+        )
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
@@ -1272,6 +1324,16 @@ impl TranscriptionManager {
         samples: Arc<Vec<f32>>,
         settings: &AppSettings,
         allow_commands: bool,
+    ) -> Result<Transcription> {
+        self.transcribe_recording_since(samples, settings, allow_commands, self.http_cancel_mark())
+    }
+
+    pub fn transcribe_recording_since(
+        &self,
+        samples: Arc<Vec<f32>>,
+        settings: &AppSettings,
+        allow_commands: bool,
+        http_cancel_mark: u64,
     ) -> Result<Transcription> {
         let started = Instant::now();
         let live = if should_skip_audio(&samples, settings) {
@@ -1288,7 +1350,14 @@ impl TranscriptionManager {
         if live.is_none() && !should_skip_audio(&samples, settings) {
             self.ensure_selected_model(settings)?;
         }
-        let result = self.complete(started, samples, live, settings, allow_commands)?;
+        let result = self.complete(
+            started,
+            samples,
+            live,
+            settings,
+            allow_commands,
+            http_cancel_mark,
+        )?;
         self.maybe_unload_immediately("transcription");
         crate::dictation_perf::record(stage, started.elapsed());
         Ok(result)
@@ -1303,6 +1372,7 @@ impl TranscriptionManager {
         live: Option<RunOutcome>,
         settings: &AppSettings,
         allow_commands: bool,
+        http_cancel_mark: u64,
     ) -> Result<Transcription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
@@ -1326,7 +1396,7 @@ impl TranscriptionManager {
 
         let outcome = match live {
             Some(outcome) => outcome,
-            None => self.decode_batch(audio, settings)?,
+            None => self.decode_batch(audio, settings, http_cancel_mark)?,
         };
         let language = outcome
             .setup
@@ -1380,13 +1450,25 @@ impl TranscriptionManager {
 
     /// Decode a whole clip with the loaded model, loading it first if a load
     /// is under way.
-    fn decode_batch(&self, audio: Arc<Vec<f32>>, settings: &AppSettings) -> Result<RunOutcome> {
+    fn decode_batch(
+        &self,
+        audio: Arc<Vec<f32>>,
+        settings: &AppSettings,
+        http_cancel_mark: u64,
+    ) -> Result<RunOutcome> {
         // A cancel from here on (during the model-load wait or chunk planning
         // included) stops every run of this transcription.
         let mark = self.engine.cancel_mark();
         self.touch_activity();
         let batch = self.batch_context(&audio, settings)?;
-        self.transcribe_with_backend(mark, batch, audio)
+        let rx = matches!(batch.backend, BatchBackend::Http(_))
+            .then(|| self.begin_http_cancel(http_cancel_mark));
+        let result = self.transcribe_with_backend(mark, batch, audio, rx);
+        self.http_cancel_waiters
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|waiter| waiter.receiver_count() > 0);
+        result
     }
 
     fn wait_for_model_load(&self) {
@@ -1523,6 +1605,7 @@ impl TranscriptionManager {
         mark: CancelMark,
         batch: BatchContext,
         audio: Arc<Vec<f32>>,
+        http_cancel: Option<watch::Receiver<bool>>,
     ) -> Result<RunOutcome> {
         let BatchContext {
             backend,
@@ -1537,7 +1620,7 @@ impl TranscriptionManager {
                     &audio,
                     &settings,
                     setup.applied_language_hint.as_deref(),
-                    None,
+                    http_cancel,
                 )?;
                 return Ok(RunOutcome {
                     setup,

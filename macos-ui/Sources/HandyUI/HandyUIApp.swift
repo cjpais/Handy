@@ -2,6 +2,12 @@ import AppKit
 import Darwin
 import SwiftUI
 
+private enum UiClientEvent: Sendable {
+    case connected
+    case disconnected
+    case envelope(UiEventEnvelope)
+}
+
 struct LaunchOptions: Equatable, Sendable {
     var engineArguments: [String] = []
 
@@ -48,6 +54,7 @@ final class AppRuntime {
     private var presentedLaunch = false
     private var signalSources: [DispatchSourceSignal] = []
     private var meterTask: Task<Void, Never>?
+    private var envelopeTask: Task<Void, Never>?
 
     init(options: LaunchOptions, enginePID: Int32) {
         self.options = options
@@ -107,25 +114,29 @@ final class AppRuntime {
         }
     }
 
-    private func connected() async {
+    private func connected() {
         hud.setConnected(true)
         windowModel.invalidateSession()
         menu.invalidate()
         menu.invalidateContext()
         windowModel.connected = true
         windowModel.voice.resync(client: client, visible: windowModel.visibleSection == .voiceMode)
-        await windowModel.refreshSettings(client: client)
-        if windowModel.settings == nil { updateMenuBar(settings: nil) }
-        if !presentedLaunch {
-            presentedLaunch = true
-            await windowModel.evaluateOnboardingPresentation(client: client)
-            if !mainWindow.isOpen, options.showWindow(
-                settings: windowModel.settings, needsOnboarding: windowModel.showPermissionsOnboarding
-            ) {
-                mainWindow.open(section: windowModel.selectedSection)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.windowModel.refreshSettings(client: self.client)
+            if self.windowModel.settings == nil { self.updateMenuBar(settings: nil) }
+            if !self.presentedLaunch {
+                self.presentedLaunch = true
+                await self.windowModel.evaluateOnboardingPresentation(client: self.client)
+                if !self.mainWindow.isOpen, self.options.showWindow(
+                    settings: self.windowModel.settings,
+                    needsOnboarding: self.windowModel.showPermissionsOnboarding
+                ) {
+                    self.mainWindow.open(section: self.windowModel.selectedSection)
+                }
             }
+            if self.menu.fetchesEnabled { await self.menu.refresh(client: self.client) }
         }
-        if menu.fetchesEnabled { await menu.refresh(client: client) }
     }
 
     func start() {
@@ -159,84 +170,100 @@ final class AppRuntime {
                 if hud.connected { hud.apply(micLevel: level) }
             }
         }
-        Task { [weak self, weak hud, weak menu, weak client, weak windowModel, weak windowRouter] in
+        let events = AsyncStream<UiClientEvent>.makeStream()
+        envelopeTask = Task { [weak self, weak hud, weak menu, weak client, weak windowModel, weak windowRouter, stream = events.stream] in
+            for await event in stream {
+                switch event {
+                case .connected:
+                    self?.connected()
+                    continue
+                case .disconnected:
+                    hud?.setConnected(false)
+                    windowModel?.connected = false
+                    continue
+                case .envelope(let envelope):
+                let resync = hud?.instanceId == envelope.instanceId
+                    && envelope.revision > (hud?.lastRevision ?? 0) &+ 1
+                guard hud?.apply(envelope: envelope) == true else { continue }
+                switch envelope.event {
+                case .snapshot(let snapshot):
+                    _ = windowRouter?.handlePending(in: snapshot)
+                    if resync, let client, let windowModel {
+                        windowModel.invalidateSession()
+                        menu?.invalidate()
+                        menu?.invalidateContext()
+                        windowModel.voice.resync(client: client, visible: windowModel.visibleSection == .voiceMode)
+                        Task {
+                            await windowModel.refreshSettings(client: client)
+                            if let section = windowModel.visibleSection {
+                                await windowModel.refresh(for: section, client: client)
+                            }
+                            if menu?.visible == true { await menu?.refresh(client: client) }
+                        }
+                    }
+                case .voiceUiChanged, .ttsState:
+                    if let client, let windowModel {
+                        windowModel.voice.receiveChange(client: client, visible: windowModel.visibleSection == .voiceMode)
+                    }
+                case .voiceDraft(let id, let text):
+                    windowModel?.voice.receiveDraft(id: id, text: text)
+                case .noticesChanged:
+                    windowModel?.noticeRevision = envelope.revision
+                case .modelStateChanged:
+                    if let client, windowModel?.windowVisible == true || menu?.visible == true {
+                        Task { await windowModel?.refreshModelStatus(client: client) }
+                    } else {
+                        windowModel?.statusGate.invalidate()
+                        menu?.invalidateContext()
+                    }
+                case .openWindow(let id, let target):
+                    _ = windowRouter?.handle(WindowRequest(id: id, target: target))
+                case .historyChanged(let id, let deleted):
+                    if let client, let windowModel {
+                        windowModel.historyChanged(id: id, deleted: deleted, client: client)
+                    }
+                    if let menu, menu.fetchesEnabled, let client {
+                        if menu.visible {
+                            Task { await menu.refreshHistory(client: client) }
+                        } else {
+                            menu.invalidate()
+                        }
+                    }
+                case .finalText:
+                    if menu?.visible == false { menu?.invalidate() }
+                case .modelDownloadProgress(let modelId, let progress, let status):
+                    if let windowModel {
+                        windowModel.applyModelDownloadProgress(
+                            modelId: modelId,
+                            progress: progress,
+                            status: status
+                        )
+                        if status != "downloading" { windowModel.catalogGate.invalidate() }
+                        if status != "downloading", windowModel.windowVisible || menu?.visible == true, let client {
+                            Task {
+                                try? await Task.sleep(nanoseconds: 700_000_000)
+                                await windowModel.refreshModels(client: client)
+                            }
+                        }
+                    }
+                default:
+                    break
+                }
+                }
+            }
+        }
+        Task { [weak client, weak menu, weak windowModel] in
             guard let client else { return }
             await client.start(
                 handlers: ControlApiClient.Handlers(
-                    onConnected: { [weak self] in
-                        Task { @MainActor in await self?.connected() }
+                    onConnected: { [continuation = events.continuation] in
+                        continuation.yield(.connected)
                     },
-                    onDisconnected: { [weak hud, weak windowModel] in
-                        Task { @MainActor in
-                            hud?.setConnected(false)
-                            windowModel?.connected = false
-                        }
+                    onDisconnected: { [continuation = events.continuation] in
+                        continuation.yield(.disconnected)
                     },
-                    onEnvelope: { [weak hud, weak menu, weak client, weak windowModel, weak windowRouter] envelope in
-                        Task { @MainActor in
-                            let resync = hud?.instanceId == envelope.instanceId
-                                && envelope.revision > (hud?.lastRevision ?? 0) &+ 1
-                            guard hud?.apply(envelope: envelope) == true else { return }
-                            switch envelope.event {
-                            case .snapshot(let snapshot):
-                                _ = windowRouter?.handlePending(in: snapshot)
-                                if resync, let client, let windowModel {
-                                    windowModel.invalidateSession()
-                                    menu?.invalidate()
-                                    menu?.invalidateContext()
-                                    windowModel.voice.resync(client: client, visible: windowModel.visibleSection == .voiceMode)
-                                    await windowModel.refreshSettings(client: client)
-                                    if let section = windowModel.visibleSection {
-                                        await windowModel.refresh(for: section, client: client)
-                                    }
-                                    if menu?.visible == true { await menu?.refresh(client: client) }
-                                }
-                            case .voiceUiChanged, .ttsState:
-                                if let client, let windowModel {
-                                    windowModel.voice.receiveChange(client: client, visible: windowModel.visibleSection == .voiceMode)
-                                }
-                            case .voiceDraft(let id, let text):
-                                windowModel?.voice.receiveDraft(id: id, text: text)
-                            case .noticesChanged:
-                                windowModel?.noticeRevision = envelope.revision
-                            case .modelStateChanged:
-                                if let client, windowModel?.windowVisible == true || menu?.visible == true {
-                                    await windowModel?.refreshModelStatus(client: client)
-                                } else {
-                                    windowModel?.statusGate.invalidate()
-                                    menu?.invalidateContext()
-                                }
-                            case .openWindow(let id, let target):
-                                _ = windowRouter?.handle(WindowRequest(id: id, target: target))
-                            case .historyChanged(let id, let deleted):
-                                if let client, let windowModel {
-                                    windowModel.historyChanged(id: id, deleted: deleted, client: client)
-                                }
-                                if let menu, menu.fetchesEnabled, let client {
-                                    if menu.visible { await menu.refreshHistory(client: client) }
-                                    else { menu.invalidate() }
-                                }
-                            case .finalText:
-                                if menu?.visible == false { menu?.invalidate() }
-                            case .modelDownloadProgress(let modelId, let progress, let status):
-                                if let windowModel {
-                                    windowModel.applyModelDownloadProgress(
-                                        modelId: modelId,
-                                        progress: progress,
-                                        status: status
-                                    )
-                                    if status != "downloading" { windowModel.catalogGate.invalidate() }
-                                    if status != "downloading", windowModel.windowVisible || menu?.visible == true, let client {
-                                        Task {
-                                            try? await Task.sleep(nanoseconds: 700_000_000)
-                                            await windowModel.refreshModels(client: client)
-                                        }
-                                    }
-                                }
-                            default:
-                                break
-                            }
-                        }
+                    onEnvelope: { [continuation = events.continuation] envelope in
+                        continuation.yield(.envelope(envelope))
                     },
                     onMicLevel: { [continuation = levels.continuation] level in
                         continuation.yield(level)
@@ -260,6 +287,8 @@ final class AppRuntime {
         hud.onLayoutChange = nil
         meterTask?.cancel()
         meterTask = nil
+        envelopeTask?.cancel()
+        envelopeTask = nil
         panel?.shutdown()
         mainWindow.shutdown()
         Task { await client.stop() }
