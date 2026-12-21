@@ -46,16 +46,11 @@ cd "$ROOT_DIR"
 echo "==> Building release Handy.app..."
 CMAKE_POLICY_VERSION_MINIMUM=3.5 bun run tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
-echo "==> Building HandyUI helper..."
-swift build -c release --package-path "$ROOT_DIR/macos-ui"
-HANDY_UI_BIN="$ROOT_DIR/macos-ui/.build/release/HandyUI"
-if [ ! -f "$HANDY_UI_BIN" ]; then
-  echo "error: HandyUI helper was not produced at $HANDY_UI_BIN" >&2
+# The Tauri macOS bundle hook builds and embeds the helper before signing.
+if [ ! -x "$APP_SRC/Contents/Helpers/HandyUI" ]; then
+  echo "error: HandyUI is missing from the app bundle" >&2
   exit 1
 fi
-mkdir -p "$APP_SRC/Contents/Helpers"
-cp "$HANDY_UI_BIN" "$APP_SRC/Contents/Helpers/HandyUI"
-chmod +x "$APP_SRC/Contents/Helpers/HandyUI"
 
 is_macho() {
   [ -f "$1" ] && [ ! -L "$1" ] && file -b "$1" 2>/dev/null | grep -Eq '^Mach-O'
@@ -141,9 +136,6 @@ if [ "$SIGN_WITH_IDENTITY" -eq 1 ]; then
   codesign --force --options runtime --entitlements "$ENT_TMP" --sign "$IDENTITY" --timestamp=none "$APP_SRC"
 else
   echo "==> HANDY_ALLOW_ADHOC=1: certificate '$IDENTITY' not found; keeping ad-hoc signature."
-  echo "    re-sealing ad-hoc signatures after copying HandyUI"
-  codesign --force --sign - "$APP_SRC/Contents/Helpers/HandyUI"
-  codesign --force --sign - "$APP_SRC"
 fi
 
 echo "==> Staging $APP_SRC -> $APP_STAGE"

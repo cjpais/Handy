@@ -17,6 +17,9 @@ enum HudContent: Equatable, Sendable {
 @MainActor
 @Observable
 final class HudState {
+    let appearance = AppAppearance()
+    private var t: L10n { appearance.strings }
+
     static let barCount = 9
 
     var snapshot: UiSnapshot = .idle()
@@ -145,7 +148,7 @@ final class HudState {
     }
 
     var noticeTitle: String {
-        NoticeTitles.title(for: snapshot.noticeCode)
+        NoticeTitles.title(for: snapshot.noticeCode, language: t.language)
     }
 
     var modeBadgeLabels: [String] {
@@ -157,12 +160,13 @@ final class HudState {
             labels.append(lang)
         }
         if snapshot.phase == "locked" || snapshot.overlayState == "locked" {
-            labels.append("Locked")
+            labels.append(t("Locked"))
         }
         return labels
     }
 
     func apply(settings: SettingsPayload) {
+        appearance.apply(settings)
         overlayPosition = OverlayPlacement.parse(settings.overlayPosition)
         overlayStyle = OverlayStyleSetting.parse(settings.overlayStyle)
         notifyLayoutChange()
@@ -178,25 +182,25 @@ final class HudState {
     var workingLabel: String {
         switch snapshot.phase {
         case "processing":
-            return "Processing"
+            return t("Processing")
         case "working" where snapshot.overlayState == "processing":
-            return "Processing"
+            return t("Processing")
         default:
-            return "Transcribing"
+            return t("Transcribing")
         }
     }
 
     var voiceStatusLabel: String {
-        if snapshot.voicePaused { return "Paused" }
-        if snapshot.voiceSpeaking || snapshot.ttsSpeaking { return "Speaking" }
-        if snapshot.voiceStatus == "thinking" { return "Thinking" }
-        if snapshot.voiceActive { return "Listening" }
-        return snapshot.voiceStatus ?? "Voice"
+        if snapshot.voicePaused { return t("Paused") }
+        if snapshot.voiceSpeaking || snapshot.ttsSpeaking { return t("Speaking") }
+        if snapshot.voiceStatus == "thinking" { return t("Thinking") }
+        if snapshot.voiceActive { return t("Listening") }
+        return snapshot.voiceStatus.map { t.mode($0) } ?? t("Voice")
     }
 
     var menuPhaseLabel: String? {
-        if snapshot.phase == "locked" { return "Recording (Locked)" }
-        if isRecordingLike { return "Recording" }
+        if snapshot.phase == "locked" { return t("Recording (Locked)") }
+        if isRecordingLike { return t("Recording") }
         if isWorking { return workingLabel }
         if snapshot.voiceActive { return voiceStatusLabel }
         return nil
@@ -355,7 +359,7 @@ final class HudState {
             snapshot.hermesApprovalId = approvalId
             snapshot.hermesSummary = summary
         case .settingsChanged, .openWindow(_, _), .historyChanged, .noticesChanged,
-             .voiceUiChanged, .modelDownloadProgress(_, _, _):
+             .voiceUiChanged, .modelStateChanged, .modelDownloadProgress(_, _, _):
             break
         }
         if !isRecordingLike {

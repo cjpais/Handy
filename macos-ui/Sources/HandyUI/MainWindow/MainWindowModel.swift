@@ -25,7 +25,7 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .models: return "Models"
         case .postProcessing: return "Post-Processing"
         case .automation: return "Automation"
-        case .voiceMode: return "Voice Mode"
+        case .voiceMode: return "Voice Studio"
         case .advanced: return "Advanced"
         case .debug: return "Debug"
         case .about: return "About"
@@ -69,6 +69,22 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
             return .general
         default:
             return .general
+        }
+    }
+}
+
+enum SidebarGroup: String, CaseIterable, Identifiable {
+    case workspace = "Workspace"
+    case intelligence = "Intelligence"
+    case preferences = "Preferences"
+
+    var id: String { rawValue }
+
+    func sections(debugMode: Bool) -> [MainWindowSection] {
+        switch self {
+        case .workspace: [.voiceMode, .history, .models]
+        case .intelligence: [.postProcessing, .automation]
+        case .preferences: debugMode ? [.general, .advanced, .debug, .about] : [.general, .advanced, .about]
         }
     }
 }
@@ -122,9 +138,42 @@ private final class HistoryPlaybackDelegate: NSObject, AVAudioPlayerDelegate, @u
 @Observable
 final class MainWindowModel {
     var connected = false
-    var selectedSection: MainWindowSection = .general
+    let hud: HudState
+    let voice: VoiceModeModel
+    var appearance: AppAppearance { hud.appearance }
+    var debugMode: Bool { settings?.debugMode == true }
+    var modelLoadStatus: ModelLoadStatus?
+    private var modelStatusRequest = 0
+    let coordinator = SettingsCoordinator()
 
-    var settings: SettingsPayload?
+    init(hud: HudState = HudState()) {
+        self.hud = hud
+        voice = VoiceModeModel(appearance: hud.appearance, coordinator: coordinator)
+        coordinator.onChange = { [weak self] settings in
+            guard let self else { return }
+            self.hud.apply(settings: settings)
+            if !self.debugMode && self.requestedSection == .debug { self.requestedSection = .general }
+        }
+    }
+
+    private var requestedSection: MainWindowSection = .general
+    var selectedSection: MainWindowSection {
+        get { requestedSection == .debug && !debugMode ? .general : requestedSection }
+        set { requestedSection = newValue == .debug && settings != nil && !debugMode ? .general : newValue }
+    }
+
+    var settings: SettingsPayload? {
+        get { coordinator.value }
+        set { coordinator.value = newValue }
+    }
+
+    var hasSelectedDownload: Bool {
+        !selectedModelId.isEmpty && models.contains { $0.id == selectedModelId && $0.isDownloaded }
+    }
+
+    var selectedModelName: String {
+        models.first { $0.id == selectedModelId }?.name ?? selectedModelId
+    }
     var audioDevices: AudioDevicesResponse?
     var history: [HistoryEntry] = []
     var historyQuery = ""
@@ -142,8 +191,10 @@ final class MainWindowModel {
 
     var recordingShortcut: ShortcutBindingInfo?
     var shortcutCapturePreview = ""
+    var needsShortcutModifier = false
     var shortcutCaptureError: String?
     var lastError: String?
+    let onboarding = PermissionsOnboardingModel()
     var showPermissionsOnboarding = false
     private var didEvaluateOnboarding = false
 
@@ -273,8 +324,7 @@ final class MainWindowModel {
         }
     }
 
-    func refreshAll(client: ControlApiClient) async {
-        await refreshSettings(client: client)
+    func refreshContent(client: ControlApiClient) async {
         await refreshAudioDevices(client: client)
         await refreshHistory(client: client)
         await refreshModels(client: client)
@@ -282,8 +332,7 @@ final class MainWindowModel {
 
     func refreshSettings(client: ControlApiClient) async {
         do {
-            settings = try await client.getSettings()
-            lastError = nil
+            if try await coordinator.read({ try await client.getSettings() }) { lastError = nil }
         } catch {
             lastError = Self.errorMessage(error)
         }
@@ -308,12 +357,31 @@ final class MainWindowModel {
         }
     }
 
+    func refreshModelStatus(client: ControlApiClient) async {
+        modelStatusRequest += 1
+        let request = modelStatusRequest
+        guard let status = try? await client.getStatus(), request == modelStatusRequest else { return }
+        modelLoadStatus = status.modelLoadStatus
+    }
+
+    private var catalogRequest = 0
+    private var appliedCatalogRequest = 0
+
+    func loadCatalog(client: ControlApiClient) async throws {
+        catalogRequest += 1
+        let request = catalogRequest
+        let entries = try await client.getModels()
+        guard request > appliedCatalogRequest else { return }
+        appliedCatalogRequest = request
+        models = entries
+        pruneDownloadProgress(against: entries)
+    }
+
     func refreshModels(client: ControlApiClient) async {
         do {
-            let entries = try await client.getModels()
-            models = entries
-            pruneDownloadProgress(against: entries)
+            try await loadCatalog(client: client)
             lastError = nil
+            await refreshModelStatus(client: client)
         } catch {
             lastError = Self.errorMessage(error)
         }
@@ -345,15 +413,10 @@ final class MainWindowModel {
     // MARK: - Settings
 
     func updateSettings(_ patch: SettingsPatch, client: ControlApiClient) async {
-        let previous = settings
-        if let current = settings {
-            settings = patch.applying(to: current)
-        }
         do {
-            settings = try await client.patchSettings(patch)
+            try await coordinator.write(optimistic: patch) { _ in try await client.patchSettings(patch) }
             lastError = nil
         } catch {
-            settings = previous
             lastError = Self.errorMessage(error)
         }
     }
@@ -373,6 +436,7 @@ final class MainWindowModel {
         stopKeyMonitor()
         recordingShortcut = binding
         shortcutCapturePreview = ""
+        needsShortcutModifier = false
         shortcutCaptureError = nil
     }
 
@@ -397,25 +461,12 @@ final class MainWindowModel {
             return
         }
         stopKeyMonitor()
-        do {
-            let response = try await client.changeShortcut(id: binding.id, binding: bindingString)
-            if response.success {
-                if let updated = response.binding {
-                    mutateSettings { payload in
-                        var bindings = payload.bindings ?? [:]
-                        bindings[updated.id] = updated
-                        payload.bindings = bindings
-                    }
-                }
-                lastError = nil
-            } else if let message = response.error {
-                lastError = message
-            }
-        } catch {
-            lastError = Self.errorMessage(error)
+        await updateShortcut {
+            try await client.changeShortcut(id: binding.id, binding: bindingString)
         }
         recordingShortcut = nil
         shortcutCapturePreview = ""
+        needsShortcutModifier = false
         shortcutCaptureError = nil
         _ = try? await client.resumeShortcuts(id: binding.id)
     }
@@ -423,6 +474,7 @@ final class MainWindowModel {
     func cancelShortcutRecording(client: ControlApiClient) async {
         stopKeyMonitor()
         shortcutCapturePreview = ""
+        needsShortcutModifier = false
         shortcutCaptureError = nil
         guard let binding = recordingShortcut else { return }
         recordingShortcut = nil
@@ -430,19 +482,19 @@ final class MainWindowModel {
     }
 
     func resetShortcut(id: String, client: ControlApiClient) async {
+        await updateShortcut { try await client.resetShortcut(id: id) }
+    }
+
+    private func updateShortcut(_ send: @escaping @MainActor () async throws -> BindingResponse) async {
         do {
-            let response = try await client.resetShortcut(id: id)
-            if let updated = response.binding {
-                mutateSettings { payload in
-                    var bindings = payload.bindings ?? [:]
-                    bindings[updated.id] = updated
-                    payload.bindings = bindings
-                }
-            }
-            if let message = response.error {
-                lastError = message
-            } else {
-                lastError = nil
+            try await coordinator.write { current in
+                let response = try await send()
+                self.lastError = response.error
+                guard response.success, let updated = response.binding else { return current }
+                var next = current
+                if next.bindings == nil { next.bindings = [:] }
+                next.bindings?[updated.id] = updated
+                return next
             }
         } catch {
             lastError = Self.errorMessage(error)
@@ -486,6 +538,7 @@ final class MainWindowModel {
         let modifiers = NSEvent.ModifierFlags(rawValue: modifiersRawValue)
         switch type {
         case .flagsChanged:
+            needsShortcutModifier = false
             shortcutCapturePreview = ShortcutKeyFormatter.preview(modifiers: modifiers) ?? ""
         case .keyDown:
             if keyCode == 53 {
@@ -498,11 +551,12 @@ final class MainWindowModel {
                 modifiers: modifiers,
                 keyCode: keyCode
             ) else {
-                shortcutCapturePreview = "Add a modifier key"
+                needsShortcutModifier = true
                 return
             }
             stopKeyMonitor()
-            shortcutCapturePreview = ShortcutKeyFormatter.displayName(for: binding)
+            needsShortcutModifier = false
+            shortcutCapturePreview = binding
             Task { await self.commitShortcut(binding, client: client) }
         default:
             break
@@ -617,16 +671,19 @@ final class MainWindowModel {
 
     // MARK: - Models
 
-    func downloadModel(_ model: ModelInfo, client: ControlApiClient) async {
+    @discardableResult
+    func downloadModel(_ model: ModelInfo, client: ControlApiClient) async -> Bool {
         do {
+            downloadProgress[model.id] = DownloadProgress(progress: 0, status: "downloading")
             let response = try await client.downloadModel(model.id)
-            if response.queued || model.isDownloading {
-                downloadProgress[model.id] = DownloadProgress(progress: 0, status: "downloading")
-            }
+            if !response.queued { downloadProgress.removeValue(forKey: model.id) }
             lastError = nil
             await refreshModels(client: client)
+            return true
         } catch {
+            downloadProgress.removeValue(forKey: model.id)
             lastError = Self.errorMessage(error)
+            return false
         }
     }
 
@@ -641,16 +698,20 @@ final class MainWindowModel {
         }
     }
 
-    func selectModel(_ model: ModelInfo, client: ControlApiClient) async {
+    @discardableResult
+    func selectModel(_ model: ModelInfo, client: ControlApiClient) async -> Bool {
         do {
-            let response = try await client.selectModel(model.id)
-            mutateSettings { payload in
-                payload.selectedModel = response.selectedModel
+            try await coordinator.write { current in
+                var next = current
+                next.selectedModel = try await client.selectModel(model.id).selectedModel
+                return next
             }
             lastError = nil
             await refreshModels(client: client)
+            return true
         } catch {
             lastError = Self.errorMessage(error)
+            return false
         }
     }
 
@@ -671,6 +732,7 @@ final class MainWindowModel {
         defer { isUnloadingModel = false }
         do {
             _ = try await client.unloadModel()
+            await refreshModelStatus(client: client)
             lastError = nil
         } catch {
             lastError = Self.errorMessage(error)
@@ -690,6 +752,9 @@ final class MainWindowModel {
     }
 
     func applyModelDownloadProgress(modelId: String, progress: Float, status: String) {
+        if status == "failed", showPermissionsOnboarding {
+            onboarding.lastError = "The model download failed. Please try again."
+        }
         if status == "downloading" {
             let clamped = progress.isFinite ? min(1, max(0, progress)) : 0
             downloadProgress[modelId] = DownloadProgress(progress: clamped, status: status)
@@ -699,12 +764,6 @@ final class MainWindowModel {
     }
 
     // MARK: - Helpers
-
-    private func mutateSettings(_ body: (inout SettingsPayload) -> Void) {
-        var current = settings ?? SettingsPayload()
-        body(&current)
-        settings = current
-    }
 
     nonisolated static func errorMessage(_ error: Error) -> String {
         if let apiError = error as? ControlApiError {

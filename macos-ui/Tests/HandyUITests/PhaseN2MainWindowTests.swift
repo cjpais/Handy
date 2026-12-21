@@ -265,7 +265,7 @@ struct PhaseN2MainWindowTests {
                 "Models",
                 "Post-Processing",
                 "Automation",
-                "Voice Mode",
+                "Voice Studio",
                 "Advanced",
                 "Debug",
                 "About",

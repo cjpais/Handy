@@ -788,7 +788,7 @@ fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect, bus
             }
             // Bump before `start()` so the overlay's first phase event already
             // carries the new generation.
-            crate::events::bump_generation(app);
+            crate::events::begin_dictation(app, &binding_id);
             let started = start(app, &binding_id, &hotkey_string);
             state.on_start_result(&binding_id, started);
             if started {

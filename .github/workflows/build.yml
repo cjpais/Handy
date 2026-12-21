@@ -441,6 +441,14 @@ jobs:
           chmod +x "$tools_dir/linuxdeploy-${arch}.AppImage"
           "$tools_dir/linuxdeploy-${arch}.AppImage" --appimage-extract-and-run --version
 
+      - name: Build native macOS helper
+        if: contains(inputs.platform, 'macos')
+        env:
+          HANDY_TARGET: ${{ inputs.target }}
+        run: |
+          bash scripts/build-macos-helper.sh "$HANDY_TARGET"
+          echo "HANDY_UI_PREBUILT=1" >> "$GITHUB_ENV"
+
       - name: Build with Tauri
         uses: tauri-apps/tauri-action@v0
         env:

@@ -20,6 +20,15 @@ enum VoiceModePane: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class VoiceModeModel {
+    let appearance: AppAppearance
+
+    private let coordinator: SettingsCoordinator
+
+    init(appearance: AppAppearance, coordinator: SettingsCoordinator) {
+        self.appearance = appearance
+        self.coordinator = coordinator
+    }
+
     var pane: VoiceModePane = .canvas
     var uiState: VoiceUiState = .idle()
     var sessions: [VoiceSessionRecordSummary] = []
@@ -47,6 +56,7 @@ final class VoiceModeModel {
     var t3ThreadId = ""
 
     private var copiedResetTask: Task<Void, Never>?
+    private var settingsSequence: UInt64 = 0
 
     var currentDiagram: VoiceDiagramDto? {
         let diagrams = uiState.diagrams
@@ -68,8 +78,11 @@ final class VoiceModeModel {
     }
 
     func loadSettings(client: ControlApiClient, reloadSessions: Bool = true) async {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
             let payload = try await client.getVoiceSettings()
+            guard sequence == settingsSequence else { return }
             settings = payload
             conversationMode = payload.voiceModeKind ?? uiState.savedMode
             hermesMode = payload.voiceHermesMode ?? uiState.savedHermesMode
@@ -81,10 +94,13 @@ final class VoiceModeModel {
             incompleteSilenceMs = Double(payload.voiceIncompleteSilenceMs ?? 2100)
             t3ThreadId = payload.voiceT3ThreadId ?? uiState.savedT3ThreadId ?? ""
             if reloadSessions {
-                sessions = try await client.listVoiceSessions(limit: 20)
+                let loadedSessions = try await client.listVoiceSessions(limit: 20)
+                guard sequence == settingsSequence else { return }
+                sessions = loadedSessions
             }
             lastError = nil
         } catch {
+            guard sequence == settingsSequence else { return }
             lastError = MainWindowModel.errorMessage(error)
         }
     }
@@ -195,10 +211,14 @@ final class VoiceModeModel {
         client: ControlApiClient,
         reloadSessions: Bool = true
     ) async {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
-            _ = try await client.patchSettings(patch)
+            try await coordinator.write(optimistic: patch) { _ in try await client.patchSettings(patch) }
+            guard sequence == settingsSequence else { return }
             await loadSettings(client: client, reloadSessions: reloadSessions)
         } catch {
+            guard sequence == settingsSequence else { return }
             lastError = MainWindowModel.errorMessage(error)
         }
     }
@@ -219,13 +239,14 @@ final class VoiceModeModel {
 
 /// Native SwiftUI Voice Mode: 2-pane Voice Canvas plus grouped Voice Settings.
 struct VoiceModeView: View {
+    @Environment(\.strings) private var t
     let client: ControlApiClient
     @Bindable var model: VoiceModeModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    init(client: ControlApiClient, model: VoiceModeModel = VoiceModeModel()) {
+    init(client: ControlApiClient, model: VoiceModeModel) {
         self.client = client
         self.model = model
     }
@@ -260,9 +281,9 @@ struct VoiceModeView: View {
     }
 
     private var panePicker: some View {
-        Picker("Voice Mode", selection: paneBinding) {
+        Picker(t("Voice Mode"), selection: paneBinding) {
             ForEach(VoiceModePane.allCases) { pane in
-                Text(pane.title).tag(pane)
+                Text(t(pane.title)).tag(pane)
             }
         }
         .pickerStyle(.segmented)
@@ -281,17 +302,17 @@ struct VoiceModeView: View {
     // MARK: - Canvas
 
     private var voiceCanvas: some View {
-        HSplitView {
-            conversationPane
-                .frame(minWidth: 280)
-            insightPane
-                .frame(minWidth: 260)
+        VStack(spacing: 0) {
+            conversationHeader.padding(12)
+            HSplitView {
+                conversationPane.frame(minWidth: 220)
+                insightPane.frame(minWidth: 230)
+            }
         }
     }
 
     private var conversationPane: some View {
         VStack(spacing: 12) {
-            conversationHeader
             transcriptList
             composer
         }
@@ -309,37 +330,37 @@ struct VoiceModeView: View {
             )
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(model.uiState.displayStatus)
+                    Text(model.appearance.strings(model.uiState.displayStatus))
                         .font(.headline)
                     hermesBadge
                 }
                 Text(statusHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    if model.uiState.active {
-                        Button(model.uiState.conversationState == "paused" ? "Resume" : "Pause") {
-                            Task { await model.pauseOrResume(client: client) }
-                        }
-                        .disabled(model.busy)
-                        Button("Stop") {
-                            Task { await model.stop(client: client) }
-                        }
-                        .disabled(model.busy)
-                    } else {
-                        Button("Start") {
-                            Task { await model.start(client: client) }
-                        }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(model.busy)
-                    }
-                }
-                .controlSize(.small)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                if model.uiState.active {
+                    Button(model.uiState.conversationState == "paused" ? t("Resume") : t("Pause")) {
+                        Task { await model.pauseOrResume(client: client) }
+                    }
+                    .disabled(model.busy)
+                    Button(t("Stop")) {
+                        Task { await model.stop(client: client) }
+                    }
+                    .disabled(model.busy)
+                } else {
+                    Button(t("Start")) {
+                        Task { await model.start(client: client) }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy)
+                }
+            }
+            .controlSize(.small)
         }
         .padding(12)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.09))
     }
 
     private var hermesBadge: some View {
@@ -347,33 +368,31 @@ struct VoiceModeView: View {
         let healthOk = model.hermesHealth?.ok
         let label: String
         if let healthOk {
-            label = healthOk ? "Hermes OK" : "Hermes Down"
+            label = healthOk ? t("Hermes OK") : t("Hermes Down")
         } else {
-            label = connected ? "Hermes Connected" : "Hermes Idle"
+            label = connected ? t("Hermes Connected") : t("Hermes Idle")
         }
         return Text(label)
             .font(.caption.weight(.medium))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(
-                Capsule().fill((healthOk ?? connected) ? Color.green.opacity(0.18) : Color.secondary.opacity(0.14))
+                Capsule().fill((healthOk ?? connected) ? RoseGlass.moss.opacity(0.18) : Color.secondary.opacity(0.14))
             )
     }
 
     private var statusHint: String {
         if let mic = model.uiState.activeMicrophone, !mic.isEmpty, model.uiState.active {
-            return mic
+            return t.mode(model.conversationMode) + " · " + mic
         }
-        return model.uiState.active
-            ? "Speak naturally, or type a turn below."
-            : "Start a conversation to open the Voice Canvas."
+        return t.mode(model.conversationMode) + " · " + t("Default Microphone")
     }
 
     private var transcriptList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if model.uiState.transcript.isEmpty {
-                    Text("The conversation transcript appears here.")
+                    Text(t("The conversation transcript appears here."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -393,7 +412,7 @@ struct VoiceModeView: View {
         HStack {
             if item.isUser { Spacer(minLength: 40) }
             VStack(alignment: item.isUser ? .trailing : .leading, spacing: 4) {
-                Text(item.isUser ? "You" : "Handy")
+                Text(item.isUser ? t("You") : "Handy")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Text(item.content)
@@ -403,12 +422,12 @@ struct VoiceModeView: View {
                     .padding(.vertical, 8)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(item.isUser ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                            .fill(item.isUser ? RoseGlass.deepRose.opacity(0.18) : Color.primary.opacity(0.06))
                     )
                 if item.interrupted {
-                    Text("Interrupted")
+                    Text(t("Interrupted"))
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(RoseGlass.amber)
                 }
             }
             if !item.isUser { Spacer(minLength: 40) }
@@ -417,13 +436,13 @@ struct VoiceModeView: View {
 
     private var composer: some View {
         HStack(spacing: 8) {
-            TextField("Type a message", text: draftBinding)
+            TextField(t("Type a message"), text: draftBinding)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     Task { await model.sendDraft(client: client) }
                 }
                 .disabled(!model.uiState.active || model.sendingTurn)
-            Button("Send") {
+            Button(t("Send")) {
                 Task { await model.sendDraft(client: client) }
             }
             .keyboardShortcut(.return, modifiers: [])
@@ -447,8 +466,8 @@ struct VoiceModeView: View {
     private var insightPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                approvalsSection
-                activeTasksSection
+                if !model.uiState.pendingApprovals.isEmpty { approvalsSection }
+                if !model.uiState.activeTasks.isEmpty { activeTasksSection }
                 planSection
                 diagramSection
             }
@@ -459,21 +478,15 @@ struct VoiceModeView: View {
 
     private var approvalsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Hermes Pending Approvals")
+            Text(t("Hermes Pending Approvals"))
                 .font(.headline)
-            if model.uiState.pendingApprovals.isEmpty {
-                Text("No approvals waiting.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(model.uiState.pendingApprovals) { approval in
-                    approvalCard(approval)
-                }
+            ForEach(model.uiState.pendingApprovals) { approval in
+                approvalCard(approval)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .menuBarGlass(reduceTransparency: reduceTransparency)
+        .modifier(RoseGlassCard(tint: RoseGlass.amber, strength: 0.14))
     }
 
     private func approvalCard(_ approval: VoicePendingApproval) -> some View {
@@ -508,21 +521,15 @@ struct VoiceModeView: View {
 
     private var activeTasksSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Active Tasks")
+            Text(t("Active Tasks"))
                 .font(.headline)
-            if model.uiState.activeTasks.isEmpty {
-                Text("No delegated tasks running.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(model.uiState.activeTasks) { task in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(task.label)
-                            .font(.subheadline.weight(.medium))
-                        Text(task.progress ?? task.workState)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            ForEach(model.uiState.activeTasks) { task in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.label)
+                        .font(.subheadline.weight(.medium))
+                    Text(task.progress ?? t.mode(task.workState))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -534,10 +541,10 @@ struct VoiceModeView: View {
     private var planSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(model.uiState.planTitle.isEmpty ? "Live Plan" : model.uiState.planTitle)
+                Text(model.uiState.planTitle.isEmpty ? t("Live Plan") : model.uiState.planTitle)
                     .font(.headline)
                 Spacer()
-                Button("Send Plan to T3") {
+                Button(t("Send Plan to T3")) {
                     Task { await model.sendPlan(client: client) }
                 }
                 .controlSize(.small)
@@ -549,7 +556,7 @@ struct VoiceModeView: View {
                     .foregroundStyle(.secondary)
             }
             if model.uiState.planItems.isEmpty {
-                Text(model.uiState.planMarkdown.isEmpty ? "The living plan is empty." : model.uiState.planMarkdown)
+                Text(model.uiState.planMarkdown.isEmpty ? t("The living plan is empty.") : model.uiState.planMarkdown)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
@@ -557,7 +564,7 @@ struct VoiceModeView: View {
                 ForEach(model.uiState.planItems) { item in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(item.done ? Color.green : Color.secondary)
+                            .foregroundStyle(item.done ? RoseGlass.moss : Color.secondary)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.text)
                                 .font(.callout)
@@ -577,23 +584,23 @@ struct VoiceModeView: View {
     private var diagramSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(model.currentDiagram?.title ?? "Diagram")
+                Text(model.currentDiagram?.title ?? t("Diagram"))
                     .font(.headline)
                 Spacer()
                 if model.uiState.diagrams.count > 1 {
-                    Picker("Diagram", selection: diagramIndexBinding) {
+                    Picker(t("Diagram"), selection: diagramIndexBinding) {
                         ForEach(Array(model.uiState.diagrams.enumerated()), id: \.element.id) { index, diagram in
-                            Text(diagram.title.isEmpty ? "Diagram \(index + 1)" : diagram.title)
+                            Text(diagram.title.isEmpty ? t("Diagram") + " \(index + 1)" : diagram.title)
                                 .tag(index)
                         }
                     }
                     .labelsHidden()
                     .frame(maxWidth: 160)
                 }
-                Toggle("Source", isOn: rawMermaidBinding)
+                Toggle(t("Source"), isOn: rawMermaidBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                Button(model.copiedDiagram ? "Copied" : "Copy") {
+                Button(model.copiedDiagram ? t("Copied") : t("Copy")) {
                     model.copyDiagramSource()
                 }
                 .controlSize(.small)
@@ -613,7 +620,7 @@ struct VoiceModeView: View {
                         .frame(minHeight: 180)
                 }
             } else {
-                Text("Diagrams drawn during the conversation appear here.")
+                Text(t("Diagrams drawn during the conversation appear here."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
@@ -642,19 +649,19 @@ struct VoiceModeView: View {
 
     private var voiceSettings: some View {
         Form {
-            Section("Conversation") {
-                Picker("Mode", selection: conversationModeBinding) {
-                    Text("Brainstorm").tag("brainstorm")
-                    Text("Pair Programming").tag("pair_programming")
-                    Text("Background Companion").tag("background_companion")
+            Section(t("Conversation")) {
+                Picker(t("Mode"), selection: conversationModeBinding) {
+                    Text(t("Brainstorm")).tag("brainstorm")
+                    Text(t("Pair Programming")).tag("pair_programming")
+                    Text(t("Background Companion")).tag("background_companion")
                 }
                 .disabled(model.uiState.active)
-                Picker("AEC", selection: aecModeBinding) {
+                Picker(t("AEC"), selection: aecModeBinding) {
                     Text("WebRTC AEC3").tag("web_rtc_aec3")
-                    Text("Bypass").tag("bypass")
+                    Text(t("Bypass")).tag("bypass")
                 }
                 .disabled(model.uiState.active)
-                TextField("T3 Thread ID", text: t3ThreadBinding)
+                TextField(t("T3 Thread ID"), text: t3ThreadBinding)
                     .disabled(model.uiState.active)
                     .onSubmit {
                         Task { await persistT3Thread() }
@@ -662,82 +669,82 @@ struct VoiceModeView: View {
             }
 
             Section("Hermes") {
-                Picker("Hermes Mode", selection: hermesModeBinding) {
-                    Text("Hybrid").tag("hybrid")
-                    Text("Direct").tag("direct")
-                    Text("Off").tag("off")
+                Picker(t("Hermes Mode"), selection: hermesModeBinding) {
+                    Text(t("Hybrid")).tag("hybrid")
+                    Text(t("Direct")).tag("direct")
+                    Text(t("Off")).tag("off")
                 }
                 .disabled(model.uiState.active)
-                TextField("Gateway URL", text: hermesUrlBinding)
+                TextField(t("Gateway URL"), text: hermesUrlBinding)
                     .disabled(model.uiState.active)
                     .onSubmit {
                         Task { await persistHermesUrl() }
                     }
                 HStack {
-                    Button(model.testingHermes ? "Testing…" : "Test Hermes") {
+                    Button(model.testingHermes ? t("Testing…") : t("Test Hermes")) {
                         Task { await model.testHermes(client: client) }
                     }
                     .disabled(model.testingHermes)
                     if let health = model.hermesHealth {
-                        Text(health.ok ? (health.version.map { "OK · \($0)" } ?? "OK") : (health.error ?? "Unreachable"))
+                        Text(health.ok ? (health.version.map { "OK · \($0)" } ?? "OK") : (health.error ?? t("Unreachable")))
                             .font(.caption)
-                            .foregroundStyle(health.ok ? Color.secondary : Color.orange)
+                            .foregroundStyle(health.ok ? Color.secondary : RoseGlass.amber)
                     }
                 }
             }
 
-            Section("Piper TTS") {
-                LabeledContent("Volume") {
+            Section(t("Piper TTS")) {
+                LabeledContent(t("Volume")) {
                     Slider(value: ttsVolumeBinding, in: 0...1) { editing in
                         if !editing {
                             Task { await commitTtsVolume() }
                         }
                     }
                 }
-                LabeledContent("Speed") {
+                LabeledContent(t("Speed")) {
                     Slider(value: ttsSpeedBinding, in: 0.5...2) { editing in
                         if !editing {
                             Task { await commitTtsSpeed() }
                         }
                     }
                 }
-                Text(model.uiState.piperAvailable ? "Piper is available." : "Piper is not available.")
+                Text(model.uiState.piperAvailable ? t("Piper is available.") : t("Piper is not available."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Silence Thresholds") {
-                LabeledContent("Fast silence (ms)") {
+            Section(t("Silence Thresholds")) {
+                LabeledContent(t("Fast silence (ms)")) {
                     Slider(value: fastSilenceBinding, in: 350...1500, step: 50) { editing in
                         if !editing {
                             Task { await commitFastSilence() }
                         }
                     }
                 }
-                Text("\(Int(model.fastSilenceMs)) ms")
+                Text("\(Int(model.fastSilenceMs)) " + t("ms"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                LabeledContent("Incomplete silence (ms)") {
+                LabeledContent(t("Incomplete silence (ms)")) {
                     Slider(value: incompleteSilenceBinding, in: 1200...4000, step: 50) { editing in
                         if !editing {
                             Task { await commitIncompleteSilence() }
                         }
                     }
                 }
-                Text("\(Int(model.incompleteSilenceMs)) ms")
+                Text("\(Int(model.incompleteSilenceMs)) " + t("ms"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Archived Sessions") {
+            Section(t("Archived Sessions")) {
                 if model.sessions.isEmpty {
-                    Text("No archived sessions yet.")
+                    Text(t("No archived sessions yet."))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(model.sessions) { session in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(session.title)
-                            Text("\(session.mode) · \(session.turnCount) turns · \(session.diagramCount) diagrams")
+                            Text(t.mode(session.mode) + " · " + t("Turns") + ": \(session.turnCount) · " + t("Diagrams") + ": \(session.diagramCount)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -863,10 +870,10 @@ struct VoiceModeView: View {
 
     private func approvalButtonTitle(_ decision: HermesApprovalDecision) -> String {
         switch decision {
-        case .once: return "Allow Once"
-        case .session: return "Allow Session"
-        case .always: return "Allow Always"
-        case .deny: return "Deny"
+        case .once: return t("Allow Once")
+        case .session: return t("Allow Session")
+        case .always: return t("Allow Always")
+        case .deny: return t("Deny")
         }
     }
 
@@ -885,8 +892,8 @@ struct VoiceModeView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
             Spacer(minLength: 8)
@@ -898,6 +905,7 @@ struct VoiceModeView: View {
 
 /// Audio-reactive Liquid Glass orb. Animation is gated on Reduce Motion and silence.
 private struct VoiceOrbView: View {
+    @Environment(\.strings) private var t
     var level: Float
     var status: String
     var reduceMotion: Bool
@@ -923,12 +931,16 @@ private struct VoiceOrbView: View {
                     width: radius * 2,
                     height: radius * 2
                 ))
-                context.fill(core, with: .color(orbColor.opacity(0.88)))
+                context.fill(core, with: .radialGradient(
+                    Gradient(colors: [.white, orbColor, RoseGlass.deepRose]),
+                    center: CGPoint(x: center.x - radius * 0.3, y: center.y - radius * 0.5),
+                    startRadius: 0, endRadius: radius * 1.6
+                ))
             }
         }
         .frame(width: 72, height: 72)
         .hudGlass(in: Circle(), interactive: false, reduceTransparency: reduceTransparency)
-        .accessibilityLabel(status)
+        .accessibilityLabel(t(status))
     }
 
     private var isSilent: Bool {
@@ -937,16 +949,17 @@ private struct VoiceOrbView: View {
 
     private var orbColor: Color {
         switch status {
-        case "Listening": return .accentColor
-        case "Thinking": return .orange
-        case "Speaking": return .green
+        case "Listening": return RoseGlass.rose
+        case "Thinking": return RoseGlass.amber
+        case "Speaking": return RoseGlass.cyan
         case "Paused": return .secondary
         default: return .secondary
         }
     }
 
     private func pulseAmount(at date: Date) -> CGFloat {
-        guard !reduceMotion, !isSilent else {
+        guard !reduceMotion else { return 0 }
+        guard !isSilent else {
             return CGFloat(min(max(level, 0), 1)) * 0.08
         }
         let wave = (sin(date.timeIntervalSinceReferenceDate * 6) + 1) / 2
@@ -981,8 +994,8 @@ struct MermaidCanvasView: View {
             for node in graph.nodes {
                 guard let rect = layout[node.id]?.rect else { continue }
                 let shape = Path(roundedRect: rect, cornerRadius: 8)
-                context.fill(shape, with: .color(Color.accentColor.opacity(0.16)))
-                context.stroke(shape, with: .color(Color.accentColor.opacity(0.55)), lineWidth: 1)
+                context.fill(shape, with: .color(RoseGlass.deepRose.opacity(0.16)))
+                context.stroke(shape, with: .color(RoseGlass.deepRose.opacity(0.55)), lineWidth: 1)
                 context.draw(
                     Text(node.label).font(.caption).foregroundStyle(.primary),
                     in: rect.insetBy(dx: 6, dy: 6)

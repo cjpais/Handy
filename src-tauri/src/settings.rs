@@ -187,16 +187,32 @@ pub enum OverlayStyle {
     Live,
 }
 
-/// Which process draws the recording HUD. `Webview` is the existing Tauri
-/// overlay. `NativeHud` asks Handy to spawn the Swift `HandyUI` helper.
+/// Desktop and HUD renderer. macOS defaults to the Swift HandyUI helper.
+/// Other platforms use the Tauri webview.
 /// Independent of [`OverlayStyle`]: native HUD readiness never rewrites
 /// `overlay_style` to `none`.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum HudRenderer {
-    #[default]
     Webview,
     NativeHud,
+}
+
+fn default_hud_renderer() -> HudRenderer {
+    #[cfg(target_os = "macos")]
+    {
+        HudRenderer::NativeHud
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        HudRenderer::Webview
+    }
+}
+
+impl Default for HudRenderer {
+    fn default() -> Self {
+        default_hud_renderer()
+    }
 }
 
 /// Which desktop chrome owns Handy's macOS UI. Distinct from headless CLI
@@ -209,9 +225,8 @@ pub enum DesktopUiMode {
 
 /// Resolve the desktop UI mode for this process.
 ///
-/// `LegacyWebview` stays the default until the Phase N5 cutover. Native
-/// desktop activates on macOS when the native HUD is selected and
-/// `--legacy-webview` was not passed.
+/// macOS uses the native desktop by default. An explicit webview setting
+/// or the runtime-only `--legacy-webview` flag selects the legacy UI.
 pub fn desktop_ui_mode_from(hud_renderer: HudRenderer, legacy_webview: bool) -> DesktopUiMode {
     if cfg!(target_os = "macos") && hud_renderer == HudRenderer::NativeHud && !legacy_webview {
         DesktopUiMode::NativeDesktop
@@ -770,8 +785,8 @@ pub struct AppSettings {
     /// `overlay_position` (position `none` → style `None`).
     #[serde(default = "default_overlay_style")]
     pub overlay_style: OverlayStyle,
-    /// HUD renderer. Missing keys deserialize as [`HudRenderer::Webview`].
-    #[serde(default)]
+    /// Desktop and HUD renderer, defaulting to native on macOS.
+    #[serde(default = "default_hud_renderer")]
     pub hud_renderer: HudRenderer,
     /// When true, the settings `WKWebView` is created on first show instead of
     /// at process start. Default false keeps existing startup behavior.
@@ -811,7 +826,7 @@ fn default_model() -> String {
     "".to_string()
 }
 
-const CURRENT_SETTINGS_SCHEMA_VERSION: u32 = 3;
+const CURRENT_SETTINGS_SCHEMA_VERSION: u32 = 4;
 
 fn default_settings_schema_version() -> u32 {
     CURRENT_SETTINGS_SCHEMA_VERSION
@@ -1422,7 +1437,7 @@ pub fn get_default_settings() -> AppSettings {
         language_detection: LanguageDetectionMode::default(),
         language_detection_window_secs: default_language_detection_window_secs(),
         overlay_style: default_overlay_style(),
-        hud_renderer: HudRenderer::Webview,
+        hud_renderer: default_hud_renderer(),
         lazy_main_window: false,
         voice_tts_piper_path: None,
         voice_tts_model_path: None,
@@ -1725,8 +1740,6 @@ fn apply_settings_migrations(
         // transcribe.cpp 0.2 replaced integer registry indices with opaque
         // process-local handles. Clear every old index once.
         settings.transcribe_gpu_device = default_transcribe_gpu_device();
-        settings.settings_schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
-        updated = true;
     }
     if stored_schema_version < 3 {
         // Linux's default clipboard restore delay went from 60ms to 500ms.
@@ -1741,6 +1754,13 @@ fn apply_settings_migrations(
             )
         {
             settings.paste_delay_after_ms = default_paste_delay_after_ms();
+        }
+    }
+    if stored_schema_version < 4 {
+        // Switch existing macOS stores once. Later renderer choices persist.
+        #[cfg(target_os = "macos")]
+        {
+            settings.hud_renderer = HudRenderer::NativeHud;
         }
         settings.settings_schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
         updated = true;
@@ -2303,9 +2323,14 @@ mod tests {
     }
 
     #[test]
-    fn hud_renderer_defaults_to_webview_when_missing() {
+    fn hud_renderer_uses_platform_default_when_missing() {
+        #[cfg(target_os = "macos")]
+        let expected = HudRenderer::NativeHud;
+        #[cfg(not(target_os = "macos"))]
+        let expected = HudRenderer::Webview;
+        assert_eq!(HudRenderer::default(), expected);
         let settings = get_default_settings();
-        assert_eq!(settings.hud_renderer, HudRenderer::Webview);
+        assert_eq!(settings.hud_renderer, expected);
         assert!(!settings.lazy_main_window);
 
         let mut stored = serde_json::to_value(settings).unwrap();
@@ -2313,8 +2338,23 @@ mod tests {
         fields.remove("hud_renderer");
         fields.remove("lazy_main_window");
         let upgraded: AppSettings = serde_json::from_value(stored).unwrap();
-        assert_eq!(upgraded.hud_renderer, HudRenderer::Webview);
+        assert_eq!(upgraded.hud_renderer, expected);
         assert!(!upgraded.lazy_main_window);
+    }
+
+    #[test]
+    fn renderer_migrates_once_from_schema_three() {
+        let mut raw = serde_json::to_value(get_default_settings()).unwrap();
+        raw["settings_schema_version"] = serde_json::json!(3);
+        raw["hud_renderer"] = serde_json::json!("webview");
+        let mut settings: AppSettings = serde_json::from_value(raw.clone()).unwrap();
+        assert!(apply_settings_migrations(&mut settings, &raw));
+        assert_eq!(settings.settings_schema_version, 4);
+        assert_eq!(settings.hud_renderer, HudRenderer::default());
+        raw["settings_schema_version"] = serde_json::json!(4);
+        let mut explicit: AppSettings = serde_json::from_value(raw.clone()).unwrap();
+        apply_settings_migrations(&mut explicit, &raw);
+        assert_eq!(explicit.hud_renderer, HudRenderer::Webview);
     }
 
     #[test]

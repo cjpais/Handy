@@ -85,6 +85,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
     var revision: UInt64
     var generation: UInt64
     var phase: String
+    var recordingBinding: String?
     var profile: String?
     var lang: String?
     var overlayState: String?
@@ -144,6 +145,7 @@ struct UiSnapshot: Codable, Equatable, Sendable {
         case revision
         case generation
         case phase
+        case recordingBinding = "recording_binding"
         case profile
         case lang
         case overlayState = "overlay_state"
@@ -186,6 +188,7 @@ enum UiEvent: Equatable, Sendable {
     case historyChanged
     case noticesChanged
     case voiceUiChanged
+    case modelStateChanged
     case modelDownloadProgress(modelId: String, progress: Float, status: String)
 
     var typeName: String {
@@ -205,6 +208,7 @@ enum UiEvent: Equatable, Sendable {
         case .historyChanged: return "history_changed"
         case .noticesChanged: return "notices_changed"
         case .voiceUiChanged: return "voice_ui_changed"
+        case .modelStateChanged: return "model_state_changed"
         case .modelDownloadProgress: return "model_download_progress"
         }
     }
@@ -306,6 +310,8 @@ extension UiEvent: Codable {
             self = .noticesChanged
         case "voice_ui_changed":
             self = .voiceUiChanged
+        case "model_state_changed":
+            self = .modelStateChanged
         case "model_download_progress":
             self = .modelDownloadProgress(
                 modelId: try container.decode(String.self, forKey: .modelId),
@@ -366,7 +372,7 @@ extension UiEvent: Codable {
         case .openWindow(let id, let target):
             try container.encode(id, forKey: .id)
             try container.encode(target, forKey: .target)
-        case .historyChanged, .noticesChanged, .voiceUiChanged:
+        case .historyChanged, .noticesChanged, .voiceUiChanged, .modelStateChanged:
             break
         case .modelDownloadProgress(let modelId, let progress, let status):
             try container.encode(modelId, forKey: .modelId)
@@ -569,7 +575,11 @@ enum OverlayPlacement: String, Equatable, Sendable {
 
 /// Human-readable overlay titles for `NoticeCode` values from `notices.rs`.
 enum NoticeTitles {
-    static func title(for code: String?) -> String {
+    static func title(for code: String?, language: AppLanguage = .en) -> String {
+        L10n(language: language)(englishTitle(for: code))
+    }
+
+    private static func englishTitle(for code: String?) -> String {
         switch code {
         case "TranscriptionFailed": return "Transcription Failed"
         case "PasteFailed": return "Failed to Paste Text"
@@ -600,6 +610,10 @@ enum NoticeTitles {
 /// Subset of `GET /v1/settings` used by the menu bar, HUD, and native main
 /// window. Extra keys are ignored.
 struct SettingsPayload: Codable, Equatable, Sendable {
+    var appLanguage: String?
+    var debugMode: Bool?
+    var theme: String?
+    var voiceHermesMode: String?
     var selectedModel: String?
     var selectedLanguage: String?
     var postProcessEnabled: Bool?
@@ -630,6 +644,10 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case appProfiles = "app_profiles"
         case overlayPosition = "overlay_position"
         case overlayStyle = "overlay_style"
+        case appLanguage = "app_language"
+        case debugMode = "debug_mode"
+        case theme
+        case voiceHermesMode = "voice_hermes_mode"
         case hudRenderer = "hud_renderer"
         case selectedMicrophone = "selected_microphone"
         case selectedOutputDevice = "selected_output_device"
@@ -782,6 +800,9 @@ struct SettingsPatch: Encodable, Equatable, Sendable {
                 next.overlayPosition = value.stringValue
             case "overlay_style":
                 next.overlayStyle = value.stringValue
+            case "app_language": next.appLanguage = value.stringValue
+            case "theme": next.theme = value.stringValue
+            case "debug_mode": next.debugMode = value.boolValue
             case "hud_renderer":
                 next.hudRenderer = value.stringValue
             case "selected_microphone":

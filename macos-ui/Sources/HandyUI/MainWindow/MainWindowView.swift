@@ -7,21 +7,32 @@ struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
+    private var t: L10n { model.appearance.strings }
+
     var body: some View {
         NavigationSplitView {
             sidebar
         } detail: {
             detail
         }
-        .navigationTitle(model.selectedSection.title)
+        .navigationTitle(t(model.selectedSection.title))
         .sheet(isPresented: $model.showPermissionsOnboarding) {
-            PermissionsOnboardingView(client: client) {
+            PermissionsOnboardingView(client: client, window: model, model: model.onboarding) {
                 model.showPermissionsOnboarding = false
             }
             .interactiveDismissDisabled()
         }
         .background {
-            Button("Settings") {
+            Button(t("Debug")) {
+                Task {
+                    await model.updateSettings(SettingsPatch(["debug_mode": .bool(!model.debugMode)]), client: client)
+                }
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .opacity(0)
+            .accessibilityHidden(true)
+            .frame(width: 0, height: 0)
+            Button(t("Settings")) {
                 model.selectedSection = .general
             }
             .keyboardShortcut(",", modifiers: .command)
@@ -29,6 +40,7 @@ struct MainWindowView: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
         }
+        .handyAppearance(model.appearance)
         .task(id: model.connected) {
             guard model.connected else { return }
             await model.evaluateOnboardingPresentation(client: client)
@@ -37,15 +49,19 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         List(selection: sidebarSelection) {
-            ForEach(MainWindowSection.allCases) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+            ForEach(SidebarGroup.allCases) { group in
+                Section(t(group.rawValue)) {
+                    ForEach(group.sections(debugMode: model.debugMode)) { section in
+                        Label(t(section.title), systemImage: section.systemImage)
+                            .tag(section)
+                    }
+                }
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+        .navigationSplitViewColumnWidth(min: 185, ideal: 214, max: 270)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ConnectionStatusFooter(connected: model.connected)
+            ConnectionStatusFooter(connected: model.connected, modelName: model.selectedModelName)
         }
     }
 
@@ -88,7 +104,7 @@ struct MainWindowView: View {
         case .automation:
             AutomationView(model: model, client: client)
         case .voiceMode:
-            VoiceModeView(client: client)
+            VoiceModeView(client: client, model: model.voice)
         case .advanced:
             AdvancedSettingsView(model: model, client: client)
         case .debug:
@@ -101,13 +117,13 @@ struct MainWindowView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 model.lastError = nil
             }
             .buttonStyle(.plain)
@@ -117,27 +133,30 @@ struct MainWindowView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(RoseGlass.amber.opacity(0.10))
     }
 }
 
 struct ConnectionStatusFooter: View {
     let connected: Bool
+    let modelName: String
+    @Environment(\.strings) private var t
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
                 Circle()
-                    .fill(connected ? Color.green : Color.orange)
+                    .fill(connected ? RoseGlass.moss : RoseGlass.amber)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(connected ? "Handy Connected" : "Handy Offline")
+                    Text(connected ? "Handy" : t("Handy Offline"))
                         .font(.caption.weight(.semibold))
-                    Text("Native macOS UI")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if connected {
+                        Text(modelName.isEmpty ? t("No Model Selected") : modelName)
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -146,6 +165,5 @@ struct ConnectionStatusFooter: View {
         }
         .background(.bar)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(connected ? "Handy connected" : "Handy offline")
     }
 }

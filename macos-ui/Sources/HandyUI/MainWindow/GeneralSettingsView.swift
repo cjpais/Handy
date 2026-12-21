@@ -21,9 +21,9 @@ enum LanguageCatalog {
         return codes
     }
 
-    static func displayName(for code: String) -> String {
-        if code == auto { return "Auto-detect" }
-        if let name = Locale.current.localizedString(forLanguageCode: code), !name.isEmpty {
+    static func displayName(for code: String, language: AppLanguage = .en) -> String {
+        if code == auto { return L10n(language: language)("Auto-detect") }
+        if let name = L10n(language: language).locale.localizedString(forLanguageCode: code), !name.isEmpty {
             return name.prefix(1).uppercased() + name.dropFirst()
         }
         return code.uppercased()
@@ -31,11 +31,24 @@ enum LanguageCatalog {
 }
 
 struct GeneralSettingsView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
     var body: some View {
         Form {
+            Section(t("Interface")) {
+                Picker(t("App Language"), selection: appLanguageBinding) {
+                    Text(t("Auto")).tag("auto")
+                    Text(t("English")).tag("en")
+                    Text(t("Russian")).tag("ru")
+                }
+                Picker(t("Appearance"), selection: themeBinding) {
+                    Text(t("System")).tag("system")
+                    Text(t("Light")).tag("light")
+                    Text(t("Dark")).tag("dark")
+                }
+            }
             shortcutsSection
             audioSection
             languageAndBehaviorSection
@@ -48,12 +61,27 @@ struct GeneralSettingsView: View {
         }
     }
 
+    private var appLanguageBinding: Binding<String> {
+        Binding(get: {
+            let raw = model.settings?.appLanguage?.lowercased() ?? ""
+            return raw.isEmpty || raw == "auto" ? "auto" : AppLanguage.resolve(raw).rawValue
+        }, set: { value in
+            Task { await model.updateSettings(SettingsPatch(["app_language": .string(value)]), client: client) }
+        })
+    }
+
+    private var themeBinding: Binding<String> {
+        Binding(get: { model.appearance.theme }, set: { value in
+            Task { await model.updateSettings(SettingsPatch(["theme": .string(value)]), client: client) }
+        })
+    }
+
     // MARK: - Shortcuts
 
     private var shortcutsSection: some View {
         Section {
             if model.shortcutBindings.isEmpty {
-                Text("Shortcuts appear once Handy connects.")
+                Text(t("Shortcuts appear once Handy connects."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -62,9 +90,9 @@ struct GeneralSettingsView: View {
                 }
             }
         } header: {
-            Text("Shortcuts")
+            Text(t("Shortcuts"))
         } footer: {
-            Text("Global shortcuts are suspended while you record a new key combination.")
+            Text(t("Global shortcuts are suspended while you record a new key combination."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -85,54 +113,61 @@ struct GeneralSettingsView: View {
 
     private var audioSection: some View {
         Section {
-            Picker("Microphone", selection: microphoneBinding) {
+            Picker(t("Microphone"), selection: microphoneBinding) {
                 ForEach(microphoneOptions) { device in
-                    Text(device.name).tag(device.index)
+                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
             .pickerStyle(.menu)
 
-            Picker("Output Device", selection: outputDeviceBinding) {
+            LabeledContent(t("Input Level")) {
+                ProgressView(value: Double(min(1, max(0, model.hud.micRMS * 3.4))))
+                    .progressViewStyle(.linear)
+                    .frame(maxWidth: 180)
+                    .accessibilityLabel(t("Input Level"))
+            }
+
+            Picker(t("Output Device"), selection: outputDeviceBinding) {
                 ForEach(outputDeviceOptions) { device in
-                    Text(device.name).tag(device.index)
+                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
             .pickerStyle(.menu)
 
-            Picker("Clamshell Microphone", selection: clamshellMicrophoneBinding) {
+            Picker(t("Clamshell Microphone"), selection: clamshellMicrophoneBinding) {
                 ForEach(microphoneOptions) { device in
-                    Text(device.name).tag(device.index)
+                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
                 }
             }
             .pickerStyle(.menu)
 
             toggleRow(
-                "Always-On Microphone",
+                t("Always-On Microphone"),
                 key: "always_on_microphone",
                 value: model.settings?.alwaysOnMicrophone ?? false
             )
             toggleRow(
-                "Mute While Recording",
+                t("Mute While Recording"),
                 key: "mute_while_recording",
                 value: model.settings?.muteWhileRecording ?? false
             )
 
             HStack {
                 toggleRow(
-                    "Audio Feedback",
+                    t("Audio Feedback"),
                     key: "audio_feedback",
                     value: model.settings?.audioFeedback ?? false
                 )
                 Spacer()
-                Button("Test Sound") {
+                Button(t("Test Sound")) {
                     Task { await model.playTestSound(client: client) }
                 }
                 .controlSize(.small)
             }
         } header: {
-            Text("Audio")
+            Text(t("Audio"))
         } footer: {
-            Text("Clamshell microphone is used when the lid is closed.")
+            Text(t("Clamshell microphone is used when the lid is closed."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -155,7 +190,7 @@ struct GeneralSettingsView: View {
     private func deviceOptions(_ devices: [AudioDeviceInfo]?, selected: String) -> [AudioDeviceInfo] {
         var options = devices ?? []
         if !options.contains(where: { $0.index == "default" }) {
-            options.insert(AudioDeviceInfo(index: "default", name: "Default", isDefault: true), at: 0)
+            options.insert(AudioDeviceInfo(index: "default", name: t("Default"), isDefault: true), at: 0)
         }
         if selected != "default", !options.contains(where: { $0.index == selected }) {
             options.append(AudioDeviceInfo(index: selected, name: selected, isDefault: false))
@@ -199,38 +234,38 @@ struct GeneralSettingsView: View {
 
     private var languageAndBehaviorSection: some View {
         Section {
-            Picker("Language", selection: languageBinding) {
+            Picker(t("Language"), selection: languageBinding) {
                 ForEach(LanguageCatalog.options(including: model.settings?.selectedLanguage), id: \.self) { code in
-                    Text(LanguageCatalog.displayName(for: code)).tag(code)
+                    Text(LanguageCatalog.displayName(for: code, language: t.language)).tag(code)
                 }
             }
             .pickerStyle(.menu)
 
             toggleRow(
-                "Translate to English",
+                t("Translate to English"),
                 key: "translate_to_english",
                 value: model.settings?.translateToEnglish ?? false
             )
-            Toggle("Push-to-Talk", isOn: pushToTalkBinding)
+            Toggle(t("Push-to-Talk"), isOn: pushToTalkBinding)
             toggleRow(
-                "Auto-Submit",
+                t("Auto-Submit"),
                 key: "auto_submit",
                 value: model.settings?.autoSubmit ?? false
             )
             toggleRow(
-                "Start Hidden",
+                t("Start Hidden"),
                 key: "start_hidden",
                 value: model.settings?.startHidden ?? false
             )
             toggleRow(
-                "Launch at Login",
+                t("Launch at Login"),
                 key: "autostart_enabled",
                 value: model.settings?.autostartEnabled ?? false
             )
         } header: {
-            Text("Language & Behavior")
+            Text(t("Language & Behavior"))
         } footer: {
-            Text("Push-to-talk holds the shortcut to record; off uses toggle activation.")
+            Text(t("Push-to-talk holds the shortcut to record; off uses toggle activation."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -268,34 +303,34 @@ struct GeneralSettingsView: View {
 
     private var hudAndOverlaySection: some View {
         Section {
-            Picker("HUD Renderer", selection: hudRendererBinding) {
-                Text("Native macOS HUD").tag("native_hud")
-                Text("WebView Overlay").tag("webview")
+            Picker(t("HUD Renderer"), selection: hudRendererBinding) {
+                Text(t("Native macOS HUD")).tag("native_hud")
+                Text(t("WebView Overlay")).tag("webview")
             }
             .pickerStyle(.menu)
 
-            Picker("Overlay Style", selection: overlayStyleBinding) {
-                Text("Live").tag("live")
-                Text("Compact").tag("minimal")
-                Text("None").tag("none")
+            Picker(t("Overlay Style"), selection: overlayStyleBinding) {
+                Text(t("Live")).tag("live")
+                Text(t("Compact")).tag("minimal")
+                Text(t("None")).tag("none")
             }
             .pickerStyle(.menu)
 
-            Picker("Overlay Position", selection: overlayPositionBinding) {
-                Text("Top").tag("top")
-                Text("Bottom").tag("bottom")
+            Picker(t("Overlay Position"), selection: overlayPositionBinding) {
+                Text(t("Top")).tag("top")
+                Text(t("Bottom")).tag("bottom")
             }
             .pickerStyle(.menu)
 
             toggleRow(
-                "Lazy Main Window",
+                t("Lazy Main Window"),
                 key: "lazy_main_window",
                 value: model.settings?.lazyMainWindow ?? false
             )
         } header: {
-            Text("HUD & Overlay")
+            Text(t("HUD & Overlay"))
         } footer: {
-            Text("The overlay sits under the menu bar or at the bottom of the screen on external displays.")
+            Text(t("The overlay sits under the menu bar or at the bottom of the screen on external displays."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -303,7 +338,7 @@ struct GeneralSettingsView: View {
 
     private var hudRendererBinding: Binding<String> {
         Binding(
-            get: { model.settings?.hudRenderer == "native_hud" ? "native_hud" : "webview" },
+            get: { model.settings?.hudRenderer == "webview" ? "webview" : "native_hud" },
             set: { value in
                 Task {
                     await model.updateSettings(
@@ -364,6 +399,7 @@ struct GeneralSettingsView: View {
 }
 
 private struct ShortcutBindingRow: View {
+    @Environment(\.strings) private var t
     let binding: ShortcutBindingInfo
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
@@ -371,30 +407,22 @@ private struct ShortcutBindingRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(binding.name)
+                Text(t(binding.name))
                     .font(.body.weight(.medium))
                 if !binding.description.isEmpty {
-                    Text(binding.description)
+                    Text(t(binding.description))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)
-            Text(ShortcutKeyFormatter.displayName(for: binding.currentBinding))
-                .font(.callout.monospaced())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                )
-            Button("Record") {
+            KeycapBadge(binding: binding.currentBinding)
+            Button(t("Record")) {
                 model.presentShortcutRecorder(for: binding)
             }
             .controlSize(.small)
-            Button("Reset") {
+            Button(t("Reset")) {
                 Task { await model.resetShortcut(id: binding.id, client: client) }
             }
             .controlSize(.small)
@@ -405,6 +433,7 @@ private struct ShortcutBindingRow: View {
 }
 
 struct ShortcutRecorderSheet: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -413,14 +442,16 @@ struct ShortcutRecorderSheet: View {
             Image(systemName: "keyboard")
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(.secondary)
-            Text("Record Shortcut")
+            Text(t("Record Shortcut"))
                 .font(.headline)
             if let binding = model.recordingShortcut {
-                Text(binding.name)
+                Text(t(binding.name))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Text(model.shortcutCapturePreview.isEmpty ? "Press a key combination…" : model.shortcutCapturePreview)
+            Text(model.needsShortcutModifier
+                 ? t("Add a modifier key")
+                 : ShortcutKeyFormatter.captureLabel(model.shortcutCapturePreview, language: t.language))
                 .font(.title3.monospaced())
                 .frame(minWidth: 220, minHeight: 44)
                 .background(
@@ -428,18 +459,18 @@ struct ShortcutRecorderSheet: View {
                         .fill(Color.primary.opacity(0.06))
                 )
             if let error = model.shortcutCaptureError, !error.isEmpty {
-                Text(error)
+                Text(t(error))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RoseGlass.amber)
                     .multilineTextAlignment(.center)
             }
-            Text("Press Escape to cancel. Existing shortcuts are suspended while recording.")
+            Text(t("Press Escape to cancel. Existing shortcuts are suspended while recording."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button(t("Cancel")) {
                     Task { await model.cancelShortcutRecording(client: client) }
                 }
                 .keyboardShortcut(.cancelAction)

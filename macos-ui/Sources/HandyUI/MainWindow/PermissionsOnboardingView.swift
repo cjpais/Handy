@@ -1,21 +1,20 @@
 import SwiftUI
 
-/// Local state for the permissions sheet. Avoids SwiftUI `@State` macros so
-/// Command Line Tools builds keep working.
 @MainActor
 @Observable
 final class PermissionsOnboardingModel {
     var status: PermissionsStatus?
     var lastError: String?
     var busy = false
-    var finishing = false
+    var choosingModel = false
 
-    func refresh(client: ControlApiClient) async {
+    private func refresh(client: ControlApiClient) async {
         do {
             status = try await client.getPermissions()
             lastError = nil
         } catch {
-            lastError = MainWindowModel.errorMessage(error)
+            status = nil
+            lastError = "Could not read permission status."
         }
     }
 
@@ -24,11 +23,10 @@ final class PermissionsOnboardingModel {
         defer { busy = false }
         do {
             status = try await client.requestPermission(kind: kind)
-            lastError = nil
+            await refresh(client: client)
         } catch {
-            lastError = MainWindowModel.errorMessage(error)
+            lastError = "Could not request permission. Try opening System Settings."
         }
-        await refresh(client: client)
     }
 
     func openSettings(kind: String, client: ControlApiClient) async {
@@ -38,135 +36,207 @@ final class PermissionsOnboardingModel {
             _ = try await client.openPermissionSettings(kind: kind)
             lastError = nil
         } catch {
-            lastError = MainWindowModel.errorMessage(error)
+            lastError = "Could not open System Settings."
         }
     }
 
-    func finish(client: ControlApiClient) async -> Bool {
-        finishing = true
-        defer { finishing = false }
+    private func loadModels(window: MainWindowModel, client: ControlApiClient) async throws {
+        try await window.loadCatalog(client: client)
+        try await window.coordinator.read { try await client.getSettings() }
+        // A concurrent refresh may already have supplied a newer snapshot.
+        guard window.settings != nil else { throw ControlApiError.invalidResponse }
+    }
+
+    func recheck(window: MainWindowModel, client: ControlApiClient) async {
+        busy = true
+        defer { busy = false }
         await refresh(client: client)
-        guard let status else {
-            lastError = "Could not read permission status."
-            return false
+        guard status != nil else { return }
+        do {
+            try await loadModels(window: window, client: client)
+        } catch {
+            lastError = "Could not load the speech models. Please try again."
         }
-        if !status.microphoneAuthorized {
-            lastError = "Microphone access is still \(status.microphone.replacingOccurrences(of: "_", with: " "))."
-            return false
-        }
-        if !status.accessibility {
-            lastError = "Accessibility access is still required for shortcuts and paste."
+    }
+
+    func advance(window: MainWindowModel, client: ControlApiClient) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        await refresh(client: client)
+        guard let status else { return false }
+        guard status.isReady else {
+            choosingModel = false
+            lastError = status.microphoneAuthorized
+                ? "Accessibility access is still required for shortcuts and paste."
+                : "Microphone access is required."
             return false
         }
         do {
-            _ = try await client.completeOnboarding()
-            lastError = nil
-            return true
+            try await loadModels(window: window, client: client)
         } catch {
-            lastError = MainWindowModel.errorMessage(error)
+            lastError = "Could not load the speech models. Please try again."
             return false
+        }
+        return await finishIfReady(window: window) { try await client.completeOnboarding() }
+    }
+
+    func finishIfReady(
+        window: MainWindowModel,
+        complete: () async throws -> CompleteOnboardingResponse
+    ) async -> Bool {
+        guard status?.isReady == true else { return false }
+        guard window.hasSelectedDownload else {
+            choosingModel = true
+            return false
+        }
+        guard let result = try? await complete(), result.ok, result.onboardingCompleted != false else {
+            lastError = "Could not finish setup. Please try again."
+            return false
+        }
+        return true
+    }
+
+    func choose(_ entry: ModelInfo, window: MainWindowModel, client: ControlApiClient) async {
+        busy = true
+        defer { busy = false }
+        lastError = nil
+        if entry.isDownloaded {
+            if !(await window.selectModel(entry, client: client)) {
+                lastError = "Could not select this speech model."
+            }
+        } else if !(await window.downloadModel(entry, client: client)) {
+            lastError = "The model download failed. Please try again."
         }
     }
 }
 
-/// Apple HIG permissions onboarding: live Microphone and Accessibility status,
-/// Grant / Open System Settings / Recheck, then Continue to finish setup.
 struct PermissionsOnboardingView: View {
-    let client: ControlApiClient
-    var onComplete: () -> Void
-    @Bindable var model: PermissionsOnboardingModel
-
+    @Environment(\.strings) private var t
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    init(
-        client: ControlApiClient,
-        onComplete: @escaping () -> Void,
-        model: PermissionsOnboardingModel = PermissionsOnboardingModel()
-    ) {
-        self.client = client
-        self.onComplete = onComplete
-        self.model = model
-    }
+    let client: ControlApiClient
+    @Bindable var window: MainWindowModel
+    @Bindable var model: PermissionsOnboardingModel
+    var onComplete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            header
-            permissionCard(
-                title: "Microphone",
-                systemImage: "mic.fill",
-                statusText: microphoneStatusText,
-                granted: model.status?.microphoneAuthorized == true,
-                kind: "microphone"
-            )
-            permissionCard(
-                title: "Accessibility",
-                systemImage: "accessibility",
-                statusText: accessibilityStatusText,
-                granted: model.status?.accessibility == true,
-                kind: "accessibility"
-            )
-            if let error = model.lastError, !error.isEmpty {
-                Text(error)
+        VStack(alignment: .leading, spacing: 16) {
+            if model.choosingModel {
+                modelPicker
+            } else {
+                permissions
+            }
+            if let error = model.lastError {
+                Text(t(error))
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RoseGlass.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button("Recheck") {
-                    Task { await model.refresh(client: client) }
+                Button(t("Recheck")) {
+                    Task { await model.recheck(window: window, client: client) }
                 }
-                .disabled(model.busy || model.finishing)
                 Spacer()
-                Button(model.finishing ? "Finishing…" : continueTitle) {
+                if model.busy { ProgressView().controlSize(.small) }
+                Button(window.hasSelectedDownload || model.choosingModel ? t("Finish Setup") : t("Continue")) {
                     Task {
-                        if await model.finish(client: client) {
-                            onComplete()
-                        }
+                        if await model.advance(window: window, client: client) { onComplete() }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.finishing)
+                .disabled(model.choosingModel && !window.hasSelectedDownload)
             }
         }
+        .disabled(model.busy)
         .padding(24)
-        .frame(minWidth: 440, idealWidth: 480)
+        .frame(width: 540)
         .menuBarGlass(reduceTransparency: reduceTransparency)
         .task {
-            await model.refresh(client: client)
+            model.choosingModel = false
+            await model.recheck(window: window, client: client)
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Finish Setup")
-                .font(.title2.weight(.semibold))
-            Text("Handy needs Microphone access to hear you and Accessibility access to paste dictation and run global shortcuts.")
+    private var permissions: some View {
+        Group {
+            Text(t("Permissions")).font(.title2.weight(.semibold))
+            Text(t("Handy needs Microphone access to hear you and Accessibility access to paste dictation and run global shortcuts."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            permissionCard(
+                title: t("Microphone"), systemImage: "mic.fill", statusText: microphoneStatusText,
+                granted: model.status?.microphoneAuthorized == true, kind: "microphone"
+            )
+            permissionCard(
+                title: t("Accessibility"), systemImage: "accessibility", statusText: accessibilityStatusText,
+                granted: model.status?.accessibility == true, kind: "accessibility"
+            )
         }
+    }
+
+    private var modelPicker: some View {
+        Group {
+            Text(t("Choose a Speech Model")).font(.title2.weight(.semibold))
+            Text(t("Download a model and select it to start dictating."))
+                .font(.callout).foregroundStyle(.secondary)
+            if window.models.isEmpty {
+                Text(t("No Models Available")).foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(window.models.sorted { $0.isRecommended && !$1.isRecommended }) { entry in
+                        modelRow(entry)
+                    }
+                }
+            }
+            .frame(height: 286)
+        }
+    }
+
+    private func modelRow(_ entry: ModelInfo) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.name).font(.headline)
+                    HStack {
+                        if entry.isRecommended { RosePillChip(text: t("Recommended")) }
+                        Text(t.size(entry.sizeMb)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if entry.isDownloaded && window.selectedModelId == entry.id {
+                    Label(t("Selected"), systemImage: "checkmark.circle.fill").foregroundStyle(RoseGlass.moss)
+                } else if let progress = window.downloadState(for: entry) {
+                    Text(Double(progress.progress), format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                } else {
+                    Button(entry.isDownloaded ? t("Select") : t("Download")) {
+                        Task { await model.choose(entry, window: window, client: client) }
+                    }
+                }
+            }
+            if let progress = window.downloadState(for: entry) {
+                ProgressView(value: Double(progress.progress)).accessibilityLabel(t("Downloading…"))
+            }
+        }
+        .padding(12)
+        .modifier(RoseGlassCard())
     }
 
     private var microphoneStatusText: String {
         switch model.status?.microphone {
-        case "authorized": return "Authorized"
-        case "denied": return "Denied"
-        case "restricted": return "Restricted"
-        case "not_determined": return "Not Determined"
-        case let value? where !value.isEmpty:
-            return value.replacingOccurrences(of: "_", with: " ").capitalized
+        case "authorized": return t("Authorized")
+        case "denied": return t("Denied")
+        case "restricted": return t("Restricted")
+        case "not_determined": return t("Not Determined")
         default:
-            return "Checking…"
+            return t("Checking…")
         }
     }
 
     private var accessibilityStatusText: String {
-        guard let status = model.status else { return "Checking…" }
-        return status.accessibility ? "Granted" : "Required"
-    }
-
-    private var continueTitle: String {
-        model.status?.onboardingCompleted == true ? "Continue" : "Finish Setup"
+        guard let status = model.status else { return t("Checking…") }
+        return status.accessibility ? t("Granted") : t("Required")
     }
 
     private func permissionCard(
@@ -180,7 +250,7 @@ struct PermissionsOnboardingView: View {
             HStack(spacing: 10) {
                 Image(systemName: systemImage)
                     .font(.title3)
-                    .foregroundStyle(granted ? Color.green : Color.orange)
+                    .foregroundStyle(granted ? RoseGlass.moss : RoseGlass.amber)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -191,21 +261,16 @@ struct PermissionsOnboardingView: View {
                 }
                 Spacer()
                 Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                    .foregroundStyle(granted ? Color.green : Color.orange)
+                    .foregroundStyle(granted ? RoseGlass.moss : RoseGlass.amber)
             }
             HStack(spacing: 8) {
-                Button("Grant") {
+                Button(t("Grant")) {
                     Task { await model.grant(kind: kind, client: client) }
                 }
-                .disabled(granted || model.busy)
-                Button("Open System Settings") {
+                .disabled(granted)
+                Button(t("Open System Settings")) {
                     Task { await model.openSettings(kind: kind, client: client) }
                 }
-                .disabled(model.busy)
-                Button("Recheck") {
-                    Task { await model.refresh(client: client) }
-                }
-                .disabled(model.busy)
             }
             .controlSize(.small)
         }

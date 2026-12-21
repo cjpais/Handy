@@ -4,11 +4,18 @@ import SwiftUI
 @MainActor
 @Observable
 final class MenuBarModel {
+    let window: MainWindowModel
+    var appearance: AppAppearance { window.appearance }
+    var settings: SettingsPayload? { window.settings }
+
+    init(window: MainWindowModel) {
+        self.window = window
+    }
+
     var status: StatusResponse?
     var models: [ModelInfo] = []
     var profiles: [AppProfile] = []
     var history: [HistoryEntry] = []
-    var settings: SettingsPayload?
     var activeApp: ActiveAppResponse?
     var lastError: String?
     var fetchesEnabled = true
@@ -21,6 +28,15 @@ final class MenuBarModel {
 
     var postProcessEnabled: Bool {
         settings?.postProcessEnabled ?? status?.postProcessEnabled ?? false
+    }
+
+    var dictationBinding: String {
+        let hud = window.hud
+        if hud.statusIsRecording { return hud.snapshot.recordingBinding ?? "transcribe" }
+        let processed = "transcribe_with_post_process"
+        let shortcut = settings?.bindings?[processed]?.currentBinding ?? ""
+        return postProcessEnabled && !shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? processed : "transcribe"
     }
 
     var activeProfileName: String? {
@@ -50,18 +66,16 @@ final class MenuBarModel {
             async let models = client.getModels()
             async let profiles = client.getProfiles()
             async let history = client.getHistory(limit: 8)
-            async let settings = client.getSettings()
             async let activeApp = client.getActiveApp()
             self.status = try await status
             self.models = try await models
             self.profiles = try await profiles
             self.history = try await history.entries
-            self.settings = try await settings
             self.activeApp = try await activeApp
             lastError = nil
             lastRefreshAt = Date()
         } catch {
-            lastError = String(describing: error)
+            lastError = MainWindowModel.errorMessage(error)
         }
     }
 }
@@ -73,144 +87,139 @@ struct MenuBarView: View {
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    private var t: L10n { menu.appearance.strings }
+
     var body: some View {
-        HudGlassContainer(enabled: !reduceTransparency) {
-            VStack(alignment: .leading, spacing: 10) {
-                statusRow
-                if let error = menu.lastError, !error.isEmpty {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: HudGlass.menuButtonRadius, style: .continuous)
-                                .fill(Color.orange.opacity(0.12))
-                        )
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Circle().fill(hud.connected ? RoseGlass.moss : RoseGlass.amber)
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel(hud.connected ? t("Connected") : t("Offline"))
+                Text("Handy").font(.headline)
+                if let phase = hud.menuPhaseLabel {
+                    Text(phase).font(.caption).foregroundStyle(.secondary)
                 }
-
-                HStack(spacing: 8) {
-                    Button(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation") {
-                        Task {
-                            _ = try? await client.toggleDictation(postProcess: menu.postProcessEnabled)
-                            await menu.refresh(client: client)
-                        }
+                Spacer(minLength: 0)
+                if let profile = hud.snapshot.profile ?? menu.activeProfileName, !profile.isEmpty {
+                    RosePillChip(text: profile)
+                }
+            }
+            if let error = menu.lastError {
+                Text(t(error)).font(.caption).foregroundStyle(RoseGlass.amber).lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                tile(voice: false)
+                tile(voice: true)
+            }
+            .disabled(!hud.connected)
+            VStack(spacing: 7) {
+                Picker(t("Model"), selection: modelBinding) {
+                    if !menu.models.contains(where: { $0.isDownloaded && $0.id == menu.selectedModelId }) {
+                        Text(t("No Model Selected")).tag(menu.selectedModelId)
                     }
-                    .buttonStyle(MenuBarHoverButtonStyle())
-                    .disabled(!hud.connected)
-                    .help(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation")
-                    Button(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode") {
-                        Task {
-                            if hud.snapshot.voiceActive {
-                                _ = try? await client.stopConversation()
-                            } else {
-                                _ = try? await client.startConversation()
-                            }
-                            await menu.refresh(client: client)
-                        }
+                    ForEach(menu.models.filter(\.isDownloaded)) { model in
+                        Text(model.name).tag(model.id)
                     }
-                    .buttonStyle(MenuBarHoverButtonStyle())
-                    .disabled(!hud.connected)
-                    .help(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode")
                 }
-
-                if !menu.models.isEmpty {
-                    Picker("Model", selection: modelBinding) {
-                        ForEach(menu.models.filter(\.isDownloaded)) { model in
-                            Text(model.name).tag(model.id)
-                        }
-                    }
-                    .font(.subheadline)
-                    .disabled(!hud.connected)
-                }
-
-                if let profile = hud.snapshot.profile ?? menu.activeProfileName {
-                    Text(profile)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                }
-
-                Toggle("Post-processing", isOn: postProcessBinding)
-                    .font(.subheadline)
-                    .disabled(!hud.connected)
-
                 Divider()
-                if menu.history.isEmpty {
-                    Text("No recent dictations")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else {
-                    ForEach(menu.history.prefix(8)) { entry in
-                        Button {
-                            copy(entry)
-                        } label: {
+                Toggle(t("Post-Processing"), isOn: postProcessBinding).toggleStyle(.switch)
+            }
+            .controlSize(.small).font(.subheadline)
+            .padding(10)
+            .modifier(RoseGlassCard())
+            .disabled(!hud.connected)
+            Text(t("Recent Dictations")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if menu.history.isEmpty {
+                Text(t("No recent dictations")).font(.caption).foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 1) {
+                    ForEach(menu.history.prefix(5)) { entry in
+                        Button { copy(entry) } label: {
                             HStack {
-                                Text(historyLabel(entry))
-                                    .font(.subheadline)
-                                    .lineLimit(1)
-                                Spacer()
+                                Text(historyLabel(entry)).lineLimit(1)
+                                Spacer(minLength: 4)
                                 if menu.copiedHistoryId == entry.id {
-                                    Text("Copied")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.secondary)
+                                    RosePillChip(text: t("Copied"), color: RoseGlass.moss)
+                                } else if entry.timestamp > 0 {
+                                    Text(Date(timeIntervalSince1970: Double(entry.timestamp)), style: .relative)
+                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
                         }
-                        .buttonStyle(MenuBarHoverButtonStyle(fillOpacity: 0.06))
-                        .help("Copy dictation")
-                        .accessibilityLabel("Copy dictation, \(historyLabel(entry))")
+                        .buttonStyle(MenuBarHoverButtonStyle())
+                        .help(t("Copy dictation"))
+                        .accessibilityLabel(t("Copy dictation") + ", " + historyLabel(entry))
                     }
                 }
-
-                Divider()
-                HStack {
-                    Button("Open Settings") {
-                        openWindow(target: "settings")
-                    }
-                    .buttonStyle(MenuBarHoverButtonStyle())
-                    .help("Open Settings")
-                    Spacer()
-                    Button("Open Voice Canvas") {
-                        openWindow(target: "voice-canvas")
-                    }
-                    .buttonStyle(MenuBarHoverButtonStyle())
-                    .help("Open Voice Canvas")
-                }
-
-                Divider()
-                Button("Quit Handy") {
-                    Task { await quitHandy() }
-                }
-                .buttonStyle(MenuBarHoverButtonStyle())
-                .help("Quit Handy")
             }
+            Divider()
+            HStack(spacing: 4) {
+                Button { openWindow(target: "voice-canvas") } label: {
+                    Label(t("Voice Canvas"), systemImage: "waveform")
+                }
+                Spacer()
+                Button { openWindow(target: "settings") } label: {
+                    Label(t("Settings"), systemImage: "gearshape").labelStyle(.iconOnly)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .help(t("Settings") + "  ⌘,")
+                Button { Task { await quitHandy() } } label: {
+                    Label(t("Quit Handy"), systemImage: "power").labelStyle(.iconOnly)
+                }
+                .help(t("Quit Handy"))
+            }
+            .buttonStyle(MenuBarHoverButtonStyle())
         }
-        .padding(12)
-        .frame(width: 300)
+        .padding(13)
+        .frame(width: 320)
         .menuBarGlass(reduceTransparency: reduceTransparency)
-        .task {
-            await menu.refreshIfStale(client: client)
-        }
+        .handyAppearance(menu.appearance)
+        .task { await menu.refreshIfStale(client: client) }
     }
 
-    private var statusRow: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(hud.connected ? Color.green : Color.orange)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-            Text(hud.connected ? "Handy connected" : "Handy offline")
-                .font(.subheadline.weight(.semibold))
-            Spacer()
-            if let phase = hud.menuPhaseLabel {
-                Text(phase)
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
+    private func tile(voice: Bool) -> some View {
+        let active = voice ? hud.snapshot.voiceActive : hud.statusIsRecording
+        let color = voice ? RoseGlass.cyan : RoseGlass.rose
+        let key = voice ? "voice_mode" : menu.dictationBinding
+        let title = voice ? t("Voice Mode") : t("Dictate")
+        return Button {
+            Task {
+                do {
+                    if voice {
+                        if active { _ = try await client.stopConversation() }
+                        else { _ = try await client.startConversation() }
+                    } else {
+                        _ = try await client.toggleDictation(binding: key)
+                    }
+                    await menu.refresh(client: client)
+                } catch {
+                    menu.lastError = MainWindowModel.errorMessage(error)
+                }
             }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Image(systemName: active ? "stop.circle.fill" : (voice ? "waveform.circle.fill" : "mic.circle.fill"))
+                        .font(.title2).foregroundStyle(color)
+                    Spacer(minLength: 2)
+                    KeycapBadge(binding: menu.settings?.bindings?[key]?.currentBinding ?? "")
+                }
+                Text(active ? t("Stop") : title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Text(voice ? "Hermes · " + t.mode(menu.settings?.voiceHermesMode ?? "hybrid") : titleForDictation)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(RoseGlassCard(tint: color, strength: active ? 0.30 : 0.09))
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .help(active ? t("Stop") + " · " + title : title)
+    }
+
+    private var titleForDictation: String {
+        hud.statusIsRecording ? t("Recording") : LanguageCatalog.displayName(
+            for: menu.settings?.selectedLanguage ?? "auto", language: t.language
+        )
     }
 
     private func openWindow(target: String) {
@@ -227,7 +236,7 @@ struct MenuBarView: View {
             menu.lastError = nil
         } catch {
             if hud.connected {
-                menu.lastError = String(describing: error)
+                menu.lastError = MainWindowModel.errorMessage(error)
             } else {
                 NSApp.terminate(nil)
             }
@@ -239,7 +248,8 @@ struct MenuBarView: View {
             get: { menu.selectedModelId },
             set: { modelId in
                 Task {
-                    _ = try? await client.selectModel(modelId)
+                    guard let model = menu.models.first(where: { $0.id == modelId }) else { return }
+                    await menu.window.selectModel(model, client: client)
                     await menu.refresh(client: client)
                 }
             }
@@ -251,8 +261,13 @@ struct MenuBarView: View {
             get: { menu.postProcessEnabled },
             set: { enabled in
                 Task {
-                    _ = try? await client.patchPostProcessEnabled(enabled)
-                    await menu.refresh(client: client)
+                    do {
+                        try await menu.window.coordinator.write(optimistic: SettingsPatch(postProcessEnabled: enabled)) { _ in
+                            try await client.patchPostProcessEnabled(enabled)
+                        }
+                    } catch {
+                        menu.lastError = MainWindowModel.errorMessage(error)
+                    }
                 }
             }
         )
@@ -260,7 +275,7 @@ struct MenuBarView: View {
 
     private func historyLabel(_ entry: HistoryEntry) -> String {
         let text = entry.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return entry.title.isEmpty ? "Untitled" : entry.title }
+        if text.isEmpty { return entry.title.isEmpty ? t("Untitled") : entry.title }
         if text.count <= 42 { return text }
         return String(text.prefix(41)) + "…"
     }

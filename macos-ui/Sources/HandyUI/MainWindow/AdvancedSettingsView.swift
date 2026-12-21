@@ -9,27 +9,36 @@ final class AdvancedState {
     var lastError: String?
     var historyLimitDraft = ""
     var controlApiPortDraft = ""
+    private var settingsSequence: UInt64 = 0
 
     func refresh(client: ControlApiClient) async {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
             let loaded = try await client.getPhaseN3Settings()
+            guard sequence == settingsSequence else { return }
             settings = loaded
             historyLimitDraft = String(loaded.historyLimit)
             controlApiPortDraft = String(loaded.controlApiPort)
             lastError = nil
         } catch {
+            guard sequence == settingsSequence else { return }
             lastError = MainWindowModel.errorMessage(error)
         }
     }
 
     @discardableResult
     func patch(_ fields: [String: PhaseN3JSONValue], client: ControlApiClient) async -> PhaseN3Settings? {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
             let updated = try await client.patchPhaseN3Settings(PhaseN3SettingsPatch(fields))
+            guard sequence == settingsSequence else { return settings }
             settings = updated
             lastError = nil
             return updated
         } catch {
+            guard sequence == settingsSequence else { return nil }
             lastError = MainWindowModel.errorMessage(error)
             return nil
         }
@@ -59,6 +68,7 @@ final class AdvancedState {
 }
 
 struct AdvancedSettingsView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: AdvancedState
@@ -97,12 +107,12 @@ struct AdvancedSettingsView: View {
     private var audioSection: some View {
         Section {
             toggleRow(
-                "Voice Activity Detection",
+                t("Voice Activity Detection"),
                 key: "vad_enabled",
                 value: state.settings?.vadEnabled ?? true
             )
             Picker(
-                "VAD Backend",
+                t("VAD Backend"),
                 selection: pickerBinding(
                     key: "vad_backend",
                     current: state.settings?.vadBackend ?? "silero"
@@ -113,34 +123,34 @@ struct AdvancedSettingsView: View {
             }
             .pickerStyle(.menu)
             toggleRow(
-                "Long-Form Chunking",
+                t("Long-Form Chunking"),
                 key: "long_form_chunking",
                 value: state.settings?.longFormChunking ?? true
             )
             toggleRow(
-                "Lazy Stream Close",
+                t("Lazy Stream Close"),
                 key: "lazy_stream_close",
                 value: state.settings?.lazyStreamClose ?? false
             )
             toggleRow(
-                "AirPods Mode",
+                t("AirPods Mode"),
                 key: "airpods_mode",
                 value: state.settings?.airpodsMode ?? false
             )
             toggleRow(
-                "Filler Word Removal",
+                t("Filler Word Removal"),
                 key: "filler_word_removal_enabled",
                 value: state.settings?.fillerWordRemovalEnabled ?? true
             )
             toggleRow(
-                "Append Trailing Space",
+                t("Append Trailing Space"),
                 key: "append_trailing_space",
                 value: state.settings?.appendTrailingSpace ?? false
             )
         } header: {
-            Text("Transcription & Audio")
+            Text(t("Transcription & Audio"))
         } footer: {
-            Text("AirPods Mode moves a Bluetooth headset to this Mac while recording. Long-form chunking decodes long audio in chunks cut at pauses.")
+            Text(t("AirPods Mode moves a Bluetooth headset to this Mac while recording. Long-form chunking decodes long audio in chunks cut at pauses."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -151,31 +161,31 @@ struct AdvancedSettingsView: View {
     private var clipboardSection: some View {
         Section {
             Picker(
-                "Clipboard Handling",
+                t("Clipboard Handling"),
                 selection: pickerBinding(
                     key: "clipboard_handling",
                     current: state.settings?.clipboardHandling ?? "dont_modify"
                 )
             ) {
-                Text("Don't Modify").tag("dont_modify")
-                Text("Copy to Clipboard").tag("copy_to_clipboard")
-                Text("Copy on Failure").tag("copy_on_failure")
+                Text(t("Don't Modify")).tag("dont_modify")
+                Text(t("Copy to Clipboard")).tag("copy_to_clipboard")
+                Text(t("Copy on Failure")).tag("copy_on_failure")
             }
             .pickerStyle(.menu)
 
-            Picker("Paste Method", selection: pasteMethodBinding) {
+            Picker(t("Paste Method"), selection: pasteMethodBinding) {
                 Text("Ctrl+V").tag("ctrl_v")
-                Text("Direct").tag("direct")
-                Text("None").tag("none")
+                Text(t("Direct")).tag("direct")
+                Text(t("None")).tag("none")
                 Text("Shift+Insert").tag("shift_insert")
                 Text("Ctrl+Shift+V").tag("ctrl_shift_v")
                 if state.settings?.pasteMethod == "external_script" {
-                    Text("External Script (configured locally)").tag("external_script")
+                    Text(t("External Script (configured locally)")).tag("external_script")
                 }
             }
             .pickerStyle(.menu)
 
-            LabeledContent("History Limit") {
+            LabeledContent(t("History Limit")) {
                 HStack(spacing: 8) {
                     TextField("5", text: $state.historyLimitDraft)
                         .textFieldStyle(.roundedBorder)
@@ -184,7 +194,7 @@ struct AdvancedSettingsView: View {
                         .onSubmit {
                             Task { await state.saveHistoryLimit(client: client) }
                         }
-                    Button("Apply") {
+                    Button(t("Apply")) {
                         Task { await state.saveHistoryLimit(client: client) }
                     }
                     .controlSize(.small)
@@ -193,34 +203,34 @@ struct AdvancedSettingsView: View {
             }
 
             Picker(
-                "Recording Retention",
+                t("Recording Retention"),
                 selection: pickerBinding(
                     key: "recording_retention_period",
                     current: state.settings?.recordingRetentionPeriod ?? "preserve_limit"
                 )
             ) {
-                Text("Never Delete").tag("never")
-                Text("Preserve History Limit").tag("preserve_limit")
-                Text("3 Days").tag("days3")
-                Text("2 Weeks").tag("weeks2")
-                Text("3 Months").tag("months3")
+                Text(t("Never Delete")).tag("never")
+                Text(t("Preserve History Limit")).tag("preserve_limit")
+                Text(t("3 Days")).tag("days3")
+                Text(t("2 Weeks")).tag("weeks2")
+                Text(t("3 Months")).tag("months3")
             }
             .pickerStyle(.menu)
 
             toggleRow(
-                "RAM-Only Privacy Mode",
+                t("RAM-Only Privacy Mode"),
                 key: "privacy_mode_ram_only",
                 value: state.settings?.privacyModeRamOnly ?? false
             )
             toggleRow(
-                "Redact Secrets Before LLM",
+                t("Redact Secrets Before LLM"),
                 key: "redact_secrets_before_llm",
                 value: state.settings?.redactSecretsBeforeLlm ?? true
             )
         } header: {
-            Text("Clipboard & Privacy")
+            Text(t("Clipboard & Privacy"))
         } footer: {
-            Text("RAM-only mode keeps recordings and transcripts in memory. Redaction strips credentials and secrets before text is sent to a post-processing provider.")
+            Text(t("RAM-only mode keeps recordings and transcripts in memory. Redaction strips credentials and secrets before text is sent to a post-processing provider."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -244,12 +254,12 @@ struct AdvancedSettingsView: View {
     private var controlAPISection: some View {
         Section {
             toggleRow(
-                "Enable Control API",
+                t("Enable Control API"),
                 key: "control_api_enabled",
                 value: state.settings?.controlApiEnabled ?? true
             )
 
-            LabeledContent("Control API Port") {
+            LabeledContent(t("Control API Port")) {
                 HStack(spacing: 8) {
                     TextField("18423", text: $state.controlApiPortDraft)
                         .textFieldStyle(.roundedBorder)
@@ -258,38 +268,38 @@ struct AdvancedSettingsView: View {
                         .onSubmit {
                             Task { await state.saveControlAPIPort(client: client) }
                         }
-                    Button("Apply") {
+                    Button(t("Apply")) {
                         Task { await state.saveControlAPIPort(client: client) }
                     }
                     .controlSize(.small)
                     .disabled(state.controlApiPortDraft == String(state.settings?.controlApiPort ?? -1))
                 }
             }
-            Text("Changing the Control API port takes effect after restarting Handy.")
+            Text(t("Changing the Control API port takes effect after restarting Handy."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             Picker(
-                "HUD Renderer",
+                t("HUD Renderer"),
                 selection: pickerBinding(
                     key: "hud_renderer",
-                    current: state.settings?.hudRenderer ?? "webview"
+                    current: state.settings?.hudRenderer ?? "native_hud"
                 )
             ) {
-                Text("Native macOS HUD").tag("native_hud")
-                Text("WebView Overlay").tag("webview")
+                Text(t("Native macOS HUD")).tag("native_hud")
+                Text(t("WebView Overlay")).tag("webview")
             }
             .pickerStyle(.menu)
 
             toggleRow(
-                "Lazy Main Window",
+                t("Lazy Main Window"),
                 key: "lazy_main_window",
                 value: state.settings?.lazyMainWindow ?? false
             )
         } header: {
-            Text("Control API & Window")
+            Text(t("Control API & Window"))
         } footer: {
-            Text("The Control API exposes the authenticated loopback automation endpoint. The HUD Renderer selects the native macOS HUD or the WebView overlay.")
+            Text(t("The Control API exposes the authenticated loopback automation endpoint. The HUD Renderer selects the native macOS HUD or the WebView overlay."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -324,13 +334,13 @@ struct AdvancedSettingsView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 state.lastError = nil
             }
             .buttonStyle(.plain)
@@ -340,6 +350,6 @@ struct AdvancedSettingsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(RoseGlass.amber.opacity(0.10))
     }
 }

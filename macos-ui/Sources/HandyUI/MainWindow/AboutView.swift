@@ -37,6 +37,7 @@ final class AboutState {
 }
 
 struct AboutView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: AboutState
@@ -58,12 +59,12 @@ struct AboutView: View {
                 VStack(spacing: 4) {
                     Text("Handy")
                         .font(.system(size: 32, weight: .bold, design: .rounded))
-                    Text("Version \(displayVersion)")
+                    Text(t("Version") + " \(displayVersion)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                Text("Speech to text, post-processing, and automation — running natively on macOS.")
+                Text(t("Speech to text, post-processing, and automation — running natively on macOS."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -73,9 +74,9 @@ struct AboutView: View {
                 runtimeCard
 
                 if let error = state.lastError, !error.isEmpty {
-                    Text(error)
+                    Text(t(error))
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(RoseGlass.amber)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 380)
                         .fixedSize(horizontal: false, vertical: true)
@@ -84,7 +85,7 @@ struct AboutView: View {
                 Button(role: .destructive) {
                     Task { await state.quit(client: client, connected: model.connected) }
                 } label: {
-                    Text(state.quitting ? "Quitting…" : "Quit Handy")
+                    Text(state.quitting ? t("Quitting…") : t("Quit Handy"))
                         .frame(minWidth: 120)
                 }
                 .controlSize(.large)
@@ -106,8 +107,8 @@ struct AboutView: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color.accentColor.opacity(0.95),
-                            Color.accentColor.opacity(0.65),
+                            RoseGlass.deepRose.opacity(0.95),
+                            RoseGlass.deepRose.opacity(0.65),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -120,28 +121,28 @@ struct AboutView: View {
                 .foregroundStyle(.white)
                 .accessibilityHidden(true)
         }
-        .accessibilityLabel("Handy app icon")
+        .accessibilityLabel(t("Handy app icon"))
     }
 
     private var runtimeCard: some View {
         VStack(spacing: 0) {
             infoRow(
-                title: "Runtime Architecture",
-                value: "Pure Rust Core + Native SwiftUI Liquid Glass",
+                title: t("Runtime Architecture"),
+                value: t("Pure Rust Core + Native SwiftUI Liquid Glass"),
                 systemImage: "cpu"
             )
             Divider()
                 .padding(.leading, 34)
             infoRow(
-                title: "Interface",
-                value: "Native macOS SwiftUI",
+                title: t("Interface"),
+                value: t("Native macOS SwiftUI"),
                 systemImage: "macwindow"
             )
             Divider()
                 .padding(.leading, 34)
             infoRow(
-                title: "Handy Core",
-                value: model.connected ? "Connected" : "Offline",
+                title: t("Handy Core"),
+                value: model.connected ? t("Connected") : t("Offline"),
                 systemImage: model.connected ? "checkmark.circle.fill" : "circle.dashed"
             )
         }

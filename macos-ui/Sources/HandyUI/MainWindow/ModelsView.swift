@@ -1,11 +1,13 @@
 import SwiftUI
 
 struct ModelsView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
     var body: some View {
         VStack(spacing: 0) {
+            engineCard
             header
             Divider()
             if model.filteredModels.isEmpty {
@@ -23,7 +25,7 @@ struct ModelsView: View {
                                 )
                             }
                         } header: {
-                            Text("Downloaded")
+                            Text(t("Downloaded"))
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
@@ -38,15 +40,63 @@ struct ModelsView: View {
                                 )
                             }
                         } header: {
-                            Text("Available")
+                            Text(t("Available"))
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var engineCard: some View {
+        let loaded = model.modelLoadStatus?.isLoaded == true
+        let id = loaded ? model.modelLoadStatus?.currentModel ?? model.selectedModelId : model.selectedModelId
+        let engine = model.models.first { $0.id == id || $0.name == id }
+        return HStack(spacing: 10) {
+            Image(systemName: "cpu.fill").font(.title2).foregroundStyle(RoseGlass.deepRose)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("Active Engine")).font(.caption).foregroundStyle(.secondary)
+                Text(engine?.name ?? (id.isEmpty ? t("No Model Selected") : id)).font(.headline).lineLimit(1)
+                if !id.isEmpty {
+                    HStack {
+                        RosePillChip(text: loaded ? t("Loaded") : t("Selected"), color: loaded ? RoseGlass.moss : RoseGlass.rose)
+                        if let engine, engine.sizeMb > 0 {
+                            Text(t.size(engine.sizeMb)).font(.caption)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await model.rescanModels(client: client) }
+            } label: {
+                HStack(spacing: 4) {
+                    if model.isRescanningModels {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    Text(t("Rescan"))
+                }
+            }
+            .controlSize(.small)
+            .disabled(model.isRescanningModels)
+            .help(t("Rescan local models"))
+
+            Button(t("Unload")) {
+                Task { await model.unloadModel(client: client) }
+            }
+            .controlSize(.small)
+            .disabled(model.isUnloadingModel)
+            .help(t("Unload the active model from memory"))
+        }
+        .padding(14)
+        .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: 0.10))
+        .padding([.horizontal, .top], 14)
     }
 
     private var header: some View {
@@ -54,7 +104,7 @@ struct ModelsView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Search models", text: $model.modelsQuery)
+                TextField(t("Search models"), text: $model.modelsQuery)
                     .textFieldStyle(.plain)
                 if !model.modelsQuery.isEmpty {
                     Button {
@@ -64,7 +114,7 @@ struct ModelsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Clear search")
+                    .help(t("Clear search"))
                 }
             }
             .padding(.horizontal, 10)
@@ -75,38 +125,14 @@ struct ModelsView: View {
             )
 
             HStack(spacing: 8) {
-                Picker("Filter", selection: $model.modelsFilter) {
+                Picker(t("Filter"), selection: $model.modelsFilter) {
                     ForEach(ModelsFilter.allCases) { filter in
-                        Text(filter.title).tag(filter)
+                        Text(t(filter.title)).tag(filter)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 300)
-
-                Spacer(minLength: 8)
-
-                Button {
-                    Task { await model.rescanModels(client: client) }
-                } label: {
-                    HStack(spacing: 4) {
-                        if model.isRescanningModels {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-                        Text("Rescan Local Models")
-                    }
-                }
-                .controlSize(.small)
-                .disabled(model.isRescanningModels)
-                .help("Rescan local models")
-
-                Button("Unload") {
-                    Task { await model.unloadModel(client: client) }
-                }
-                .controlSize(.small)
-                .disabled(model.isUnloadingModel)
-                .help("Unload the active model from memory")
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, 14)
@@ -119,12 +145,12 @@ struct ModelsView: View {
             Image(systemName: model.models.isEmpty ? "cpu" : "magnifyingglass")
                 .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(.tertiary)
-            Text(model.models.isEmpty ? "No Models Available" : "No Matching Models")
+            Text(model.models.isEmpty ? t("No Models Available") : t("No Matching Models"))
                 .font(.headline)
             Text(
                 model.models.isEmpty
-                    ? "Models appear once Handy connects."
-                    : "Try a different search or filter."
+                    ? t("Models appear once Handy connects.")
+                    : t("Try a different search or filter.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -136,6 +162,7 @@ struct ModelsView: View {
 }
 
 private struct ModelRow: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let entry: ModelInfo
     let client: ControlApiClient
@@ -150,22 +177,22 @@ private struct ModelRow: View {
                             .font(.body.weight(.medium))
                         if isActive {
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.accentColor)
-                                .help("Active model")
-                                .accessibilityLabel("Active model")
+                                .foregroundStyle(RoseGlass.deepRose)
+                                .help(t("Active model"))
+                                .accessibilityLabel(t("Active model"))
                         }
                         if entry.isRecommended {
-                            badge("Recommended", color: .accentColor)
+                            RosePillChip(text: t("Recommended"))
                         }
                         if entry.isCustom {
-                            badge("Custom", color: .secondary)
+                            RosePillChip(text: t("Custom"), color: RoseGlass.cyan)
                         }
                         if entry.supportsTranslation {
-                            badge("Translates", color: .secondary)
+                            badge(t("Translates"), color: .secondary)
                         }
                     }
                     if !entry.description.isEmpty {
-                        Text(entry.description)
+                        Text(t(entry.description))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -186,9 +213,11 @@ private struct ModelRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if entry.accuracyScore > 0 || entry.speedScore > 0 {
-                    scoreBadge("Accuracy", value: entry.accuracyScore, systemImage: "target")
-                    scoreBadge("Speed", value: entry.speedScore, systemImage: "bolt.fill")
+                if entry.accuracyScore > 0 {
+                    MetricBar(title: t("Accuracy"), value: entry.accuracyScore)
+                }
+                if entry.speedScore > 0 {
+                    MetricBar(title: t("Speed"), value: entry.speedScore, color: RoseGlass.cyan)
                 }
             }
 
@@ -207,52 +236,51 @@ private struct ModelRow: View {
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(12)
+        .modifier(RoseGlassCard())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder
     private var actions: some View {
         let progress = model.downloadState(for: entry)
         if progress != nil || entry.isDownloading {
-            Button("Cancel Download") {
+            Button(t("Cancel Download")) {
                 Task { await model.cancelModelDownload(entry, client: client) }
             }
             .controlSize(.small)
         } else if entry.isDownloaded {
             HStack(spacing: 6) {
                 if !isActive {
-                    Button("Select") {
+                    Button(t("Select")) {
                         Task { await model.selectModel(entry, client: client) }
                     }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
-                Button("Delete", role: .destructive) {
+                Button(t("Delete"), role: .destructive) {
                     Task { await model.deleteModel(entry, client: client) }
                 }
                 .controlSize(.small)
             }
         } else {
-            Button("Download") {
+            Button(t("Download")) {
                 Task { await model.downloadModel(entry, client: client) }
             }
+            .buttonStyle(.borderedProminent)
             .controlSize(.small)
         }
     }
 
     private var sizeText: String {
         guard entry.sizeMb > 0 else { return "—" }
-        let bytes = Int64(entry.sizeMb) * 1_000_000
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useMB, .useGB]
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: bytes)
+        return t.size(entry.sizeMb)
     }
 
     private var languageSummary: String {
         let names = entry.supportedLanguages.prefix(3).map { code -> String in
-            let name = Locale.current.localizedString(forLanguageCode: code) ?? code.uppercased()
+            let name = t.locale.localizedString(forLanguageCode: code) ?? code.uppercased()
             return name.prefix(1).uppercased() + name.dropFirst()
         }
         let remaining = entry.supportedLanguages.count - names.count
@@ -265,24 +293,9 @@ private struct ModelRow: View {
 
     private func downloadStatusText(_ progress: DownloadProgress) -> String {
         if progress.status == "downloading" {
-            return progress.progress > 0 ? "Downloading…" : "Starting download…"
+            return progress.progress > 0 ? t("Downloading…") : t("Starting download…")
         }
-        return progress.status.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-
-    private func scoreBadge(_ title: String, value: Float, systemImage: String) -> some View {
-        let percent = value > 1 ? Int(value.rounded()) : Int((value * 100).rounded())
-        return HStack(spacing: 3) {
-            Image(systemName: systemImage)
-                .font(.system(size: 8, weight: .semibold))
-            Text("\(title) \(percent)%")
-        }
-        .font(.caption2.weight(.medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(Color.primary.opacity(0.07)))
-        .help("\(title) score")
+        return t.mode(progress.status)
     }
 
     private func badge(_ text: String, color: Color) -> some View {

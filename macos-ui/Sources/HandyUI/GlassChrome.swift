@@ -6,9 +6,9 @@ import SwiftUI
 enum HudGlass {
     static let tint = Color.black.opacity(0.28)
     static let fallbackWash = Color.black.opacity(0.38)
-    static let reducedFill = Color.black.opacity(0.94)
-    static let liveCornerRadius: CGFloat = 20
-    static let popoverCornerRadius: CGFloat = 12
+    static let reducedFill = Color.black
+    static let liveCornerRadius = RoseGlass.outer
+    static let popoverCornerRadius = RoseGlass.outer
     static let menuButtonRadius: CGFloat = 8
 }
 
@@ -262,5 +262,100 @@ private final class HoverFillView: NSView {
         case .roundedRect(let radius):
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
+    }
+}
+
+enum RoseGlass {
+    // Resolve against the surface appearance, including the always-dark HUD.
+    private static func ink(light: Int, dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1
+            )
+        })
+    }
+
+    static let rose = ink(light: 0x981F57, dark: 0xF28CBB)
+    static let deepRose = ink(light: 0x981F57, dark: 0xDA5893)
+    static let moss = ink(light: 0x155937, dark: 0x86C9A4)
+    static let cyan = ink(light: 0x035682, dark: 0x69C9FF)
+    static let amber = ink(light: 0x804800, dark: 0xFBBF24)
+    static let outer: CGFloat = 20
+    static let inner: CGFloat = 12
+    static let keycap: CGFloat = 6
+}
+
+struct RoseGlassCard: ViewModifier {
+    var tint: Color = .primary
+    var strength: Double = 0.04
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: RoseGlass.inner, style: .continuous)
+        content.background {
+            if opaque {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+            } else {
+                shape.fill(.regularMaterial)
+            }
+            shape.fill(tint.opacity(strength))
+            shape.strokeBorder(opaque ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(specularRim))
+        }
+    }
+}
+
+struct RosePillChip: View {
+    let text: String
+    var color: Color = RoseGlass.rose
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.09), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(0.4)))
+    }
+}
+
+struct KeycapBadge: View {
+    let binding: String
+    @Environment(\.strings) private var t
+
+    var body: some View {
+        Text(ShortcutKeyFormatter.displayName(for: binding, language: t.language))
+            .font(.system(.caption, design: .rounded, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: RoseGlass.keycap))
+            .overlay(RoundedRectangle(cornerRadius: RoseGlass.keycap).strokeBorder(.primary.opacity(0.14)))
+    }
+}
+
+struct MetricBar: View {
+    let title: String
+    let value: Float
+    var color: Color = RoseGlass.deepRose
+
+    var body: some View {
+        let fraction = Double(min(1, max(0, value > 1 ? value / 100 : value)))
+        HStack(spacing: 5) {
+            Text(title).font(.caption2)
+            GeometryReader { geometry in
+                Capsule().fill(Color.secondary.opacity(0.16))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(color).frame(width: geometry.size.width * fraction)
+                    }
+            }
+            .frame(width: 54, height: 5)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(fraction.formatted(.percent))
     }
 }

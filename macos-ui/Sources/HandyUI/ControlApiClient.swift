@@ -265,10 +265,11 @@ actor ControlApiClient {
         try await post("/v1/control/open-window", body: OpenWindowRequest(target: target))
     }
 
-    func toggleDictation(postProcess: Bool = false) async throws -> ToggleResponse {
-        try await post(
+    func toggleDictation(binding: String) async throws -> ToggleResponse {
+        let postProcess = binding == "transcribe_with_post_process"
+        return try await post(
             "/v1/control/toggle",
-            body: ToggleRequest(mode: postProcess ? "post_process" : "transcribe", postProcess: postProcess)
+            body: ToggleRequest(mode: postProcess ? "post_process" : binding, postProcess: postProcess)
         )
     }
 

@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBundleCommand": "bash scripts/build-macos-helper.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Helpers/HandyUI": "target/handy-ui/HandyUI"
+      }
+    }
+  }
+}

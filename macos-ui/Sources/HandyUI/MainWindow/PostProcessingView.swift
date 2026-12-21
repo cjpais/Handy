@@ -10,6 +10,7 @@ final class PostProcessingState {
     var selectedPromptId: String?
     var editorStatus: NativeEditorStatus?
     var lastError: String?
+    private var settingsSequence: UInt64 = 0
 
     // Provider drafts (never populated with the plaintext API key)
     var draftProviderId: String?
@@ -44,11 +45,14 @@ final class PostProcessingState {
     // MARK: - Loading
 
     func refresh(client: ControlApiClient) async {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
             async let settingsRequest = client.getPhaseN3Settings()
             async let promptsRequest = client.getPrompts()
             async let editorRequest = client.getEditorStatus()
             let (loadedSettings, loadedPrompts, loadedEditor) = try await (settingsRequest, promptsRequest, editorRequest)
+            guard sequence == settingsSequence else { return }
             settings = loadedSettings
             prompts = loadedPrompts.prompts
             selectedPromptId = loadedPrompts.selectedPromptId
@@ -56,6 +60,7 @@ final class PostProcessingState {
             syncDrafts(for: loadedSettings, force: true)
             lastError = nil
         } catch {
+            guard sequence == settingsSequence else { return }
             lastError = MainWindowModel.errorMessage(error)
         }
     }
@@ -86,12 +91,16 @@ final class PostProcessingState {
 
     @discardableResult
     private func apply(_ fields: [String: PhaseN3JSONValue], client: ControlApiClient) async -> PhaseN3Settings? {
+        settingsSequence &+= 1
+        let sequence = settingsSequence
         do {
             let updated = try await client.patchPhaseN3Settings(PhaseN3SettingsPatch(fields))
+            guard sequence == settingsSequence else { return settings }
             settings = updated
             lastError = nil
             return updated
         } catch {
+            guard sequence == settingsSequence else { return nil }
             lastError = MainWindowModel.errorMessage(error)
             return nil
         }
@@ -247,6 +256,7 @@ final class PostProcessingState {
 }
 
 struct PostProcessingView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: PostProcessingState
@@ -292,23 +302,23 @@ struct PostProcessingView: View {
 
     private var postProcessingSection: some View {
         Section {
-            Toggle("Enable Post-Processing", isOn: postProcessEnabledBinding)
+            Toggle(t("Enable Post-Processing"), isOn: postProcessEnabledBinding)
 
-            Picker("Provider", selection: providerBinding) {
+            Picker(t("Provider"), selection: providerBinding) {
                 ForEach(state.settings?.postProcessProviders ?? []) { provider in
-                    Text(provider.label).tag(provider.id)
+                    Text(t(provider.label)).tag(provider.id)
                 }
             }
             .pickerStyle(.menu)
 
-            LabeledContent("Base URL") {
+            LabeledContent(t("Base URL")) {
                 HStack(spacing: 8) {
-                    TextField("Base URL", text: $state.baseURLDraft)
+                    TextField(t("Base URL"), text: $state.baseURLDraft)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!(state.selectedProvider?.allowBaseUrlEdit ?? false))
                         .onSubmit { Task { await state.saveBaseURL(client: client) } }
                     if state.selectedProvider?.allowBaseUrlEdit == true {
-                        Button("Save") {
+                        Button(t("Save")) {
                             Task { await state.saveBaseURL(client: client) }
                         }
                         .controlSize(.small)
@@ -317,12 +327,12 @@ struct PostProcessingView: View {
                 }
             }
 
-            LabeledContent("Model") {
+            LabeledContent(t("Model")) {
                 HStack(spacing: 8) {
-                    TextField("Model", text: $state.modelDraft)
+                    TextField(t("Model"), text: $state.modelDraft)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await state.saveModel(client: client) } }
-                    Button("Save") {
+                    Button(t("Save")) {
                         Task { await state.saveModel(client: client) }
                     }
                     .controlSize(.small)
@@ -330,17 +340,17 @@ struct PostProcessingView: View {
                 }
             }
 
-            LabeledContent("API Key") {
+            LabeledContent(t("API Key")) {
                 HStack(spacing: 8) {
-                    SecureField(state.isAPIKeyConfigured ? "Enter a new key" : "API key", text: $state.apiKeyDraft)
+                    SecureField(state.isAPIKeyConfigured ? t("Enter a new key") : t("API key"), text: $state.apiKeyDraft)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await state.saveAPIKey(client: client) } }
-                    Button("Save Key") {
+                    Button(t("Save Key")) {
                         Task { await state.saveAPIKey(client: client) }
                     }
                     .controlSize(.small)
                     .disabled(state.apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Clear", role: .destructive) {
+                    Button(t("Clear"), role: .destructive) {
                         Task { await state.clearAPIKey(client: client) }
                     }
                     .controlSize(.small)
@@ -350,35 +360,35 @@ struct PostProcessingView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: state.isAPIKeyConfigured ? "checkmark.seal.fill" : "exclamationmark.circle")
-                    .foregroundStyle(state.isAPIKeyConfigured ? Color.green : Color.secondary)
-                Text(state.isAPIKeyConfigured ? "API key configured (write-only)" : "No API key saved")
+                    .foregroundStyle(state.isAPIKeyConfigured ? RoseGlass.moss : Color.secondary)
+                Text(state.isAPIKeyConfigured ? t("API key configured (write-only)") : t("No API key saved"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             if let settings = state.settings {
                 if state.prompts.isEmpty {
-                    Text("Prompts appear once Handy connects.")
+                    Text(t("Prompts appear once Handy connects."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Picker("Active Prompt", selection: selectedPromptBinding) {
+                    Picker(t("Active Prompt"), selection: selectedPromptBinding) {
                         ForEach(state.prompts) { prompt in
                             Text(prompt.name.isEmpty ? prompt.id : prompt.name).tag(prompt.id)
                         }
                     }
                     .pickerStyle(.menu)
                     if let selected = settings.postProcessSelectedPromptId, !selected.isEmpty {
-                        Text("Stored selection: \(selected)")
+                        Text(t("Stored selection") + ": \(selected)")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
                 }
             }
         } header: {
-            Text("Post-Processing")
+            Text(t("Post-Processing"))
         } footer: {
-            Text("API keys are write-only: Handy never sends the saved secret back to the window. Built-in provider endpoints are fixed; the Custom provider lets you edit the base URL.")
+            Text(t("API keys are write-only: Handy never sends the saved secret back to the window. Built-in provider endpoints are fixed; the Custom provider lets you edit the base URL."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -429,7 +439,7 @@ struct PostProcessingView: View {
     private var promptsSection: some View {
         Section {
             if state.prompts.isEmpty {
-                Text("No prompts loaded yet.")
+                Text(t("No prompts loaded yet."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -440,13 +450,13 @@ struct PostProcessingView: View {
             Button {
                 state.beginAddingPrompt()
             } label: {
-                Label("Add Prompt", systemImage: "plus")
+                Label(t("Add Prompt"), systemImage: "plus")
             }
             .controlSize(.small)
         } header: {
-            Text("Prompts")
+            Text(t("Prompts"))
         } footer: {
-            Text("The active prompt is sent to the provider when post-processing runs. At least one prompt must remain.")
+            Text(t("The active prompt is sent to the provider when post-processing runs. At least one prompt must remain."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -456,15 +466,15 @@ struct PostProcessingView: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(prompt.name.isEmpty ? "Untitled Prompt" : prompt.name)
+                    Text(prompt.name.isEmpty ? t("Untitled Prompt") : prompt.name)
                         .font(.body.weight(.medium))
                     if state.selectedPromptId == prompt.id {
-                        Text("Active")
+                        Text(t("Active"))
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(RoseGlass.deepRose)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                            .background(Capsule().fill(RoseGlass.deepRose.opacity(0.16)))
                     }
                 }
                 Text(prompt.prompt)
@@ -475,11 +485,11 @@ struct PostProcessingView: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 6) {
-                Button("Edit") {
+                Button(t("Edit")) {
                     state.beginEditingPrompt(prompt)
                 }
                 .controlSize(.small)
-                Button("Delete", role: .destructive) {
+                Button(t("Delete"), role: .destructive) {
                     Task { await state.deletePrompt(prompt, client: client) }
                 }
                 .controlSize(.small)
@@ -500,16 +510,16 @@ struct PostProcessingView: View {
 
     private var nativeEditorSection: some View {
         Section {
-            Toggle("Use Native Rust Editor", isOn: nativeEditorEnabledBinding)
+            Toggle(t("Use Native Rust Editor"), isOn: nativeEditorEnabledBinding)
 
-            LabeledContent("Compat Port") {
+            LabeledContent(t("Compat Port")) {
                 HStack(spacing: 8) {
                     TextField("0–65535", text: $state.compatPortDraft)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 110)
                         .monospacedDigit()
                         .onSubmit { Task { await state.saveCompatPort(client: client) } }
-                    Button("Apply") {
+                    Button(t("Apply")) {
                         Task { await state.saveCompatPort(client: client) }
                     }
                     .controlSize(.small)
@@ -519,9 +529,9 @@ struct PostProcessingView: View {
 
             editorStatusRow
         } header: {
-            Text("Native Rust Editor")
+            Text(t("Native Rust Editor"))
         } footer: {
-            Text("Uses the in-process Rust editor instead of the legacy Python LocalEditor. The compatibility listener binds to loopback on this port; set 0 to disable it.")
+            Text(t("Uses the in-process Rust editor instead of the legacy Python LocalEditor. The compatibility listener binds to loopback on this port; set 0 to disable it."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -539,6 +549,11 @@ struct PostProcessingView: View {
         )
     }
 
+    private var editorStatusText: String {
+        guard let status = state.editorStatus else { return t("Checking…") }
+        return status.serviceRunning ? t("Running on") + " \(status.displayPort)" : t(status.badgeText)
+    }
+
     private var editorStatusRow: some View {
         HStack(alignment: .top, spacing: 10) {
             Circle()
@@ -547,10 +562,10 @@ struct PostProcessingView: View {
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Text(state.editorStatus?.badgeText ?? "Checking…")
+                    Text(editorStatusText)
                         .font(.callout.weight(.semibold))
                     if let status = state.editorStatus {
-                        Text(status.compatRunning ? "Compat :\(status.compatPort)" : "Compat off")
+                        Text(status.compatRunning ? t("Compat") + " :\(status.compatPort)" : t("Compat off"))
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -558,23 +573,23 @@ struct PostProcessingView: View {
                 if let editor = state.editorStatus?.editor {
                     HStack(spacing: 6) {
                         if let backend = editor.promptBackend, !backend.isEmpty {
-                            statusBadge("Backend: \(backend)")
+                            statusBadge(t("Backend") + ": \(backend)")
                         }
                         if let post = editor.postProcessBackend, !post.isEmpty, post != editor.promptBackend {
-                            statusBadge("Post: \(post)")
+                            statusBadge(t("Post") + ": \(post)")
                         }
                         if let model = editor.opencodeModel, !model.isEmpty {
                             statusBadge("OpenCode: \(model)")
                         }
                     }
                 } else if let status = state.editorStatus, status.nativeEditorEnabled, !status.serviceRunning {
-                    Text("Native editor is enabled, waiting for the service to report ready.")
+                    Text(t("Native editor is enabled, waiting for the service to report ready."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 8)
-            Button("Refresh") {
+            Button(t("Refresh")) {
                 Task { await state.refreshEditorStatus(client: client) }
             }
             .controlSize(.small)
@@ -601,13 +616,13 @@ struct PostProcessingView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 state.lastError = nil
             }
             .buttonStyle(.plain)
@@ -617,27 +632,28 @@ struct PostProcessingView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(RoseGlass.amber.opacity(0.10))
     }
 }
 
 private struct PromptEditorSheet: View {
+    @Environment(\.strings) private var t
     @Bindable var state: PostProcessingState
     let client: ControlApiClient
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(state.editingPromptId == nil ? "Add Prompt" : "Edit Prompt")
+            Text(state.editingPromptId == nil ? t("Add Prompt") : t("Edit Prompt"))
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Name")
+                Text(t("Name"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("Prompt name", text: $state.promptNameDraft)
+                TextField(t("Prompt name"), text: $state.promptNameDraft)
                     .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Prompt")
+                Text(t("Prompt"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $state.promptTextDraft)
@@ -654,18 +670,18 @@ private struct PromptEditorSheet: View {
                     )
             }
             if let error = state.promptSheetError, !error.isEmpty {
-                Text(error)
+                Text(t(error))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RoseGlass.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button(t("Cancel")) {
                     state.promptSheetPresented = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button(t("Save")) {
                     Task { await state.savePrompt(client: client) }
                 }
                 .keyboardShortcut(.defaultAction)

@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct HistoryView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
@@ -16,9 +17,12 @@ struct HistoryView: View {
                 List {
                     ForEach(model.filteredHistory) { entry in
                         HistoryRow(entry: entry, model: model, client: client)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -32,12 +36,12 @@ struct HistoryView: View {
         }
     }
 
-    private var header: some View {
+    @ViewBuilder private var header: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Search history", text: $model.historyQuery)
+                TextField(t("Search history"), text: $model.historyQuery)
                     .textFieldStyle(.plain)
                 if !model.historyQuery.isEmpty {
                     Button {
@@ -47,7 +51,7 @@ struct HistoryView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Clear search")
+                    .help(t("Clear search"))
                 }
             }
             .padding(.horizontal, 10)
@@ -57,22 +61,32 @@ struct HistoryView: View {
                     .fill(Color.primary.opacity(0.06))
             )
 
+            RosePillChip(text: String(model.filteredHistory.count))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        HStack {
             if model.isTranscribingFile {
                 ProgressView()
                     .controlSize(.small)
-                Text("Transcribing…")
+                Text(t("Transcribing…"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Label("Drop audio file to transcribe", systemImage: "arrow.down.doc")
+                Label(t("Drop audio file to transcribe"), systemImage: "arrow.down.doc")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .labelStyle(.titleAndIcon)
                     .lineLimit(1)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
+            RoseGlass.deepRose.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+        ))
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.bottom, 10)
     }
 
     private var emptyState: some View {
@@ -81,12 +95,12 @@ struct HistoryView: View {
             Image(systemName: model.history.isEmpty ? "waveform" : "magnifyingglass")
                 .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(.tertiary)
-            Text(model.history.isEmpty ? "No Transcriptions Yet" : "No Matching Transcriptions")
+            Text(model.history.isEmpty ? t("No Transcriptions Yet") : t("No Matching Transcriptions"))
                 .font(.headline)
             Text(
                 model.history.isEmpty
-                    ? "Dictations and dragged audio files will appear here."
-                    : "Try a different search term."
+                    ? t("Dictations and dragged audio files will appear here.")
+                    : t("Try a different search term.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -98,21 +112,21 @@ struct HistoryView: View {
 
     private var dropOverlay: some View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+            .strokeBorder(RoseGlass.deepRose, style: StrokeStyle(lineWidth: 2, dash: [6]))
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.08))
+                    .fill(RoseGlass.deepRose.opacity(0.08))
             )
             .overlay {
                 Label(
-                    model.isTranscribingFile ? "Transcribing audio file…" : "Drop audio file to transcribe",
+                    model.isTranscribingFile ? t("Transcribing audio file…") : t("Drop audio file to transcribe"),
                     systemImage: "waveform.badge.plus"
                 )
                 .font(.headline)
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.regularMaterial)
+                        .fill(Color(nsColor: .controlBackgroundColor))
                 )
             }
             .padding(10)
@@ -163,6 +177,7 @@ struct HistoryView: View {
 }
 
 private struct HistoryRow: View {
+    @Environment(\.strings) private var t
     let entry: HistoryEntry
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
@@ -174,22 +189,23 @@ private struct HistoryRow: View {
             } label: {
                 Image(systemName: model.playingHistoryId == entry.id ? "stop.fill" : "play.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 32, height: 24)
+                    .background(RoseGlass.rose.opacity(0.19), in: Capsule())
             }
             .buttonStyle(.borderless)
-            .help(model.playingHistoryId == entry.id ? "Stop playback" : "Play recording")
-            .accessibilityLabel(model.playingHistoryId == entry.id ? "Stop playback" : "Play recording")
+            .help(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
+            .accessibilityLabel(model.playingHistoryId == entry.id ? t("Stop playback") : t("Play recording"))
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(entry.title.isEmpty ? "Untitled" : entry.title)
+                    Text(entry.title.isEmpty ? t("Untitled") : entry.title)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
                     if entry.saved {
                         Image(systemName: "star.fill")
                             .font(.caption2)
-                            .foregroundStyle(.yellow)
-                            .help("Saved")
+                            .foregroundStyle(RoseGlass.amber)
+                            .help(t("Saved"))
                     }
                     Spacer(minLength: 8)
                     Text(formattedDate)
@@ -198,7 +214,7 @@ private struct HistoryRow: View {
                         .lineLimit(1)
                 }
 
-                Text(entry.displayText.isEmpty ? "No transcription" : entry.displayText)
+                Text(entry.displayText.isEmpty ? t("No transcription") : entry.displayText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
@@ -216,7 +232,8 @@ private struct HistoryRow: View {
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(12)
+        .modifier(RoseGlassCard())
     }
 
     private var actions: some View {
@@ -226,39 +243,39 @@ private struct HistoryRow: View {
             } label: {
                 actionLabel(
                     model.copiedHistoryId == entry.id ? "checkmark" : "doc.on.doc",
-                    title: model.copiedHistoryId == entry.id ? "Copied" : "Copy"
+                    title: model.copiedHistoryId == entry.id ? t("Copied") : t("Copy")
                 )
             }
             .buttonStyle(.borderless)
-            .help("Copy text")
-            .accessibilityLabel("Copy text")
+            .help(t("Copy text"))
+            .accessibilityLabel(t("Copy text"))
 
             Button {
                 Task { await model.toggleSaved(entry, client: client) }
             } label: {
-                actionLabel(entry.saved ? "star.fill" : "star", title: entry.saved ? "Unsave" : "Save")
+                actionLabel(entry.saved ? "star.fill" : "star", title: entry.saved ? t("Unsave") : t("Save"))
             }
             .buttonStyle(.borderless)
-            .help(entry.saved ? "Remove from saved" : "Save transcription")
-            .accessibilityLabel(entry.saved ? "Remove from saved" : "Save transcription")
+            .help(entry.saved ? t("Remove from saved") : t("Save transcription"))
+            .accessibilityLabel(entry.saved ? t("Remove from saved") : t("Save transcription"))
 
             Button {
                 Task { await model.retryHistoryEntry(entry, client: client) }
             } label: {
-                actionLabel("arrow.clockwise", title: "Retry")
+                actionLabel("arrow.clockwise", title: t("Retry"))
             }
             .buttonStyle(.borderless)
-            .help("Retry transcription")
-            .accessibilityLabel("Retry transcription")
+            .help(t("Retry transcription"))
+            .accessibilityLabel(t("Retry transcription"))
 
             Button(role: .destructive) {
                 Task { await model.deleteHistoryEntry(entry, client: client) }
             } label: {
-                actionLabel("trash", title: "Delete")
+                actionLabel("trash", title: t("Delete"))
             }
             .buttonStyle(.borderless)
-            .help("Delete transcription")
-            .accessibilityLabel("Delete transcription")
+            .help(t("Delete transcription"))
+            .accessibilityLabel(t("Delete transcription"))
         }
     }
 
@@ -283,6 +300,6 @@ private struct HistoryRow: View {
     private var formattedDate: String {
         guard entry.timestamp > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(entry.timestamp))
-        return date.formatted(date: .abbreviated, time: .shortened)
+        return date.formatted(.dateTime.day().month().hour().minute().locale(t.locale))
     }
 }

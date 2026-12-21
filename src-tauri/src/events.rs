@@ -33,6 +33,7 @@ pub struct UiSnapshot {
     pub revision: u64,
     pub generation: u64,
     pub phase: String,
+    pub recording_binding: Option<String>,
     pub profile: Option<String>,
     pub lang: Option<String>,
     pub overlay_state: Option<String>,
@@ -72,6 +73,7 @@ impl UiSnapshot {
             revision: 0,
             generation: 0,
             phase: "idle".into(),
+            recording_binding: None,
             profile: None,
             lang: None,
             overlay_state: None,
@@ -153,6 +155,7 @@ pub enum UiEvent {
     HistoryChanged,
     NoticesChanged,
     VoiceUiChanged,
+    ModelStateChanged,
     ModelDownloadProgress {
         model_id: String,
         progress: f32,
@@ -178,6 +181,7 @@ impl UiEvent {
             Self::HistoryChanged => "history_changed",
             Self::NoticesChanged => "notices_changed",
             Self::VoiceUiChanged => "voice_ui_changed",
+            Self::ModelStateChanged => "model_state_changed",
             Self::ModelDownloadProgress { .. } => "model_download_progress",
         }
     }
@@ -237,9 +241,10 @@ impl UiEventBus {
     /// Increment generation for a new recording or conversation turn.
     /// Clears stale transcript fields and advances `revision` so subscribers
     /// never keep the previous turn's text on the new generation.
-    pub fn bump_generation(&self) -> u64 {
+    pub fn bump_generation(&self, recording_binding: Option<&str>) -> u64 {
         let mut state = self.lock();
         state.snapshot.generation = state.snapshot.generation.saturating_add(1);
+        state.snapshot.recording_binding = recording_binding.map(str::to_owned);
         state.snapshot.partial_text = None;
         state.snapshot.translated = None;
         state.snapshot.final_text = None;
@@ -468,6 +473,10 @@ impl UiEventBus {
         self.commit(|_| UiEvent::VoiceUiChanged);
     }
 
+    pub fn publish_model_state_changed(&self) {
+        self.commit(|_| UiEvent::ModelStateChanged);
+    }
+
     pub fn publish_model_download_progress(
         &self,
         model_id: impl Into<String>,
@@ -648,8 +657,14 @@ pub fn update_mic_level(app: &AppHandle, rms: f32, peak: f32) {
     }
 }
 
+pub fn begin_dictation(app: &AppHandle, binding: &str) {
+    if let Some(bus) = bus(app) {
+        bus.bump_generation(Some(binding));
+    }
+}
+
 pub fn bump_generation(app: &AppHandle) -> Option<u64> {
-    bus(app).map(|bus| bus.bump_generation())
+    bus(app).map(|bus| bus.bump_generation(None))
 }
 
 fn finite_or_zero(value: f32) -> f32 {
@@ -726,7 +741,7 @@ mod tests {
     fn revisions_are_monotonic_and_generation_bumps_independently() {
         let bus = UiEventBus::new();
         let (mut rx, _) = bus.subscribe();
-        assert_eq!(bus.bump_generation(), 1);
+        assert_eq!(bus.bump_generation(None), 1);
         bus.publish_phase("recording", None, None, Some("recording".into()));
         bus.publish_secure_input(true);
         let first = rx.try_recv().unwrap();
@@ -743,11 +758,24 @@ mod tests {
     }
 
     #[test]
+    fn dictation_binding_survives_reconnect_until_the_next_turn() {
+        let bus = UiEventBus::new();
+        bus.bump_generation(Some("transcribe_with_post_process"));
+        bus.publish_phase("locked", None, None, None);
+        assert_eq!(
+            bus.snapshot().recording_binding.as_deref(),
+            Some("transcribe_with_post_process")
+        );
+        bus.bump_generation(None);
+        assert_eq!(bus.snapshot().recording_binding, None);
+    }
+
+    #[test]
     fn bump_generation_clears_stale_transcript_fields() {
         let bus = UiEventBus::new();
         bus.publish_partial_text("old partial", Some("old translated".into()));
         bus.publish_final_text("old final", Some("old original".into()));
-        assert_eq!(bus.bump_generation(), 1);
+        assert_eq!(bus.bump_generation(None), 1);
         let snapshot = bus.snapshot();
         assert_eq!(snapshot.generation, 1);
         assert_eq!(snapshot.partial_text, None);

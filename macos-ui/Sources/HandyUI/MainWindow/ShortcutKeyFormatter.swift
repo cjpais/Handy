@@ -69,10 +69,17 @@ enum ShortcutKeyFormatter {
         return mods.joined(separator: "+")
     }
 
+    /// Keep captured tokens raw until render so a language switch updates the sheet.
+    static func captureLabel(_ preview: String, language: AppLanguage) -> String {
+        let t = L10n(language: language)
+        if preview.isEmpty { return t("Press a key combination…") }
+        return displayName(for: preview, language: language)
+    }
+
     /// Human-readable labels for shortcut strings in the settings UI.
-    static func displayName(for binding: String) -> String {
+    static func displayName(for binding: String, language: AppLanguage = .en) -> String {
         let trimmed = binding.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "Not Set" }
+        guard !trimmed.isEmpty else { return L10n(language: language)("Not Set") }
         let parts = trimmed.lowercased().split(separator: "+").map { part -> String in
             let token = String(part)
             switch token {
@@ -80,7 +87,7 @@ enum ShortcutKeyFormatter {
             case "option", "alt": return "⌥"
             case "shift": return "⇧"
             case "command", "cmd": return "⌘"
-            case "space": return "Space"
+            case "space": return L10n(language: language)("Space")
             case "escape", "esc": return "Esc"
             case "enter", "return": return "↩"
             case "tab": return "⇥"

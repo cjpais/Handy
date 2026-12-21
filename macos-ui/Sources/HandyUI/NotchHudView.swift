@@ -10,7 +10,8 @@ struct NotchHudView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private let accent = Color(red: 0.949, green: 0.549, blue: 0.733)
+    private var t: L10n { state.appearance.strings }
+    private let accent = RoseGlass.rose
     private let hairline = Color.white.opacity(0.10)
     private let muted = Color.white.opacity(0.62)
 
@@ -34,7 +35,7 @@ struct NotchHudView: View {
                 hud(orbDate: nil)
             }
         }
-        .preferredColorScheme(.dark)
+        .handyAppearance(state.appearance, darkHUD: true)
     }
 
     @ViewBuilder
@@ -206,13 +207,14 @@ struct NotchHudView: View {
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.80)
             }
             .padding(.horizontal, 13)
             .frame(height: 40)
             .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
         }
         .buttonStyle(.plain)
-        .help("Dismiss notice")
+        .help(t("Dismiss notice"))
         .accessibilityLabel(state.noticeTitle)
     }
 
@@ -220,8 +222,8 @@ struct NotchHudView: View {
         HStack(spacing: 8) {
             Image(systemName: "lock.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.orange)
-            Text("Secure Input")
+                .foregroundStyle(RoseGlass.amber)
+            Text(t("Secure Input"))
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.white)
         }
@@ -229,7 +231,7 @@ struct NotchHudView: View {
         .frame(height: 40)
         .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Secure Input")
+        .accessibilityLabel(t("Secure Input"))
     }
 
     private func voicePill(orbDate: Date?) -> some View {
@@ -240,13 +242,13 @@ struct NotchHudView: View {
                 voiceOrb(date: orbDate)
             }
             .buttonStyle(.plain)
-            .help("Open Voice Canvas")
-            .accessibilityLabel("Open Voice Canvas")
+            .help(t("Open Voice Canvas"))
+            .accessibilityLabel(t("Open Voice Canvas"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.voiceStatusLabel)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
-                Text(state.snapshot.voiceMode.replacingOccurrences(of: "_", with: " "))
+                Text(t.mode(state.snapshot.voiceMode))
                     .font(.caption2)
                     .foregroundStyle(muted)
                     .lineLimit(1)
@@ -262,15 +264,15 @@ struct NotchHudView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .frame(minWidth: 26, minHeight: 26)
-                        .background(Capsule().fill(Color.orange))
+                        .background(Capsule().fill(RoseGlass.amber))
                 }
                 .buttonStyle(.plain)
-                .help(state.snapshot.hermesSummary ?? "Hermes approval pending")
-                .accessibilityLabel("Hermes approval pending, \(state.snapshot.hermesPendingCount)")
+                .help(state.snapshot.hermesSummary ?? t("Hermes approval pending"))
+                .accessibilityLabel(t("Hermes approval pending") + ", \(state.snapshot.hermesPendingCount)")
             }
             HudGlassIconButton(
                 systemName: state.snapshot.voicePaused ? "play.fill" : "pause.fill",
-                accessibilityLabel: state.snapshot.voicePaused ? "Resume conversation" : "Pause conversation",
+                accessibilityLabel: state.snapshot.voicePaused ? t("Resume conversation") : t("Pause conversation"),
                 size: 28,
                 reduceTransparency: reduceTransparency
             ) {
@@ -284,7 +286,7 @@ struct NotchHudView: View {
             }
             HudGlassIconButton(
                 systemName: "xmark",
-                accessibilityLabel: "Stop Voice Mode",
+                accessibilityLabel: t("Stop Voice Mode"),
                 size: 28,
                 reduceTransparency: reduceTransparency
             ) {
@@ -351,7 +353,7 @@ struct NotchHudView: View {
                 )
                 context.fill(
                     Path(ellipseIn: haloRect),
-                    with: .color((speaking ? accent : Color.cyan).opacity(0.22 + Double(pulse) * 0.18))
+                    with: .color((speaking ? accent : RoseGlass.cyan).opacity(0.22 + Double(pulse) * 0.18))
                 )
             }
             let core: CGFloat = 14
@@ -367,7 +369,7 @@ struct NotchHudView: View {
             } else if speaking {
                 colors = [Color(red: 1, green: 0.89, blue: 0.95), accent, Color.purple]
             } else {
-                colors = [Color(red: 0.88, green: 0.97, blue: 1), Color(red: 0.41, green: 0.79, blue: 1), Color.blue]
+                colors = [Color(red: 0.88, green: 0.97, blue: 1), RoseGlass.cyan, Color.blue]
             }
             context.fill(
                 Path(ellipseIn: coreRect),
@@ -393,13 +395,19 @@ struct NotchHudView: View {
         let labels = state.modeBadgeLabels
         if !labels.isEmpty {
             HStack(spacing: 4) {
-                ForEach(labels, id: \.self) { label in
-                    Text(label)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(muted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                    if index == 0 && label == state.snapshot.profile {
+                        RosePillChip(text: label).frame(maxWidth: 96)
+                    } else {
+                        Text(label)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                    }
                 }
             }
         }
@@ -408,7 +416,7 @@ struct NotchHudView: View {
     private var cancelButton: some View {
         HudGlassIconButton(
             systemName: "xmark",
-            accessibilityLabel: "Cancel dictation",
+            accessibilityLabel: t("Cancel dictation"),
             size: 26,
             reduceTransparency: reduceTransparency
         ) {
@@ -419,8 +427,8 @@ struct NotchHudView: View {
     private var noticeBadge: some View {
         Image(systemName: state.snapshot.noticeLevel == "warning" ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(state.snapshot.noticeLevel == "warning" ? Color.orange : Color.red.opacity(0.9))
-            .accessibilityLabel("\(state.snapshot.noticeLevel == "warning" ? "Warning" : "Error"): \(state.noticeTitle)")
+            .foregroundStyle(state.snapshot.noticeLevel == "warning" ? RoseGlass.amber : Color.red.opacity(0.9))
+            .accessibilityLabel(t(state.snapshot.noticeLevel == "warning" ? "Warning" : "Error") + ": " + state.noticeTitle)
     }
 }
 

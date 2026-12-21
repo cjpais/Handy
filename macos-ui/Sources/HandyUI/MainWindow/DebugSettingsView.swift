@@ -86,6 +86,7 @@ final class DebugState {
 }
 
 struct DebugSettingsView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: DebugState
@@ -134,21 +135,21 @@ struct DebugSettingsView: View {
                     Button {
                         Task { await state.openFolder(kind, client: client) }
                     } label: {
-                        Label(kind.title, systemImage: kind.systemImage)
+                        Label(t(kind.title), systemImage: kind.systemImage)
                     }
                     .controlSize(.regular)
                 }
                 Spacer(minLength: 8)
                 if let opened = state.openedFolder {
-                    Text("Opened \(opened.title)")
+                    Text(t("Opened") + ": " + t(opened.title))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         } header: {
-            Text("Folders")
+            Text(t("Folders"))
         } footer: {
-            Text("Opens the selected Handy folder in Finder.")
+            Text(t("Opens the selected Handy folder in Finder."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -161,20 +162,20 @@ struct DebugSettingsView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color.green)
+                        .fill(RoseGlass.moss)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text("Last \(state.logs.count) lines")
+                    Text(t("Recent lines") + ": \(state.logs.count)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                Button("Refresh") {
+                Button(t("Refresh")) {
                     Task { await state.loadLogs(client: client) }
                 }
                 .controlSize(.small)
                 .disabled(state.loadingLogs)
-                Button(state.copiedLogs ? "Copied" : "Copy") {
+                Button(state.copiedLogs ? t("Copied") : t("Copy")) {
                     state.copyLogs()
                 }
                 .controlSize(.small)
@@ -183,7 +184,7 @@ struct DebugSettingsView: View {
 
             ScrollView {
                 if state.logs.isEmpty {
-                    Text(state.logError ?? "No log lines available.")
+                    Text(state.logError.map { t($0) } ?? t("No log lines available."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -202,14 +203,14 @@ struct DebugSettingsView: View {
                     .fill(Color.primary.opacity(0.04))
             )
         } header: {
-            Text("Live Log Tail")
+            Text(t("Live Log Tail"))
         } footer: {
             if let logError = state.logError, !logError.isEmpty {
-                Text(logError)
+                Text(t(logError))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Shows the latest 200 log lines from Handy's log file and refreshes while this section is open.")
+                Text(t("Shows the latest 200 log lines from Handy's log file and refreshes while this section is open."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -221,7 +222,7 @@ struct DebugSettingsView: View {
     private var noticesSection: some View {
         Section {
             if state.notices.isEmpty {
-                Text("No active notices.")
+                Text(t("No active notices."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -230,16 +231,16 @@ struct DebugSettingsView: View {
                 }
                 HStack {
                     Spacer()
-                    Button("Dismiss All", role: .destructive) {
+                    Button(t("Dismiss All"), role: .destructive) {
                         Task { await state.dismissAll(client: client) }
                     }
                     .controlSize(.small)
                 }
             }
         } header: {
-            Text("Active Notices")
+            Text(t("Active Notices"))
         } footer: {
-            Text("Notices report failures that happen in the background. Dismissing clears the notice from the tray and footer.")
+            Text(t("Notices report failures that happen in the background. Dismissing clears the notice from the tray and footer."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -249,14 +250,14 @@ struct DebugSettingsView: View {
         let isError = notice.level == "error"
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: isError ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(isError ? Color.red : Color.orange)
+                .foregroundStyle(isError ? Color.red : RoseGlass.amber)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(NoticeTitles.title(for: notice.code))
+                    Text(NoticeTitles.title(for: notice.code, language: t.language))
                         .font(.body.weight(.medium))
-                    badge(notice.level.uppercased(), color: isError ? .red : .orange)
-                    badge(notice.source.capitalized)
+                    badge(t.mode(notice.level).uppercased(), color: isError ? .red : .orange)
+                    badge(t.mode(notice.source))
                 }
                 if let detail = notice.detail, !detail.isEmpty {
                     Text(detail)
@@ -267,7 +268,7 @@ struct DebugSettingsView: View {
                 }
             }
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 Task { await state.dismiss(notice, client: client) }
             }
             .controlSize(.small)
@@ -287,13 +288,13 @@ struct DebugSettingsView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 state.lastError = nil
             }
             .buttonStyle(.plain)
@@ -303,6 +304,6 @@ struct DebugSettingsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(RoseGlass.amber.opacity(0.10))
     }
 }

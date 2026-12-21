@@ -356,6 +356,7 @@ final class AutomationState {
 }
 
 struct AutomationView: View {
+    @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: AutomationState
@@ -405,9 +406,9 @@ struct AutomationView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Picker("Automation Section", selection: $state.tab) {
+            Picker(t("Automation Section"), selection: $state.tab) {
                 ForEach(AutomationTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+                    Text(t(tab.title)).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
@@ -416,12 +417,12 @@ struct AutomationView: View {
             Button {
                 Task { await state.refresh(client: client) }
             } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
+                Label(t("Refresh"), systemImage: "arrow.clockwise")
                     .labelStyle(.iconOnly)
             }
             .controlSize(.small)
             .disabled(state.busy)
-            .help("Refresh automation data")
+            .help(t("Refresh automation data"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -433,25 +434,25 @@ struct AutomationView: View {
         Form {
             Section {
                 HStack(spacing: 8) {
-                    TextField("Add a word or phrase", text: $state.newWord)
+                    TextField(t("Add a word or phrase"), text: $state.newWord)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await state.addWord(client: client) } }
-                    Button("Add") {
+                    Button(t("Add")) {
                         Task { await state.addWord(client: client) }
                     }
                     .disabled(state.newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } header: {
-                Text("Add Custom Word")
+                Text(t("Add Custom Word"))
             } footer: {
-                Text("Custom words bias transcription toward names, jargon, and rare terms.")
+                Text(t("Custom words bias transcription toward names, jargon, and rare terms."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Custom Words") {
+            Section(t("Custom Words")) {
                 if state.dictionary.isEmpty {
-                    Text("No custom words yet.")
+                    Text(t("No custom words yet."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -467,8 +468,8 @@ struct AutomationView: View {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
-                            .help("Remove \(word)")
-                            .accessibilityLabel("Remove \(word)")
+                            .help(t("Remove") + " \(word)")
+                            .accessibilityLabel(t("Remove") + " \(word)")
                         }
                     }
                 }
@@ -482,29 +483,29 @@ struct AutomationView: View {
     private var replacementsForm: some View {
         Form {
             Section {
-                TextField("Pattern", text: $state.newPattern)
+                TextField(t("Pattern"), text: $state.newPattern)
                     .textFieldStyle(.roundedBorder)
-                TextField("Replacement", text: $state.newReplacement)
+                TextField(t("Replacement"), text: $state.newReplacement)
                     .textFieldStyle(.roundedBorder)
-                Toggle("Regular Expression", isOn: $state.newIsRegex)
-                Toggle("Case Sensitive", isOn: $state.newCaseSensitive)
-                Toggle("Enabled", isOn: $state.newReplacementEnabled)
-                Button("Add Replacement") {
+                Toggle(t("Regular Expression"), isOn: $state.newIsRegex)
+                Toggle(t("Case Sensitive"), isOn: $state.newCaseSensitive)
+                Toggle(t("Enabled"), isOn: $state.newReplacementEnabled)
+                Button(t("Add Replacement")) {
                     Task { await state.addReplacement(client: client) }
                 }
                 .controlSize(.small)
                 .disabled(state.newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
-                Text("New Replacement")
+                Text(t("New Replacement"))
             } footer: {
-                Text("Replacements apply to transcripts after transcription. Use regular expressions for pattern matching.")
+                Text(t("Replacements apply to transcripts after transcription. Use regular expressions for pattern matching."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Replacements") {
+            Section(t("Replacements")) {
                 if state.replacements.isEmpty {
-                    Text("No replacement rules yet.")
+                    Text(t("No replacement rules yet."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -542,13 +543,13 @@ struct AutomationView: View {
                 }
                 HStack(spacing: 6) {
                     if rule.isRegex {
-                        badge("Regex")
+                        badge(t("Regex"))
                     }
                     if rule.caseSensitive {
-                        badge("Case Sensitive")
+                        badge(t("Case Sensitive"))
                     }
                     if !rule.enabled {
-                        badge("Disabled")
+                        badge(t("Disabled"))
                     }
                 }
             }
@@ -559,8 +560,8 @@ struct AutomationView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .help("Delete replacement")
-            .accessibilityLabel("Delete replacement")
+            .help(t("Delete replacement"))
+            .accessibilityLabel(t("Delete replacement"))
         }
         .padding(.vertical, 2)
     }
@@ -570,26 +571,26 @@ struct AutomationView: View {
     private var snippetsForm: some View {
         Form {
             Section {
-                TextField("Trigger", text: $state.newTrigger)
+                TextField(t("Trigger"), text: $state.newTrigger)
                     .textFieldStyle(.roundedBorder)
-                TextField("Expansion", text: $state.newExpansion)
+                TextField(t("Expansion"), text: $state.newExpansion)
                     .textFieldStyle(.roundedBorder)
-                Button("Add Snippet") {
+                Button(t("Add Snippet")) {
                     Task { await state.addSnippet(client: client) }
                 }
                 .controlSize(.small)
                 .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
-                Text("New Snippet")
+                Text(t("New Snippet"))
             } footer: {
-                Text("Saying a trigger expands it to the full text in the transcript.")
+                Text(t("Saying a trigger expands it to the full text in the transcript."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Snippets") {
+            Section(t("Snippets")) {
                 if state.snippets.isEmpty {
-                    Text("No snippets yet.")
+                    Text(t("No snippets yet."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -636,8 +637,8 @@ struct AutomationView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .help("Delete snippet")
-            .accessibilityLabel("Delete snippet")
+            .help(t("Delete snippet"))
+            .accessibilityLabel(t("Delete snippet"))
         }
         .padding(.vertical, 2)
     }
@@ -648,18 +649,18 @@ struct AutomationView: View {
         Form {
             Section {
                 activeAppRow
-                Toggle("Enable App Profiles", isOn: appProfilesEnabledBinding)
+                Toggle(t("Enable App Profiles"), isOn: appProfilesEnabledBinding)
             } header: {
-                Text("Active App")
+                Text(t("Active App"))
             } footer: {
-                Text("App Profiles override language, post-processing, and prompts based on the frontmost application.")
+                Text(t("App Profiles override language, post-processing, and prompts based on the frontmost application."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Profiles") {
+            Section(t("Profiles")) {
                 if state.profiles.isEmpty {
-                    Text("No app profiles yet.")
+                    Text(t("No app profiles yet."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -670,7 +671,7 @@ struct AutomationView: View {
                 Button {
                     state.beginAddingProfile()
                 } label: {
-                    Label("Add Profile", systemImage: "plus")
+                    Label(t("Add Profile"), systemImage: "plus")
                 }
                 .controlSize(.small)
             }
@@ -694,20 +695,20 @@ struct AutomationView: View {
             }
             Spacer(minLength: 8)
             if let matched = state.matchedProfile {
-                badge("Matched: \(matched.name)", color: .green)
+                badge(t("Matched") + ": \(matched.name)", color: .green)
             } else if let matchedId = state.activeApp?.matchedProfileId, !matchedId.isEmpty {
-                badge("Matched: \(matchedId)", color: .green)
+                badge(t("Matched") + ": \(matchedId)", color: .green)
             } else {
-                badge("No Match", color: .secondary)
+                badge(t("No Match"), color: .secondary)
             }
         }
         .padding(.vertical, 2)
     }
 
     private var activeAppTitle: String {
-        guard let active = state.activeApp else { return "No foreground app" }
+        guard let active = state.activeApp else { return t("No foreground app") }
         if let name = active.appName, !name.isEmpty { return name }
-        return "Foreground App"
+        return t("Foreground App")
     }
 
     private func profileRow(_ profile: AppProfile) -> some View {
@@ -727,16 +728,16 @@ struct AutomationView: View {
                 Text(profile.name)
                     .font(.body.weight(.medium))
                 if !profile.appBundleIds.isEmpty {
-                    matchRow(label: "Bundle ID", value: profile.appBundleIds.joined(separator: ", "))
+                    matchRow(label: t("Bundle ID"), value: profile.appBundleIds.joined(separator: ", "))
                 }
                 if !profile.appNamePatterns.isEmpty {
-                    matchRow(label: "App Match", value: profile.appNamePatterns.joined(separator: ", "))
+                    matchRow(label: t("App Match"), value: profile.appNamePatterns.joined(separator: ", "))
                 }
                 HStack(spacing: 6) {
                     badge(postProcessOverrideText(profile))
                     badge(promptOverrideText(profile))
                     if !profile.enabled {
-                        badge("Disabled")
+                        badge(t("Disabled"))
                     }
                 }
             }
@@ -747,8 +748,8 @@ struct AutomationView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .help("Delete profile")
-            .accessibilityLabel("Delete profile")
+            .help(t("Delete profile"))
+            .accessibilityLabel(t("Delete profile"))
         }
         .padding(.vertical, 2)
     }
@@ -767,17 +768,17 @@ struct AutomationView: View {
 
     private func postProcessOverrideText(_ profile: AppProfile) -> String {
         switch profile.postProcessEnabled {
-        case true?: return "Post-process: On"
-        case false?: return "Post-process: Off"
-        case nil: return "Post-process: Global"
+        case true?: return t("Post-process: On")
+        case false?: return t("Post-process: Off")
+        case nil: return t("Post-process: Global")
         }
     }
 
     private func promptOverrideText(_ profile: AppProfile) -> String {
         if let name = state.promptName(for: profile.postProcessPromptId) {
-            return "Prompt: \(name)"
+            return t("Prompt") + ": \(name)"
         }
-        return "Prompt: Global"
+        return t("Prompt: Global")
     }
 
     private var appProfilesEnabledBinding: Binding<Bool> {
@@ -810,13 +811,13 @@ struct AutomationView: View {
     private func errorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(error)
+                .foregroundStyle(RoseGlass.amber)
+            Text(t(error))
                 .font(.callout)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") {
+            Button(t("Dismiss")) {
                 state.lastError = nil
             }
             .buttonStyle(.plain)
@@ -826,33 +827,34 @@ struct AutomationView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10))
+        .background(RoseGlass.amber.opacity(0.10))
     }
 }
 
 private struct ProfileEditorSheet: View {
+    @Environment(\.strings) private var t
     @Bindable var state: AutomationState
     let client: ControlApiClient
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add App Profile")
+            Text(t("Add App Profile"))
                 .font(.headline)
             Form {
-                TextField("Name", text: $state.profileNameDraft)
+                TextField(t("Name"), text: $state.profileNameDraft)
                     .textFieldStyle(.roundedBorder)
-                TextField("Bundle IDs (comma separated)", text: $state.profileBundleIdsDraft)
+                TextField(t("Bundle IDs (comma separated)"), text: $state.profileBundleIdsDraft)
                     .textFieldStyle(.roundedBorder)
-                TextField("App Name Patterns (comma separated)", text: $state.profileAppPatternsDraft)
+                TextField(t("App Name Patterns (comma separated)"), text: $state.profileAppPatternsDraft)
                     .textFieldStyle(.roundedBorder)
-                Picker("Post-Processing Override", selection: $state.profilePostProcessOverride) {
-                    Text("Use Global").tag("inherit")
-                    Text("Always On").tag("on")
-                    Text("Always Off").tag("off")
+                Picker(t("Post-Processing Override"), selection: $state.profilePostProcessOverride) {
+                    Text(t("Use Global")).tag("inherit")
+                    Text(t("Always On")).tag("on")
+                    Text(t("Always Off")).tag("off")
                 }
                 .pickerStyle(.menu)
-                Picker("Prompt Override", selection: $state.profilePromptOverride) {
-                    Text("Use Global").tag("")
+                Picker(t("Prompt Override"), selection: $state.profilePromptOverride) {
+                    Text(t("Use Global")).tag("")
                     ForEach(state.prompts) { prompt in
                         Text(prompt.name).tag(prompt.id)
                     }
@@ -862,18 +864,18 @@ private struct ProfileEditorSheet: View {
             .formStyle(.grouped)
             .frame(minHeight: 240)
             if let error = state.profileSheetError, !error.isEmpty {
-                Text(error)
+                Text(t(error))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RoseGlass.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button(t("Cancel")) {
                     state.profileSheetPresented = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("Add Profile") {
+                Button(t("Add Profile")) {
                     Task { await state.saveProfileDraft(client: client) }
                 }
                 .keyboardShortcut(.defaultAction)

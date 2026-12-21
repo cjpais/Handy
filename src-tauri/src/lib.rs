@@ -1435,7 +1435,11 @@ pub fn run(cli_args: CliArgs) {
             let _ = tauri::async_runtime::handle();
             WEBVIEW_LOG_STREAMING.store(settings.debug_mode, Ordering::Relaxed);
             let app_handle = app.handle().clone();
-            app.manage(std::sync::Arc::new(events::UiEventBus::new()));
+            let ui_events = std::sync::Arc::new(events::UiEventBus::new());
+            app.manage(ui_events.clone());
+            app.listen("model-state-changed", move |_| {
+                ui_events.publish_model_state_changed();
+            });
             app.manage(TranscriptionCoordinator::new(app_handle.clone()));
 
             initialize_core_logic(&app_handle);

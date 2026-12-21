@@ -43,7 +43,7 @@ struct LaunchOptions: Equatable, Sendable {
 final class AppRuntime {
     let options: LaunchOptions
     let hud = HudState()
-    let menu = MenuBarModel()
+    let menu: MenuBarModel
     let windowModel: MainWindowModel
     let client: ControlApiClient
     let mainWindow: MainWindowController
@@ -53,7 +53,8 @@ final class AppRuntime {
 
     init(options: LaunchOptions = .parse()) {
         self.options = options
-        let windowModel = MainWindowModel()
+        let windowModel = MainWindowModel(hud: hud)
+        menu = MenuBarModel(window: windowModel)
         let client = ControlApiClient(readyFile: options.readyFile, discoveryOverride: options.uiDiscovery)
         let mainWindow = MainWindowController(model: windowModel, client: client)
         self.windowModel = windowModel
@@ -106,10 +107,7 @@ final class AppRuntime {
                         Task { @MainActor in
                             hud?.setConnected(true)
                             windowModel?.connected = true
-                            if let client, let settings = try? await client.getSettings() {
-                                hud?.apply(settings: settings)
-                                menu?.settings = settings
-                            }
+                            if let client { await windowModel?.refreshSettings(client: client) }
                             if showMenuBar, let client {
                                 _ = try? await client.menubarReady(true)
                             }
@@ -117,7 +115,7 @@ final class AppRuntime {
                                 await menu.refresh(client: client)
                             }
                             if let client, let windowModel {
-                                Task { await windowModel.refreshAll(client: client) }
+                                Task { await windowModel.refreshContent(client: client) }
                             }
                         }
                     },
@@ -133,20 +131,23 @@ final class AppRuntime {
                             switch envelope.event {
                             case .snapshot(let snapshot) where accepted:
                                 _ = windowRouter?.handlePending(in: snapshot)
+                                if let client { await windowModel?.refreshModelStatus(client: client) }
+                            case .modelStateChanged where accepted:
+                                if let client { await windowModel?.refreshModelStatus(client: client) }
                             case .openWindow(let id, let target) where accepted:
                                 _ = windowRouter?.handle(WindowRequest(id: id, target: target))
                             case .historyChanged:
                                 if let client, let windowModel {
                                     Task { await windowModel.refreshHistory(client: client) }
                                 }
-                            case .modelDownloadProgress(let modelId, let progress, let status):
+                            case .modelDownloadProgress(let modelId, let progress, let status) where accepted:
                                 if let windowModel {
                                     windowModel.applyModelDownloadProgress(
                                         modelId: modelId,
                                         progress: progress,
                                         status: status
                                     )
-                                    if status != "downloading" || progress >= 0.999, let client {
+                                    if status != "downloading", let client {
                                         Task {
                                             try? await Task.sleep(nanoseconds: 700_000_000)
                                             await windowModel.refreshModels(client: client)
@@ -168,15 +169,9 @@ final class AppRuntime {
                             hud?.apply(micLevel: level)
                         }
                     },
-                    onSettingsChanged: { [weak hud, weak menu, weak client, weak windowModel] in
+                    onSettingsChanged: { [weak menu, weak client, weak windowModel] in
                         Task { @MainActor in
-                            if let client, let settings = try? await client.getSettings() {
-                                hud?.apply(settings: settings)
-                                menu?.settings = settings
-                            }
-                            if let client, let windowModel {
-                                await windowModel.refreshSettings(client: client)
-                            }
+                            if let client { await windowModel?.refreshSettings(client: client) }
                             if showMenuBar, let menu, let client {
                                 menu.invalidate()
                                 await menu.refresh(client: client)
