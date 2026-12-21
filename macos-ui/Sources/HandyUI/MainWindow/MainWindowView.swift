@@ -4,8 +4,6 @@ struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
-    var snapshot = false
-    var snapshotAdvancedState: AdvancedState?
     @Namespace private var sidebarSelection
     @FocusState private var focusedSection: MainWindowSection?
     @Environment(\.roseMotion) private var motion
@@ -15,9 +13,7 @@ struct MainWindowView: View {
 
     private var t: L10n { model.appearance.strings }
     private var voiceActivity: Bool {
-        model.hud.isRecordingLike
-            || model.hud.snapshot.voiceSpeaking
-            || (snapshot && model.selectedSection == .voiceMode && model.voice.uiState.active)
+        model.hud.isRecordingLike || model.hud.snapshot.voiceSpeaking
     }
 
     var body: some View {
@@ -26,7 +22,7 @@ struct MainWindowView: View {
             Rectangle().fill(palette.hairline).frame(width: 1)
             detail
         }
-        .background { RoseWindowBackdrop(frosted: !snapshot, activeEnergy: voiceActivity) }
+        .background { RoseWindowBackdrop(frosted: true, activeEnergy: voiceActivity) }
         .ignoresSafeArea(edges: .top)
         .sheet(isPresented: $model.showPermissionsOnboarding) {
             PermissionsOnboardingView(client: client, window: model, model: model.onboarding) {
@@ -53,13 +49,13 @@ struct MainWindowView: View {
             .accessibilityHidden(true)
         }
         .handyAppearance(model.appearance)
-        .environment(\.roseSuspended, !snapshot && !model.windowVisible)
+        .environment(\.roseSuspended, !model.windowVisible)
         .task(id: model.connected && model.windowVisible) {
-            guard !snapshot, model.connected, model.windowVisible, model.selectedSection != .models else { return }
+            guard model.connected, model.windowVisible, model.selectedSection != .models else { return }
             await model.refreshModels(client: client)
         }
         .task(id: model.connected) {
-            guard !snapshot, model.connected else { return }
+            guard model.connected else { return }
             await model.evaluateOnboardingPresentation(client: client)
         }
     }
@@ -176,7 +172,7 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: model.visibleSection) {
-            guard !snapshot, let section = model.visibleSection else { return }
+            guard let section = model.visibleSection else { return }
             await model.refresh(for: section, client: client)
         }
     }
@@ -196,9 +192,9 @@ struct MainWindowView: View {
             AutomationView(model: model, client: client)
         case .voiceMode:
             VoiceModeView(client: client, model: model.voice, hud: model.hud,
-                          visible: model.visibleSection == .voiceMode, snapshot: snapshot)
+                          visible: model.visibleSection == .voiceMode)
         case .advanced:
-            AdvancedSettingsView(model: model, client: client, state: snapshotAdvancedState ?? AdvancedState())
+            AdvancedSettingsView(model: model, client: client)
         case .debug:
             DebugSettingsView(model: model, client: client)
         case .about:
@@ -243,7 +239,6 @@ struct ConnectionStatusFooter: View {
     let client: ControlApiClient
     var active = false
     @Environment(\.strings) private var t
-    @Environment(\.roseSnapshot) private var snapshot
 
     private var statusText: String {
         guard model.connected else { return t("Handy Offline") }
@@ -301,7 +296,7 @@ struct ConnectionStatusFooter: View {
                 .background {
                     shape.fill(.primary.opacity(0.04))
                     shape.strokeBorder(.primary.opacity(0.08))
-                    if model.connected && !snapshot {
+                    if model.connected {
                         HoverFillOverlay(kind: .roundedRect(7), color: NSColor.labelColor.withAlphaComponent(0.08))
                             .accessibilityHidden(true)
                     }

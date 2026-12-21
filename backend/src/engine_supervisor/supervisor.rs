@@ -1222,12 +1222,6 @@ impl Worker {
         #[cfg(not(test))]
         let exe = worker_exe()?;
         let mut command = ProcessCommand::new(exe);
-        #[cfg(target_os = "linux")]
-        if let Some(arg0) = std::env::args_os().next() {
-            // Keep `ps` showing Handy's own path rather than /proc/self/exe.
-            use std::os::unix::process::CommandExt;
-            command.arg0(arg0);
-        }
         command.arg(WORKER_FLAG);
         if cpu_only {
             command.arg(CPU_ONLY_FLAG);
@@ -1485,9 +1479,6 @@ fn worker_exe() -> io::Result<PathBuf> {
             ));
         }
     }
-    #[cfg(target_os = "linux")]
-    return Ok(PathBuf::from("/proc/self/exe"));
-    #[cfg(not(target_os = "linux"))]
     std::env::current_exe()
 }
 

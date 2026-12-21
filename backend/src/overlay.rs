@@ -40,10 +40,6 @@ pub fn update_overlay_enabled_cache(enabled: bool) {
     overlay().enabled = enabled;
 }
 
-pub fn update_overlay_position(app: &Backend) {
-    events::publish_settings_changed(app);
-}
-
 fn show_overlay_state(app: &Backend, state: &str) {
     let mut hud = overlay();
     hud.notice = None;

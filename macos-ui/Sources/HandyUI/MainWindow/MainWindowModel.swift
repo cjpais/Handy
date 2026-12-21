@@ -179,11 +179,16 @@ final class MainWindowModel {
     var selectedModelName: String {
         models.first { $0.id == selectedModelId }?.name ?? selectedModelId
     }
+    static let historyPageSize = 50
     var audioDevices: AudioDevicesResponse?
     var history: [HistoryEntry] = []
+    private(set) var historyHasMore = false
+    private(set) var historyNextCursor: Int64?
     private(set) var loadingHistory = false
+    private(set) var loadingMoreHistory = false
     private(set) var loadingModels = false
     private var historyRequest = 0
+    private(set) var loadedHistoryQuery = ""
     var historyQuery = ""
     var historyDropTargeted = false
     var isTranscribingFile = false
@@ -238,9 +243,10 @@ final class MainWindowModel {
 
     var filteredHistory: [HistoryEntry] {
         let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return history }
+        guard !query.isEmpty, query != loadedHistoryQuery else { return history }
         return history.filter { entry in
             entry.title.localizedCaseInsensitiveContains(query)
+                || entry.fileName.localizedCaseInsensitiveContains(query)
                 || entry.displayText.localizedCaseInsensitiveContains(query)
                 || entry.transcriptionText.localizedCaseInsensitiveContains(query)
                 || (entry.sourceName?.localizedCaseInsensitiveContains(query) ?? false)
@@ -347,15 +353,84 @@ final class MainWindowModel {
         }
     }
 
-    func refreshHistory(client: ControlApiClient) async {
+    func applyHistoryPage(_ page: HistoryPage, query: String, append: Bool) {
+        if append {
+            var existingIds = Set(history.map(\.id))
+            for entry in page.entries where existingIds.insert(entry.id).inserted {
+                history.append(entry)
+            }
+        } else {
+            history = page.entries
+        }
+        historyHasMore = page.hasMore && page.nextCursor != nil
+        historyNextCursor = page.nextCursor
+        loadedHistoryQuery = query
+    }
+
+    func refreshHistory(client: ControlApiClient, preserveLoadedPages: Bool = false) async {
         historyRequest += 1
         let request = historyRequest
+        let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetCount = preserveLoadedPages && query == loadedHistoryQuery
+            ? max(Self.historyPageSize, history.count)
+            : Self.historyPageSize
         loadingHistory = true
+        loadingMoreHistory = false
         defer { if request == historyRequest { loadingHistory = false } }
         do {
-            let page = try await client.getHistory(limit: 100)
+            var collected: [HistoryEntry] = []
+            var seenIds: Set<Int64> = []
+            var cursor: Int64?
+            var hasMore = false
+            var nextCursor: Int64?
+            let maxPages = max(1, (targetCount + Self.historyPageSize - 1) / Self.historyPageSize)
+            for _ in 0..<maxPages {
+                let page = try await client.getHistory(
+                    limit: Self.historyPageSize,
+                    cursor: cursor,
+                    query: query.isEmpty ? nil : query
+                )
+                guard request == historyRequest,
+                      !Task.isCancelled,
+                      query == historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                else { return }
+                for entry in page.entries where seenIds.insert(entry.id).inserted {
+                    collected.append(entry)
+                }
+                hasMore = page.hasMore && page.nextCursor != nil
+                nextCursor = page.nextCursor
+                guard hasMore, collected.count < targetCount, let next = page.nextCursor else { break }
+                cursor = next
+            }
+            applyHistoryPage(
+                HistoryPage(entries: collected, hasMore: hasMore, nextCursor: nextCursor),
+                query: query,
+                append: false
+            )
+            lastError = nil
+        } catch {
             guard request == historyRequest, !Task.isCancelled else { return }
-            history = page.entries
+            lastError = Self.errorMessage(error)
+        }
+    }
+
+    func loadMoreHistory(client: ControlApiClient) async {
+        guard !loadingHistory, !loadingMoreHistory, historyHasMore, let cursor = historyNextCursor else { return }
+        let request = historyRequest
+        let query = loadedHistoryQuery
+        loadingMoreHistory = true
+        defer { if request == historyRequest { loadingMoreHistory = false } }
+        do {
+            let page = try await client.getHistory(
+                limit: Self.historyPageSize,
+                cursor: cursor,
+                query: query.isEmpty ? nil : query
+            )
+            guard request == historyRequest,
+                  !Task.isCancelled,
+                  query == historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            else { return }
+            applyHistoryPage(page, query: query, append: true)
             lastError = nil
         } catch {
             guard request == historyRequest, !Task.isCancelled else { return }
@@ -575,8 +650,11 @@ final class MainWindowModel {
 
     func toggleSaved(_ entry: HistoryEntry, client: ControlApiClient) async {
         do {
-            _ = try await client.saveHistoryEntry(id: entry.id, saved: !entry.saved)
-            await refreshHistory(client: client)
+            let response = try await client.saveHistoryEntry(id: entry.id, saved: !entry.saved)
+            if let index = history.firstIndex(where: { $0.id == entry.id }) {
+                history[index].saved = response.saved
+            }
+            lastError = nil
         } catch {
             lastError = Self.errorMessage(error)
         }
@@ -587,7 +665,8 @@ final class MainWindowModel {
         do {
             _ = try await client.deleteHistoryEntry(id: entry.id)
             if wasPlaying { stopPlayback() }
-            await refreshHistory(client: client)
+            history.removeAll { $0.id == entry.id }
+            lastError = nil
         } catch {
             lastError = Self.errorMessage(error)
         }
@@ -596,7 +675,7 @@ final class MainWindowModel {
     func retryHistoryEntry(_ entry: HistoryEntry, client: ControlApiClient) async {
         do {
             _ = try await client.retryHistoryEntry(id: entry.id)
-            await refreshHistory(client: client)
+            await refreshHistory(client: client, preserveLoadedPages: true)
         } catch {
             lastError = Self.errorMessage(error)
         }
@@ -605,7 +684,7 @@ final class MainWindowModel {
     func cancelHistoryRetry(_ entry: HistoryEntry, client: ControlApiClient) async {
         do {
             _ = try await client.cancelHistoryRetry(id: entry.id)
-            await refreshHistory(client: client)
+            await refreshHistory(client: client, preserveLoadedPages: true)
         } catch {
             lastError = Self.errorMessage(error)
         }

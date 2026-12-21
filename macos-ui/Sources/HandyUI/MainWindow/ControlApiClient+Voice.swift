@@ -805,18 +805,16 @@ enum MermaidFlowchartParser {
     }
 }
 
-// MARK: - ControlApiClient Phase N4 endpoints
+// MARK: - ControlApiClient voice and permissions endpoints
 
 extension ControlApiClient {
     func getVoiceUiState() async throws -> VoiceUiState {
-        try await phaseN4Get("/v1/voice/ui-state")
+        try await get("/v1/voice/ui-state")
     }
 
-    /// Posts `/v1/voice/convo/start`. The existing `startConversation()` helper
-    /// already hits this path with an empty body; this variant forwards saved
-    /// Voice Settings when the canvas starts a session.
+    /// Posts `/v1/voice/convo/start` with saved Voice Settings.
     func startVoiceConversation(_ args: VoiceStartArgs = VoiceStartArgs()) async throws -> ConversationStatus {
-        try await phaseN4Post("/v1/voice/convo/start", body: args)
+        try await post("/v1/voice/convo/start", body: args)
     }
 
     func stopVoiceConversation() async throws -> ConversationStatus {
@@ -832,11 +830,11 @@ extension ControlApiClient {
     }
 
     func sendConversationTurn(_ text: String) async throws -> ConversationStatus {
-        try await phaseN4Post("/v1/voice/convo/send", body: VoiceConvoSendRequest(text: text))
+        try await post("/v1/voice/convo/send", body: VoiceConvoSendRequest(text: text))
     }
 
     func checkHermesHealth() async throws -> HermesHealthStatus {
-        try await phaseN4PostEmpty("/v1/voice/hermes/health")
+        try await postEmpty("/v1/voice/hermes/health")
     }
 
     func respondToHermesApproval(
@@ -844,7 +842,7 @@ extension ControlApiClient {
         approvalId: String,
         decision: HermesApprovalDecision
     ) async throws -> OkResponse {
-        try await phaseN4Post(
+        try await post(
             "/v1/voice/approvals/respond",
             body: HermesApprovalRespondRequest(
                 taskId: taskId,
@@ -856,118 +854,43 @@ extension ControlApiClient {
 
     func sendPlanToT3(threadId: String? = nil) async throws -> VoicePlanSendT3Response {
         if let threadId, !threadId.isEmpty {
-            return try await phaseN4Post(
+            return try await post(
                 "/v1/voice/plan/send-t3",
                 body: VoicePlanSendT3Request(threadId: threadId)
             )
         }
-        return try await phaseN4PostEmpty("/v1/voice/plan/send-t3")
+        return try await postEmpty("/v1/voice/plan/send-t3")
     }
 
     func listVoiceSessions(limit: Int = 20) async throws -> [VoiceSessionRecordSummary] {
-        try await phaseN4Get("/v1/voice/sessions?limit=\(limit)")
+        try await get("/v1/voice/sessions?limit=\(limit)")
     }
 
     func readVoiceSession(id: String) async throws -> String {
-        guard let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
-            throw ControlApiError.invalidResponse
-        }
-        return try await phaseN4Get("/v1/ui/voice/sessions/\(encoded)")
+        try await get("/v1/ui/voice/sessions/\(Self.pathComponent(id))")
     }
 
     func getPermissions() async throws -> PermissionsStatus {
-        try await phaseN4Get("/v1/ui/permissions")
+        try await get("/v1/ui/permissions")
     }
 
     func requestPermission(kind: String) async throws -> PermissionsStatus {
-        try await phaseN4Post("/v1/ui/permissions/request", body: PermissionKindRequest(kind: kind))
+        try await post("/v1/ui/permissions/request", body: PermissionKindRequest(kind: kind))
     }
 
     func openPermissionSettings(kind: String) async throws -> OkResponse {
-        try await phaseN4Post("/v1/ui/permissions/open-settings", body: PermissionKindRequest(kind: kind))
+        try await post("/v1/ui/permissions/open-settings", body: PermissionKindRequest(kind: kind))
     }
 
     func initializeInput() async throws -> OkResponse {
-        try await phaseN4PostEmpty("/v1/ui/initialize-input")
+        try await postEmpty("/v1/ui/initialize-input")
     }
 
     func completeOnboarding() async throws -> CompleteOnboardingResponse {
-        try await phaseN4PostEmpty("/v1/ui/complete-onboarding")
+        try await postEmpty("/v1/ui/complete-onboarding")
     }
 
     func getVoiceSettings() async throws -> VoiceSettingsPayload {
-        try await phaseN4Get("/v1/settings")
-    }
-
-    // MARK: HTTP (ControlApiClient helpers are file-private)
-
-    private static let phaseN4Session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 60
-        config.waitsForConnectivity = false
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        return URLSession(configuration: config)
-    }()
-
-    private func phaseN4Get<T: Decodable>(_ path: String) async throws -> T {
-        try await phaseN4Send(method: "GET", path: path, body: nil)
-    }
-
-    private func phaseN4Post<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
-        let data = try HandyJSON.encoder.encode(body)
-        return try await phaseN4Send(method: "POST", path: path, body: data)
-    }
-
-    private func phaseN4PostEmpty<T: Decodable>(_ path: String) async throws -> T {
-        try await phaseN4Send(method: "POST", path: path, body: Data("{}".utf8))
-    }
-
-    private func phaseN4Send<T: Decodable>(method: String, path: String, body: Data?) async throws -> T {
-        do {
-            return try await phaseN4Perform(method: method, path: path, body: body)
-        } catch ControlApiError.unauthorized, ControlApiError.forbidden {
-            _ = try? loadDiscovery()
-            return try await phaseN4Perform(method: method, path: path, body: body)
-        }
-    }
-
-    private func phaseN4Perform<T: Decodable>(method: String, path: String, body: Data?) async throws -> T {
-        let info = try loadDiscovery()
-        guard let base = URL(string: info.url) else {
-            throw ControlApiError.invalidDiscovery
-        }
-        guard let url = URL(string: path, relativeTo: base)?.absoluteURL else {
-            throw ControlApiError.invalidDiscovery
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("Bearer \(info.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        let (data, response) = try await Self.phaseN4Session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ControlApiError.invalidResponse
-        }
-        if http.statusCode == 401 { throw ControlApiError.unauthorized }
-        if http.statusCode == 403 { throw ControlApiError.forbidden }
-        guard (200..<300).contains(http.statusCode) else {
-            let message = (try? HandyJSON.decoder.decode(ApiErrorBody.self, from: data))?.error
-                ?? String(data: data, encoding: .utf8)
-                ?? "HTTP \(http.statusCode)"
-            throw ControlApiError.httpStatus(http.statusCode, message)
-        }
-        if T.self == OkResponse.self, data.isEmpty {
-            return OkResponse(ok: true) as! T
-        }
-        do {
-            return try HandyJSON.decoder.decode(T.self, from: data)
-        } catch {
-            throw ControlApiError.invalidResponse
-        }
+        try await get("/v1/settings")
     }
 }

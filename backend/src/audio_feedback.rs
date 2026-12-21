@@ -96,9 +96,17 @@ fn play_audio_file(
             DeviceSinkBuilder::from_default_device()?
         } else {
             let host = crate::audio_toolkit::get_cpal_host();
-            let found_device = host
-                .output_devices()?
-                .find(|device| output_device_name(device).as_deref() == Some(&device_name));
+            let devices: Vec<_> = host.output_devices()?.collect();
+            let found_device = devices
+                .iter()
+                .position(|device| output_device_name(device).as_deref() == Some(&device_name))
+                .or_else(|| {
+                    device_name
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&index| index < devices.len())
+                })
+                .map(|index| devices.into_iter().nth(index).unwrap());
 
             match found_device {
                 Some(device) => DeviceSinkBuilder::from_device(device)?,

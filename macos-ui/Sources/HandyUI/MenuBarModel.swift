@@ -48,9 +48,9 @@ final class MenuBarModel {
     private(set) var pending: Action?
 
     var selectedModelId: String { settings?.selectedModel ?? status?.selectedModel ?? "" }
-    var selectedMicrophone: String {
-        if let settings { return settings.selectedMicrophone ?? "default" }
-        return status?.selectedMicrophone ?? "default"
+    var selectedMicrophone: AudioDeviceSelection {
+        let raw = settings != nil ? settings?.selectedMicrophone : status?.selectedMicrophone
+        return AudioDeviceSelection.resolve(raw, in: microphones)
     }
     var microphones: [AudioDeviceInfo] {
         status?.availableMicrophones ?? window.audioDevices?.microphones ?? []
@@ -160,9 +160,9 @@ final class MenuBarModel {
         }
     }
 
-    func changeMicrophone(_ id: String, client: ControlApiClient) async {
-        guard id != selectedMicrophone else { return }
-        let patch = SettingsPatch(["selected_microphone": id == "default" ? .null : .string(id)])
+    func changeMicrophone(_ selection: AudioDeviceSelection, client: ControlApiClient) async {
+        guard selection != selectedMicrophone else { return }
+        let patch = SettingsPatch(["selected_microphone": selection.patchValue])
         await save(.microphone, patch: patch, client: client)
     }
 

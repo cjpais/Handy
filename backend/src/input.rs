@@ -1,5 +1,4 @@
-use crate::runtime::Backend;
-use enigo::{Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Enigo, Key, Keyboard, Settings};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -168,14 +167,6 @@ impl EnigoState {
             .map_err(|e| format!("Failed to initialize Enigo: {}", e))?;
         Ok(Self(Mutex::new(enigo)))
     }
-}
-
-/// Get the current mouse cursor position using the managed Enigo instance.
-/// Returns None if the state is not available or if getting the location fails.
-pub fn get_cursor_position(app_handle: &Backend) -> Option<(i32, i32)> {
-    let enigo_state = app_handle.try_state::<EnigoState>()?;
-    let enigo = enigo_state.0.lock().ok()?;
-    enigo.location().ok()
 }
 
 /// Sends Cmd+V using the active layout's virtual key code.

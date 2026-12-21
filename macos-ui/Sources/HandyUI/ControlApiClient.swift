@@ -102,14 +102,28 @@ actor ControlApiClient {
         try await get("/v1/profiles")
     }
 
-    func getHistory(limit: Int = 8, query: String? = nil) async throws -> HistoryPage {
+    static func queryValue(_ raw: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=/?#%")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+    }
+
+    static func historyPath(limit: Int = 50, cursor: Int64? = nil, query: String? = nil) -> String {
         var path = "/v1/history?limit=\(limit)"
-        if let query, !query.isEmpty,
-           let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-        {
-            path += "&q=\(encoded)"
+        if let cursor {
+            path += "&cursor=\(cursor)"
         }
-        return try await get(path)
+        if let query {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                path += "&q=\(queryValue(trimmed))"
+            }
+        }
+        return path
+    }
+
+    func getHistory(limit: Int = 8, cursor: Int64? = nil, query: String? = nil) async throws -> HistoryPage {
+        try await get(Self.historyPath(limit: limit, cursor: cursor, query: query))
     }
 
     func getSettings() async throws -> SettingsPayload {
@@ -214,7 +228,9 @@ actor ControlApiClient {
     }
 
     static func pathComponent(_ raw: String) -> String {
-        raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? raw
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/+&%")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 
     func openWindow(target: String) async throws -> OpenWindowResponse {
@@ -349,11 +365,11 @@ actor ControlApiClient {
         return request
     }
 
-    private func get<T: Decodable>(_ path: String) async throws -> T {
+    func get<T: Decodable>(_ path: String) async throws -> T {
         try await send(method: "GET", path: path, body: nil)
     }
 
-    private func post<Body: Encodable, T: Decodable>(_ path: String, body: Body?) async throws -> T {
+    func post<Body: Encodable, T: Decodable>(_ path: String, body: Body?) async throws -> T {
         let data: Data?
         if let body {
             data = try HandyJSON.encoder.encode(body)
@@ -363,16 +379,16 @@ actor ControlApiClient {
         return try await send(method: "POST", path: path, body: data)
     }
 
-    private func patch<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
+    func patch<Body: Encodable, T: Decodable>(_ path: String, body: Body) async throws -> T {
         let data = try HandyJSON.encoder.encode(body)
         return try await send(method: "PATCH", path: path, body: data)
     }
 
-    private func delete<T: Decodable>(_ path: String) async throws -> T {
+    func delete<T: Decodable>(_ path: String) async throws -> T {
         try await send(method: "DELETE", path: path, body: nil)
     }
 
-    private func postEmpty<T: Decodable>(_ path: String) async throws -> T {
+    func postEmpty<T: Decodable>(_ path: String) async throws -> T {
         try await send(method: "POST", path: path, body: Data("{}".utf8))
     }
 

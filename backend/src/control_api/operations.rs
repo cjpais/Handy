@@ -97,10 +97,6 @@ pub(crate) enum Operation {
     ListSnippets,
     UpsertSnippet,
     DeleteSnippet,
-    SetProfileEnabled,
-    SetReplacementEnabled,
-    SetSnippetEnabled,
-    SwitchPostProcessing,
     UpsertPrompt,
     DeletePrompt,
     SearchHistory,
@@ -970,26 +966,8 @@ impl Control {
                     .await
                     .map_err(ApiError::internal)?
             }
-            SetProfileEnabled
-            | SetReplacementEnabled
-            | SetSnippetEnabled
-            | SwitchPostProcessing => {
-                unreachable!("desktop-only operations are not routed by the Control API")
-            }
         }
     }
-}
-
-pub(crate) async fn update_desktop(
-    app: Backend,
-    operation: Operation,
-    arguments: Value,
-) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || update(&app, operation, arguments, false))
-        .await
-        .map_err(|error| error.to_string())?
-        .map(|_| ())
-        .map_err(|error| error.1)
 }
 
 async fn list_audio_devices(app: &Backend) -> Result<Value, ApiError> {
@@ -1109,12 +1087,6 @@ struct DeleteArgs {
     id: String,
 }
 
-#[derive(Deserialize)]
-struct SetEnabledArgs {
-    id: String,
-    enabled: bool,
-}
-
 fn update(
     app: &Backend,
     operation: Operation,
@@ -1162,28 +1134,7 @@ fn update(
         | Operation::UpsertReplacement
         | Operation::DeleteReplacement
         | Operation::UpsertSnippet
-        | Operation::DeleteSnippet
-        | Operation::SetProfileEnabled
-        | Operation::SetReplacementEnabled
-        | Operation::SetSnippetEnabled => {
-            update_automation_item(&mut settings, operation, arguments)?
-        }
-        Operation::SwitchPostProcessing => {
-            if let Some(id) = decode::<Option<String>>(arguments)? {
-                if !settings
-                    .post_process_prompts
-                    .iter()
-                    .any(|prompt| prompt.id == id)
-                {
-                    return Err(ApiError(404, "Prompt not found".into()));
-                }
-                settings.post_process_selected_prompt_id = Some(id);
-                settings.post_process_enabled = true;
-            } else {
-                settings.post_process_enabled = !settings.post_process_enabled;
-            }
-            Value::Null
-        }
+        | Operation::DeleteSnippet => update_automation_item(&mut settings, operation, arguments)?,
         _ => unreachable!("only settings operations run here"),
     };
 
@@ -1203,11 +1154,6 @@ fn update(
             );
             return Err(ApiError(409, error.to_string()));
         }
-    }
-    if matches!(
-        operation,
-        Operation::PatchSettings | Operation::SwitchPostProcessing
-    ) {
         apply_runtime_settings(app, &previous, &settings, editor_keys_in_patch);
     }
     settings_changed(
@@ -1264,38 +1210,8 @@ pub(super) fn update_automation_item(
                 "Snippet",
             )
         }
-        Operation::SetProfileEnabled => {
-            set_enabled(&mut settings.app_profiles, decode(arguments)?, |item| {
-                (&item.id, &mut item.enabled)
-            })
-        }
-        Operation::SetReplacementEnabled => set_enabled(
-            &mut settings.replacement_rules,
-            decode(arguments)?,
-            |item| (&item.id, &mut item.enabled),
-        ),
-        Operation::SetSnippetEnabled => {
-            set_enabled(&mut settings.voice_snippets, decode(arguments)?, |item| {
-                (&item.id, &mut item.enabled)
-            })
-        }
         _ => unreachable!("only automation item operations run here"),
     }
-}
-
-fn set_enabled<T>(
-    items: &mut [T],
-    args: SetEnabledArgs,
-    fields: impl Fn(&mut T) -> (&str, &mut bool),
-) -> Result<Value, ApiError> {
-    for item in items {
-        let (id, enabled) = fields(item);
-        if id == args.id {
-            *enabled = args.enabled;
-            return Ok(Value::Null);
-        }
-    }
-    Err(ApiError(404, "Item not found".into()))
 }
 
 fn upsert_by_id<T: Serialize>(

@@ -1,12 +1,19 @@
-# Handy
+# Handy (macOS Native Fork)
 
 [![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/WVBeWsNXK4)
 
-Handy is a macOS 15+ dictation app. The SwiftUI and AppKit host in `macos-ui/` owns the window, menu bar and recording HUD. The Rust engine in `backend/` records audio, runs speech recognition, manages history and handles shortcuts. The two processes communicate over authenticated local IPC.
+This fork (`dadg-tech/Handy`) is a **ground-up native macOS 15+ rewrite** of [cjpais/Handy](https://github.com/cjpais/Handy). The previous Tauri, WKWebView, React/TypeScript frontend, and Windows/Linux packaging have been completely removed and replaced with a two-process **SwiftUI + Rust** stack:
+
+- **Native SwiftUI & AppKit host (`macos-ui/` → `HandyUI`)** — Owns the main workspace/settings window, menu bar popover, Rose Glass UI, EN/RU localization, permissions onboarding, and floating Notch/Pill recording HUD.
+- **Pure Rust engine (`backend/` → `handy-engine`)** — Launched alongside `HandyUI` inside `Handy.app/Contents/MacOS/`; handles microphone capture (`handy-recorder`), Silero/Earshot VAD, isolated speech-to-text (`transcribe-cpp` with Metal on Apple Silicon / CPU on Intel, plus optional HTTP STT), SQLite history with pagination and search, global shortcuts (`handy-keys`), and clipboard/Accessibility paste.
+- **Authenticated Local IPC & MCP** — The SwiftUI host talks to `handy-engine` exclusively over private, PID-bound loopback IPC (`ui_ipc.json`, REST + SSE). An optional public Control API and Streamable HTTP / `handy-engine mcp-stdio` MCP server (`control_api.json`) expose automation hooks to external tools.
+- **Voice Studio & In-Process Editor** — Includes a native Voice Studio (live Mermaid canvas, Hermes/T3 integrations, Piper TTS, acoustic echo cancellation) and an in-process Rust `EditorRuntime` with macOS Keychain secret storage and context-aware post-processing.
+
+> **Compatibility:** macOS 15 (Sequoia) or later. Windows and Linux builds are no longer supported in this fork.
 
 ## Quick Start
 
-Follow [BUILD.md](BUILD.md) to build or install the signed app. Launch Handy, grant Microphone and Accessibility permissions, choose a model and set a dictation shortcut. Settings, recordings and models remain under `~/Library/Application Support/com.pais.handy/`.
+Follow [BUILD.md](BUILD.md) to build or install the signed app (or download a prebuilt macOS archive from [Releases](https://github.com/dadg-tech/Handy/releases)). Launch Handy, grant Microphone and Accessibility permissions, choose a model and set a dictation shortcut. Settings, recordings and models live under `~/Library/Application Support/com.pais.handy/`.
 
 ## Sponsors
 
@@ -98,19 +105,20 @@ If you switch between a MacBook keyboard and an external one, pick a shortcut bu
 
 ### Previous Clipboard Content Is Pasted Instead of the Transcription
 
-If the transcription is correct in **History** but Handy inserts text you copied earlier, see [issue #502](https://github.com/cjpais/Handy/issues/502). With the standard clipboard paste method, Handy restores your previous clipboard after a fixed delay. Under load, the receiving application may read the clipboard only after that restoration.
+If the transcription is correct in **History** but Handy inserts text you copied earlier, the receiving app may be reading the clipboard after Handy restores your previous clipboard contents:
 
-1. Open Handy's settings window and press `Cmd+Shift+D` (macOS) or `Ctrl+Shift+D` (Windows/Linux) to reveal **Debug**.
-2. On **macOS and Windows**, try **Reliable Paste (Beta)** in Debug with a clipboard paste method selected. It uses clipboard read notifications to delay restoration instead of relying on the standard fixed delay. Test it in the application where the problem occurs; it is still experimental.
-3. If Reliable Paste is disabled or unavailable, increase **Paste Delay (After)** in Debug and test again. This controls the wait before restoring your previous clipboard. **Paste Delay (Before)** controls the wait before sending the paste keystroke and addresses a different part of the operation. These delay settings apply to the standard paste path, not Reliable Paste.
-
-If the problem persists, add your Handy version, operating system, receiving application, paste method, Reliable Paste setting, and before/after delays to the existing issue. Redact private dictated text before sharing logs.
+1. Open **Advanced** in Handy's settings window and review **Clipboard Handling** (e.g., switch to **Copy to Clipboard** if an app drops automated paste) and **Paste Method**.
+2. Press `Cmd+Shift+D` to reveal **Debug** and inspect recent logs or active notices.
+3. If the problem persists, include your Handy version, macOS version, receiving application, and paste method when reporting an issue (redacting any private dictated text from logs).
 
 ### Manual Model Installation (For Proxy Users or Network Restrictions)
 
 If you're behind a proxy, firewall, or in a restricted network environment where Handy cannot download models automatically, you can manually download and install them. The URLs are publicly accessible from any browser.
 
+#### Step 1: Locate App Data Directory
+
 - **macOS**: `~/Library/Application Support/com.pais.handy/`
+
 #### Step 2: Create Models Directory
 
 Inside your app data directory, create a `models` folder if it doesn't already exist:
@@ -184,13 +192,12 @@ Handy can auto-discover custom Whisper GGML models placed in the `models` direct
 
 ### How to Contribute
 
-1. **Check existing issues** at [github.com/cjpais/Handy/issues](https://github.com/cjpais/Handy/issues)
+1. **Check existing issues** at [github.com/dadg-tech/Handy/issues](https://github.com/dadg-tech/Handy/issues)
 2. **Fork the repository** and create a feature branch
-3. **Test thoroughly** on your target platform
-4. **Submit a pull request** with clear description of changes
-5. **Join the discussion** - reach out at [contact@handy.computer](mailto:contact@handy.computer)
+3. **Run `./scripts/check.sh`** and test the signed macOS app bundle (`./scripts/build-macos.sh debug`)
+4. **Submit a pull request** with a clear description of changes
 
-The goal is to create both a useful tool and a foundation for others to build upon—a well-patterned, simple codebase that serves the community.
+See [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture notes and contributor guidelines. Upstream Handy lives at [cjpais/Handy](https://github.com/cjpais/Handy).
 
 ## Related Projects
 

@@ -58,12 +58,10 @@ impl Backend {
     pub fn path(&self) -> &Paths {
         &self.0.paths
     }
-    pub fn emit(&self, name: &str, payload: impl Serialize) -> Result<()> {
-        let bus = self.state::<Arc<crate::events::UiEventBus>>();
+    pub fn emit(&self, name: &str, _payload: impl Serialize) -> Result<()> {
         if name == "model-state-changed" {
-            bus.publish_model_state_changed();
-        } else {
-            bus.publish_backend_event(name, serde_json::to_value(payload)?);
+            self.state::<Arc<crate::events::UiEventBus>>()
+                .publish_model_state_changed();
         }
         Ok(())
     }

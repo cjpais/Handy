@@ -377,7 +377,7 @@ pub enum LanguageDetectionMode {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct SecretMap(HashMap<String, String>);
+pub struct SecretMap(HashMap<String, String>);
 
 impl fmt::Debug for SecretMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1368,15 +1368,6 @@ impl AppSettings {
             .iter_mut()
             .find(|provider| provider.id == provider_id)
     }
-}
-
-/// Startup entry point. Same load-or-create/salvage/migrate behavior as
-/// `get_settings`; kept as a named alias for call-site clarity, plus a
-/// one-time debug dump of the loaded settings.
-pub fn load_or_create_app_settings(app: &Backend) -> AppSettings {
-    let settings = get_settings(app);
-    debug!("Loaded settings: {:?}", settings);
-    settings
 }
 
 #[derive(Default)]

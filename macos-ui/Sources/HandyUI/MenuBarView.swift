@@ -6,7 +6,6 @@ struct MenuBarView: View {
     @Bindable var menu: MenuBarModel
     let client: ControlApiClient
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
-    var snapshotDate: Date? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
     @Environment(\.roseMotion) private var motion
@@ -49,7 +48,7 @@ struct MenuBarView: View {
             }
             .disabled(!hud.connected || menu.pending != nil)
             MenuBarControls(menu: menu, client: client)
-            MenuBarRecents(menu: menu, client: client, snapshotDate: snapshotDate)
+            MenuBarRecents(menu: menu, client: client)
             Rectangle().fill(palette.hairline).frame(height: 1)
             HStack(spacing: 4) {
                 Button(t("Voice Canvas") + " ⌘1") { openWindow(target: "voice-canvas") }
@@ -78,14 +77,13 @@ struct MenuBarView: View {
         .frame(width: 300)
         .background {
             MenuBackdrop(hud: hud)
-                .opacity(snapshotDate == nil && !reduceTransparency ? 0.86 : 1)
+                .opacity(!reduceTransparency ? 0.86 : 1)
         }
         .handyAppearance(menu.appearance)
-        .environment(\.roseSuspended, snapshotDate == nil && !menu.visible)
+        .environment(\.roseSuspended, !menu.visible)
         .onAppear { menu.visible = true }
         .onDisappear { menu.visible = false }
         .task {
-            guard snapshotDate == nil else { return }
             await menu.refreshIfStale(client: client)
         }
     }
@@ -129,7 +127,7 @@ struct MenuBarView: View {
                 Group {
                     if !voice, let start = hud.recordingStart {
                         HStack(spacing: 3) {
-                            RecordingElapsed(start: start, referenceDate: snapshotDate)
+                            RecordingElapsed(start: start)
                             Text("· " + t("Stop"))
                         }
                     } else {

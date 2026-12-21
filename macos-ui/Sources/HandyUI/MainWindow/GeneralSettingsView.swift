@@ -128,8 +128,8 @@ struct GeneralSettingsView: View {
     private var audioSection: some View {
         RoseSectionCard {
             RoseMenuPickerRow(t("Microphone"), selection: microphoneBinding) {
-                ForEach(microphoneOptions) { device in
-                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
+                ForEach(microphoneOptions, id: \.selection) { device in
+                    Text(device.selection == .systemDefault ? t("Default") : device.name).tag(device.selection)
                 }
             }
 
@@ -138,14 +138,14 @@ struct GeneralSettingsView: View {
             }
 
             RoseMenuPickerRow(t("Output Device"), selection: outputDeviceBinding) {
-                ForEach(outputDeviceOptions) { device in
-                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
+                ForEach(outputDeviceOptions, id: \.selection) { device in
+                    Text(device.selection == .systemDefault ? t("Default") : device.name).tag(device.selection)
                 }
             }
 
             RoseMenuPickerRow(t("Clamshell Microphone"), selection: clamshellMicrophoneBinding) {
-                ForEach(microphoneOptions) { device in
-                    Text(device.index == "default" ? t("Default") : device.name).tag(device.index)
+                ForEach(clamshellMicrophoneOptions, id: \.selection) { device in
+                    Text(device.selection == .systemDefault ? t("Default") : device.name).tag(device.selection)
                 }
             }
 
@@ -187,60 +187,79 @@ struct GeneralSettingsView: View {
     }
 
     private var microphoneOptions: [AudioDeviceInfo] {
-        deviceOptions(
+        Self.deviceOptions(
             model.audioDevices?.microphones,
-            selected: model.settings?.selectedMicrophone ?? "default"
+            selected: model.settings?.selectedMicrophone,
+            defaultLabel: t("Default")
+        )
+    }
+
+    private var clamshellMicrophoneOptions: [AudioDeviceInfo] {
+        Self.deviceOptions(
+            model.audioDevices?.microphones,
+            selected: model.settings?.clamshellMicrophone,
+            defaultLabel: t("Default")
         )
     }
 
     private var outputDeviceOptions: [AudioDeviceInfo] {
-        deviceOptions(
+        Self.deviceOptions(
             model.audioDevices?.outputDevices,
-            selected: model.settings?.selectedOutputDevice ?? "default"
+            selected: model.settings?.selectedOutputDevice,
+            defaultLabel: t("Default")
         )
     }
 
-    private func deviceOptions(_ devices: [AudioDeviceInfo]?, selected: String) -> [AudioDeviceInfo] {
-        var options = devices ?? []
-        if !options.contains(where: { $0.index == "default" }) {
-            options.insert(AudioDeviceInfo(index: "default", name: t("Default"), isDefault: true), at: 0)
+    static func deviceOptions(
+        _ devices: [AudioDeviceInfo]?,
+        selected: String?,
+        defaultLabel: String = "Default"
+    ) -> [AudioDeviceInfo] {
+        var options: [AudioDeviceInfo] = [
+            AudioDeviceInfo(index: "default", name: defaultLabel, isDefault: true)
+        ]
+        var seen: Set<AudioDeviceSelection> = [.systemDefault]
+        for device in devices ?? [] {
+            let selection = device.selection
+            guard seen.insert(selection).inserted else { continue }
+            options.append(device)
         }
-        if selected != "default", !options.contains(where: { $0.index == selected }) {
-            options.append(AudioDeviceInfo(index: selected, name: selected, isDefault: false))
+        let resolved = AudioDeviceSelection.resolve(selected, in: devices)
+        if case .named(let name) = resolved, !seen.contains(resolved) {
+            options.append(AudioDeviceInfo(index: name, name: name, isDefault: false))
         }
         return options
     }
 
-    private var microphoneBinding: Binding<String> {
+    private var microphoneBinding: Binding<AudioDeviceSelection> {
         Binding(
-            get: { model.settings?.selectedMicrophone ?? "default" },
-            set: { device in
-                Task { await updateDevice("selected_microphone", device: device) }
+            get: { AudioDeviceSelection.resolve(model.settings?.selectedMicrophone, in: model.audioDevices?.microphones) },
+            set: { selection in
+                Task { await updateDevice("selected_microphone", selection: selection) }
             }
         )
     }
 
-    private var outputDeviceBinding: Binding<String> {
+    private var outputDeviceBinding: Binding<AudioDeviceSelection> {
         Binding(
-            get: { model.settings?.selectedOutputDevice ?? "default" },
-            set: { device in
-                Task { await updateDevice("selected_output_device", device: device) }
+            get: { AudioDeviceSelection.resolve(model.settings?.selectedOutputDevice, in: model.audioDevices?.outputDevices) },
+            set: { selection in
+                Task { await updateDevice("selected_output_device", selection: selection) }
             }
         )
     }
 
-    private var clamshellMicrophoneBinding: Binding<String> {
+    private var clamshellMicrophoneBinding: Binding<AudioDeviceSelection> {
         Binding(
-            get: { model.settings?.clamshellMicrophone ?? "default" },
-            set: { device in
-                Task { await updateDevice("clamshell_microphone", device: device) }
+            get: { AudioDeviceSelection.resolve(model.settings?.clamshellMicrophone, in: model.audioDevices?.microphones) },
+            set: { selection in
+                Task { await updateDevice("clamshell_microphone", selection: selection) }
             }
         )
     }
 
-    private func updateDevice(_ key: String, device: String) async {
-        let value: SettingsPatchValue = device == "default" ? .null : .string(device)
-        await model.updateSettings(SettingsPatch([key: value]), client: client)
+    private func updateDevice(_ key: String, selection: AudioDeviceSelection) async {
+        await model.updateSettings(SettingsPatch([key: selection.patchValue]), client: client)
     }
 
     // MARK: - Language & Behavior

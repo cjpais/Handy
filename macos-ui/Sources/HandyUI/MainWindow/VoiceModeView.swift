@@ -346,7 +346,6 @@ struct VoiceModeView: View {
     @Bindable var model: VoiceModeModel
     let hud: HudState
     let visible: Bool
-    var snapshot: Bool
     @ViewState private var dragStartWidth: CGFloat?
     @FocusState private var composing: Bool
 
@@ -355,12 +354,11 @@ struct VoiceModeView: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
 
-    init(client: ControlApiClient, model: VoiceModeModel, hud: HudState, visible: Bool, snapshot: Bool = false) {
+    init(client: ControlApiClient, model: VoiceModeModel, hud: HudState, visible: Bool) {
         self.client = client
         self.model = model
         self.hud = hud
         self.visible = visible
-        self.snapshot = snapshot
     }
 
     var body: some View {
@@ -371,7 +369,7 @@ struct VoiceModeView: View {
             }
             switch model.pane {
             case .canvas:
-                if !snapshot && !model.loaded && model.lastError == nil && visible {
+                if !model.loaded && model.lastError == nil && visible {
                     LibrarySkeleton()
                 } else {
                     voiceCanvas
@@ -382,11 +380,10 @@ struct VoiceModeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: visible) {
-            guard !snapshot else { return }
             if visible { await model.reload(client: client) } else { model.suspend() }
         }
         .task(id: visible && model.uiState.active) {
-            guard !snapshot, visible, model.uiState.active else { return }
+            guard visible, model.uiState.active else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 await model.refresh(client: client)
@@ -508,15 +505,14 @@ struct VoiceModeView: View {
 
     private func conversationHeader(showToggle: Bool) -> some View {
         HStack(alignment: .center, spacing: 9) {
-            StudioMeter(hud: hud, state: model.uiState, snapshot: snapshot)
+            StudioMeter(hud: hud, state: model.uiState)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(model.appearance.strings(model.uiState.displayStatus))
                         .font(.headline)
                         .lineLimit(1)
                     if model.uiState.active, let start = model.uiState.startedAtMs, start > 0 {
-                        RecordingElapsed(start: Date(timeIntervalSince1970: Double(start) / 1000),
-                                         referenceDate: snapshot ? SnapshotFixtures.now : nil)
+                        RecordingElapsed(start: Date(timeIntervalSince1970: Double(start) / 1000))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .fixedSize()
@@ -1097,11 +1093,10 @@ struct VoiceModeView: View {
 private struct StudioMeter: View {
     let hud: HudState
     let state: VoiceUiState
-    let snapshot: Bool
     @Environment(\.roseSuspended) private var suspended
 
     var body: some View {
-        VoiceOrbView(level: snapshot ? state.inputLevel : (suspended || !state.active ? 0 : hud.micRMS),
+        VoiceOrbView(level: suspended || !state.active ? 0 : hud.micRMS,
                      status: state.displayStatus)
     }
 }

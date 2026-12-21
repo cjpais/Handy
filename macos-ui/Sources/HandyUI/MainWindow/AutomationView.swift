@@ -83,7 +83,7 @@ final class AutomationState {
             async let profilesRequest = client.getProfiles()
             async let promptsRequest = client.getPrompts()
             async let activeAppRequest = client.getActiveApp()
-            async let settingsRequest = client.getPhaseN3Settings()
+            async let settingsRequest = client.getExtendedSettings()
 
             let dictionary = try await dictionaryRequest
             let replacements = try await replacementsRequest
@@ -248,8 +248,8 @@ final class AutomationState {
 
     func setAppProfilesEnabled(_ enabled: Bool, client: ControlApiClient) async {
         do {
-            let updated = try await client.patchPhaseN3Settings(
-                PhaseN3SettingsPatch(["app_profiles_enabled": .bool(enabled)])
+            let updated = try await client.patchExtendedSettings(
+                JSONSettingsPatch(["app_profiles_enabled": .bool(enabled)])
             )
             appProfilesEnabled = updated.appProfilesEnabled
             lastError = nil

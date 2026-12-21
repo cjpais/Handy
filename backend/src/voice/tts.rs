@@ -1,6 +1,6 @@
 //! Handy-native TTS playback manager with instant (<50 ms) interruption,
 //! epoch-based stale-audio protection, sentence queue pause/resume, and a
-//! far-end PCM tap ready for Phase 2 echo cancellation.
+//! far-end PCM tap for acoustic echo cancellation.
 
 use super::{
     convo::VOICE_STATE_CHANGED,
@@ -53,7 +53,7 @@ fn split_bilingual_clauses(sentence: &str) -> Vec<&str> {
 }
 
 /// Optional observer receiving far-end PCM chunks just before speaker playback.
-/// Phase 2 acoustic echo cancellation subscribes here.
+/// Acoustic echo cancellation subscribes here.
 pub type FarEndTap = Arc<dyn Fn(&[f32], u32) + Send + Sync + 'static>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
