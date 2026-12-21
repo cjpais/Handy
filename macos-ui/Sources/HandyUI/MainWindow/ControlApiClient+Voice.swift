@@ -2,7 +2,6 @@ import Foundation
 
 // MARK: - Voice UI state (`GET /v1/voice/ui-state`)
 
-/// Matches `commands::voice::VoiceApprovalDto`.
 struct VoiceApprovalDto: Codable, Equatable, Sendable {
     var description: String
     var command: String?
@@ -37,7 +36,6 @@ struct VoiceApprovalDto: Codable, Equatable, Sendable {
     }
 }
 
-/// Matches `commands::voice::VoiceTaskDto`.
 struct VoiceTaskDto: Codable, Equatable, Sendable, Identifiable {
     var taskId: String
     var label: String
@@ -94,7 +92,6 @@ struct VoiceTaskDto: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Matches `commands::voice::VoiceDiagramDto`.
 struct VoiceDiagramDto: Codable, Equatable, Sendable, Identifiable {
     var id: String
     var title: String
@@ -109,7 +106,6 @@ struct VoiceDiagramDto: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Matches `commands::voice::VoiceTranscriptItemDto`.
 struct VoiceTranscriptItemDto: Codable, Equatable, Sendable, Identifiable {
     var id: UInt64
     var role: String
@@ -153,6 +149,54 @@ struct VoiceTranscriptItemDto: Codable, Equatable, Sendable, Identifiable {
         interrupted = try container.decodeIfPresent(Bool.self, forKey: .interrupted) ?? false
         toolsUsed = try container.decodeIfPresent([String].self, forKey: .toolsUsed) ?? []
         timestampMs = try container.decodeIfPresent(Int64.self, forKey: .timestampMs) ?? 0
+    }
+}
+
+struct VoiceUiUpdate: Decodable, Sendable {
+    let cursor: String?
+    private let state: VoiceUiState
+    private let transcriptFrom: UInt64?
+    private let includesDocuments: Bool
+    private let includesTasks: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case cursor, diagrams, tasks
+        case transcriptFrom = "transcript_from"
+    }
+
+    init(from decoder: Decoder) throws {
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        cursor = try keys.decodeIfPresent(String.self, forKey: .cursor)
+        transcriptFrom = try keys.decodeIfPresent(UInt64.self, forKey: .transcriptFrom)
+        includesDocuments = keys.contains(.diagrams)
+        includesTasks = keys.contains(.tasks)
+        state = try VoiceUiState(from: decoder)
+    }
+
+    func applying(to previous: VoiceUiState) -> VoiceUiState {
+        // A missing lower bound denotes a full snapshot, including engine/session changes.
+        guard let transcriptFrom else { return state }
+        var next = state
+        if !includesDocuments {
+            next.diagrams = previous.diagrams
+            next.planTitle = previous.planTitle
+            next.planGoal = previous.planGoal
+            next.planMarkdown = previous.planMarkdown
+            next.handoffMarkdown = previous.handoffMarkdown
+        }
+        if !includesTasks { next.tasks = previous.tasks }
+        if state.transcript.isEmpty {
+            next.transcript = previous.transcript
+        } else if let first = previous.transcript.first, first.id >= transcriptFrom {
+            next.transcript = previous.transcript + state.transcript
+        } else if let last = previous.transcript.last, last.id >= transcriptFrom {
+            let retained = previous.transcript.drop { $0.id < transcriptFrom }
+            next.transcript = []
+            next.transcript.reserveCapacity(retained.count + state.transcript.count)
+            next.transcript.append(contentsOf: retained)
+            next.transcript.append(contentsOf: state.transcript)
+        }
+        return next
     }
 }
 
@@ -808,8 +852,9 @@ enum MermaidFlowchartParser {
 // MARK: - ControlApiClient voice and permissions endpoints
 
 extension ControlApiClient {
-    func getVoiceUiState() async throws -> VoiceUiState {
-        try await get("/v1/voice/ui-state")
+    func getVoiceUiState(cursor: String?) async throws -> VoiceUiUpdate {
+        let query = cursor.map { "?cursor=\($0)" } ?? ""
+        return try await get("/v1/voice/ui-state" + query)
     }
 
     /// Posts `/v1/voice/convo/start` with saved Voice Settings.

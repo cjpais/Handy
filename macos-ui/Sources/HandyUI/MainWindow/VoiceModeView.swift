@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+private struct VoiceDiagramPreview: View, Equatable {
+    let source: String
+
+    var body: some View {
+        MermaidCanvasView(document: MermaidDocument.cached(source))
+    }
+}
+
 enum VoiceModePane: String, CaseIterable, Identifiable, Sendable {
     case canvas
     case settings
@@ -61,6 +69,8 @@ final class VoiceModeModel {
     private var refreshSequence: UInt64 = 0
     private var pendingRefresh: Task<Void, Never>?
     private var refreshQueued = false
+    private var cursor: String?
+    private var awaitingResync = false
     private(set) var loaded = false
     private(set) var reply: VoiceTranscriptItemDto?
     var insightsCollapsed = false
@@ -69,7 +79,7 @@ final class VoiceModeModel {
     func receiveDraft(id: UInt64, text: String) {
         if text.isEmpty {
             if reply?.id == id { reply = nil }
-        } else if id > (uiState.transcript.last?.id ?? 0), id >= (reply?.id ?? 0) {
+        } else if (awaitingResync || id > (uiState.transcript.last?.id ?? 0)), id >= (reply?.id ?? 0) {
             reply = VoiceTranscriptItemDto(id: id, role: "assistant", content: text)
         }
     }
@@ -80,17 +90,27 @@ final class VoiceModeModel {
         guard pendingRefresh == nil else { return }
         pendingRefresh = Task { [weak self] in
             guard let self else { return }
-            defer { pendingRefresh = nil }
+            defer { if !Task.isCancelled { pendingRefresh = nil } }
             while refreshQueued && !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                let next = ContinuousClock.now + .milliseconds(50)
                 refreshQueued = false
                 await refresh(client: client)
+                do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
             }
         }
     }
 
+    func resync(client: ControlApiClient, visible: Bool) {
+        suspend()
+        cursor = nil
+        awaitingResync = true
+        reply = nil
+        receiveChange(client: client, visible: visible)
+    }
+
     func suspend() {
         pendingRefresh?.cancel()
+        pendingRefresh = nil
         refreshQueued = false
         refreshSequence &+= 1
     }
@@ -112,8 +132,11 @@ final class VoiceModeModel {
         refreshSequence &+= 1
         let request = refreshSequence
         do {
-            let state = try await client.getVoiceUiState()
+            let update = try await client.getVoiceUiState(cursor: cursor)
             guard request == refreshSequence, !Task.isCancelled else { return }
+            let state = update.applying(to: uiState)
+            cursor = update.cursor
+            awaitingResync = false
             let stopped = uiState.active && !state.active
             if !state.active || state.conversationState == "paused" || state.conversationState == "listening"
                 || (state.transcript.last?.id ?? 0) >= (reply?.id ?? UInt64.max) {
@@ -793,7 +816,8 @@ struct VoiceModeView: View {
                     }
                     .frame(minHeight: 100)
                 } else {
-                    MermaidCanvasView(document: MermaidDocument.cached(diagram.mermaid))
+                    VoiceDiagramPreview(source: diagram.mermaid)
+                        .equatable()
                         .frame(height: 118)
                 }
             }

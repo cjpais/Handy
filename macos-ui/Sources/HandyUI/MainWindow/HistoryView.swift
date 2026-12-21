@@ -25,7 +25,7 @@ struct HistoryView: View {
             } else if model.history.isEmpty && model.lastError?.isEmpty == false {
                 ContentUnavailableView(t("Could not load history"), systemImage: "clock.badge.exclamationmark",
                                        description: Text(t("Retry with ⌘R.")))
-            } else if entries.isEmpty {
+            } else if entries.isEmpty && !model.historyHasMore {
                 emptyState
             } else {
                 ScrollView {
@@ -51,8 +51,10 @@ struct HistoryView: View {
                             .padding(.top, 4)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(14)
                 }
+                .scrollPosition(id: $model.historyScrollID, anchor: .top)
             }
             dropStrip
         }
@@ -67,14 +69,13 @@ struct HistoryView: View {
             }
         }
         .animation(motion.reveal, value: model.historyDropTargeted)
-        .task(id: model.historyQuery) {
-            guard model.visibleSection == .history else { return }
-            let trimmed = model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed != model.loadedHistoryQuery || model.loadingHistory else { return }
-            if !trimmed.isEmpty {
+        .task(id: model.trimmedHistoryQuery) {
+            guard model.visibleSection == .history, model.historySearchPending else { return }
+            if !model.trimmedHistoryQuery.isEmpty {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled else { return }
             }
+            guard model.historySearchPending else { return }
             await model.refreshHistory(client: client)
         }
     }

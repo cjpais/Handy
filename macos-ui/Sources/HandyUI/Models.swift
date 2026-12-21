@@ -173,7 +173,7 @@ enum UiEvent: Equatable, Sendable {
     case hermesApproval(pendingCount: Int, approvalId: String?, summary: String?)
     case settingsChanged
     case openWindow(id: UInt64, target: String)
-    case historyChanged
+    case historyChanged(id: Int64?, deleted: [Int64])
     case noticesChanged
     case voiceUiChanged
     case voiceDraft(id: UInt64, text: String)
@@ -229,6 +229,7 @@ extension UiEvent: Codable {
         case approvalId = "approval_id"
         case summary
         case id
+        case deleted
         case target
         case modelId = "model_id"
         case progress
@@ -295,7 +296,10 @@ extension UiEvent: Codable {
                 target: try container.decode(String.self, forKey: .target)
             )
         case "history_changed":
-            self = .historyChanged
+            self = .historyChanged(
+                id: try container.decodeIfPresent(Int64.self, forKey: .id),
+                deleted: try container.decodeIfPresent([Int64].self, forKey: .deleted) ?? []
+            )
         case "notices_changed":
             self = .noticesChanged
         case "voice_ui_changed":
@@ -368,7 +372,10 @@ extension UiEvent: Codable {
         case .voiceDraft(let id, let text):
             try container.encode(id, forKey: .id)
             try container.encode(text, forKey: .text)
-        case .historyChanged, .noticesChanged, .voiceUiChanged, .modelStateChanged:
+        case .historyChanged(let id, let deleted):
+            try container.encodeIfPresent(id, forKey: .id)
+            if !deleted.isEmpty { try container.encode(deleted, forKey: .deleted) }
+        case .noticesChanged, .voiceUiChanged, .modelStateChanged:
             break
         case .modelDownloadProgress(let modelId, let progress, let status):
             try container.encode(modelId, forKey: .modelId)

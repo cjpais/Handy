@@ -352,11 +352,16 @@ impl HistoryManager {
         };
         if let Some(limit) = ram_limit {
             entry.title = self.format_timestamp_title(entry.timestamp);
-            let saved = self
-                .ram
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(entry, limit);
+            let mut ram = self.ram.lock().unwrap_or_else(PoisonError::into_inner);
+            let expired = ram
+                .entries
+                .iter()
+                .skip(limit.saturating_sub(1))
+                .map(|entry| entry.id)
+                .collect();
+            let saved = ram.insert(entry, limit);
+            drop(ram);
+            crate::events::publish_history_deleted(&self.app_handle, expired);
             if let Some(entry) = saved {
                 self.announce_added(entry);
             }
@@ -464,13 +469,14 @@ impl HistoryManager {
     }
 
     fn announce_added(&self, entry: HistoryEntry) {
+        let id = entry.id;
         if let Err(error) = self
             .app_handle
             .emit("history-update", HistoryUpdatePayload::Added { entry })
         {
             error!("Failed to emit history-updated event: {error}");
         }
-        crate::events::publish_history_changed(&self.app_handle);
+        crate::events::publish_history_changed(&self.app_handle, id);
     }
 
     /// Update an existing history entry with new transcription results (used by retry).
@@ -526,7 +532,7 @@ impl HistoryManager {
         ) {
             error!("Failed to emit history-updated event: {}", e);
         }
-        crate::events::publish_history_changed(&self.app_handle);
+        crate::events::publish_history_changed(&self.app_handle, id);
 
         Ok(entry)
     }
@@ -556,7 +562,8 @@ impl HistoryManager {
     }
 
     fn cleanup_with_conn(&self, conn: &mut Connection, cutoff: RetentionCutoff) -> Result<()> {
-        let files = Self::delete_expired_entries(conn, cutoff)?;
+        let (deleted, files) = Self::delete_expired_entries(conn, cutoff)?;
+        crate::events::publish_history_deleted(&self.app_handle, deleted);
         for file_name in files {
             match fs::remove_file(self.recordings_dir.join(&file_name)) {
                 Ok(()) => debug!("Deleted old WAV file: {}", file_name),
@@ -570,7 +577,7 @@ impl HistoryManager {
     fn delete_expired_entries(
         conn: &mut Connection,
         cutoff: RetentionCutoff,
-    ) -> Result<Vec<String>> {
+    ) -> Result<(Vec<i64>, Vec<String>)> {
         let (sql, value) = match cutoff {
             RetentionCutoff::Count(limit) => (
                 "DELETE FROM transcription_history
@@ -580,22 +587,22 @@ impl HistoryManager {
                      ORDER BY timestamp DESC, id DESC
                      LIMIT -1 OFFSET ?1
                  )
-                 RETURNING file_name",
+                 RETURNING id, file_name",
                 i64::try_from(limit).unwrap_or(i64::MAX),
             ),
             RetentionCutoff::Timestamp(timestamp) => (
                 "DELETE FROM transcription_history
                  WHERE saved = 0 AND source_name IS NULL AND timestamp < ?1
-                 RETURNING file_name",
+                 RETURNING id, file_name",
                 timestamp,
             ),
         };
 
         let tx = conn.transaction()?;
-        let files = {
+        let (deleted, files) = {
             let mut delete = tx.prepare(sql)?;
             let candidates = delete
-                .query_map([value], |row| row.get::<_, String>(0))?
+                .query_map([value], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
 
             // Older recordings could share a filename. Preserve any WAV that
@@ -603,15 +610,17 @@ impl HistoryManager {
             let mut referenced =
                 tx.prepare("SELECT 1 FROM transcription_history WHERE file_name = ?1 LIMIT 1")?;
             let mut files = Vec::new();
-            for file_name in candidates {
+            let mut deleted = Vec::with_capacity(candidates.len());
+            for (id, file_name) in candidates {
+                deleted.push(id);
                 if !referenced.exists([&file_name])? {
                     files.push(file_name);
                 }
             }
-            files
+            (deleted, files)
         };
         tx.commit()?;
-        Ok(files)
+        Ok((deleted, files))
     }
 
     pub async fn get_history_entries(
@@ -1074,12 +1083,12 @@ mod tests {
         )
         .unwrap();
 
-        let mut files =
+        let (_, mut files) =
             HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Count(1)).unwrap();
         files.sort();
         assert_eq!(files, ["delayed.wav", "previous.wav"]);
 
-        let files =
+        let (_, files) =
             HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Count(0)).unwrap();
         assert_eq!(files, ["latest.wav"]);
         let remaining: i64 = conn
@@ -1105,9 +1114,11 @@ mod tests {
         )
         .unwrap();
 
-        let files =
+        let (mut deleted, files) =
             HistoryManager::delete_expired_entries(&mut conn, RetentionCutoff::Timestamp(10))
                 .unwrap();
+        deleted.sort();
+        assert_eq!(deleted, [1, 3]);
         assert_eq!(files, ["expired.wav"]);
 
         let remaining_ids = conn

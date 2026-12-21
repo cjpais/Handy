@@ -1,12 +1,65 @@
 import SwiftUI
 
+/// Keep the three frequent pages warm without laying out hidden SwiftUI trees.
+private struct LibraryPages: NSViewRepresentable {
+    let model: MainWindowModel
+    let client: ControlApiClient
+    let section: MainWindowSection
+
+    final class Pages: NSView {
+        var hosts: [MainWindowSection: NSView] = [:]
+        var current: MainWindowSection?
+    }
+
+    func makeNSView(context: Context) -> Pages { Pages() }
+
+    func updateNSView(_ pages: Pages, context: Context) {
+        guard pages.current != section else { return }
+        if let current = pages.current { pages.hosts[current]?.removeFromSuperview() }
+        let host: NSView
+        if let cached = pages.hosts[section] {
+            host = cached
+        } else {
+            let hosting = NSHostingView(rootView: LibraryPage(model: model, client: client, section: section))
+            hosting.sizingOptions = []
+            hosting.autoresizingMask = [.width, .height]
+            pages.hosts[section] = hosting
+            host = hosting
+        }
+        host.frame = pages.bounds
+        pages.addSubview(host)
+        pages.current = section
+    }
+}
+
+private struct LibraryPage: View {
+    let model: MainWindowModel
+    let client: ControlApiClient
+    let section: MainWindowSection
+
+    var body: some View {
+        Group {
+            switch section {
+            case .general:
+                GeneralSettingsView(model: model, client: client)
+                    .rememberScroll(model.scrollOffsets, for: .general)
+            case .models:
+                ModelsView(model: model, client: client)
+                    .rememberScroll(model.scrollOffsets, for: .models)
+            default:
+                HistoryView(model: model, client: client)
+            }
+        }
+        .handyAppearance(model.appearance)
+        .environment(\.roseSuspended, model.visibleSection != section)
+    }
+}
+
 struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
-    @Namespace private var sidebarSelection
     @FocusState private var focusedSection: MainWindowSection?
-    @Environment(\.roseMotion) private var motion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
@@ -50,9 +103,9 @@ struct MainWindowView: View {
         }
         .handyAppearance(model.appearance)
         .environment(\.roseSuspended, !model.windowVisible)
-        .task(id: model.connected && model.windowVisible) {
+        .task(id: model.connected && model.windowVisible, priority: .utility) {
             guard model.connected, model.windowVisible, model.selectedSection != .models else { return }
-            await model.refreshModels(client: client)
+            await model.refreshModels(client: client, force: false)
         }
         .task(id: model.connected) {
             guard model.connected else { return }
@@ -84,7 +137,6 @@ struct MainWindowView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 38)
                 .padding(.bottom, 10)
-                .animation(motion.glide, value: model.selectedSection)
             }
             ConnectionStatusFooter(model: model, client: client,
                                    active: model.hud.isRecordingLike || model.hud.snapshot.voiceSpeaking)
@@ -100,7 +152,6 @@ struct MainWindowView: View {
             HStack(spacing: 8) {
                 Image(systemName: section.systemImage)
                     .foregroundStyle(selected ? palette.activeIcon : Color.secondary)
-                    .symbolEffect(.bounce.up.byLayer, value: motion.enabled && selected)
                     .frame(width: 16)
                 Text(t(section.title))
                     .foregroundStyle(selected ? palette.label : Color.primary)
@@ -116,8 +167,6 @@ struct MainWindowView: View {
                     shape.fill(palette.activeFill)
                         .overlay(shape.strokeBorder(palette.activeBorder))
                         .shadow(color: palette.activeIcon.opacity(0.10), radius: 4)
-                        .matchedGeometryEffect(id: "section", in: sidebarSelection)
-                        .transition(.identity)
                 } else {
                     HoverFillOverlay(kind: .roundedRect(8), color: NSColor.labelColor.withAlphaComponent(0.07))
                 }
@@ -145,8 +194,6 @@ struct MainWindowView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                        .contentTransition(motion.enabled ? .interpolate : .identity)
-                        .animation(motion.reveal, value: model.selectedSection)
                         .accessibilityAddTraits(.isHeader)
                     if model.selectedSection == .voiceMode {
                         VoiceStudioToolbar(model: model.voice, client: client, connected: model.connected)
@@ -162,13 +209,9 @@ struct MainWindowView: View {
                 errorBanner(error)
                 Divider()
             }
-            ZStack {
-                content
-                    .id(model.selectedSection)
-                    .transition(motion.enabled ? .opacity.combined(with: .offset(y: 4)) : .identity)
-            }
-            .clipped()
-            .animation(motion.reveal, value: model.selectedSection)
+            content
+                .clipped()
+                .onChange(of: model.selectedSection) { model.navigation.end() }
         }
         .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: model.visibleSection) {
@@ -180,25 +223,27 @@ struct MainWindowView: View {
     @ViewBuilder
     private var content: some View {
         switch model.selectedSection {
-        case .general:
-            GeneralSettingsView(model: model, client: client)
-        case .history:
-            HistoryView(model: model, client: client)
-        case .models:
-            ModelsView(model: model, client: client)
+        case .general, .history, .models:
+            LibraryPages(model: model, client: client, section: model.selectedSection)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .postProcessing:
-            PostProcessingView(model: model, client: client)
+            PostProcessingView(model: model, client: client, state: model.postProcessing)
+                .rememberScroll(model.scrollOffsets, for: .postProcessing)
         case .automation:
-            AutomationView(model: model, client: client)
+            AutomationView(model: model, client: client, state: model.automation)
+                .rememberScroll(model.scrollOffsets, for: .automation)
         case .voiceMode:
             VoiceModeView(client: client, model: model.voice, hud: model.hud,
                           visible: model.visibleSection == .voiceMode)
         case .advanced:
             AdvancedSettingsView(model: model, client: client)
+                .rememberScroll(model.scrollOffsets, for: .advanced)
         case .debug:
-            DebugSettingsView(model: model, client: client)
+            DebugSettingsView(model: model, client: client, state: model.debug)
+                .rememberScroll(model.scrollOffsets, for: .debug)
         case .about:
-            AboutView(model: model, client: client)
+            AboutView(model: model, client: client, state: model.about)
+                .rememberScroll(model.scrollOffsets, for: .about)
         }
     }
 

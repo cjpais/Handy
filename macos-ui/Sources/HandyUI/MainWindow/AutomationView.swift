@@ -395,8 +395,10 @@ struct AutomationView: View {
             ProfileEditorSheet(state: state, client: client)
         }
         .task(id: model.visibleSection) {
-            guard model.visibleSection == .automation else { return }
-            await state.refresh(client: client)
+            await model.refreshSettingsPage(.automation) {
+                await state.refresh(client: client)
+                return state.lastError == nil
+            }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             guard model.visibleSection == .automation, state.tab == .profiles else { return }

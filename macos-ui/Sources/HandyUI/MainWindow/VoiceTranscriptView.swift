@@ -8,12 +8,6 @@ struct VoiceTranscriptView: View {
     @ViewState private var scrolling = false
     @ViewState private var position = ScrollPosition(edge: .bottom)
 
-    private var preview: VoiceTranscriptItemDto? {
-        guard let reply = model.reply, let last = model.uiState.transcript.last,
-              last.isUser, last.id &+ 1 == reply.id, model.uiState.active else { return nil }
-        return reply
-    }
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -26,7 +20,7 @@ struct VoiceTranscriptView: View {
                 ForEach(model.uiState.transcript) { item in
                     TranscriptBubble(item: item)
                 }
-                if let preview { TranscriptBubble(item: preview) }
+                VoiceDraftBubble(model: model)
             }
             .padding(.vertical, 6)
         }
@@ -40,8 +34,12 @@ struct VoiceTranscriptView: View {
         .onScrollGeometryChange(for: Bool.self, of: Self.atBottom) { _, bottom in
             if scrolling || bottom { following = bottom }
         }
-        .onChange(of: model.uiState.transcript.last?.id) { _, _ in follow() }
-        .onChange(of: preview?.content) { _, _ in follow() }
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, _ in
+            if following && !scrolling { position.scrollTo(edge: .bottom) }
+        }
+        .onChange(of: model.uiState.transcript.last?.id) { _, _ in
+            if following && !scrolling { position.scrollTo(edge: .bottom) }
+        }
         .onChange(of: model.uiState.startedAtMs) { _, _ in
             following = true
             position.scrollTo(edge: .bottom)
@@ -66,9 +64,16 @@ struct VoiceTranscriptView: View {
     nonisolated private static func atBottom(_ geometry: ScrollGeometry) -> Bool {
         geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY < 16
     }
+}
 
-    private func follow() {
-        if following && !scrolling { position.scrollTo(edge: .bottom) }
+private struct VoiceDraftBubble: View {
+    let model: VoiceModeModel
+
+    var body: some View {
+        if let reply = model.reply, let last = model.uiState.transcript.last,
+           last.isUser, last.id &+ 1 == reply.id, model.uiState.active {
+            TranscriptBubble(item: reply)
+        }
     }
 }
 

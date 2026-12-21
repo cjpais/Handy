@@ -79,7 +79,7 @@ struct AboutView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
-            await state.refresh(client: client)
+            if state.version == nil { await state.refresh(client: client) }
         }
     }
 

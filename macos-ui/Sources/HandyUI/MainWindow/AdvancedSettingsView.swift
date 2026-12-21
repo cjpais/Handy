@@ -71,7 +71,13 @@ struct AdvancedSettingsView: View {
     @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
-    @ViewState private var state = AdvancedState()
+    @Bindable var state: AdvancedState
+
+    init(model: MainWindowModel, client: ControlApiClient) {
+        self.model = model
+        self.client = client
+        state = model.advanced
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,8 +93,11 @@ struct AdvancedSettingsView: View {
 
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            await state.refresh(client: client)
+        .task(id: model.visibleSection) {
+            await model.refreshSettingsPage(.advanced) {
+                await state.refresh(client: client)
+                return state.lastError == nil
+            }
         }
     }
 

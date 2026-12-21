@@ -81,6 +81,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
 
         let hosting = NSHostingView(rootView: MainWindowView(model: model, client: client))
+        // The window owns its min/initial size; don't remeasure every section for AppKit.
+        hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: Self.initialSize)
         hosting.autoresizingMask = [.width, .height]
         window.contentView = hosting

@@ -150,7 +150,7 @@ pub fn resolve_hermes_connection(
     })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct DelegatedApproval {
     pub description: String,
     pub command: Option<String>,
