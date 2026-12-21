@@ -23,8 +23,12 @@ export const HudRendererSelector: React.FC<HudRendererSelectorProps> = ({
     return null;
   }
 
-  const selectedRenderer = (getSetting("hud_renderer") ??
-    "webview") as HudRenderer;
+  const controlApiEnabled = Boolean(getSetting("control_api_enabled"));
+  const selectedRenderer = (
+    controlApiEnabled
+      ? (getSetting("hud_renderer") ?? "webview")
+      : "webview"
+  ) as HudRenderer;
   const options: DropdownOption[] = [
     {
       value: "webview",
@@ -33,6 +37,7 @@ export const HudRendererSelector: React.FC<HudRendererSelectorProps> = ({
     {
       value: "native_hud",
       label: t("settings.advanced.hudRenderer.options.nativeHud"),
+      disabled: !controlApiEnabled,
     },
   ];
 

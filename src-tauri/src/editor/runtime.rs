@@ -73,12 +73,18 @@ impl EditorRuntime {
 
     /// Start or stop the native editor to match current settings.
     pub async fn reconcile(&self, app: &AppHandle) {
+        let _ = self.reconcile_checked(app).await;
+    }
+
+    pub async fn reconcile_checked(&self, app: &AppHandle) -> Result<(), String> {
         let settings = get_settings(app);
         let Ok(app_data) = crate::portable::app_data_dir(app) else {
-            warn!("Native editor reconcile skipped: app data directory unavailable");
-            return;
+            let msg = "Native editor reconcile skipped: app data directory unavailable".to_string();
+            warn!("{msg}");
+            return Err(msg);
         };
-        self.reconcile_with_paths(&app_data, &settings).await;
+        self.reconcile_with_paths_checked(&app_data, &settings)
+            .await
     }
 
     pub async fn shutdown(&self) {
@@ -87,10 +93,18 @@ impl EditorRuntime {
     }
 
     pub async fn reconcile_with_paths(&self, app_data: &Path, settings: &AppSettings) {
+        let _ = self.reconcile_with_paths_checked(app_data, settings).await;
+    }
+
+    pub async fn reconcile_with_paths_checked(
+        &self,
+        app_data: &Path,
+        settings: &AppSettings,
+    ) -> Result<(), String> {
         let mut inner = self.inner.lock().await;
         if !settings.native_editor_enabled {
             stop_locked(&mut inner).await;
-            return;
+            return Ok(());
         }
 
         if !inner.migrated {
@@ -109,9 +123,10 @@ impl EditorRuntime {
                     inner.service = Some(Arc::new(service));
                 }
                 Err(error) => {
-                    warn!("Native editor failed to load: {error}");
+                    let msg = format!("Native editor failed to load: {error}");
+                    warn!("{msg}");
                     stop_locked(&mut inner).await;
-                    return;
+                    return Err(msg);
                 }
             }
         } else if let Some(service) = inner.service.as_ref() {
@@ -127,16 +142,16 @@ impl EditorRuntime {
             if let Some(server) = inner.server.take() {
                 server.shutdown().await;
             }
-            return;
+            return Ok(());
         }
         if current_port == Some(wanted_port) {
-            return;
+            return Ok(());
         }
         if let Some(server) = inner.server.take() {
             server.shutdown().await;
         }
         let Some(service) = inner.service.clone() else {
-            return;
+            return Err("Native editor service is not loaded".into());
         };
         match GlasshouseServer::start(service, wanted_port).await {
             Ok(server) => {
@@ -145,11 +160,14 @@ impl EditorRuntime {
                     server.port()
                 );
                 inner.server = Some(server);
+                Ok(())
             }
             Err(error) => {
-                warn!(
+                let msg = format!(
                     "Native editor Glasshouse listener failed to bind 127.0.0.1:{wanted_port}: {error}"
                 );
+                warn!("{msg}");
+                Err(msg)
             }
         }
     }
@@ -255,6 +273,14 @@ pub fn runtime_from_app(app: &AppHandle) -> Option<Arc<EditorRuntime>> {
 pub async fn reconcile_from_app(app: &AppHandle) {
     if let Some(runtime) = runtime_from_app(app) {
         runtime.reconcile(app).await;
+    }
+}
+
+pub async fn reconcile_from_app_checked(app: &AppHandle) -> Result<(), String> {
+    if let Some(runtime) = runtime_from_app(app) {
+        runtime.reconcile_checked(app).await
+    } else {
+        Ok(())
     }
 }
 

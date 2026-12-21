@@ -222,14 +222,40 @@ const settingUpdaters: {
     }
   },
   overlay_style: (value) => commands.changeOverlayStyleSetting(value as string),
-  hud_renderer: (value) =>
-    commands.changeHudRendererSetting(value as HudRenderer),
-  lazy_main_window: (value) =>
-    commands.changeLazyMainWindowSetting(value as boolean),
-  native_editor_enabled: (value) =>
-    commands.changeNativeEditorEnabledSetting(value as boolean),
-  native_editor_compat_port: (value) =>
-    commands.changeNativeEditorCompatPortSetting(value as number),
+  hud_renderer: async (value) => {
+    const result = await commands.changeHudRendererSetting(
+      value as HudRenderer,
+    );
+    if (result.status === "error") {
+      notify({ title: result.error });
+      throw new Error(result.error);
+    }
+  },
+  lazy_main_window: async (value) => {
+    const result = await commands.changeLazyMainWindowSetting(value as boolean);
+    if (result.status === "error") {
+      notify({ title: result.error });
+      throw new Error(result.error);
+    }
+  },
+  native_editor_enabled: async (value) => {
+    const result = await commands.changeNativeEditorEnabledSetting(
+      value as boolean,
+    );
+    if (result.status === "error") {
+      notify({ title: result.error });
+      throw new Error(result.error);
+    }
+  },
+  native_editor_compat_port: async (value) => {
+    const result = await commands.changeNativeEditorCompatPortSetting(
+      value as number,
+    );
+    if (result.status === "error") {
+      notify({ title: result.error });
+      throw new Error(result.error);
+    }
+  },
   vad_enabled: (value) => commands.changeVadEnabledSetting(value as boolean),
   long_form_chunking: (value) =>
     commands.changeLongFormChunkingSetting(value as boolean),

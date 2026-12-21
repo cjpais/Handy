@@ -221,11 +221,22 @@ pub fn complete_onboarding(app: AppHandle) -> Result<(), String> {
 
 #[specta::specta]
 #[tauri::command]
-pub fn change_hud_renderer_setting(app: AppHandle, renderer: HudRenderer) -> Result<(), String> {
+pub async fn change_hud_renderer_setting(
+    app: AppHandle,
+    renderer: HudRenderer,
+) -> Result<(), String> {
     let mut settings = get_settings(&app);
+    if renderer == HudRenderer::NativeHud && !settings.control_api_enabled {
+        return Err("Enable the Control API to use the Native macOS HUD".into());
+    }
     settings.hud_renderer = renderer;
     write_settings(&app, settings);
-    crate::hud_supervisor::reconcile(&app);
+    crate::events::publish_settings_changed(&app);
+    let app_for_reconcile = app.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::hud_supervisor::reconcile(&app_for_reconcile);
+    })
+    .await;
     Ok(())
 }
 
@@ -235,6 +246,7 @@ pub fn change_lazy_main_window_setting(app: AppHandle, enabled: bool) -> Result<
     let mut settings = get_settings(&app);
     settings.lazy_main_window = enabled;
     write_settings(&app, settings);
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 
@@ -244,10 +256,16 @@ pub async fn change_native_editor_enabled_setting(
     app: AppHandle,
     enabled: bool,
 ) -> Result<(), String> {
-    let mut settings = get_settings(&app);
+    let previous = get_settings(&app);
+    let mut settings = previous.clone();
     settings.native_editor_enabled = enabled;
     write_settings(&app, settings);
-    crate::editor::runtime::reconcile_from_app(&app).await;
+    if let Err(err) = crate::editor::runtime::reconcile_from_app_checked(&app).await {
+        write_settings(&app, previous);
+        let _ = crate::editor::runtime::reconcile_from_app_checked(&app).await;
+        return Err(err);
+    }
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 
@@ -257,9 +275,15 @@ pub async fn change_native_editor_compat_port_setting(
     app: AppHandle,
     port: u16,
 ) -> Result<(), String> {
-    let mut settings = get_settings(&app);
+    let previous = get_settings(&app);
+    let mut settings = previous.clone();
     settings.native_editor_compat_port = port;
     write_settings(&app, settings);
-    crate::editor::runtime::reconcile_from_app(&app).await;
+    if let Err(err) = crate::editor::runtime::reconcile_from_app_checked(&app).await {
+        write_settings(&app, previous);
+        let _ = crate::editor::runtime::reconcile_from_app_checked(&app).await;
+        return Err(err);
+    }
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
