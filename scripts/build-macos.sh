@@ -9,20 +9,49 @@ case "$configuration" in
   *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 
-export CMAKE_POLICY_VERSION_MINIMUM=${CMAKE_POLICY_VERSION_MINIMUM:-3.5}
-cargo build --locked --manifest-path backend/Cargo.toml --target-dir backend/target \
-  --profile "$profile" --bin handy-engine
+cargo_target_dir=${CARGO_TARGET_DIR:-backend/target}
+# shellcheck source=scripts/transcribe-cache.sh
+source scripts/transcribe-cache.sh
+handy_configure_build_env "$cargo_target_dir"
+
 swift_build=(swift build --package-path macos-ui -c "$configuration" --product HandyUI)
-"${swift_build[@]}"
-ui_dir=$("${swift_build[@]}" --show-bin-path)
+if [[ -n ${HANDY_SWIFT_SCRATCH_PATH:-} ]]; then
+  swift_build+=(--scratch-path "$HANDY_SWIFT_SCRATCH_PATH")
+fi
 
 out="backend/target/$configuration"
+mkdir -p "$out"
 stage=$(mktemp -d "$out/handy.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
+
+swift_log="$stage/swift-build.log"
+"${swift_build[@]}" >"$swift_log" 2>&1 &
+swift_pid=$!
+
+cargo_status=0
+cargo build --locked --manifest-path backend/Cargo.toml --target-dir "$cargo_target_dir" \
+  --profile "$profile" --bin handy-engine || cargo_status=$?
+
+if (( cargo_status != 0 )); then
+  kill "$swift_pid" 2>/dev/null || true
+  wait "$swift_pid" 2>/dev/null || true
+  cat "$swift_log"
+  exit "$cargo_status"
+fi
+
+swift_status=0
+wait "$swift_pid" || swift_status=$?
+cat "$swift_log"
+if (( swift_status != 0 )); then
+  exit "$swift_status"
+fi
+
+handy_transcribe_cache_save "$cargo_target_dir/$configuration"
+ui_dir=$("${swift_build[@]}" --show-bin-path)
 app="$stage/Handy.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-install -m 755 "$ui_dir/HandyUI" "$out/handy-engine" "$contents/MacOS/"
+install -m 755 "$ui_dir/HandyUI" "$cargo_target_dir/$configuration/handy-engine" "$contents/MacOS/"
 install -m 644 backend/icons/icon.icns "$contents/Resources/"
 ditto backend/resources "$contents/Resources/resources"
 test -s "$contents/Resources/resources/models/silero-vad-v6.2-F32.gguf"

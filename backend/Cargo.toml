@@ -55,7 +55,7 @@ regex = "1"
 whatlang = "0.16"
 isolang = "2"
 chrono = "0.4"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = "0.37"
 sha2 = "0.10"
 getrandom = "0.3"
 httparse = "1"
@@ -104,8 +104,8 @@ block2 = "0.6"
 tokio = { version = "1.43.0", features = ["macros", "net", "io-util", "sync", "time", "rt-multi-thread"] }
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 panic = "unwind"
 
