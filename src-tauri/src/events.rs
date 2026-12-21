@@ -203,10 +203,25 @@ impl UiEventBus {
     }
 
     /// Increment generation for a new recording or conversation turn.
+    /// Clears stale transcript fields and advances `revision` so subscribers
+    /// never keep the previous turn's text on the new generation.
     pub fn bump_generation(&self) -> u64 {
         let mut state = self.lock();
         state.snapshot.generation = state.snapshot.generation.saturating_add(1);
-        state.snapshot.generation
+        state.snapshot.partial_text = None;
+        state.snapshot.translated = None;
+        state.snapshot.final_text = None;
+        state.snapshot.original = None;
+        state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+        let envelope = UiEventEnvelope {
+            instance_id: self.instance_id.clone(),
+            revision: state.snapshot.revision,
+            generation: state.snapshot.generation,
+            event: UiEvent::Snapshot(state.snapshot.clone()),
+        };
+        let generation = state.snapshot.generation;
+        let _ = self.events.send(envelope);
+        generation
     }
 
     /// Latest-value meter update. Never takes the snapshot mutex.
@@ -573,11 +588,30 @@ mod tests {
         bus.publish_secure_input(true);
         let first = rx.try_recv().unwrap();
         let second = rx.try_recv().unwrap();
+        let third = rx.try_recv().unwrap();
         assert_eq!(first.revision, 1);
         assert_eq!(second.revision, 2);
+        assert_eq!(third.revision, 3);
         assert_eq!(first.generation, 1);
         assert_eq!(second.generation, 1);
+        assert_eq!(third.generation, 1);
         assert_eq!(bus.snapshot().generation, 1);
+        assert!(matches!(first.event, UiEvent::Snapshot(_)));
+    }
+
+    #[test]
+    fn bump_generation_clears_stale_transcript_fields() {
+        let bus = UiEventBus::new();
+        bus.publish_partial_text("old partial", Some("old translated".into()));
+        bus.publish_final_text("old final", Some("old original".into()));
+        assert_eq!(bus.bump_generation(), 1);
+        let snapshot = bus.snapshot();
+        assert_eq!(snapshot.generation, 1);
+        assert_eq!(snapshot.partial_text, None);
+        assert_eq!(snapshot.translated, None);
+        assert_eq!(snapshot.final_text, None);
+        assert_eq!(snapshot.original, None);
+        assert!(snapshot.revision >= 3);
     }
 
     #[tokio::test]

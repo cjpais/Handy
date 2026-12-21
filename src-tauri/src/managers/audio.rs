@@ -1041,6 +1041,7 @@ impl AudioRecordingManager {
                 "value": "Default"
             }),
         );
+        crate::events::publish_settings_changed(&self.app_handle);
     }
 
     fn schedule_lazy_close(&self) {

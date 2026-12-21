@@ -20,9 +20,30 @@ use std::{
     time::Duration,
 };
 use tauri::AppHandle;
-use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+use tokio::{
+    net::TcpListener,
+    sync::{watch, Semaphore},
+    time::timeout,
+};
 
 static LISTENER_RUNNING: AtomicBool = AtomicBool::new(false);
+static DISABLE_EPOCH: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
+
+fn disable_epoch_tx() -> &'static watch::Sender<u64> {
+    DISABLE_EPOCH.get_or_init(|| watch::channel(0).0)
+}
+
+/// Wake SSE streams when `control_api_enabled` is toggled off so they cannot
+/// survive a disable+re-enable cycle between keepalive ticks.
+pub(crate) fn notify_control_api_disabled() {
+    let tx = disable_epoch_tx();
+    let next = tx.borrow().saturating_add(1);
+    let _ = tx.send(next);
+}
+
+pub(super) fn subscribe_control_api_disable() -> watch::Receiver<u64> {
+    disable_epoch_tx().subscribe()
+}
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROUTE_TIMEOUT: Duration = Duration::from_secs(30);

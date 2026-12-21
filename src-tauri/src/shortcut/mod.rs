@@ -418,6 +418,7 @@ pub fn change_keyboard_implementation_setting(
             "reset_bindings": reset_bindings
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     info!("Keyboard implementation switched to {:?}", new_impl);
 
@@ -724,6 +725,7 @@ pub fn change_selected_language_setting(app: AppHandle, language: String) -> Res
             "value": language
         }),
     );
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 
@@ -810,6 +812,7 @@ pub fn change_debug_mode_setting(app: AppHandle, enabled: bool) -> Result<(), St
             "value": enabled
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -829,6 +832,7 @@ pub fn change_start_hidden_setting(app: AppHandle, enabled: bool) -> Result<(), 
             "value": enabled
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -851,6 +855,7 @@ pub fn change_autostart_setting(app: AppHandle, enabled: bool) -> Result<(), Str
             "value": enabled
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -873,6 +878,7 @@ pub fn change_update_checks_setting(app: AppHandle, enabled: bool) -> Result<(),
             "value": enabled
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -894,6 +900,7 @@ pub fn change_show_whats_new_on_update_setting(
             "value": enabled
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -916,6 +923,7 @@ pub fn change_whats_new_last_seen_version_setting(
             "value": version
         }),
     );
+    crate::events::publish_settings_changed(&app);
 
     Ok(())
 }
@@ -1124,6 +1132,7 @@ pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Res
 
     sync_post_process_shortcut(&app, &settings);
     let _ = app.emit("settings-changed", serde_json::json!({}));
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 
@@ -1284,6 +1293,7 @@ pub fn add_post_process_prompt(
     settings.post_process_prompts.push(new_prompt.clone());
     settings::write_settings(&app, settings);
     let _ = app.emit("settings-changed", serde_json::json!({}));
+    crate::events::publish_settings_changed(&app);
 
     Ok(new_prompt)
 }
@@ -1307,6 +1317,7 @@ pub fn update_post_process_prompt(
         existing_prompt.prompt = prompt;
         settings::write_settings(&app, settings);
         let _ = app.emit("settings-changed", serde_json::json!({}));
+        crate::events::publish_settings_changed(&app);
         Ok(())
     } else {
         Err(format!("Prompt with id '{}' not found", id))
@@ -1339,6 +1350,7 @@ pub fn delete_post_process_prompt(app: AppHandle, id: String) -> Result<(), Stri
 
     settings::write_settings(&app, settings);
     let _ = app.emit("settings-changed", serde_json::json!({}));
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 
@@ -1400,6 +1412,7 @@ pub fn set_post_process_selected_prompt(app: AppHandle, id: String) -> Result<()
     settings.post_process_selected_prompt_id = Some(id);
     settings::write_settings(&app, settings);
     let _ = app.emit("settings-changed", serde_json::json!({}));
+    crate::events::publish_settings_changed(&app);
     Ok(())
 }
 

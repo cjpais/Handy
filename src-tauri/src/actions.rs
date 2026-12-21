@@ -747,7 +747,7 @@ pub(crate) async fn process_transcription_output(
     transcription: &str,
     post_process: bool,
 ) -> ProcessedTranscription {
-    let processed = process_output(
+    process_output(
         &get_settings(app),
         transcription,
         post_process,
@@ -755,13 +755,7 @@ pub(crate) async fn process_transcription_output(
         None,
         &[],
     )
-    .await;
-    crate::events::publish_final_text(
-        app,
-        processed.final_text.clone(),
-        Some(transcription.to_string()),
-    );
-    processed
+    .await
 }
 
 async fn process_output(
@@ -1022,6 +1016,7 @@ async fn send_partial_chunks(
             } else {
                 output.trim_end().to_owned()
             };
+            crate::events::publish_final_text(&app, output.clone(), Some(text.clone()));
             let result = paste_dictation(app.clone(), text, output, &settings, &guard, None);
             if result != Ok(utils::PasteOutcome::Inactive) {
                 pending.commit(entry);
@@ -1628,6 +1623,11 @@ impl ShortcutAction for TranscribeAction {
                                     && !matched_whole_snippet
                                     && final_text.trim().is_empty())
                             {
+                                crate::events::publish_final_text(
+                                    &ah,
+                                    final_text.clone(),
+                                    Some(transcription.clone()),
+                                );
                                 submit_partial(&ah, &settings, &guard, progress.pasted).await;
                                 if !identity.is_active(&rm) {
                                     return;
@@ -1654,6 +1654,11 @@ impl ShortcutAction for TranscribeAction {
                                     settings.auto_submit = false;
                                 }
                                 let ah_clone = ah.clone();
+                                crate::events::publish_final_text(
+                                    &ah,
+                                    final_text.clone(),
+                                    Some(transcription.clone()),
+                                );
                                 record("release_to_text", stop_time.elapsed());
                                 let paste_time = Instant::now();
                                 let post_process_failed = processed.post_process_failed;
@@ -1996,6 +2001,7 @@ pub(crate) fn reedit_last(app: &AppHandle) {
             return;
         }
         let text = processed.final_text;
+        crate::events::publish_final_text(&app, text.clone(), Some(last.raw_text.clone()));
         tauri::async_runtime::spawn_blocking(move || {
             let mut slot = LAST_DICTATION
                 .lock()

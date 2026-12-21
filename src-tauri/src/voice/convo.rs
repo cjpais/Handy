@@ -671,7 +671,7 @@ impl VoiceConversationManager {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.state != ConversationState::Off {
                 inner.state = ConversationState::Paused;
-                self.session.set_input_meter_paused(true);
+                self.session.pause_listening();
             }
             (
                 self.status_locked(&inner),
@@ -685,9 +685,12 @@ impl VoiceConversationManager {
     pub fn resume(&self) -> ConversationStatus {
         let (status, payload) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.state == ConversationState::Paused {
-                inner.state = ConversationState::Listening;
-                self.session.set_input_meter_paused(false);
+            if inner.state != ConversationState::Off {
+                if inner.state == ConversationState::Paused {
+                    inner.state = ConversationState::Listening;
+                }
+                // Clear session pause even when the pause came from a voice command.
+                self.session.resume_listening();
             }
             (
                 self.status_locked(&inner),
@@ -1398,6 +1401,7 @@ impl VoiceConversationManager {
                         interrupted_spoken_text,
                         ..
                     } => {
+                        crate::events::bump_generation(&app);
                         let turn_epoch = epoch.fetch_add(1, Ordering::AcqRel) + 1;
                         if let Some(flag) =
                             cancel_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -1471,6 +1475,7 @@ impl VoiceConversationManager {
         interrupted_spoken_text: Option<String>,
         turn_epoch: u64,
     ) {
+        crate::events::bump_generation(&self.app);
         run_turn_async(
             self.app.clone(),
             Arc::clone(&self.tts),

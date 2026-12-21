@@ -544,9 +544,6 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
     // Native HUD / SSE subscribers still need the phase even when the webview
     // overlay is disabled (`overlay_style: none`).
     crate::events::publish_phase(app_handle, state, None, None, Some(state.to_string()));
-    if state == "recording" || state == "streaming" {
-        crate::events::bump_generation(app_handle);
-    }
 
     // Whether the overlay shows at all is governed by overlay_style; position
     // only chooses Top vs Bottom placement. Checked here (off the main thread)

@@ -1074,6 +1074,9 @@ fn rollback_audio_settings(
 }
 
 fn apply_runtime_settings(app: &AppHandle, previous: &AppSettings, current: &AppSettings) {
+    if previous.control_api_enabled && !current.control_api_enabled {
+        super::notify_control_api_disabled();
+    }
     if !previous.control_api_enabled && current.control_api_enabled {
         super::start(app.clone(), current.control_api_port);
     }

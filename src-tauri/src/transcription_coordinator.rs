@@ -45,9 +45,6 @@ fn emit_recording_phase(app: &AppHandle, phase: RecordingPhase) {
         RecordingPhase::Stopped => "transcribing",
         RecordingPhase::Cancelled => "cancelled",
     };
-    if matches!(phase, RecordingPhase::Started) {
-        crate::events::bump_generation(app);
-    }
     crate::events::publish_phase(app, phase_name, None, None, Some(phase_name.into()));
 }
 
@@ -789,6 +786,9 @@ fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect, bus
             {
                 session.suspend_for_dictation();
             }
+            // Bump before `start()` so the overlay's first phase event already
+            // carries the new generation.
+            crate::events::bump_generation(app);
             let started = start(app, &binding_id, &hotkey_string);
             state.on_start_result(&binding_id, started);
             if started {

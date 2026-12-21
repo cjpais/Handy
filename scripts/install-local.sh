@@ -50,10 +50,23 @@ is_macho() {
   [ -f "$1" ] && [ ! -L "$1" ] && file -b "$1" 2>/dev/null | grep -Eq '^Mach-O'
 }
 
+extract_entitlements() {
+  local target="$1"
+  local dest="$2"
+  codesign -d --entitlements - --xml "$target" > "$dest" 2>/dev/null && [ -s "$dest" ]
+}
+
 sign_code() {
   local target="$1"
+  local ent_file=""
   echo "    signing ${target#"$APP_SRC"/}"
-  codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$target"
+  ent_file="$(mktemp /tmp/handy-nested-entitlements.XXXXXX.plist)"
+  if extract_entitlements "$target" "$ent_file"; then
+    codesign --force --options runtime --entitlements "$ent_file" --timestamp=none --sign "$IDENTITY" "$target"
+  else
+    codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$target"
+  fi
+  rm -f "$ent_file"
 }
 
 # Sign a nested bundle (helper .app, .framework, .xpc, ...) inside-out: its own
@@ -100,9 +113,10 @@ if [ "$SIGN_WITH_IDENTITY" -eq 1 ]; then
   echo "==> Signing Handy.app inside-out with persistent certificate: $IDENTITY"
   MAIN_BINARY="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_SRC/Contents/Info.plist" 2>/dev/null || basename "${APP_SRC%.app}")"
   ENT_TMP="$(mktemp /tmp/handy-entitlements.XXXXXX.plist)"
-  if ! codesign -d --entitlements - --xml "$APP_SRC" > "$ENT_TMP" 2>/dev/null || [ ! -s "$ENT_TMP" ]; then
-    rm -f "$ENT_TMP"
-    ENT_TMP=""
+  if ! extract_entitlements "$APP_SRC" "$ENT_TMP"; then
+    echo "error: failed to extract entitlements from $APP_SRC" >&2
+    echo "       Refusing to re-sign Handy.app without its existing entitlements." >&2
+    exit 1
   fi
 
   # Sign nested helpers/frameworks/binaries/dylibs inside-out before sealing
@@ -112,13 +126,8 @@ if [ "$SIGN_WITH_IDENTITY" -eq 1 ]; then
     sign_nested_item "$child"
   done < <(find "$APP_SRC/Contents" -mindepth 1 -maxdepth 1 -print0)
 
-  if [ -n "$ENT_TMP" ]; then
-    echo "    signing Handy.app (with entitlements)"
-    codesign --force --options runtime --entitlements "$ENT_TMP" --sign "$IDENTITY" --timestamp=none "$APP_SRC"
-  else
-    echo "    signing Handy.app"
-    codesign --force --options runtime --sign "$IDENTITY" --timestamp=none "$APP_SRC"
-  fi
+  echo "    signing Handy.app (with entitlements)"
+  codesign --force --options runtime --entitlements "$ENT_TMP" --sign "$IDENTITY" --timestamp=none "$APP_SRC"
 else
   echo "==> HANDY_ALLOW_ADHOC=1: certificate '$IDENTITY' not found; keeping ad-hoc signature."
 fi
@@ -148,19 +157,20 @@ PY
   fi
 }
 
-# True when PID is a Handy desktop process and NOT an `mcp-stdio` bridge.
+HANDY_EXECUTABLE="/Applications/Handy.app/Contents/MacOS/handy"
+
+# True when PID is the installed Handy desktop executable and NOT an `mcp-stdio` bridge.
+# Match argv[0] exactly so shells/debuggers that merely mention the path are never killed.
 is_handy_process() {
-  local pid="$1" args exe base
+  local pid="$1" args exe
   [ -n "$pid" ] || return 1
   args="$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" || return 1
   [ -n "$args" ] || return 1
   case "$args" in
     *mcp-stdio*) return 1 ;;
-    *Handy.app/Contents/MacOS/handy*|*Handy.app/Contents/MacOS/Handy*) return 0 ;;
   esac
   exe="${args%% *}"
-  base="${exe##*/}"
-  [ "$base" = "handy" ] || [ "$base" = "Handy" ]
+  [ "$exe" = "$HANDY_EXECUTABLE" ]
 }
 
 # PIDs of the bundled Handy desktop binary, excluding `mcp-stdio` bridges.
@@ -169,8 +179,11 @@ handy_main_pids() {
     [ -n "$pid" ] || continue
     case "$args" in
       *mcp-stdio*) continue ;;
-      *Handy.app/Contents/MacOS/handy*|*Handy.app/Contents/MacOS/Handy*) echo "$pid" ;;
     esac
+    exe="${args%% *}"
+    if [ "$exe" = "$HANDY_EXECUTABLE" ]; then
+      echo "$pid"
+    fi
   done
 }
 

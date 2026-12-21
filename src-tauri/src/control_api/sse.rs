@@ -56,6 +56,11 @@ pub(super) async fn serve_events<S>(
 ) where
     S: AsyncWrite + Unpin,
 {
+    let mut disable_epoch = super::subscribe_control_api_disable();
+    let started_epoch = *disable_epoch.borrow();
+    if !control.enabled() {
+        return;
+    }
     if write_all_timeout(stream, EVENT_STREAM_HEADERS.as_bytes())
         .await
         .is_err()
@@ -67,7 +72,7 @@ pub(super) async fn serve_events<S>(
     let (mut events, mut mic_level) = bus.subscribe();
     let snapshot = bus.snapshot();
     let mut last_sent_revision = snapshot.revision;
-    if write_snapshot(stream, &snapshot).await.is_err() {
+    if !control.enabled() || write_snapshot(stream, &snapshot).await.is_err() {
         return;
     }
 
@@ -81,9 +86,20 @@ pub(super) async fn serve_events<S>(
     let mut pending_mic: Option<MicLevel> = None;
 
     loop {
+        if !control.enabled() || *disable_epoch.borrow() != started_epoch {
+            return;
+        }
         let mic_wait = MIC_LEVEL_MIN_INTERVAL.saturating_sub(last_mic_sent.elapsed());
         tokio::select! {
+            changed = disable_epoch.changed() => {
+                if changed.is_err() || !control.enabled() || *disable_epoch.borrow() != started_epoch {
+                    return;
+                }
+            }
             received = events.recv() => {
+                if !control.enabled() || *disable_epoch.borrow() != started_epoch {
+                    return;
+                }
                 match received {
                     Ok(envelope) => {
                         if envelope.revision <= last_sent_revision {
@@ -112,7 +128,10 @@ pub(super) async fn serve_events<S>(
                 pending_mic = Some(*mic_level.borrow_and_update());
                 if last_mic_sent.elapsed() >= MIC_LEVEL_MIN_INTERVAL {
                     if let Some(sample) = pending_mic.take() {
-                        if write_mic_level(stream, sample).await.is_err() {
+                        if !control.enabled()
+                            || *disable_epoch.borrow() != started_epoch
+                            || write_mic_level(stream, sample).await.is_err()
+                        {
                             return;
                         }
                         last_mic_sent = Instant::now();
@@ -121,14 +140,17 @@ pub(super) async fn serve_events<S>(
             }
             _ = tokio::time::sleep(mic_wait), if pending_mic.is_some() => {
                 if let Some(sample) = pending_mic.take() {
-                    if write_mic_level(stream, sample).await.is_err() {
+                    if !control.enabled()
+                        || *disable_epoch.borrow() != started_epoch
+                        || write_mic_level(stream, sample).await.is_err()
+                    {
                         return;
                     }
                     last_mic_sent = Instant::now();
                 }
             }
             _ = keepalive.tick() => {
-                if !control.enabled() {
+                if !control.enabled() || *disable_epoch.borrow() != started_epoch {
                     return;
                 }
                 if write_all_timeout(stream, b": keepalive\n\n").await.is_err() {

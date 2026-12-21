@@ -65,6 +65,17 @@ fn discovery_path() -> PathBuf {
         }
     }
 
+    // Portable installs keep user data in `<exe_dir>/Data`, matching
+    // `portable.rs` (`app_data_dir` prefers that directory when present).
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let portable_data = exe_dir.join("Data");
+            if portable_data.is_dir() {
+                return portable_data.join(DISCOVERY_FILE);
+            }
+        }
+    }
+
     let data_dir = if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(|home| {
             PathBuf::from(home)
@@ -168,8 +179,9 @@ impl Bridge {
                 }
                 Ok(response) => return self.respond(expects_response, &id, response),
                 Err(error) if error.is_connect() && !retried => {
-                    // Connection refused/reset before a response: retry once
-                    // with the freshest discovery data (or the cached one).
+                    // Retry only when the TCP connection never came up, so no
+                    // request bytes were written. Timeouts, resets, or EOF
+                    // after the request was sent must not replay side effects.
                     retried = true;
                     match load_discovery(&self.discovery_path) {
                         Ok(discovery) => self.discovery = Some(discovery),
@@ -184,7 +196,7 @@ impl Bridge {
                         HttpError::Connect(detail) => {
                             format!("Handy Control API unreachable ({detail}). Is Handy running?")
                         }
-                        HttpError::Protocol(detail) => {
+                        HttpError::AfterSend(detail) | HttpError::Protocol(detail) => {
                             format!("Handy Control API error: {detail}")
                         }
                     };
@@ -304,9 +316,12 @@ struct HttpResponse {
 
 #[derive(Debug)]
 enum HttpError {
-    /// Failed to resolve, connect, or exchange the request/response head
-    /// (connection refused, reset, EOF before headers, timeout).
+    /// Failed to resolve or establish the TCP connection before any request
+    /// bytes were written.
     Connect(String),
+    /// Request bytes were written, then the exchange failed (write/read
+    /// timeout, reset, EOF, or partial headers). Must never be retried.
+    AfterSend(String),
     /// A response was received but was malformed or could not be read.
     Protocol(String),
 }
@@ -320,7 +335,9 @@ impl HttpError {
 impl fmt::Display for HttpError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Connect(detail) | Self::Protocol(detail) => formatter.write_str(detail),
+            Self::Connect(detail) | Self::AfterSend(detail) | Self::Protocol(detail) => {
+                formatter.write_str(detail)
+            }
         }
     }
 }
@@ -380,7 +397,7 @@ fn post_json(url: &str, token: &str, payload: &[u8]) -> Result<HttpResponse, Htt
         .write_all(head.as_bytes())
         .and_then(|_| stream.write_all(payload))
         .and_then(|_| stream.flush())
-        .map_err(|error| HttpError::Connect(format!("failed to send request: {error}")))?;
+        .map_err(|error| HttpError::AfterSend(format!("failed to send request: {error}")))?;
 
     read_response(&mut stream)
 }
@@ -396,9 +413,9 @@ fn read_response(stream: &mut TcpStream) -> Result<HttpResponse, HttpError> {
     loop {
         let count = stream
             .read(&mut buffer)
-            .map_err(|error| HttpError::Connect(format!("failed to read response: {error}")))?;
+            .map_err(|error| HttpError::AfterSend(format!("failed to read response: {error}")))?;
         if count == 0 {
-            return Err(HttpError::Connect(
+            return Err(HttpError::AfterSend(
                 "connection closed before response headers".into(),
             ));
         }
@@ -443,17 +460,14 @@ fn read_response(stream: &mut TcpStream) -> Result<HttpResponse, HttpError> {
         }
     }
 
-    let mut body = data[head_len..].to_vec();
+    let leftover = data[head_len..].to_vec();
     if chunked {
-        let mut wire = body;
-        stream.read_to_end(&mut wire).map_err(|error| {
-            HttpError::Protocol(format!("failed to read response body: {error}"))
-        })?;
         return Ok(HttpResponse {
             status,
-            body: decode_chunked(&wire)?,
+            body: read_chunked_body(stream, leftover)?,
         });
     }
+    let mut body = leftover;
     if let Some(length) = content_length {
         if length > MAX_RESPONSE_BYTES {
             return Err(HttpError::Protocol("response body too large".into()));
@@ -464,45 +478,147 @@ fn read_response(stream: &mut TcpStream) -> Result<HttpResponse, HttpError> {
         let mut remaining = vec![0u8; length - body.len()];
         stream
             .read_exact(&mut remaining)
-            .map_err(|error| HttpError::Protocol(format!("incomplete response body: {error}")))?;
+            .map_err(|error| HttpError::AfterSend(format!("incomplete response body: {error}")))?;
         body.extend_from_slice(&remaining);
     } else {
-        stream.read_to_end(&mut body).map_err(|error| {
-            HttpError::Protocol(format!("failed to read response body: {error}"))
-        })?;
-        if body.len() > MAX_RESPONSE_BYTES {
-            return Err(HttpError::Protocol("response body too large".into()));
-        }
+        read_until_eof_bounded(stream, &mut body)?;
     }
     Ok(HttpResponse { status, body })
 }
 
-fn decode_chunked(raw: &[u8]) -> Result<Vec<u8>, HttpError> {
-    let invalid = || HttpError::Protocol("invalid chunked response body".into());
-    let mut body = Vec::new();
-    let mut rest = raw;
+fn read_until_eof_bounded(stream: &mut TcpStream, body: &mut Vec<u8>) -> Result<(), HttpError> {
+    if body.len() > MAX_RESPONSE_BYTES {
+        return Err(HttpError::Protocol("response body too large".into()));
+    }
+    let mut buffer = [0u8; 4096];
     loop {
-        let Some(line_end) = rest.windows(2).position(|window| window == b"\r\n") else {
-            return Err(invalid());
-        };
-        let line = std::str::from_utf8(&rest[..line_end]).map_err(|_| invalid())?;
-        let size_text = line.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16).map_err(|_| invalid())?;
-        rest = &rest[line_end + 2..];
-        if size == 0 {
-            return Ok(body);
+        let count = stream.read(&mut buffer).map_err(|error| {
+            HttpError::AfterSend(format!("failed to read response body: {error}"))
+        })?;
+        if count == 0 {
+            return Ok(());
         }
-        if rest.len() < size + 2 {
-            return Err(invalid());
-        }
-        body.extend_from_slice(&rest[..size]);
-        if &rest[size..size + 2] != b"\r\n" {
-            return Err(invalid());
-        }
-        rest = &rest[size + 2..];
-        if body.len() > MAX_RESPONSE_BYTES {
+        let next = body
+            .len()
+            .checked_add(count)
+            .ok_or_else(|| HttpError::Protocol("response body too large".into()))?;
+        if next > MAX_RESPONSE_BYTES {
             return Err(HttpError::Protocol("response body too large".into()));
         }
+        body.extend_from_slice(&buffer[..count]);
+    }
+}
+
+struct BodyCursor<'a> {
+    stream: &'a mut TcpStream,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl<'a> BodyCursor<'a> {
+    fn new(stream: &'a mut TcpStream, leftover: Vec<u8>) -> Self {
+        Self {
+            stream,
+            buf: leftover,
+            pos: 0,
+        }
+    }
+
+    fn fill(&mut self) -> Result<bool, HttpError> {
+        if self.pos < self.buf.len() {
+            return Ok(true);
+        }
+        self.buf.clear();
+        self.pos = 0;
+        let mut tmp = [0u8; 4096];
+        let count = self.stream.read(&mut tmp).map_err(|error| {
+            HttpError::AfterSend(format!("failed to read response body: {error}"))
+        })?;
+        if count == 0 {
+            return Ok(false);
+        }
+        self.buf.extend_from_slice(&tmp[..count]);
+        Ok(true)
+    }
+
+    fn read_crlf_line(&mut self, max_len: usize) -> Result<Vec<u8>, HttpError> {
+        let mut line = Vec::new();
+        loop {
+            if !self.fill()? {
+                return Err(HttpError::AfterSend(
+                    "connection closed during chunked body".into(),
+                ));
+            }
+            let byte = self.buf[self.pos];
+            self.pos += 1;
+            line.push(byte);
+            if line.len() > max_len {
+                return Err(HttpError::Protocol("chunk header too large".into()));
+            }
+            if line.ends_with(b"\r\n") {
+                line.truncate(line.len() - 2);
+                return Ok(line);
+            }
+        }
+    }
+
+    fn read_exact(&mut self, len: usize) -> Result<Vec<u8>, HttpError> {
+        let mut out = Vec::new();
+        out.try_reserve(len)
+            .map_err(|_| HttpError::Protocol("response body too large".into()))?;
+        while out.len() < len {
+            if !self.fill()? {
+                return Err(HttpError::AfterSend(
+                    "connection closed during chunked body".into(),
+                ));
+            }
+            let available = self.buf.len() - self.pos;
+            let take = (len - out.len()).min(available);
+            out.extend_from_slice(&self.buf[self.pos..self.pos + take]);
+            self.pos += take;
+        }
+        Ok(out)
+    }
+}
+
+fn parse_chunk_size(line: &[u8]) -> Result<usize, HttpError> {
+    let invalid = || HttpError::Protocol("invalid chunked response body".into());
+    let text = std::str::from_utf8(line).map_err(|_| invalid())?;
+    let size_text = text.split(';').next().unwrap_or("").trim();
+    if size_text.is_empty() || !size_text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let size = u64::from_str_radix(size_text, 16).map_err(|_| invalid())?;
+    usize::try_from(size).map_err(|_| HttpError::Protocol("chunk size overflow".into()))
+}
+
+fn read_chunked_body(stream: &mut TcpStream, leftover: Vec<u8>) -> Result<Vec<u8>, HttpError> {
+    let mut cursor = BodyCursor::new(stream, leftover);
+    let mut body = Vec::new();
+    loop {
+        let line = cursor.read_crlf_line(1024)?;
+        let size = parse_chunk_size(&line)?;
+        if size == 0 {
+            loop {
+                let trailer = cursor.read_crlf_line(MAX_HEADER_BYTES)?;
+                if trailer.is_empty() {
+                    return Ok(body);
+                }
+            }
+        }
+        let next = body
+            .len()
+            .checked_add(size)
+            .ok_or_else(|| HttpError::Protocol("response body too large".into()))?;
+        if next > MAX_RESPONSE_BYTES {
+            return Err(HttpError::Protocol("response body too large".into()));
+        }
+        let chunk = cursor.read_exact(size)?;
+        let trailer = cursor.read_exact(2)?;
+        if trailer.as_slice() != b"\r\n" {
+            return Err(HttpError::Protocol("invalid chunked response body".into()));
+        }
+        body.extend_from_slice(&chunk);
     }
 }
 
@@ -760,5 +876,150 @@ mod tests {
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0].0, "Bearer old-token");
         assert_eq!(seen[1].0, "Bearer new-token");
+    }
+
+    #[test]
+    fn eof_after_request_write_does_not_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let discovery_path = dir.path().join("control_api.json");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let server = thread::spawn(move || {
+            let mut seen = 0usize;
+            let started = Instant::now();
+            let mut idle_deadline: Option<Instant> = None;
+            loop {
+                if seen >= 1 {
+                    let deadline = *idle_deadline
+                        .get_or_insert_with(|| Instant::now() + Duration::from_millis(200));
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                } else if started.elapsed() > Duration::from_secs(5) {
+                    break;
+                }
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .unwrap();
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut request_line = String::new();
+                        reader.read_line(&mut request_line).unwrap();
+                        let mut content_length = 0usize;
+                        loop {
+                            let mut header = String::new();
+                            if reader.read_line(&mut header).unwrap() == 0 {
+                                break;
+                            }
+                            if header == "\r\n" || header == "\n" {
+                                break;
+                            }
+                            if let Some((name, value)) = header.split_once(':') {
+                                if name.trim().eq_ignore_ascii_case("content-length") {
+                                    content_length = value.trim().parse().unwrap();
+                                }
+                            }
+                        }
+                        let mut body = vec![0u8; content_length];
+                        reader.read_exact(&mut body).unwrap();
+                        seen += 1;
+                        // Close after the request was fully received: the client
+                        // must treat this as AfterSend and must not replay.
+                        drop(reader);
+                        drop(stream);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+            seen
+        });
+        write_discovery(&discovery_path, port, "token");
+        let mut bridge = Bridge::new(discovery_path);
+        let reply = bridge
+            .handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call"}"#)
+            .unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["id"], 3);
+        assert_eq!(reply["error"]["code"], -32000);
+        assert_eq!(
+            server.join().unwrap(),
+            1,
+            "EOF after request write must not execute a second request"
+        );
+    }
+
+    #[test]
+    fn chunked_response_returns_without_waiting_for_eof() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 {
+                    break;
+                }
+                if header == "\r\n" || header == "\n" {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':') {
+                    if name.trim().eq_ignore_ascii_case("content-length") {
+                        content_length = value.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0u8; content_length];
+            reader.read_exact(&mut body).unwrap();
+            let payload = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+            let chunked = format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n{:x}\r\n{payload}\r\n0\r\n\r\n",
+                payload.len()
+            );
+            stream.write_all(chunked.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            // Keep the socket open until the client has finished reading.
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        });
+
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        let started = Instant::now();
+        let response = post_json(
+            &url,
+            "token",
+            br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        )
+        .expect("chunked response");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "chunked reader waited for socket EOF"
+        );
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            String::from_utf8(response.body).unwrap(),
+            r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#
+        );
+        let _ = release_tx.send(());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn overflowing_chunk_size_is_rejected() {
+        assert!(parse_chunk_size(b"10000000000000000").is_err());
+        assert!(parse_chunk_size(b"zz").is_err());
+        assert_eq!(parse_chunk_size(b"a").unwrap(), 10);
     }
 }

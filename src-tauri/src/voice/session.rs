@@ -203,6 +203,7 @@ struct RunningCapture {
 }
 
 struct VoiceSink {
+    app: Option<AppHandle>,
     input_level: Arc<AtomicU32>,
     aec: Box<dyn EchoCanceller>,
     vad: Box<dyn VoiceActivityDetector>,
@@ -250,6 +251,13 @@ impl Sink for VoiceSink {
             let sum_squares = real.iter().map(|sample| sample * sample).sum::<f32>();
             let rms = (sum_squares / real.len() as f32).sqrt();
             if rms.is_finite() {
+                let peak = real
+                    .iter()
+                    .map(|sample| sample.abs())
+                    .fold(0.0_f32, f32::max);
+                if let Some(app) = &self.app {
+                    crate::events::update_mic_level(app, rms, peak);
+                }
                 let smoothed = f32::from_bits(previous_level) * 0.8 + rms.min(1.0) * 0.2;
                 let _ = self.input_level.compare_exchange(
                     previous_level,
@@ -558,9 +566,26 @@ impl VoiceSessionManager {
         }
     }
 
-    pub(super) fn set_input_meter_paused(&self, paused: bool) {
+    /// Pause listening so decoded speech cannot reach the conversation LLM.
+    pub fn pause_listening(&self) {
         let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.set_input_meter_paused(paused);
+        if matches!(
+            inner.state,
+            VoiceSessionState::Off | VoiceSessionState::SuspendedForDictation
+        ) {
+            return;
+        }
+        inner.state = VoiceSessionState::Paused;
+        inner.set_input_meter_paused(true);
+    }
+
+    /// Clear `VoiceSessionState::Paused`, including pauses started by voice command.
+    pub fn resume_listening(&self) {
+        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.state == VoiceSessionState::Paused {
+            inner.state = VoiceSessionState::Listening;
+            inner.set_input_meter_paused(false);
+        }
     }
 
     pub fn status(&self) -> VoiceSessionStatus {
@@ -697,6 +722,7 @@ impl VoiceSessionManager {
             .map_err(|e| format!("Failed to spawn voice STT worker: {e}"))?;
 
         let sink = VoiceSink {
+            app: self.app.clone(),
             input_level: Arc::clone(&meter.level),
             aec,
             vad,
@@ -1072,6 +1098,24 @@ mod tests {
         let stopped = session.stop();
         assert_eq!(stopped.active_microphone, None);
         assert_eq!(stopped.input_level, 0.0);
+    }
+
+    #[test]
+    fn pause_listening_and_resume_listening_toggle_paused_state() {
+        let tts = Arc::new(TtsManager::new_for_test(Arc::new(DummyOutput)));
+        let session = VoiceSessionManager::new_for_test(Arc::clone(&tts));
+        session.shared.inner.lock().unwrap().state = VoiceSessionState::Listening;
+
+        session.pause_listening();
+        assert_eq!(session.status().state, VoiceSessionState::Paused);
+        assert_eq!(
+            session.process_decoded_for_test("Кто-то говорит на фоне.", true, false),
+            Some(TrackerDirective::MarkCommitted)
+        );
+        assert_eq!(session.status().committed_turns, 0);
+
+        session.resume_listening();
+        assert_eq!(session.status().state, VoiceSessionState::Listening);
     }
 
     #[test]
