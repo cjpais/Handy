@@ -5,8 +5,12 @@ import SwiftUI
 struct LaunchOptions: Equatable, Sendable {
     var engineArguments: [String] = []
 
+    var execEngine: Bool {
+        engineArguments.first == "mcp-stdio"
+    }
+
     var headless: Bool {
-        engineArguments.first == "mcp-stdio" || engineArguments.contains {
+        execEngine || engineArguments.contains {
             ["--help", "-h", "--version", "-V", "--list-devices", "--list-models", "--cancel",
              "--transcribe-file"].contains($0) || $0.hasPrefix("--transcribe-file=") || $0.hasPrefix("-f")
         }
@@ -328,9 +332,23 @@ enum HandyUIEntryPoint {
 
     @MainActor
     private static func run(_ options: LaunchOptions) {
-        let engine = Process()
-        engine.executableURL = Bundle.main.executableURL?.deletingLastPathComponent()
+        guard let engineURL = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("handy-engine")
+        else {
+            FileHandle.standardError.write(Data("Cannot locate handy-engine beside HandyUI\n".utf8))
+            exit(1)
+        }
+        if options.execEngine {
+            let argvStrings = [engineURL.path] + options.engineArguments
+            let cArgs = argvStrings.map { strdup($0) } + [nil]
+            execv(engineURL.path, cArgs)
+            let message = String(cString: strerror(errno))
+            for ptr in cArgs { free(ptr) }
+            FileHandle.standardError.write(Data("Cannot exec handy-engine: \(message)\n".utf8))
+            exit(1)
+        }
+        let engine = Process()
+        engine.executableURL = engineURL
         engine.arguments = options.engineArguments
         var environment = ProcessInfo.processInfo.environment
         environment["HANDY_PARENT_PID"] = String(getpid())
