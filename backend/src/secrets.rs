@@ -378,7 +378,17 @@ impl Default for SecretStore {
 
 impl SecretStore {
     pub fn system_default() -> Self {
-        Self::with_backend(DEFAULT_SERVICE, Arc::new(SecurityCliBackend))
+        #[cfg(test)]
+        {
+            // Never touch the developer's login Keychain from unit tests.
+            // Ad-hoc `handy_app_lib-<hash>` test binaries get a new hash on
+            // every rebuild, so legacy SecKeychain ACL approvals never stick.
+            Self::memory()
+        }
+        #[cfg(not(test))]
+        {
+            Self::with_backend(DEFAULT_SERVICE, Arc::new(SecurityCliBackend))
+        }
     }
 
     pub fn with_backend(service: impl Into<String>, backend: Arc<dyn KeychainBackend>) -> Self {
