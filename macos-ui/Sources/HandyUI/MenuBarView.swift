@@ -70,99 +70,118 @@ struct MenuBarView: View {
     @Bindable var hud: HudState
     @Bindable var menu: MenuBarModel
     let client: ControlApiClient
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            statusRow
-            if !hud.connected, let error = menu.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
-            }
-
-            HStack(spacing: 8) {
-                Button(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation") {
-                    Task {
-                        _ = try? await client.toggleDictation(postProcess: menu.postProcessEnabled)
-                        await menu.refresh(client: client)
-                    }
+        HudGlassContainer(enabled: !reduceTransparency) {
+            VStack(alignment: .leading, spacing: 10) {
+                statusRow
+                if !hud.connected, let error = menu.lastError, !error.isEmpty {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: HudGlass.menuButtonRadius, style: .continuous)
+                                .fill(Color.orange.opacity(0.12))
+                        )
                 }
-                .disabled(!hud.connected)
-                Button(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode") {
-                    Task {
-                        if hud.snapshot.voiceActive {
-                            _ = try? await client.stopConversation()
-                        } else {
-                            _ = try? await client.startConversation()
+
+                HStack(spacing: 8) {
+                    Button(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation") {
+                        Task {
+                            _ = try? await client.toggleDictation(postProcess: menu.postProcessEnabled)
+                            await menu.refresh(client: client)
                         }
-                        await menu.refresh(client: client)
                     }
-                }
-                .disabled(!hud.connected)
-            }
-
-            if !menu.models.isEmpty {
-                Picker("Model", selection: modelBinding) {
-                    ForEach(menu.models.filter(\.isDownloaded)) { model in
-                        Text(model.name).tag(model.id)
+                    .buttonStyle(MenuBarHoverButtonStyle())
+                    .disabled(!hud.connected)
+                    .help(hud.statusIsRecording ? "Stop Dictation" : "Toggle Dictation")
+                    Button(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode") {
+                        Task {
+                            if hud.snapshot.voiceActive {
+                                _ = try? await client.stopConversation()
+                            } else {
+                                _ = try? await client.startConversation()
+                            }
+                            await menu.refresh(client: client)
+                        }
                     }
+                    .buttonStyle(MenuBarHoverButtonStyle())
+                    .disabled(!hud.connected)
+                    .help(hud.snapshot.voiceActive ? "Stop Voice Mode" : "Start Voice Mode")
                 }
-                .disabled(!hud.connected)
-            }
 
-            if let profile = hud.snapshot.profile ?? menu.activeProfileName {
-                Text(profile)
-                    .font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-            }
+                if !menu.models.isEmpty {
+                    Picker("Model", selection: modelBinding) {
+                        ForEach(menu.models.filter(\.isDownloaded)) { model in
+                            Text(model.name).tag(model.id)
+                        }
+                    }
+                    .font(.subheadline)
+                    .disabled(!hud.connected)
+                }
 
-            Toggle("Post-processing", isOn: postProcessBinding)
-                .disabled(!hud.connected)
+                if let profile = hud.snapshot.profile ?? menu.activeProfileName {
+                    Text(profile)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
 
-            Divider()
-            if menu.history.isEmpty {
-                Text("No recent dictations")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 12))
-            } else {
-                ForEach(menu.history.prefix(8)) { entry in
-                    Button {
-                        copy(entry)
-                    } label: {
-                        HStack {
-                            Text(historyLabel(entry))
-                                .lineLimit(1)
-                            Spacer()
-                            if menu.copiedHistoryId == entry.id {
-                                Text("Copied")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                Toggle("Post-processing", isOn: postProcessBinding)
+                    .font(.subheadline)
+                    .disabled(!hud.connected)
+
+                Divider()
+                if menu.history.isEmpty {
+                    Text("No recent dictations")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    ForEach(menu.history.prefix(8)) { entry in
+                        Button {
+                            copy(entry)
+                        } label: {
+                            HStack {
+                                Text(historyLabel(entry))
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                Spacer()
+                                if menu.copiedHistoryId == entry.id {
+                                    Text("Copied")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
+                        .buttonStyle(MenuBarHoverButtonStyle(fillOpacity: 0.06))
+                        .help("Copy dictation")
+                        .accessibilityLabel("Copy dictation, \(historyLabel(entry))")
                     }
-                    .buttonStyle(.plain)
                 }
-            }
 
-            Divider()
-            HStack {
-                Button("Open Settings") {
-                    Task { _ = try? await client.openWindow(target: "settings") }
-                }
-                Spacer()
-                Button("Open Voice Canvas") {
-                    Task { _ = try? await client.openWindow(target: "voice-canvas") }
+                Divider()
+                HStack {
+                    Button("Open Settings") {
+                        Task { _ = try? await client.openWindow(target: "settings") }
+                    }
+                    .buttonStyle(MenuBarHoverButtonStyle())
+                    .help("Open Settings")
+                    Spacer()
+                    Button("Open Voice Canvas") {
+                        Task { _ = try? await client.openWindow(target: "voice-canvas") }
+                    }
+                    .buttonStyle(MenuBarHoverButtonStyle())
+                    .help("Open Voice Canvas")
                 }
             }
         }
         .padding(12)
         .frame(width: 300)
-        .preferredColorScheme(.dark)
+        .menuBarGlass(reduceTransparency: reduceTransparency)
         .task {
             await menu.refreshIfStale(client: client)
         }
@@ -173,15 +192,17 @@ struct MenuBarView: View {
             Circle()
                 .fill(hud.connected ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             Text(hud.connected ? "Handy connected" : "Handy offline")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
             Spacer()
             if let phase = hud.menuPhaseLabel {
                 Text(phase)
                     .foregroundStyle(.secondary)
-                    .font(.system(size: 11))
+                    .font(.caption)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var modelBinding: Binding<String> {

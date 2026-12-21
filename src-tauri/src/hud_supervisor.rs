@@ -92,7 +92,7 @@ pub fn resolve_handy_ui_binary() -> Option<PathBuf> {
         if let Some(dir) = exe.parent() {
             let bundled = dir.join("../Helpers/HandyUI");
             if bundled.is_file() {
-                return Some(bundled);
+                return Some(bundled.canonicalize().unwrap_or(bundled));
             }
         }
     }

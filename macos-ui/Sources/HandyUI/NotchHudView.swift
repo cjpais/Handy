@@ -6,6 +6,8 @@ struct NotchHudView: View {
     @Bindable var state: HudState
     let client: ControlApiClient
     @Bindable var chrome: NotchChrome
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private let accent = Color(red: 0.949, green: 0.549, blue: 0.733)
     private let hairline = Color.white.opacity(0.10)
@@ -13,11 +15,11 @@ struct NotchHudView: View {
 
     var body: some View {
         Group {
-            if state.hudContent == .voice, state.voiceOrbAnimating {
+            if state.hudContent == .voice, state.voiceOrbAnimating, !reduceMotion {
                 TimelineView(.animation(minimumInterval: 1 / 45, paused: false)) { timeline in
                     hud(orbDate: timeline.date)
                 }
-            } else if state.waveformAnimating {
+            } else if state.waveformAnimating, !reduceMotion {
                 TimelineView(.animation(minimumInterval: 1 / 90, paused: false)) { timeline in
                     hud(orbDate: nil)
                         .onChange(of: timeline.date) { _, date in
@@ -36,22 +38,24 @@ struct NotchHudView: View {
 
     @ViewBuilder
     private func hud(orbDate: Date?) -> some View {
-        Group {
-            switch state.hudContent {
-            case .hidden:
-                EmptyView()
-            case .voice:
-                voicePill(orbDate: orbDate)
-            case .secure:
-                securePill
-            case .notice:
-                noticePill
-            case .working:
-                workingPill
-            case .live:
-                livePanel
-            case .recording:
-                recordingPill
+        HudGlassContainer(enabled: !chrome.hasNotch && !reduceTransparency) {
+            Group {
+                switch state.hudContent {
+                case .hidden:
+                    EmptyView()
+                case .voice:
+                    voicePill(orbDate: orbDate)
+                case .secure:
+                    securePill
+                case .notice:
+                    noticePill
+                case .working:
+                    workingPill
+                case .live:
+                    livePanel
+                case .recording:
+                    recordingPill
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: chrome.hasNotch ? .bottom : .center)
@@ -81,7 +85,7 @@ struct NotchHudView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(capsuleBackground(radius: 20))
+        .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
     }
 
     private var workingPill: some View {
@@ -90,14 +94,14 @@ struct NotchHudView: View {
                 .controlSize(.small)
                 .tint(accent)
             Text(state.workingLabel)
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(muted)
             Spacer(minLength: 0)
             cancelButton
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(capsuleBackground(radius: 18))
+        .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
     }
 
     private var livePanel: some View {
@@ -117,7 +121,7 @@ struct NotchHudView: View {
                         .controlSize(.small)
                         .tint(accent)
                     Text(state.workingLabel)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(muted)
                 } else {
                     Circle()
@@ -135,7 +139,13 @@ struct NotchHudView: View {
             .padding(.horizontal, 12)
             .frame(height: 40)
         }
-        .background(capsuleBackground(radius: 16))
+        .modifier(
+            ExternalPillGlass(
+                hasNotch: chrome.hasNotch,
+                reduceTransparency: reduceTransparency,
+                shape: RoundedRectangle(cornerRadius: HudGlass.liveCornerRadius, style: .continuous)
+            )
+        )
     }
 
     private func previewBlock(overflowing: Bool) -> some View {
@@ -143,19 +153,19 @@ struct NotchHudView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if !state.previewText.isEmpty {
                     Text(state.previewText)
-                        .font(.system(size: 15).italic())
+                        .font(.body.italic())
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !state.translatedText.isEmpty {
                     Text(state.translatedText)
-                        .font(.system(size: 13))
+                        .font(.callout)
                         .foregroundStyle(muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if state.noticeVisible, let detail = state.snapshot.noticeDetail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundStyle(muted)
                         .lineLimit(2)
                 }
@@ -192,15 +202,17 @@ struct NotchHudView: View {
             HStack(spacing: 7) {
                 noticeBadge
                 Text(state.noticeTitle)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
             }
             .padding(.horizontal, 13)
             .frame(height: 40)
-            .background(capsuleBackground(radius: 20))
+            .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
         }
         .buttonStyle(.plain)
+        .help("Dismiss notice")
+        .accessibilityLabel(state.noticeTitle)
     }
 
     private var securePill: some View {
@@ -209,12 +221,14 @@ struct NotchHudView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Color.orange)
             Text("Secure Input")
-                .font(.system(size: 12, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(.white)
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(capsuleBackground(radius: 20))
+        .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Secure Input")
     }
 
     private func voicePill(orbDate: Date?) -> some View {
@@ -226,12 +240,13 @@ struct NotchHudView: View {
             }
             .buttonStyle(.plain)
             .help("Open Voice Canvas")
+            .accessibilityLabel("Open Voice Canvas")
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.voiceStatusLabel)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(state.snapshot.voiceMode.replacingOccurrences(of: "_", with: " "))
-                    .font(.system(size: 10))
+                    .font(.caption2)
                     .foregroundStyle(muted)
                     .lineLimit(1)
             }
@@ -245,12 +260,19 @@ struct NotchHudView: View {
                         .foregroundStyle(.black)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
+                        .frame(minWidth: 26, minHeight: 26)
                         .background(Capsule().fill(Color.orange))
                 }
                 .buttonStyle(.plain)
                 .help(state.snapshot.hermesSummary ?? "Hermes approval pending")
+                .accessibilityLabel("Hermes approval pending, \(state.snapshot.hermesPendingCount)")
             }
-            Button {
+            HudGlassIconButton(
+                systemName: state.snapshot.voicePaused ? "play.fill" : "pause.fill",
+                accessibilityLabel: state.snapshot.voicePaused ? "Resume conversation" : "Pause conversation",
+                size: 28,
+                reduceTransparency: reduceTransparency
+            ) {
                 Task {
                     if state.snapshot.voicePaused {
                         _ = try? await client.resumeConversation()
@@ -258,28 +280,19 @@ struct NotchHudView: View {
                         _ = try? await client.pauseConversation()
                     }
                 }
-            } label: {
-                Image(systemName: state.snapshot.voicePaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(muted)
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.white.opacity(0.08)))
             }
-            .buttonStyle(.plain)
-            Button {
+            HudGlassIconButton(
+                systemName: "xmark",
+                accessibilityLabel: "Stop Voice Mode",
+                size: 28,
+                reduceTransparency: reduceTransparency
+            ) {
                 Task { _ = try? await client.stopConversation() }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(muted)
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.white.opacity(0.08)))
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
         .frame(height: 48)
-        .background(capsuleBackground(radius: 24))
+        .modifier(ExternalPillGlass(hasNotch: chrome.hasNotch, reduceTransparency: reduceTransparency, shape: Capsule()))
     }
 
     private var waveform: some View {
@@ -304,6 +317,7 @@ struct NotchHudView: View {
             }
         }
         .frame(width: 60, height: 18)
+        .accessibilityHidden(true)
     }
 
     private func voiceOrb(date: Date?) -> some View {
@@ -311,7 +325,7 @@ struct NotchHudView: View {
         let speaking = state.snapshot.voiceSpeaking || state.snapshot.ttsSpeaking
         let energy = paused ? 0 : min(1, CGFloat(state.micRMS) * 3.4)
         let pulse: CGFloat
-        if let date, !paused {
+        if let date, !paused, !reduceMotion {
             pulse = 0.5 + 0.5 * CGFloat(sin(date.timeIntervalSinceReferenceDate * 4.2))
         } else {
             pulse = 0
@@ -362,6 +376,7 @@ struct NotchHudView: View {
             )
         }
         .frame(width: 32, height: 32)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -371,7 +386,7 @@ struct NotchHudView: View {
             HStack(spacing: 4) {
                 ForEach(labels, id: \.self) { label in
                     Text(label)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(muted)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -382,35 +397,35 @@ struct NotchHudView: View {
     }
 
     private var cancelButton: some View {
-        Button {
+        HudGlassIconButton(
+            systemName: "xmark",
+            accessibilityLabel: "Cancel dictation",
+            size: 26,
+            reduceTransparency: reduceTransparency
+        ) {
             Task { _ = try? await client.cancel() }
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(muted)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.white.opacity(0.08)))
         }
-        .buttonStyle(.plain)
     }
 
     private var noticeBadge: some View {
         Image(systemName: state.snapshot.noticeLevel == "warning" ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(state.snapshot.noticeLevel == "warning" ? Color.orange : Color.red.opacity(0.9))
+            .accessibilityLabel("\(state.snapshot.noticeLevel == "warning" ? "Warning" : "Error"): \(state.noticeTitle)")
     }
+}
 
-    @ViewBuilder
-    private func capsuleBackground(radius: CGFloat) -> some View {
-        if chrome.hasNotch {
-            Color.clear
+/// Applies Liquid Glass / fallback chrome on external monitors; notch housing stays clear.
+private struct ExternalPillGlass<S: InsettableShape>: ViewModifier {
+    let hasNotch: Bool
+    let reduceTransparency: Bool
+    let shape: S
+
+    func body(content: Content) -> some View {
+        if hasNotch {
+            content
         } else {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .stroke(hairline, lineWidth: 1)
-                }
+            content.hudGlass(in: shape, reduceTransparency: reduceTransparency)
         }
     }
 }

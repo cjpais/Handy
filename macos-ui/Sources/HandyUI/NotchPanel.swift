@@ -201,6 +201,8 @@ final class NotchPanelController {
         panel = NonActivatingPanel(contentRect: NSRect(origin: .zero, size: size))
         hosting = NSHostingView(rootView: NotchHudView(state: state, client: client, chrome: chrome))
         hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hosting
         panel.alphaValue = 0
         panel.orderOut(nil)
@@ -244,6 +246,9 @@ final class NotchPanelController {
             chrome.notchInset = inset
         }
         panel.hasShadow = !hasNotch
+        panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? .none
+            : .utilityWindow
         let size = NotchLayout.hudSize(for: state)
         let frame = NotchLayout.panelFrame(
             size: size,
@@ -254,7 +259,7 @@ final class NotchPanelController {
         lastScreenFrame = screen.frame
         guard lastPanelFrame != frame else { return }
         lastPanelFrame = frame
-        if animated {
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.animator().setFrame(frame, display: true)
         } else {
             panel.setFrame(frame, display: true)
@@ -271,16 +276,10 @@ final class NotchPanelController {
         if !visible {
             panel.alphaValue = 0
             panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = NotchLayout.fadeDuration
-                panel.animator().alphaValue = 1
-            }
+            fadePanel(to: 1)
             visible = true
         } else if panel.alphaValue < 1 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = NotchLayout.fadeDuration
-                panel.animator().alphaValue = 1
-            }
+            fadePanel(to: 1)
         }
     }
 
@@ -288,10 +287,7 @@ final class NotchPanelController {
         guard visible else { return }
         if hiding { return }
         hiding = true
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = NotchLayout.fadeDuration
-            panel.animator().alphaValue = 0
-        }
+        fadePanel(to: 0)
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.panel.orderOut(nil)
@@ -301,7 +297,23 @@ final class NotchPanelController {
             self.removeMouseMonitor()
         }
         fadeWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + NotchLayout.fadeDuration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + fadeDuration, execute: work)
+    }
+
+    private var fadeDuration: TimeInterval {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : NotchLayout.fadeDuration
+    }
+
+    private func fadePanel(to alpha: CGFloat) {
+        let duration = fadeDuration
+        if duration == 0 {
+            panel.alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            panel.animator().alphaValue = alpha
+        }
     }
 
     func shutdown() {
