@@ -5,6 +5,7 @@ enum AutomationTab: String, CaseIterable, Identifiable, Sendable {
     case replacements
     case snippets
     case profiles
+    case voiceCommands
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum AutomationTab: String, CaseIterable, Identifiable, Sendable {
         case .replacements: return "Replacements"
         case .snippets: return "Snippets"
         case .profiles: return "App Profiles"
+        case .voiceCommands: return "Voice Commands"
         }
     }
 
@@ -23,7 +25,44 @@ enum AutomationTab: String, CaseIterable, Identifiable, Sendable {
         case .replacements: return "arrow.left.arrow.right"
         case .snippets: return "text.badge.plus"
         case .profiles: return "app.badge"
+        case .voiceCommands: return "waveform"
         }
+    }
+}
+
+enum AppProfilePreset: String, CaseIterable {
+    case coding = "Coding"
+    case messaging = "Messaging"
+    case email = "Email"
+    case terminal = "Terminal"
+    case aiPrompts = "AI Prompts"
+
+    func profile(id: String, strings: L10n) -> AppProfile {
+        var profile = AppProfile(id: id, name: strings(rawValue))
+        profile.autoSubmit = false
+        switch self {
+        case .coding:
+            profile.appBundleIds = ["com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92"]
+            profile.formattingPrompt = strings("Preserve identifiers, paths, and code. Format dictated code and technical prose with minimal changes. Return only the result.")
+        case .messaging:
+            profile.appBundleIds = ["com.apple.MobileSMS", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"]
+            profile.formattingPrompt = strings("Format the dictation as a concise chat message. Keep the tone and language. Return only the message.")
+        case .email:
+            profile.appBundleIds = ["com.apple.mail", "com.microsoft.Outlook"]
+            profile.formattingPrompt = strings("Format the dictation as an email with readable paragraphs. Preserve supplied names and details. Return only the email.")
+        case .terminal:
+            profile.appBundleIds = ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable"]
+            profile.voiceCommandsEnabled = false
+            profile.privacyModeRamOnly = true
+            profile.redactSecretsBeforeLlm = true
+            profile.contextAwarePostProcessing = false
+            profile.includeRecentHistoryContext = false
+        case .aiPrompts:
+            profile.appBundleIds = ["com.openai.chat", "com.anthropic.claudefordesktop"]
+            profile.formattingPrompt = strings("Organize the dictation into a clear AI prompt. Preserve the request, constraints, and examples. Return only the prompt.")
+        }
+        profile.postProcessEnabled = self != .terminal
+        return profile
     }
 }
 
@@ -38,6 +77,9 @@ final class AutomationState {
     var snippets: [VoiceSnippet] = []
     var profiles: [AppProfile] = []
     var prompts: [LLMPrompt] = []
+    var installedModels: [ModelInfo] = []
+    var providers: [PostProcessProviderInfo] = []
+    var voiceCommandsEnabled = false
     var activeApp: ActiveAppResponse?
     var appProfilesEnabled = true
     var lastError: String?
@@ -56,14 +98,16 @@ final class AutomationState {
     // Snippet draft
     var newTrigger = ""
     var newExpansion = ""
+    var newSnippetCommandOnly = false
 
     // Profile sheet
     var profileSheetPresented = false
-    var profileNameDraft = ""
+    var profileDraft = AppProfile(id: "", name: "")
+    var editingProfile = false
     var profileBundleIdsDraft = ""
     var profileAppPatternsDraft = ""
-    var profilePostProcessOverride = "inherit"
-    var profilePromptOverride = ""
+    var profileWordsDraft = ""
+    var savingProfile = false
     var profileSheetError: String?
 
     var matchedProfile: AppProfile? {
@@ -84,6 +128,7 @@ final class AutomationState {
             async let promptsRequest = client.getPrompts()
             async let activeAppRequest = client.getActiveApp()
             async let settingsRequest = client.getExtendedSettings()
+            async let modelsRequest = client.getModels()
 
             let dictionary = try await dictionaryRequest
             let replacements = try await replacementsRequest
@@ -92,6 +137,7 @@ final class AutomationState {
             let promptsResponse = try await promptsRequest
             let activeApp = try await activeAppRequest
             let settings = try await settingsRequest
+            let models = try await modelsRequest
 
             self.dictionary = dictionary
             self.replacements = replacements
@@ -100,6 +146,9 @@ final class AutomationState {
             self.prompts = promptsResponse.prompts
             self.activeApp = activeApp
             self.appProfilesEnabled = settings.appProfilesEnabled
+            self.voiceCommandsEnabled = settings.voiceCommandsEnabled
+            self.providers = settings.postProcessProviders
+            self.installedModels = models.filter { $0.isDownloaded && !$0.isDownloading }
             lastError = nil
         } catch {
             lastError = MainWindowModel.errorMessage(error)
@@ -204,7 +253,7 @@ final class AutomationState {
             id: "snippet_\(UUID().uuidString.lowercased())",
             trigger: trigger,
             expansion: newExpansion,
-            enabled: true
+            commandOnly: newSnippetCommandOnly
         )
         do {
             let saved = try await client.upsertSnippet(snippet)
@@ -215,6 +264,7 @@ final class AutomationState {
             }
             newTrigger = ""
             newExpansion = ""
+            newSnippetCommandOnly = false
             lastError = nil
         } catch {
             lastError = MainWindowModel.errorMessage(error)
@@ -282,46 +332,63 @@ final class AutomationState {
         }
     }
 
-    func beginAddingProfile() {
-        profileNameDraft = ""
-        profileBundleIdsDraft = ""
-        profileAppPatternsDraft = ""
-        profilePostProcessOverride = "inherit"
-        profilePromptOverride = ""
+    func setVoiceCommandsEnabled(_ enabled: Bool, client: ControlApiClient) async {
+        do {
+            let updated = try await client.patchExtendedSettings(
+                JSONSettingsPatch(["voice_commands_enabled": .bool(enabled)])
+            )
+            voiceCommandsEnabled = updated.voiceCommandsEnabled
+            lastError = nil
+        } catch {
+            lastError = MainWindowModel.errorMessage(error)
+        }
+    }
+
+    func beginAddingProfile(preset: AppProfilePreset? = nil, strings: L10n) {
+        let id = "profile_\(UUID().uuidString.lowercased())"
+        openProfile(preset?.profile(id: id, strings: strings) ?? AppProfile(id: id, name: ""), editing: false)
+    }
+
+    func openProfile(_ profile: AppProfile, editing: Bool = true) {
+        profileDraft = profile
+        editingProfile = editing
+        profileBundleIdsDraft = profile.appBundleIds.joined(separator: ", ")
+        profileAppPatternsDraft = profile.appNamePatterns.joined(separator: ", ")
+        profileWordsDraft = profile.customWords.joined(separator: ", ")
         profileSheetError = nil
         profileSheetPresented = true
     }
 
+    func profileToSave() -> AppProfile {
+        var profile = profileDraft
+        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if profileBundleIdsDraft != profile.appBundleIds.joined(separator: ", ") {
+            profile.appBundleIds = Self.parseList(profileBundleIdsDraft)
+        }
+        if profileAppPatternsDraft != profile.appNamePatterns.joined(separator: ", ") {
+            profile.appNamePatterns = Self.parseList(profileAppPatternsDraft)
+        }
+        if profileWordsDraft != profile.customWords.joined(separator: ", ") {
+            profile.customWords = Self.parseList(profileWordsDraft)
+        }
+        return profile
+    }
+
     func saveProfileDraft(client: ControlApiClient) async {
-        let name = profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
+        guard !savingProfile else { return }
+        let profile = profileToSave()
+        guard !profile.name.isEmpty else {
             profileSheetError = "Name cannot be empty."
             return
         }
-        let bundles = Self.parseList(profileBundleIdsDraft)
-        let patterns = Self.parseList(profileAppPatternsDraft)
-        guard !bundles.isEmpty || !patterns.isEmpty else {
+        guard !profile.appBundleIds.isEmpty || !profile.appNamePatterns.isEmpty else {
             profileSheetError = "Add at least one bundle ID or app name pattern."
             return
         }
-        let postProcess: Bool?
-        switch profilePostProcessOverride {
-        case "on": postProcess = true
-        case "off": postProcess = false
-        default: postProcess = nil
-        }
-        let promptId = profilePromptOverride.isEmpty ? nil : profilePromptOverride
-        let request = ProfileCreateRequest(
-            id: "profile_\(UUID().uuidString.lowercased())",
-            name: name,
-            enabled: true,
-            appBundleIds: bundles,
-            appNamePatterns: patterns,
-            postProcessEnabled: postProcess,
-            postProcessPromptId: promptId
-        )
+        savingProfile = true
+        defer { savingProfile = false }
         do {
-            let saved = try await client.createProfile(request)
+            let saved = try await client.upsertProfile(profile)
             upsertProfile(saved)
             profileSheetPresented = false
             profileSheetError = nil
@@ -388,6 +455,8 @@ struct AutomationView: View {
                 snippetsForm
             case .profiles:
                 profilesForm
+            case .voiceCommands:
+                voiceCommandsForm
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -587,17 +656,22 @@ struct AutomationView: View {
                         .modifier(RoseTextFieldStyle())
                         .frame(maxWidth: 220)
                 }
+                RoseToggleRow(title: t("Only expand as a voice command"), isOn: $state.newSnippetCommandOnly)
                 HStack {
+                    Button(t("Email Snippet")) {
+                        state.newTrigger = t("my email")
+                        state.newSnippetCommandOnly = true
+                    }
                     Spacer()
                     Button(t("Add Snippet")) {
                         Task { await state.addSnippet(client: client) }
                     }
-                    .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(state.newTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.newExpansion.isEmpty)
                 }
             } header: {
                 Text(t("New Snippet"))
             } footer: {
-                Text(t("Saying a trigger expands it to the full text in the transcript."))
+                Text(t("Say “insert snippet” and its trigger to expand a snippet as a voice command."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -622,6 +696,9 @@ struct AutomationView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(snippet.trigger)
                     .font(.callout.weight(.medium))
+                if snippet.commandOnly {
+                    badge(t("Voice Command Only"))
+                }
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.right")
                         .font(.caption2)
@@ -652,6 +729,32 @@ struct AutomationView: View {
         .padding(.vertical, 2)
     }
 
+    private var voiceCommandsForm: some View {
+        RoseSettingsPage {
+            RoseSectionCard {
+                RoseToggleRow(title: t("Enable Voice Commands"), isOn: Binding(
+                    get: { state.voiceCommandsEnabled },
+                    set: { enabled in Task { await state.setVoiceCommandsEnabled(enabled, client: client) } }
+                ))
+            } header: {
+                Text(t("Voice Commands"))
+            } footer: {
+                Text(t("Say one command by itself in a supported editable field. With voice commands on, Handy ignores Insert on Pause and inserts text when recording ends."))
+            }
+            RoseSectionCard(t("Text Commands")) {
+                Text(t("New line · New paragraph"))
+                Text(t("Undo last insertion · Delete last sentence"))
+                Text(t("Insert snippet ‹trigger›"))
+            }
+            RoseSectionCard(t("Selection Commands")) {
+                Text(t("Select text first. These commands send the selection to your post-processing provider."))
+                    .foregroundStyle(.secondary)
+                Text(t("Shorten selection · Make a checklist"))
+                Text(t("Translate to English · Translate to Russian"))
+            }
+        }
+    }
+
     // MARK: - Profiles
 
     private var profilesForm: some View {
@@ -662,7 +765,7 @@ struct AutomationView: View {
             } header: {
                 Text(t("Active App"))
             } footer: {
-                Text(t("App Profiles override language, post-processing, and prompts based on the frontmost application."))
+                Text(t("Profiles apply when dictation starts in a matching app."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -677,8 +780,11 @@ struct AutomationView: View {
                         profileRow(profile)
                     }
                 }
-                Button {
-                    state.beginAddingProfile()
+                Menu {
+                    Button(t("Blank Profile")) { state.beginAddingProfile(strings: t) }
+                    ForEach(AppProfilePreset.allCases, id: \.self) { preset in
+                        Button(t(preset.rawValue)) { state.beginAddingProfile(preset: preset, strings: t) }
+                    }
                 } label: {
                     Label(t("Add Profile"), systemImage: "plus")
                 }
@@ -746,6 +852,14 @@ struct AutomationView: View {
                     Task { await state.setProfileEnabled(profile, enabled: value, client: client) }
                 }
             ))
+            Button {
+                state.openProfile(profile)
+            } label: {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(RosePillButtonStyle())
+            .help(t("Edit Profile"))
+            .accessibilityLabel(t("Edit Profile"))
             Button(role: .destructive) {
                 Task { await state.deleteProfile(profile, client: client) }
             } label: {
@@ -779,6 +893,7 @@ struct AutomationView: View {
     }
 
     private func promptOverrideText(_ profile: AppProfile) -> String {
+        if profile.formattingPrompt != nil { return t("Formatting Instructions") }
         if let name = state.promptName(for: profile.postProcessPromptId) {
             return t("Prompt") + ": \(name)"
         }
@@ -842,59 +957,107 @@ private struct ProfileEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(t("Add App Profile"))
+            Text(t(state.editingProfile ? "Edit Profile" : "Add App Profile"))
                 .font(.headline)
             RoseSettingsPage {
-                RoseSettingRow(title: t("Name")) {
-                    TextField(t("Name"), text: $state.profileNameDraft, prompt: Text(""))
-                        .modifier(RoseTextFieldStyle())
-                        .frame(maxWidth: 220)
+                RoseSectionCard(t("App Match")) {
+                    textRow("Name", $state.profileDraft.name)
+                    textRow("Bundle IDs (comma separated)", $state.profileBundleIdsDraft)
+                    textRow("App Name Patterns (comma separated)", $state.profileAppPatternsDraft)
                 }
-                RoseSettingRow(title: t("Bundle IDs (comma separated)")) {
-                    TextField(t("Bundle IDs (comma separated)"), text: $state.profileBundleIdsDraft, prompt: Text(""))
-                        .modifier(RoseTextFieldStyle())
-                        .frame(maxWidth: 220)
+                RoseSectionCard(t("Dictation")) {
+                    RoseMenuPickerRow(t("Transcription Model"), selection: $state.profileDraft.selectedModel) {
+                        Text(t("Use Global")).tag(String?.none)
+                        ForEach(state.installedModels) { model in Text(model.name).tag(Optional(model.id)) }
+                        if let id = state.profileDraft.selectedModel, !state.installedModels.contains(where: { $0.id == id }) {
+                            Text(id).tag(Optional(id))
+                        }
+                    }
+                    textRow("Language Code (e.g. en, ru, auto)", textBinding($state.profileDraft.selectedLanguage))
+                    textRow("Profile Vocabulary (comma separated)", $state.profileWordsDraft)
+                    overrideRow("Auto-Submit", $state.profileDraft.autoSubmit)
+                    overrideRow("Voice Commands", $state.profileDraft.voiceCommandsEnabled)
                 }
-                RoseSettingRow(title: t("App Name Patterns (comma separated)")) {
-                    TextField(t("App Name Patterns (comma separated)"), text: $state.profileAppPatternsDraft, prompt: Text(""))
-                        .modifier(RoseTextFieldStyle())
-                        .frame(maxWidth: 220)
-                }
-                RoseMenuPickerRow(t("Post-Processing Override"), selection: $state.profilePostProcessOverride) {
-                    Text(t("Use Global")).tag("inherit")
-                    Text(t("Always On")).tag("on")
-                    Text(t("Always Off")).tag("off")
-                }
-                RoseMenuPickerRow(t("Prompt Override"), selection: $state.profilePromptOverride) {
-                    Text(t("Use Global")).tag("")
-                    ForEach(state.prompts) { prompt in
-                        Text(prompt.name).tag(prompt.id)
+                RoseSectionCard(t("Post-Processing")) {
+                    overrideRow("Post-Processing Override", $state.profileDraft.postProcessEnabled)
+                    RoseMenuPickerRow(t("LLM Provider"), selection: $state.profileDraft.postProcessProviderId) {
+                        Text(t("Use Global")).tag(String?.none)
+                        ForEach(state.providers, id: \.id) { provider in Text(provider.label).tag(Optional(provider.id)) }
+                        if let id = state.profileDraft.postProcessProviderId, !state.providers.contains(where: { $0.id == id }) {
+                            Text(id).tag(Optional(id))
+                        }
+                    }
+                    RoseMenuPickerRow(t("Prompt Override"), selection: $state.profileDraft.postProcessPromptId) {
+                        Text(t("Use Global")).tag(String?.none)
+                        ForEach(state.prompts) { prompt in Text(prompt.name).tag(Optional(prompt.id)) }
+                        if let id = state.profileDraft.postProcessPromptId, !state.prompts.contains(where: { $0.id == id }) {
+                            Text(id).tag(Optional(id))
+                        }
+                    }
+                    RoseSettingRow(title: t("Formatting Instructions")) {
+                        TextField(t("Formatting Instructions"), text: textBinding($state.profileDraft.formattingPrompt), axis: .vertical)
+                            .lineLimit(2...5)
+                            .modifier(RoseTextFieldStyle())
+                            .frame(maxWidth: 250)
                     }
                 }
+                RoseSectionCard(t("Privacy")) {
+                    privacyRow("Keep history in memory only", $state.profileDraft.privacyModeRamOnly, restrictiveValue: true)
+                    privacyRow("Redact secrets before sending to LLM", $state.profileDraft.redactSecretsBeforeLlm, restrictiveValue: true)
+                    privacyRow("Exclude app and window context", $state.profileDraft.contextAwarePostProcessing, restrictiveValue: false)
+                    privacyRow("Exclude recent dictation context", $state.profileDraft.includeRecentHistoryContext, restrictiveValue: false)
+                }
             }
-
-            .frame(minHeight: 240)
-            if let error = state.profileSheetError, !error.isEmpty {
+            .frame(minHeight: 400, idealHeight: 520)
+            if let error = state.profileSheetError {
                 Text(t(error))
                     .font(.caption)
                     .foregroundStyle(RoseGlass.amber)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button(t("Cancel")) {
-                    state.profileSheetPresented = false
-                }
-                .keyboardShortcut(.cancelAction)
-                Button(t("Add Profile")) {
+                Button(t("Cancel")) { state.profileSheetPresented = false }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(state.savingProfile)
+                Button(t(state.editingProfile ? "Save" : "Add Profile")) {
                     Task { await state.saveProfileDraft(client: client) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(state.profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(state.savingProfile || state.profileDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .buttonStyle(RosePillButtonStyle())
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 580)
+    }
+
+    private func textRow(_ title: String, _ binding: Binding<String>) -> some View {
+        RoseSettingRow(title: t(title)) {
+            TextField(t(title), text: binding)
+                .modifier(RoseTextFieldStyle())
+                .frame(maxWidth: 250)
+        }
+    }
+
+    private func textBinding(_ binding: Binding<String?>) -> Binding<String> {
+        Binding(
+            get: { binding.wrappedValue ?? "" },
+            set: { binding.wrappedValue = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private func overrideRow(_ title: String, _ binding: Binding<Bool?>) -> some View {
+        RoseMenuPickerRow(t(title), selection: binding) {
+            Text(t("Use Global")).tag(Bool?.none)
+            Text(t("Always On")).tag(Optional(true))
+            Text(t("Always Off")).tag(Optional(false))
+        }
+    }
+
+    private func privacyRow(_ title: String, _ binding: Binding<Bool?>, restrictiveValue: Bool) -> some View {
+        RoseToggleRow(title: t(title), isOn: Binding(
+            get: { binding.wrappedValue == restrictiveValue },
+            set: { binding.wrappedValue = $0 ? restrictiveValue : nil }
+        ))
     }
 }

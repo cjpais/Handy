@@ -14,6 +14,10 @@ static PREVIOUS_HF_HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
 /// Detect portable mode by looking for a `portable` marker file next to the exe.
 /// Call once before starting worker threads or initializing the model cache.
 pub fn init() {
+    initialize(true);
+}
+
+pub(crate) fn initialize(writable: bool) {
     let previous_hf_home = std::env::var_os("HF_HOME").map(PathBuf::from);
     let _ = PREVIOUS_HF_HOME.set(previous_hf_home);
 
@@ -30,15 +34,17 @@ pub fn init() {
             // Migration: v0.8.0 created an empty marker file. If we find an
             // empty/invalid marker alongside an existing Data/ dir, this is a
             // real portable install — upgrade the marker in place.
-            eprintln!("[portable] upgrading legacy empty marker to magic string");
-            let _ = std::fs::write(&marker_path, "Handy Portable Mode");
+            if writable {
+                eprintln!("[portable] upgrading legacy empty marker to magic string");
+                let _ = std::fs::write(&marker_path, "Handy Portable Mode");
+            }
             true
         } else {
             false
         };
 
         if is_portable {
-            if !data_dir.exists() {
+            if writable && !data_dir.exists() {
                 std::fs::create_dir_all(&data_dir).ok()?;
             }
             let hf_home = hugging_face_home(&data_dir);

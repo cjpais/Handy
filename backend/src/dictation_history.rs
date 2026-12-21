@@ -16,6 +16,7 @@ pub(crate) struct DictationHistory {
     pub post_process_prompt: Option<String>,
     pub language: Option<crate::language_detection::LanguageDecision>,
     pub save_in_ram: bool,
+    pub timed_segments: Option<Vec<crate::managers::transcription::TimedSegment>>,
 }
 
 fn ram_limit(settings: &AppSettings) -> Option<usize> {
@@ -171,6 +172,7 @@ impl Pending {
                     entry.post_processed_text,
                     entry.post_process_prompt,
                     entry.language,
+                    entry.timed_segments,
                     limit,
                     self.timestamp,
                 ) {

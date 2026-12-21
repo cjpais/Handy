@@ -493,6 +493,14 @@ struct AppProfile: Codable, Equatable, Sendable, Identifiable {
     var postProcessPromptId: String?
     var customWords: [String]
     var autoSubmit: Bool?
+    var selectedModel: String?
+    var postProcessProviderId: String?
+    var formattingPrompt: String?
+    var privacyModeRamOnly: Bool?
+    var redactSecretsBeforeLlm: Bool?
+    var contextAwarePostProcessing: Bool?
+    var includeRecentHistoryContext: Bool?
+    var voiceCommandsEnabled: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name, enabled
@@ -503,6 +511,23 @@ struct AppProfile: Codable, Equatable, Sendable, Identifiable {
         case postProcessPromptId = "post_process_prompt_id"
         case customWords = "custom_words"
         case autoSubmit = "auto_submit"
+        case selectedModel = "selected_model"
+        case postProcessProviderId = "post_process_provider_id"
+        case formattingPrompt = "formatting_prompt"
+        case privacyModeRamOnly = "privacy_mode_ram_only"
+        case redactSecretsBeforeLlm = "redact_secrets_before_llm"
+        case contextAwarePostProcessing = "context_aware_post_processing"
+        case includeRecentHistoryContext = "include_recent_history_context"
+        case voiceCommandsEnabled = "voice_commands_enabled"
+    }
+
+    init(id: String, name: String, appBundleIds: [String] = [], appNamePatterns: [String] = []) {
+        self.id = id
+        self.name = name
+        self.enabled = true
+        self.appBundleIds = appBundleIds
+        self.appNamePatterns = appNamePatterns
+        self.customWords = []
     }
 
     init(from decoder: Decoder) throws {
@@ -517,6 +542,14 @@ struct AppProfile: Codable, Equatable, Sendable, Identifiable {
         postProcessPromptId = try container.decodeIfPresent(String.self, forKey: .postProcessPromptId)
         customWords = try container.decodeIfPresent([String].self, forKey: .customWords) ?? []
         autoSubmit = try container.decodeIfPresent(Bool.self, forKey: .autoSubmit)
+        selectedModel = try container.decodeIfPresent(String.self, forKey: .selectedModel)
+        postProcessProviderId = try container.decodeIfPresent(String.self, forKey: .postProcessProviderId)
+        formattingPrompt = try container.decodeIfPresent(String.self, forKey: .formattingPrompt)
+        privacyModeRamOnly = try container.decodeIfPresent(Bool.self, forKey: .privacyModeRamOnly)
+        redactSecretsBeforeLlm = try container.decodeIfPresent(Bool.self, forKey: .redactSecretsBeforeLlm)
+        contextAwarePostProcessing = try container.decodeIfPresent(Bool.self, forKey: .contextAwarePostProcessing)
+        includeRecentHistoryContext = try container.decodeIfPresent(Bool.self, forKey: .includeRecentHistoryContext)
+        voiceCommandsEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceCommandsEnabled)
     }
 }
 
@@ -533,6 +566,9 @@ struct HistoryEntry: Codable, Equatable, Sendable, Identifiable {
     var sourceName: String?
     var language: String?
     var languageSource: String?
+    var hasTimedSegments: Bool?
+    var audioPending: Bool?
+    var jobOutcome: HistoryJobStatus?
 
     var displayText: String {
         if let processed = postProcessedText, !processed.isEmpty {
@@ -554,7 +590,48 @@ struct HistoryEntry: Codable, Equatable, Sendable, Identifiable {
         case sourceName = "source_name"
         case language
         case languageSource = "language_source"
+        case hasTimedSegments = "has_timed_segments"
+        case audioPending = "audio_pending"
+        case jobOutcome = "job_outcome"
     }
+}
+
+struct HistoryTimedSegment: Codable, Equatable, Sendable {
+    var startMs: Int64
+    var endMs: Int64
+    var text: String
+
+    enum CodingKeys: String, CodingKey {
+        case startMs = "start_ms"
+        case endMs = "end_ms"
+        case text
+    }
+}
+
+struct HistoryJobStatus: Codable, Equatable, Sendable {
+    var state: String
+    var percent: Int?
+    var error: String?
+}
+
+struct HistoryJob: Decodable, Sendable {
+    var entryId: Int64
+    var status: HistoryJobStatus
+
+    enum CodingKeys: String, CodingKey {
+        case entryId = "entry_id"
+        case status
+    }
+}
+
+struct HistoryBatchImport: Decodable, Sendable {
+    struct Failure: Decodable, Sendable {
+        var path: String
+        var error: String
+    }
+
+    var queued: Int
+    var failures: [Failure]
 }
 
 struct HistoryPage: Codable, Equatable, Sendable {
@@ -592,6 +669,7 @@ enum NoticeTitles {
         case "PasteFailed": return "Failed to Paste Text"
         case "PasteCopied": return "Text Copied for Manual Paste"
         case "ReeditUnavailable": return "No Recent Dictation"
+        case "VoiceCommandUnavailable": return "Voice Command Unavailable"
         case "PasteBlockedElevated": return "Can't Paste into Admin Apps"
         case "NoMicrophone": return "No Microphone Found"
         case "MicrophoneSilent": return "Microphone Is Silent"
@@ -601,6 +679,8 @@ enum NoticeTitles {
         case "NoModelSelected": return "No Model Selected"
         case "PostProcessFailed": return "Pasted Without Post-Processing"
         case "FileTranscriptionFailed": return "File Transcription Failed"
+        case "MeetingSpeakersFailed": return "Speaker Detection Failed"
+        case "MeetingNotesFailed": return "Meeting Notes Failed"
         case "FilePostProcessFailed": return "Transcribed Without Post-Processing"
         case let value? where !value.isEmpty:
             return value.replacingOccurrences(
@@ -640,6 +720,7 @@ struct SettingsPayload: Codable, Equatable, Sendable {
     var startHidden: Bool?
     var autostartEnabled: Bool?
     var showTrayIcon: Bool?
+    var privacyModeRamOnly: Bool?
     var bindings: [String: ShortcutBindingInfo]?
 
     enum CodingKeys: String, CodingKey {
@@ -666,6 +747,7 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case startHidden = "start_hidden"
         case autostartEnabled = "autostart_enabled"
         case showTrayIcon = "show_tray_icon"
+        case privacyModeRamOnly = "privacy_mode_ram_only"
         case bindings
     }
 }
@@ -999,10 +1081,6 @@ struct HistorySaveResponse: Codable, Equatable, Sendable {
 }
 
 struct HistoryAudioPathResponse: Codable, Equatable, Sendable {
-    var path: String
-}
-
-struct TranscribeFileRequest: Codable, Equatable, Sendable {
     var path: String
 }
 

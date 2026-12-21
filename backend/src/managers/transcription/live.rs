@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use log::{debug, error, info};
 use transcribe_cpp::StreamOptions;
 
-use super::chunked::{ChunkSetup, ChunkedDecode, PendingSetup};
+use super::chunked::{ChunkSetup, ChunkedDecode, DecodedChunks, PendingSetup};
 use super::live_translate::LiveTranslator;
 use super::policy::LiveDecode;
 use super::{
@@ -133,6 +133,7 @@ impl<'a> LiveSession<'a> {
                     setup: *setup,
                     text,
                     model_detected_language,
+                    timed_segments: None,
                 })),
             LiveDecoder::Preview(preview) => preview.finish(),
             LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples),
@@ -212,7 +213,11 @@ fn finish_chunks(
     }
     let before_finalize = chunks.decoded();
     match chunks.finish() {
-        Ok((transcripts, setup)) => {
+        Ok(DecodedChunks {
+            transcripts,
+            setup,
+            timed_segments,
+        }) => {
             if before_finalize > 0 {
                 info!(
                     "{} of {} chunks were decoded before finalize",
@@ -225,6 +230,7 @@ fn finish_chunks(
                 setup,
                 text,
                 model_detected_language,
+                timed_segments,
             }))
         }
         Err(EngineError::Cancelled) => Err(EngineError::Cancelled),

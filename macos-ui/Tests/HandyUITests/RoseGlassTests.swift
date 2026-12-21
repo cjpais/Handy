@@ -49,6 +49,7 @@ struct RoseGlassTests {
             "PasteBlockedElevated", "NoMicrophone", "MicrophoneSilent", "MicPermissionDenied",
             "RecordingFailed", "ModelLoadFailed", "NoModelSelected", "PostProcessFailed",
             "FileTranscriptionFailed", "FilePostProcessFailed",
+            "MeetingSpeakersFailed", "MeetingNotesFailed",
         ]
         for code in codes {
             let en = NoticeTitles.title(for: code, language: .en)

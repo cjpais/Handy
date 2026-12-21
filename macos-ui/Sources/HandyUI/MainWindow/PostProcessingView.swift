@@ -259,15 +259,18 @@ struct PostProcessingView: View {
     @Environment(\.strings) private var t
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
+    let dictationSettings: DictationSettingsState
     @ViewState private var state: PostProcessingState
 
     init(
         model: MainWindowModel,
         client: ControlApiClient,
-        state: PostProcessingState = PostProcessingState()
+        state: PostProcessingState = PostProcessingState(),
+        dictationSettings: DictationSettingsState = DictationSettingsState()
     ) {
         self.model = model
         self.client = client
+        self.dictationSettings = dictationSettings
         _state = State(initialValue: state)
     }
 
@@ -280,6 +283,7 @@ struct PostProcessingView: View {
             RoseSettingsPage {
                 postProcessingSection
                 promptsSection
+                DictationSettingsView(state: dictationSettings, client: client, section: .postProcessing)
                 nativeEditorSection
             }
 

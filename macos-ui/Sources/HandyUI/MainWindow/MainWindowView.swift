@@ -59,6 +59,7 @@ struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
+    @ViewState private var dictationSettings = DictationSettingsState()
     @FocusState private var focusedSection: MainWindowSection?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -82,6 +83,13 @@ struct MainWindowView: View {
                 model.showPermissionsOnboarding = false
             }
             .interactiveDismissDisabled()
+        }
+        .sheet(isPresented: $model.showMeetings) {
+            MeetingsView(model: model.meetings, client: client) { sourceName in
+                model.historyQuery = sourceName
+                model.selectedSection = .history
+                Task { await model.refreshHistory(client: client) }
+            }
         }
         .background {
             Button(t("Debug")) {
@@ -130,6 +138,18 @@ struct MainWindowView: View {
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(group.sections(debugMode: model.debugMode)) { section in
                                 sidebarButton(section)
+                            }
+                            if group == .workspace {
+                                Button { model.showMeetings = true } label: {
+                                    Label(t("Meetings"), systemImage: "waveform.badge.mic")
+                                        .font(.system(size: 12))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 29)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!model.connected)
                             }
                         }
                     }
@@ -218,6 +238,10 @@ struct MainWindowView: View {
             guard let section = model.visibleSection else { return }
             await model.refresh(for: section, client: client)
         }
+        .task(id: model.visibleSection) {
+            guard model.visibleSection == .advanced || model.visibleSection == .postProcessing else { return }
+            await dictationSettings.refresh(client: client)
+        }
     }
 
     @ViewBuilder
@@ -227,7 +251,7 @@ struct MainWindowView: View {
             LibraryPages(model: model, client: client, section: model.selectedSection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .postProcessing:
-            PostProcessingView(model: model, client: client, state: model.postProcessing)
+            PostProcessingView(model: model, client: client, state: model.postProcessing, dictationSettings: dictationSettings)
                 .rememberScroll(model.scrollOffsets, for: .postProcessing)
         case .automation:
             AutomationView(model: model, client: client, state: model.automation)
@@ -236,7 +260,7 @@ struct MainWindowView: View {
             VoiceModeView(client: client, model: model.voice, hud: model.hud,
                           visible: model.visibleSection == .voiceMode)
         case .advanced:
-            AdvancedSettingsView(model: model, client: client)
+            AdvancedSettingsView(model: model, client: client, dictationSettings: dictationSettings)
                 .rememberScroll(model.scrollOffsets, for: .advanced)
         case .debug:
             DebugSettingsView(model: model, client: client, state: model.debug)

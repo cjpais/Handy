@@ -55,7 +55,7 @@ pub fn prepare_spoken_sentences(raw: &str, max_sentences: Option<usize>) -> Vec<
         if trimmed.is_empty() {
             continue;
         }
-        split_line_into_sentences(trimmed, &mut sentences);
+        sentences.extend(sentence_slices(trimmed).into_iter().map(str::to_owned));
     }
 
     if let Some(limit) = max_sentences {
@@ -93,7 +93,7 @@ fn strip_markdown(raw: &str) -> String {
 }
 
 fn is_sentence_terminator(c: char) -> bool {
-    matches!(c, '.' | '!' | '?' | '…')
+    matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？')
 }
 
 fn ends_with_abbreviation(segment: &str) -> bool {
@@ -106,13 +106,14 @@ fn ends_with_abbreviation(segment: &str) -> bool {
     ABBREVIATIONS.contains(&lower.as_str())
 }
 
-fn split_line_into_sentences(line: &str, out: &mut Vec<String>) {
+pub(crate) fn sentence_slices(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
     let chars: Vec<(usize, char)> = line.char_indices().collect();
     let mut start = 0usize;
     let mut i = 0usize;
 
     while i < chars.len() {
-        let (byte_idx, ch) = chars[i];
+        let (_, ch) = chars[i];
         if !is_sentence_terminator(ch) {
             i += 1;
             continue;
@@ -147,7 +148,7 @@ fn split_line_into_sentences(line: &str, out: &mut Vec<String>) {
         if next_is_boundary {
             let candidate = line[start..slice_end].trim();
             if !candidate.is_empty() && !(ch == '.' && ends_with_abbreviation(candidate)) {
-                out.push(candidate.to_string());
+                out.push(candidate);
                 // Advance past whitespace after the boundary.
                 let mut next = end_idx;
                 while next < chars.len() && chars[next].1.is_whitespace() {
@@ -163,16 +164,16 @@ fn split_line_into_sentences(line: &str, out: &mut Vec<String>) {
             }
         }
 
-        let _ = byte_idx;
         i = end_idx;
     }
 
     if start < line.len() {
         let tail = line[start..].trim();
         if !tail.is_empty() {
-            out.push(tail.to_string());
+            out.push(tail);
         }
     }
+    out
 }
 
 #[cfg(test)]

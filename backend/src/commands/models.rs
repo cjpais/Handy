@@ -2,7 +2,7 @@ use crate::managers::model::ModelManager;
 use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
 use crate::notices::{self, NoticeSource};
 use crate::runtime::Backend as EngineContext;
-use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
+use crate::settings::{get_settings, persist_settings, ModelUnloadTimeout};
 use log::error;
 use std::sync::Arc;
 pub async fn download_model(
@@ -59,7 +59,7 @@ pub fn switch_active_model(app: &EngineContext, model_id: &str) -> Result<(), St
     let mut settings = settings;
     settings.selected_model = model_id.to_string();
 
-    write_settings(app, settings);
+    persist_settings(app, &settings).map_err(|error| error.to_string())?;
 
     // Skip eager loading if unload is set to "Immediately" — the model
     // will be loaded on-demand during the next transcription.
@@ -90,7 +90,8 @@ pub fn switch_active_model(app: &EngineContext, model_id: &str) -> Result<(), St
         );
         let mut settings = get_settings(app);
         settings.selected_model = old_model;
-        write_settings(app, settings);
+        persist_settings(app, &settings)
+            .map_err(|error| format!("{e}. Could not restore the previous model: {error}"))?;
         return Err(e.to_string());
     }
 

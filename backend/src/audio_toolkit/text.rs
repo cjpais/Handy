@@ -78,7 +78,10 @@ pub fn apply_voice_snippets(
     let mut matches = Vec::new();
     let mut whole_match = None;
 
-    for snippet in snippets.iter().filter(|snippet| snippet.enabled) {
+    for snippet in snippets
+        .iter()
+        .filter(|snippet| snippet.enabled && !snippet.command_only)
+    {
         let trigger = snippet.trigger.trim();
         if trigger.is_empty() {
             continue;
@@ -1309,6 +1312,7 @@ mod voice_snippet_tests {
             id: trigger.into(),
             trigger: trigger.into(),
             expansion: expansion.into(),
+            command_only: false,
             enabled: true,
         }
     }
@@ -1320,6 +1324,16 @@ mod voice_snippet_tests {
         assert_eq!(
             apply_voice_snippets(" Моя ССЫЛКА!? ", &snippets),
             (expansion.into(), true)
+        );
+    }
+
+    #[test]
+    fn command_snippets_never_expand_in_ordinary_text() {
+        let mut email = snippet("my email", "hello@example.test");
+        email.command_only = true;
+        assert_eq!(
+            apply_voice_snippets("my email.", &[email]),
+            ("my email.".into(), false)
         );
     }
 

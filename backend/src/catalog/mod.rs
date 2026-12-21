@@ -313,8 +313,7 @@ static ROOT: Lazy<CatalogRoot> = Lazy::new(|| {
     root
 });
 
-/// Transcription models: the only role Handy can load. Language ID, VAD and
-/// diarization models are published alongside them but produce no text.
+/// Transcription models produce text. Other roles have their own consumers.
 fn transcription_models() -> impl Iterator<Item = &'static CatalogModel> {
     ROOT.models.iter().filter(|m| m.role == "asr")
 }
@@ -369,6 +368,44 @@ pub static LANGUAGE_DETECTOR: Lazy<Option<LanguageDetectorFile>> = Lazy::new(|| 
         labels: model.languages.clone(),
     })
 });
+
+pub(crate) const MEETING_DIARIZER_ID: &str = "diar_streaming_sortformer_4spk-v2.1";
+
+pub(crate) fn meeting_diarizer_file() -> (&'static str, &'static str, &'static str, u64) {
+    let model = ROOT
+        .models
+        .iter()
+        .find(|model| model.id == MEETING_DIARIZER_ID && model.role == "diarize")
+        .expect("meeting diarizer in bundled catalog");
+    let file = model
+        .default_file()
+        .expect("meeting diarizer default quant");
+    (
+        &model.repository,
+        &model.revision,
+        &file.filename,
+        file.size,
+    )
+}
+
+pub(crate) fn meeting_diarizer_mirrors() -> Vec<MirrorFile> {
+    let (repository, revision, filename, size) = meeting_diarizer_file();
+    let model = ROOT
+        .models
+        .iter()
+        .find(|model| model.id == MEETING_DIARIZER_ID)
+        .expect("meeting diarizer in bundled catalog");
+    mirror_files(
+        repository,
+        revision,
+        filename,
+        &model
+            .default_file()
+            .expect("meeting diarizer default quant")
+            .sha256,
+        size,
+    )
+}
 
 /// A mirror copy of a catalog model's file, with the expected content hash for
 /// end-to-end verification. Mirrors are untrusted bit-pipes: the sha256 here

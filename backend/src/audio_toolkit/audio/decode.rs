@@ -5,14 +5,16 @@ use anyhow::{anyhow, Context, Result};
 use log::{debug, warn};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
-use std::fs::{File, OpenOptions};
+use sha2::{Digest, Sha256};
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
 use std::sync::LazyLock;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CodecRegistry, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia_adapter_libopus::OpusDecoder;
@@ -35,13 +37,18 @@ fn codecs() -> &'static CodecRegistry {
 
 const MAX_AUDIO_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
-fn open_audio_file(path: &Path) -> Result<File> {
+fn open_audio_file(path: &Path, reject_symlinks: bool) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        let flags = if reject_symlinks {
+            libc::O_NOFOLLOW_ANY
+        } else {
+            0
+        };
+        options.custom_flags(libc::O_NONBLOCK | flags);
     }
     let file = options
         .open(path)
@@ -58,8 +65,65 @@ fn open_audio_file(path: &Path) -> Result<File> {
 /// The whole of `path`'s first audio track, downmixed to mono and resampled
 /// to 16 kHz.
 pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
-    let file = open_audio_file(path)?;
-    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    decode_audio_file_until(path, || true)?.ok_or_else(|| anyhow!("Audio decode cancelled"))
+}
+
+pub(crate) fn decode_audio_file_until(
+    path: &Path,
+    proceed: impl Fn() -> bool,
+) -> Result<Option<Vec<f32>>> {
+    decode_audio_source_until(path, open_audio_file(path, false)?, proceed)
+}
+
+pub(crate) fn hash_watched_audio_file(
+    path: &Path,
+    validate: impl Fn(&Metadata) -> Result<()>,
+) -> Result<String> {
+    let file = open_audio_file(path, true)?;
+    validate(&file.metadata()?)?;
+    let mut hasher = Sha256::new();
+    let len = io::copy(&mut (&file).take(MAX_AUDIO_FILE_BYTES + 1), &mut hasher)?;
+    anyhow::ensure!(
+        len <= MAX_AUDIO_FILE_BYTES,
+        "Audio input exceeds the 512 MiB limit"
+    );
+    validate(&file.metadata()?)?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub(crate) fn decode_watched_audio_file_until(
+    path: &Path,
+    expected_hash: &str,
+    proceed: impl Fn() -> bool,
+    validate: impl Fn(&Metadata) -> Result<()>,
+) -> Result<Option<Vec<f32>>> {
+    let file = open_audio_file(path, true)?;
+    let metadata = file.metadata()?;
+    validate(&metadata)?;
+    if !proceed() {
+        return Ok(None);
+    }
+    // Decode the same bytes whose hash was verified, even if the source changes.
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    (&file)
+        .take(MAX_AUDIO_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_AUDIO_FILE_BYTES
+            && format!("{:x}", Sha256::digest(&bytes)) == expected_hash,
+        "Watched import source changed"
+    );
+    let samples = decode_audio_source_until(path, Cursor::new(bytes), proceed)?;
+    validate(&file.metadata()?)?;
+    Ok(samples)
+}
+
+fn decode_audio_source_until(
+    path: &Path,
+    input: impl MediaSource + 'static,
+    proceed: impl Fn() -> bool,
+) -> Result<Option<Vec<f32>>> {
+    let source = MediaSourceStream::new(Box::new(input), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);
@@ -88,6 +152,9 @@ pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
     let mut buffer: Option<SampleBuffer<f32>> = None;
 
     loop {
+        if !proceed() {
+            return Ok(None);
+        }
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             // The end of the stream.
@@ -141,7 +208,7 @@ pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
         resampled.rate,
         path.display()
     );
-    resampled.finish()
+    resampled.finish().map(Some)
 }
 
 /// Mono audio at the file's rate in, 16 kHz out, one resampler step at a
@@ -275,13 +342,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("audio.wav");
         let file = File::create(&path).unwrap();
-        assert!(open_audio_file(&path).is_ok());
+        assert!(open_audio_file(&path, false).is_ok());
         file.set_len(MAX_AUDIO_FILE_BYTES + 1).unwrap();
-        assert!(open_audio_file(&path)
+        assert!(open_audio_file(&path, false)
             .unwrap_err()
             .to_string()
             .contains("512 MiB"));
-        assert!(open_audio_file(dir.path()).is_err());
+        assert!(open_audio_file(dir.path(), false).is_err());
     }
 
     #[cfg(unix)]
@@ -293,7 +360,7 @@ mod tests {
         let raw_path = CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: raw_path is a live nul-terminated path in the temporary directory.
         assert_eq!(unsafe { libc::mkfifo(raw_path.as_ptr(), 0o600) }, 0);
-        assert!(open_audio_file(&path)
+        assert!(open_audio_file(&path, false)
             .unwrap_err()
             .to_string()
             .contains("regular file"));

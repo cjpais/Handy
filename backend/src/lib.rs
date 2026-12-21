@@ -17,6 +17,7 @@ pub mod editor;
 pub use handy_engine_supervisor as engine_supervisor;
 pub(crate) mod events;
 mod helpers;
+mod history_learning;
 mod input;
 mod language_detection;
 mod llm_client;
@@ -38,6 +39,7 @@ mod transcription_hook;
 mod tray;
 mod utils;
 pub mod voice;
+mod voice_commands;
 use crate::settings::get_settings;
 pub use cli::CliArgs;
 use env_filter::Builder as EnvFilterBuilder;
@@ -359,6 +361,10 @@ fn run_headless_transcription(app: &Backend, args: &CliArgs) -> i32 {
             return 2;
         }
     };
+    if args.local_only && samples.is_empty() {
+        eprintln!("error: the recording contains no audio");
+        return 2;
+    }
     let audio_secs = samples.len() as f64 / 16_000.0;
 
     let tm = app.state::<Arc<TranscriptionManager>>();
@@ -468,7 +474,11 @@ pub fn run(cli_args: CliArgs) -> anyhow::Result<i32> {
         std::env::set_var("GGML_METAL_NO_RESIDENCY", "1");
     }
 
-    portable::init();
+    if cli_args.local_only {
+        portable::initialize(false);
+    } else {
+        portable::init();
+    }
     let app = Backend::new();
     let headless =
         cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
@@ -481,7 +491,11 @@ pub fn run(cli_args: CliArgs) -> anyhow::Result<i32> {
             None => return Ok(0),
         }
     };
-    init_log(&app)?;
+    if cli_args.local_only {
+        settings::initialize_local_transcription_settings(&app, cli_args.language.as_deref())?;
+    } else {
+        init_log(&app)?;
+    }
     app.manage(cli_args.clone());
     app.manage(notices::NoticeStore::default());
     app.manage(Arc::new(events::UiEventBus::new()));
@@ -494,7 +508,7 @@ pub fn run(cli_args: CliArgs) -> anyhow::Result<i32> {
     FILE_LOG_LEVEL.store(level as u8, Ordering::Relaxed);
     system_languages::log_system_languages();
     let Some(instance) = instance else {
-        let models = Arc::new(ModelManager::new(&app)?);
+        let models = Arc::new(ModelManager::discover(&app, !cli_args.local_only)?);
         let tm = Arc::new(TranscriptionManager::new(&app, models.clone())?);
         app.manage(models);
         app.manage(tm.clone());

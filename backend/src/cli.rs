@@ -50,6 +50,14 @@ pub struct CliArgs {
     #[arg(long)]
     pub model: Option<String>,
 
+    /// Compare an explicitly named installed model using read-only local inference.
+    #[arg(long, requires_all = ["transcribe_file", "model", "json"])]
+    pub local_only: bool,
+
+    /// Language code for this local run, or "auto". Never persisted.
+    #[arg(long, requires = "local_only")]
+    pub language: Option<String>,
+
     /// Hard-select the compute device for --transcribe-file by its registry
     /// index (see --list-devices). Omit to use the persisted accelerator
     /// setting. transcribe-cpp (whisper-family) models only.
@@ -72,4 +80,42 @@ pub struct CliArgs {
     /// Emit --transcribe-file results as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_only_requires_an_explicit_model_file_and_json() {
+        for incomplete in [
+            vec![
+                "handy",
+                "--local-only",
+                "--transcribe-file=input.wav",
+                "--json",
+            ],
+            vec!["handy", "--local-only", "--model=one", "--json"],
+            vec![
+                "handy",
+                "--local-only",
+                "--transcribe-file=input.wav",
+                "--model=one",
+            ],
+        ] {
+            assert!(CliArgs::try_parse_from(incomplete).is_err());
+        }
+        let case = CliArgs::try_parse_from([
+            "handy",
+            "--local-only",
+            "--transcribe-file=input.wav",
+            "--model=one",
+            "--json",
+            "--language=ru",
+        ])
+        .unwrap();
+        assert!(case.local_only);
+        assert_eq!(case.model.as_deref(), Some("one"));
+        assert_eq!(case.language.as_deref(), Some("ru"));
+    }
 }

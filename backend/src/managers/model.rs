@@ -887,6 +887,7 @@ pub struct RetiredModel {
 pub struct ModelManager {
     app_handle: EngineContext,
     models_dir: PathBuf,
+    writable: bool,
     available_models: Mutex<HashMap<String, ModelInfo>>,
     cancel_flags: Arc<Mutex<HashMap<String, CancellationToken>>>,
     active_downloads: Mutex<HashSet<String>>,
@@ -900,12 +901,16 @@ pub struct ModelManager {
 
 impl ModelManager {
     pub fn new(app_handle: &EngineContext) -> Result<Self> {
+        Self::discover(app_handle, true)
+    }
+
+    pub(crate) fn discover(app_handle: &EngineContext, writable: bool) -> Result<Self> {
         // Create models directory in app data
         let models_dir = crate::portable::app_data_dir(app_handle)
             .map_err(|e| anyhow::anyhow!("Failed to get app data dir: {}", e))?
             .join("models");
 
-        if !models_dir.exists() {
+        if writable && !models_dir.exists() {
             fs::create_dir_all(&models_dir)?;
         }
 
@@ -1096,6 +1101,7 @@ impl ModelManager {
         let manager = Self {
             app_handle: app_handle.clone(),
             models_dir,
+            writable,
             available_models: Mutex::new(available_models),
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
             active_downloads: Mutex::new(HashSet::new()),
@@ -1103,14 +1109,13 @@ impl ModelManager {
             detector_download: tokio::sync::Mutex::new(()),
         };
 
-        // Migrate any bundled models to user directory
-        manager.migrate_bundled_models()?;
-
-        // Check which models are already downloaded
+        if writable {
+            manager.migrate_bundled_models()?;
+        }
         manager.update_download_status()?;
-
-        // Auto-select a model if none is currently selected
-        manager.auto_select_model_if_needed()?;
+        if writable {
+            manager.auto_select_model_if_needed()?;
+        }
 
         Ok(manager)
     }
@@ -2596,7 +2601,7 @@ impl ModelManager {
                 let partial_path = self
                     .models_dir
                     .join(format!("{}.partial", &model_info.filename));
-                if partial_path.exists() {
+                if self.writable && partial_path.exists() {
                     let _ = fs::remove_file(&partial_path);
                 }
                 return Ok(local_path);
@@ -2634,6 +2639,36 @@ impl ModelManager {
             let local = self.models_dir.join(&detector.filename);
             local.is_file().then_some(local)
         })
+    }
+
+    pub(crate) fn meeting_diarizer_path(&self) -> Option<PathBuf> {
+        let (repository, revision, filename, _) = crate::catalog::meeting_diarizer_file();
+        hf_cached_path(repository, revision, filename).or_else(|| {
+            let local = self.models_dir.join(filename);
+            local.is_file().then_some(local)
+        })
+    }
+
+    pub(crate) async fn download_meeting_diarizer(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<bool> {
+        if self.meeting_diarizer_path().is_some() {
+            return Ok(true);
+        }
+        let (repo_id, revision, filename, _) = crate::catalog::meeting_diarizer_file();
+        self.fetch_hf_file(
+            &FileTransfer {
+                label: "the meeting speaker model",
+                repo_id,
+                revision,
+                filename,
+                mirrors: crate::catalog::meeting_diarizer_mirrors(),
+                progress: ProgressTarget::own(crate::catalog::MEETING_DIARIZER_ID),
+            },
+            cancel,
+        )
+        .await
     }
 
     pub fn cancel_download(&self, model_id: &str) -> Result<()> {

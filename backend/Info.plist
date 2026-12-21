@@ -19,6 +19,6 @@
    <key>NSPrincipalClass</key>
    <string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Request microphone access to transcribe audio locally</string>
+  <string>Handy uses the microphone for dictation and meeting recordings.</string>
 </dict>
 </plist>

@@ -11,7 +11,7 @@ use crate::{
         transcription_jobs::TranscriptionJobManager,
     },
     settings::{
-        get_settings, write_settings, AppProfile, AppSettings, LLMPrompt, OverlayStyle,
+        get_settings, persist_settings, AppProfile, AppSettings, LLMPrompt, OverlayStyle,
         ReplacementRule, VoiceSnippet,
     },
 };
@@ -771,7 +771,7 @@ impl Control {
                 }
                 let args: IdArgs = decode(arguments)?;
                 let jobs = app.state::<Arc<TranscriptionJobManager>>();
-                jobs.cancel(args.id);
+                jobs.cancel(args.id).map_err(ApiError::internal)?;
                 app.state::<Arc<HistoryManager>>()
                     .delete_entry(args.id)
                     .await
@@ -785,7 +785,9 @@ impl Control {
                     id: i64,
                 }
                 let args: IdArgs = decode(arguments)?;
-                app.state::<Arc<TranscriptionJobManager>>().retry(args.id);
+                app.state::<Arc<TranscriptionJobManager>>()
+                    .retry(args.id)
+                    .map_err(|error| ApiError::bad(error.to_string()))?;
                 crate::events::publish_history_changed(app, args.id);
                 Ok(json!({"ok": true, "id": args.id}))
             }
@@ -795,7 +797,9 @@ impl Control {
                     id: i64,
                 }
                 let args: IdArgs = decode(arguments)?;
-                app.state::<Arc<TranscriptionJobManager>>().cancel(args.id);
+                app.state::<Arc<TranscriptionJobManager>>()
+                    .cancel(args.id)
+                    .map_err(ApiError::internal)?;
                 crate::events::publish_history_changed(app, args.id);
                 Ok(json!({"ok": true, "id": args.id}))
             }
@@ -1012,7 +1016,7 @@ async fn delete_model(app: &Backend, model_id: &str) -> Result<(), ApiError> {
             .map_err(ApiError::internal)?;
         let mut settings = get_settings(app);
         settings.selected_model = String::new();
-        write_settings(app, settings);
+        persist_settings(app, &settings).map_err(ApiError::internal)?;
     }
     app.state::<Arc<ModelManager>>()
         .delete_model(model_id)
@@ -1074,11 +1078,11 @@ struct PatchArgs {
     patch: Value,
 }
 #[derive(Deserialize)]
-struct DictionaryArgs {
+pub(super) struct DictionaryArgs {
     #[serde(default)]
-    add: Vec<String>,
+    pub add: Vec<String>,
     #[serde(default)]
-    remove: Vec<String>,
+    pub remove: Vec<String>,
 }
 #[derive(Deserialize)]
 struct PromptArgs {
@@ -1143,20 +1147,27 @@ fn update(
         _ => unreachable!("only settings operations run here"),
     };
 
-    write_settings(app, settings.clone());
+    super::history_learning::reconcile(&mut settings);
+    persist_settings(app, &settings).map_err(ApiError::internal)?;
     if operation == Operation::PatchSettings {
         if let Err(error) = apply_audio_settings(app, &previous, &settings) {
             let mut restored = get_settings(app);
             rollback_audio_settings(&mut restored, &previous, &settings);
-            write_settings(app, restored.clone());
-            if let Err(error) = apply_audio_settings(app, &settings, &restored) {
-                log::warn!("Could not restore audio settings: {error}");
-            }
-            apply_runtime_settings(app, &previous, &restored, editor_keys_in_patch);
+            let rollback = persist_settings(app, &restored);
+            let effective = if rollback.is_ok() {
+                if let Err(error) = apply_audio_settings(app, &settings, &restored) {
+                    log::warn!("Could not restore audio settings: {error}");
+                }
+                &restored
+            } else {
+                &settings
+            };
+            apply_runtime_settings(app, &previous, effective, editor_keys_in_patch);
             settings_changed(
                 app,
-                previous.selected_microphone != restored.selected_microphone,
+                previous.selected_microphone != effective.selected_microphone,
             );
+            rollback.map_err(ApiError::internal)?;
             return Err(ApiError(409, error.to_string()));
         }
         apply_runtime_settings(app, &previous, &settings, editor_keys_in_patch);
@@ -1248,6 +1259,20 @@ fn delete_by_id<T: Serialize>(
         return Err(ApiError(404, format!("{label} not found")));
     }
     serialize(items)
+}
+
+pub(super) fn change_learning_settings(
+    app: &Backend,
+    change: impl FnOnce(&mut AppSettings) -> Result<(), ApiError>,
+) -> Result<Value, ApiError> {
+    let _guard = SETTINGS_UPDATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut settings = get_settings(app);
+    change(&mut settings)?;
+    persist_settings(app, &settings).map_err(ApiError::internal)?;
+    settings_changed(app, false);
+    serialize(settings.learned_corrections)
 }
 
 fn settings_changed(app: &Backend, microphone_changed: bool) {
@@ -1384,6 +1409,7 @@ fn apply_runtime_settings(
 }
 
 fn redact(mut settings: AppSettings) -> AppSettings {
+    settings.learned_corrections.clear();
     for key in settings
         .post_process_api_keys
         .values_mut()
@@ -1397,6 +1423,29 @@ fn redact(mut settings: AppSettings) -> AppSettings {
 }
 
 fn apply_patch(current: &AppSettings, mut patch: Value) -> Result<AppSettings, ApiError> {
+    // The update lock covers both this check and the eventual write.
+    if let Some(expected) = patch
+        .as_object_mut()
+        .and_then(|fields| fields.remove("if_stt_http"))
+    {
+        #[derive(Deserialize)]
+        struct ExpectedHttp {
+            enabled: bool,
+            endpoint: String,
+        }
+        let expected: ExpectedHttp = decode(expected)?;
+        if expected.enabled != current.stt_http_enabled
+            || expected.endpoint != current.stt_http_endpoint
+        {
+            return Err(ApiError(412, "HTTP transcription settings changed".into()));
+        }
+    }
+    if patch.get("learned_corrections").is_some() {
+        return Err(ApiError(
+            403,
+            "Learned corrections require private History IPC".into(),
+        ));
+    }
     if patch.get("external_script_path").is_some()
         || patch.get("paste_method").and_then(Value::as_str) == Some("external_script")
     {
@@ -1538,7 +1587,7 @@ fn merge_patch(target: &mut Value, patch: Value) {
     }
 }
 
-fn update_dictionary(words: &mut Vec<String>, args: DictionaryArgs) {
+pub(super) fn update_dictionary(words: &mut Vec<String>, args: DictionaryArgs) {
     let removed: HashSet<_> = args.remove.into_iter().collect();
     let mut seen = HashSet::new();
     words.extend(args.add);
@@ -1806,6 +1855,54 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn guarded_stt_http_patch_requires_the_reviewed_endpoint_and_enabled_state() {
+        let mut current = AppSettings {
+            stt_http_enabled: true,
+            stt_http_endpoint: "https://original.example/v1".into(),
+            stt_http_api_key: "saved".into(),
+            ..AppSettings::default()
+        };
+        let patch = json!({
+            "if_stt_http": {"enabled": true, "endpoint": "https://original.example/v1"},
+            "stt_http_api_key": "replacement",
+        });
+        let updated = apply_patch(&current, patch.clone()).unwrap();
+        assert_eq!(updated.stt_http_endpoint, current.stt_http_endpoint);
+        assert_eq!(updated.stt_http_api_key, "replacement");
+
+        current.stt_http_enabled = false;
+        assert_eq!(apply_patch(&current, patch.clone()).err().unwrap().0, 412);
+        current.stt_http_enabled = true;
+        current.stt_http_endpoint = "https://original.example/v2".into();
+        assert_eq!(apply_patch(&current, patch).err().unwrap().0, 412);
+    }
+
+    #[test]
+    fn failed_http_stt_patch_preserves_current_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = AppSettings {
+            stt_http_enabled: true,
+            stt_http_endpoint: "https://original.example/v1".into(),
+            ..Default::default()
+        };
+        // A directory at the store path makes the settings write fail.
+        let app = crate::settings::backend_with_settings_path(settings.clone(), directory.path());
+        let pending = crate::settings::http_stt_changes(&app, &settings).unwrap();
+        let privacy = crate::settings::privacy_changes(&app);
+        let error = update(
+            &app,
+            Operation::PatchSettings,
+            json!({"patch": {"stt_http_enabled": false, "privacy_mode_ram_only": true}}),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.0, 500);
+        assert!(get_settings(&app).stt_http_enabled);
+        assert!(!pending.has_changed().unwrap());
+        assert!(!privacy.has_changed().unwrap());
     }
 
     #[test]

@@ -23,24 +23,26 @@ fn verify_trailing_utf16_range(
 ) -> Option<(usize, usize)> {
     let length = expected.encode_utf16().count();
     let start = caret_utf16.checked_sub(length)?;
-    let byte_offset = |offset| {
-        let mut units = 0;
-        for (index, ch) in value.char_indices() {
-            if units >= offset {
-                return (units == offset).then_some(index);
-            }
-            units += ch.len_utf16();
-        }
-        (units == offset).then_some(value.len())
-    };
-    let actual = &value[byte_offset(start)?..byte_offset(caret_utf16)?];
+    let actual = &value[utf16_byte_offset(value, start)?..utf16_byte_offset(value, caret_utf16)?];
     (actual == expected).then_some((start, length))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn utf16_byte_offset(value: &str, offset: usize) -> Option<usize> {
+    let mut units = 0;
+    for (index, ch) in value.char_indices() {
+        if units >= offset {
+            return (units == offset).then_some(index);
+        }
+        units += ch.len_utf16();
+    }
+    (units == offset).then_some(value.len())
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{
     focused_element_identity, read_selected_text, replace_selected_text,
-    replace_trailing_text_at_caret,
+    replace_trailing_text_at_caret, CommandTarget,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -70,9 +72,12 @@ pub(crate) fn replace_trailing_text_at_caret(
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{verify_trailing_utf16_range, AxReplaceOutcome, FocusedElementIdentity};
+    use super::{
+        utf16_byte_offset, verify_trailing_utf16_range, AxReplaceOutcome, FocusedElementIdentity,
+    };
+    use objc2_app_kit::NSWorkspace;
     use objc2_foundation::NSString;
-    use std::{ffi::c_void, ptr, ptr::NonNull};
+    use std::{ffi::c_void, ptr, ptr::NonNull, sync::Arc};
 
     type CfRef = *const c_void;
     const UTF8: u32 = 0x0800_0100;
@@ -179,6 +184,11 @@ mod platform {
     }
 
     struct Element(OwnedCf);
+
+    // AXUIElement references identify remote objects and support calls from
+    // worker threads. Moving or sharing this owned reference never mutates it.
+    unsafe impl Send for Element {}
+    unsafe impl Sync for Element {}
 
     impl Element {
         fn focused() -> Option<Self> {
@@ -301,8 +311,175 @@ mod platform {
         })
     }
 
+    /// The exact AX element, value, and UTF-16 selection at recording start.
+    /// Keep the reference so two fields with identical roles and text cannot
+    /// be mistaken for one another.
+    pub(crate) struct CommandTarget {
+        element: Arc<Element>,
+        value: String,
+        range: CfRange,
+    }
+
+    impl CommandTarget {
+        pub(crate) fn capture() -> Option<Self> {
+            let element = Arc::new(Element::focused()?);
+            if !Self::allows_commands(&element) {
+                return None;
+            }
+            let value = element.text(VALUE)?;
+            let range = element.range()?;
+            let target = Self {
+                element,
+                value,
+                range,
+            };
+            target.is_current().then_some(target)
+        }
+
+        fn allows_commands(element: &Element) -> bool {
+            let mut pid = 0;
+            // The system-wide AX focus can outlive a frontmost application change.
+            // SAFETY: element owns a live AX element and pid is a writable out parameter.
+            let status = unsafe { AXUIElementGetPid(element.0.as_ptr(), &mut pid) };
+            status == 0
+                && NSWorkspace::sharedWorkspace()
+                    .frontmostApplication()
+                    .is_some_and(|frontmost| frontmost.processIdentifier() == pid)
+                && !crate::secure_input::is_enabled_now()
+                && element.allows_text_replacement()
+                && element.text("AXRole").is_some_and(|role| {
+                    matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox")
+                })
+        }
+
+        pub(crate) fn is_current(&self) -> bool {
+            self.matches_range(self.range)
+        }
+
+        fn matches_range(&self, range: CfRange) -> bool {
+            Self::allows_commands(&self.element)
+                && self.element.text(VALUE).as_ref() == Some(&self.value)
+                && self.element.range() == Some(range)
+                && self.element.is_focused()
+                && !crate::secure_input::is_enabled_now()
+        }
+
+        pub(crate) fn selected_text(&self) -> Option<&str> {
+            let start = utf16_byte_offset(&self.value, self.range.location as usize)?;
+            let end = utf16_byte_offset(
+                &self.value,
+                self.range.location.checked_add(self.range.length)? as usize,
+            )?;
+            Some(&self.value[start..end])
+        }
+
+        pub(crate) fn matches_snapshot(&self, other: &Self) -> bool {
+            // Both references own live AX elements.
+            let same_element =
+                unsafe { CFEqual(self.element.0.as_ptr(), other.element.0.as_ptr()) != 0 };
+            same_element && self.range == other.range && self.value == other.value
+        }
+
+        pub(crate) fn after_replacing_selection(&self, text: &str) -> Option<Self> {
+            self.after_replacement(self.range, text)
+        }
+
+        fn after_replacement(&self, range: CfRange, text: &str) -> Option<Self> {
+            let start = utf16_byte_offset(&self.value, range.location as usize)?;
+            let end = utf16_byte_offset(
+                &self.value,
+                range.location.checked_add(range.length)? as usize,
+            )?;
+            let mut value = self.value.clone();
+            value.replace_range(start..end, text);
+            let range = CfRange {
+                location: range
+                    .location
+                    .checked_add(isize::try_from(text.encode_utf16().count()).ok()?)?,
+                length: 0,
+            };
+            let target = Self {
+                element: Arc::clone(&self.element),
+                value,
+                range,
+            };
+            target.is_current().then_some(target)
+        }
+
+        pub(crate) fn replace_selection(
+            &self,
+            text: &str,
+            is_active: impl Fn() -> bool,
+        ) -> Result<(), String> {
+            let attribute =
+                OwnedCf::string(SELECTED_TEXT).ok_or("Could not create AX text attribute")?;
+            let replacement =
+                OwnedCf::string(text).ok_or("Could not create AX replacement text")?;
+            if self.element.is_settable(&attribute) != Ok(true)
+                || !self.is_current()
+                || !is_active()
+                || !text_write_result(self.element.set(&attribute, &replacement))?
+            {
+                return Err("Could not verify or replace the original text selection".into());
+            }
+            Ok(())
+        }
+
+        pub(crate) fn replace_suffix(
+            &self,
+            expected: &str,
+            replacement: &str,
+            is_active: impl Fn() -> bool,
+        ) -> Result<Option<Self>, String> {
+            let Some((start, length)) =
+                verify_trailing_utf16_range(&self.value, self.range.location as usize, expected)
+            else {
+                return Err("The last insertion has changed".into());
+            };
+            if self.range.length != 0 || length == 0 {
+                return Err("The last insertion has changed".into());
+            }
+            let range = CfRange {
+                location: start as isize,
+                length: length as isize,
+            };
+            let attribute =
+                OwnedCf::string(SELECTED_RANGE).ok_or("Could not create AX range attribute")?;
+            let selected = range_value(range).ok_or("Could not create AX deletion range")?;
+            let original = range_value(self.range).ok_or("Could not create AX caret range")?;
+            let text =
+                OwnedCf::string(SELECTED_TEXT).ok_or("Could not create AX text attribute")?;
+            let replacement_value =
+                OwnedCf::string(replacement).ok_or("Could not create AX replacement text")?;
+            if self.element.is_settable(&attribute) != Ok(true)
+                || self.element.is_settable(&text) != Ok(true)
+                || !self.is_current()
+                || !is_active()
+                || !text_write_result(self.element.set(&attribute, &selected))?
+            {
+                return Err("Could not select the last insertion".into());
+            }
+
+            if self.matches_range(range)
+                && self.element.text(SELECTED_TEXT).as_deref() == Some(expected)
+                && is_active()
+                && text_write_result(self.element.set(&text, &replacement_value))?
+            {
+                return Ok(self.after_replacement(range, replacement));
+            }
+            if self.matches_range(range) {
+                self.element.set(&attribute, &original);
+            }
+            Err("Could not verify or remove the last insertion".into())
+        }
+    }
+
     pub(crate) fn read_selected_text() -> Option<String> {
-        Element::focused()?.text(SELECTED_TEXT)
+        let element = Element::focused()?;
+        if crate::secure_input::is_enabled_now() || !element.allows_text_replacement() {
+            return None;
+        }
+        element.text(SELECTED_TEXT)
     }
 
     pub(crate) fn replace_selected_text(

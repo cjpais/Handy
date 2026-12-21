@@ -662,6 +662,15 @@ pub fn publish_history_changed(app: &Backend, id: i64) {
     }
 }
 
+pub(crate) fn publish_history_invalidated(app: &Backend) {
+    if let Some(bus) = bus(app) {
+        bus.commit(|_| UiEvent::HistoryChanged {
+            id: None,
+            deleted: Vec::new(),
+        });
+    }
+}
+
 pub fn publish_history_deleted(app: &Backend, deleted: Vec<i64>) {
     if !deleted.is_empty() {
         if let Some(bus) = bus(app) {

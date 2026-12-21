@@ -843,6 +843,11 @@ impl TranscriptionManager {
     /// loading, and returns whether it did. Only a dictation sets
     /// `raise_notice`: file jobs and Settings report their own failures.
     pub fn initiate_model_load(&self, raise_notice: bool) -> bool {
+        let model_id = get_settings(&self.app_handle).selected_model;
+        self.initiate_model_load_for(&model_id, raise_notice)
+    }
+
+    pub(crate) fn initiate_model_load_for(&self, model_id: &str, raise_notice: bool) -> bool {
         let started = Instant::now();
         let mut is_loading = self.is_loading.lock().unwrap();
         self.touch_activity();
@@ -854,16 +859,12 @@ impl TranscriptionManager {
             return false;
         }
 
-        let model_id = get_settings(&self.app_handle).selected_model;
         if model_id.is_empty() {
             return false;
         }
         let reload_pending = self.reload_model_on_next_use.swap(false, Ordering::AcqRel);
         let loaded = self.is_model_loaded();
-        if !reload_pending
-            && loaded
-            && self.get_current_model().as_deref() == Some(model_id.as_str())
-        {
+        if !reload_pending && loaded && self.get_current_model().as_deref() == Some(model_id) {
             debug!(
                 "Reusing warm transcription model (kickoff {:?})",
                 started.elapsed()
@@ -878,6 +879,7 @@ impl TranscriptionManager {
         };
         drop(is_loading);
         let manager = self.clone();
+        let model_id = model_id.to_owned();
         thread::spawn(move || {
             let _loading_guard = loading_guard;
             let queue_time = started.elapsed();
@@ -1033,16 +1035,13 @@ impl TranscriptionManager {
             stream_active: Arc::clone(&self.stream_active),
         };
 
-        // Wait for any in-progress model load to finish (start_stream races the
-        // background load kicked off when recording starts).
-        {
-            let mut is_loading = self.is_loading.lock().unwrap();
-            while *is_loading {
-                is_loading = self.loading_condvar.wait(is_loading).unwrap();
-            }
-        }
-
+        self.wait_for_model_load();
         let model_id = self.get_current_model().unwrap_or_default();
+        if model_id != settings.selected_model {
+            self.router.clear();
+            drain_until_finalize(rx);
+            return;
+        }
 
         // The loaded model (not the ModelManager copy) is the source of truth
         // for run-path capabilities.
@@ -1252,7 +1251,18 @@ impl TranscriptionManager {
         audio: impl Into<Arc<Vec<f32>>>,
         settings: &AppSettings,
     ) -> Result<Transcription> {
-        self.complete(Instant::now(), audio.into(), None, settings)
+        self.complete(Instant::now(), audio.into(), None, settings, false)
+    }
+
+    pub(crate) fn transcribe_recording_chunk(
+        &self,
+        samples: Arc<Vec<f32>>,
+        settings: &AppSettings,
+    ) -> Result<Transcription> {
+        if !should_skip_audio(&samples, settings) {
+            self.ensure_selected_model(settings)?;
+        }
+        self.transcribe_batch(samples, settings)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
@@ -1261,6 +1271,7 @@ impl TranscriptionManager {
         &self,
         samples: Arc<Vec<f32>>,
         settings: &AppSettings,
+        allow_commands: bool,
     ) -> Result<Transcription> {
         let started = Instant::now();
         let live = if should_skip_audio(&samples, settings) {
@@ -1274,7 +1285,10 @@ impl TranscriptionManager {
         } else {
             "decode_batch"
         };
-        let result = self.complete(started, samples, live, settings)?;
+        if live.is_none() && !should_skip_audio(&samples, settings) {
+            self.ensure_selected_model(settings)?;
+        }
+        let result = self.complete(started, samples, live, settings, allow_commands)?;
         self.maybe_unload_immediately("transcription");
         crate::dictation_perf::record(stage, started.elapsed());
         Ok(result)
@@ -1288,6 +1302,7 @@ impl TranscriptionManager {
         audio: Arc<Vec<f32>>,
         live: Option<RunOutcome>,
         settings: &AppSettings,
+        allow_commands: bool,
     ) -> Result<Transcription> {
         #[cfg(debug_assertions)]
         if std::env::var("HANDY_FORCE_TRANSCRIPTION_FAILURE").is_ok() {
@@ -1304,6 +1319,8 @@ impl TranscriptionManager {
                 text: String::new(),
                 language: None,
                 matched_whole_snippet: false,
+                voice_command: None,
+                timed_segments: None,
             });
         }
 
@@ -1314,7 +1331,18 @@ impl TranscriptionManager {
         let language = outcome
             .setup
             .spoken_language(outcome.model_detected_language.as_deref());
-        let (final_result, matched_whole_snippet) = finish_text(outcome, settings);
+        let mut outcome = outcome;
+        let timed_segments = outcome.timed_segments.take();
+        let voice_command = if allow_commands && settings.voice_commands_enabled {
+            crate::voice_commands::recognize(&outcome.text, &settings.voice_snippets)
+        } else {
+            None
+        };
+        let (final_result, matched_whole_snippet) = if voice_command.is_some() {
+            (String::new(), false)
+        } else {
+            finish_text(outcome, settings)
+        };
 
         let translation_note = if settings.translate_to_english && !settings.uses_http_stt() {
             " (translated)"
@@ -1345,6 +1373,8 @@ impl TranscriptionManager {
             text: final_result,
             language: Some(language),
             matched_whole_snippet,
+            voice_command,
+            timed_segments,
         })
     }
 
@@ -1359,6 +1389,28 @@ impl TranscriptionManager {
         self.transcribe_with_backend(mark, batch, audio)
     }
 
+    fn wait_for_model_load(&self) {
+        let mut is_loading = self.is_loading.lock().unwrap();
+        while *is_loading {
+            is_loading = self.loading_condvar.wait(is_loading).unwrap();
+        }
+    }
+
+    fn ensure_selected_model(&self, settings: &AppSettings) -> Result<()> {
+        if settings.uses_http_stt() {
+            return Ok(());
+        }
+        self.wait_for_model_load();
+        self.initiate_model_load_for(&settings.selected_model, false);
+        self.wait_for_model_load();
+        anyhow::ensure!(
+            self.get_current_model().as_deref() == Some(&settings.selected_model)
+                && self.is_model_loaded(),
+            "The recording's selected model is unavailable"
+        );
+        Ok(())
+    }
+
     /// Select the backend once per clip or file. Only local runs wait for
     /// model loading and resolve language against the loaded model.
     fn batch_context(&self, audio: &[f32], settings: &AppSettings) -> Result<BatchContext> {
@@ -1371,12 +1423,7 @@ impl TranscriptionManager {
                 setup: RunSetup::http(settings),
             });
         }
-        {
-            let mut is_loading = self.is_loading.lock().unwrap();
-            while *is_loading {
-                is_loading = self.loading_condvar.wait(is_loading).unwrap();
-            }
-        }
+        self.wait_for_model_load();
         let Some(info) = self.engine.loaded() else {
             return Err(anyhow::anyhow!("Model is not loaded for transcription."));
         };
@@ -1485,12 +1532,18 @@ impl TranscriptionManager {
         } = batch;
         let traits = match backend {
             BatchBackend::Http(client) => {
-                let transcript =
-                    client.transcribe(&audio, &settings, setup.applied_language_hint.as_deref())?;
+                let transcript = client.transcribe(
+                    &self.app_handle,
+                    &audio,
+                    &settings,
+                    setup.applied_language_hint.as_deref(),
+                    None,
+                )?;
                 return Ok(RunOutcome {
                     setup,
                     text: transcript.text,
                     model_detected_language: transcript.language,
+                    timed_segments: None,
                 });
             }
             BatchBackend::Local(traits) => traits,
@@ -1510,15 +1563,17 @@ impl TranscriptionManager {
         };
         let mut transcripts = Vec::with_capacity(cuts.len() + 1);
         let mut start = 0;
+        let mut timed_segments = Some(Vec::new());
         for end in cuts.into_iter().chain([audio.len()]) {
             let pcm = Pcm {
                 samples: Arc::clone(&audio),
                 range: start..end,
             };
-            transcripts.push(
-                self.run_batch(mark, pcm, &setup.run_options, &active_model)
-                    .map_err(engine_error)?,
-            );
+            let transcript = self
+                .run_batch(mark, pcm, &setup.run_options, &active_model)
+                .map_err(engine_error)?;
+            job::append_timed_segments(&mut timed_segments, &transcript, start, end - start);
+            transcripts.push(transcript);
             start = end;
         }
         let (text, model_detected_language) = join_chunks(transcripts);
@@ -1526,6 +1581,7 @@ impl TranscriptionManager {
             setup,
             text,
             model_detected_language,
+            timed_segments: timed_segments.filter(|segments| !segments.is_empty()),
         })
     }
 
@@ -1539,9 +1595,19 @@ impl TranscriptionManager {
         run_options: &RunOptions,
         active_model: &str,
     ) -> Result<Transcript, EngineError> {
+        if self.get_current_model().as_deref() != Some(active_model) {
+            return Err(EngineError::Cancelled);
+        }
         self.touch_activity();
         self.engine
             .transcribe_pcm(mark, pcm, run_options.clone())
+            .and_then(|transcript| {
+                if self.get_current_model().as_deref() == Some(active_model) {
+                    Ok(transcript)
+                } else {
+                    Err(EngineError::Cancelled)
+                }
+            })
             .inspect_err(|e| {
                 if !matches!(e, EngineError::Cancelled) {
                     self.forget_model_if_engine_dropped(active_model, &e.to_string());
@@ -1570,10 +1636,20 @@ struct BatchContext {
     setup: RunSetup,
 }
 
+/// Model-produced text aligned to the original audio, in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TimedSegment {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
 /// A finished transcription.
 pub struct Transcription {
     pub text: String,
     pub matched_whole_snippet: bool,
+    pub(crate) voice_command: Option<crate::voice_commands::VoiceCommand>,
+    pub timed_segments: Option<Vec<TimedSegment>>,
     /// The language it ran in and how that was chosen; `None` when there was
     /// no audio to run.
     pub language: Option<LanguageDecision>,
@@ -1586,6 +1662,7 @@ struct RunOutcome {
     text: String,
     /// The language the model itself detected, if it reported one.
     model_detected_language: Option<String>,
+    timed_segments: Option<Vec<TimedSegment>>,
 }
 
 /// One transcription's final text: its output language resolved, then
@@ -1595,6 +1672,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> (String, bool) {
         setup,
         text,
         model_detected_language,
+        ..
     } = outcome;
     let output_language = setup.output_language(settings, model_detected_language);
     debug!("Output language evidence: {:?}", output_language);

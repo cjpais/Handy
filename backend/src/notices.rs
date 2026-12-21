@@ -29,6 +29,10 @@ pub enum NoticeSource {
     Dictation,
     File,
     Model,
+    #[serde(rename = "meeting_speakers")]
+    MeetingSpeakers,
+    #[serde(rename = "meeting_notes")]
+    MeetingNotes,
 }
 
 /// The native UI maps each code to its display text.
@@ -38,6 +42,7 @@ pub enum NoticeCode {
     PasteFailed,
     PasteCopied,
     ReeditUnavailable,
+    VoiceCommandUnavailable,
     PasteBlockedElevated,
     NoMicrophone,
     MicrophoneSilent,
@@ -48,6 +53,8 @@ pub enum NoticeCode {
     PostProcessFailed,
     FileTranscriptionFailed,
     FilePostProcessFailed,
+    MeetingSpeakersFailed,
+    MeetingNotesFailed,
 }
 
 impl NoticeCode {
@@ -62,11 +69,14 @@ impl NoticeCode {
             | Self::RecordingFailed
             | Self::ModelLoadFailed
             | Self::NoModelSelected
-            | Self::FileTranscriptionFailed => NoticeLevel::Error,
+            | Self::FileTranscriptionFailed
+            | Self::MeetingSpeakersFailed
+            | Self::MeetingNotesFailed => NoticeLevel::Error,
             Self::PostProcessFailed
             | Self::FilePostProcessFailed
             | Self::PasteCopied
-            | Self::ReeditUnavailable => NoticeLevel::Warning,
+            | Self::ReeditUnavailable
+            | Self::VoiceCommandUnavailable => NoticeLevel::Warning,
         }
     }
 }

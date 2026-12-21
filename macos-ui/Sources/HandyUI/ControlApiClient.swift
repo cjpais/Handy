@@ -228,8 +228,28 @@ actor ControlApiClient {
         try await post("/v1/ui/window-ack", body: WindowAckRequest(id: id))
     }
 
-    func transcribeFile(path: String) async throws -> HistoryEntry {
-        try await post("/v1/transcribe/file", body: TranscribeFileRequest(path: path))
+    func importHistoryPaths(_ paths: [String]) async throws -> HistoryBatchImport {
+        try await post("/v1/ui/history/import", body: ["paths": paths])
+    }
+
+    func historyJobs() async throws -> [HistoryJob] {
+        try await get("/v1/ui/history/jobs")
+    }
+
+    func historyTimedSegments(id: Int64) async throws -> [HistoryTimedSegment]? {
+        try await get("/v1/ui/history/\(id)/timed-segments")
+    }
+
+    func historyWatchedFolders() async throws -> [String] {
+        try await get("/v1/ui/history/watched-folders")
+    }
+
+    func setHistoryWatchedFolder(_ path: String, watching: Bool) async throws -> [String] {
+        struct Request: Encodable {
+            let path: String
+            let watching: Bool
+        }
+        return try await post("/v1/ui/history/watched-folders", body: Request(path: path, watching: watching))
     }
 
     static func pathComponent(_ raw: String) -> String {

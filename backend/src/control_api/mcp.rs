@@ -38,7 +38,15 @@ fn tools() -> Vec<Tool> {
             "post_process_enabled":{"type":["boolean","null"]},
             "post_process_prompt_id":{"type":["string","null"]},
             "custom_words":{"type":"array","items":{"type":"string"}},
-            "auto_submit":{"type":["boolean","null"]}
+            "auto_submit":{"type":["boolean","null"]},
+            "selected_model":{"type":["string","null"]},
+            "post_process_provider_id":{"type":["string","null"]},
+            "formatting_prompt":{"type":["string","null"]},
+            "privacy_mode_ram_only":{"type":["boolean","null"]},
+            "redact_secrets_before_llm":{"type":["boolean","null"]},
+            "context_aware_post_processing":{"type":["boolean","null"]},
+            "include_recent_history_context":{"type":["boolean","null"]},
+            "voice_commands_enabled":{"type":["boolean","null"]}
         }), &["id","name"]),
         ("handy_delete_profile", "Delete an app-aware transcription profile by ID.", DeleteProfile, json!({"id":{"type":"string"}}), &["id"]),
         ("handy_list_replacements", "List deterministic transcription replacement rules.", ListReplacements, json!({}), &[]),
@@ -51,7 +59,7 @@ fn tools() -> Vec<Tool> {
         ("handy_list_snippets", "List voice snippets.", ListSnippets, json!({}), &[]),
         ("handy_upsert_snippet", "Create or replace a voice snippet by ID.", UpsertSnippet, json!({
             "id":{"type":"string"}, "trigger":{"type":"string"}, "expansion":{"type":"string"},
-            "enabled":{"type":"boolean","default":true}
+            "enabled":{"type":"boolean","default":true}, "command_only":{"type":"boolean","default":false}
         }), &["id","trigger","expansion"]),
         ("handy_delete_snippet", "Delete a voice snippet by ID.", DeleteSnippet, json!({"id":{"type":"string"}}), &["id"]),
         ("handy_search_history", "List transcription history or search for matching text.", SearchHistory, json!({"cursor":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":100},"q":{"type":"string"}}), &[]),

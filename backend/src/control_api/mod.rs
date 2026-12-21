@@ -1,4 +1,5 @@
 //! Authenticated loopback control for the desktop process.
+mod history_learning;
 mod http;
 mod mcp;
 pub(crate) mod operations;

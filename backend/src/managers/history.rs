@@ -7,11 +7,14 @@ use rusqlite_migration::{MigrationDefinitionError, Migrations, M};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use crate::language_detection::{LanguageDecision, LanguageSource};
 use crate::settings::RecordingRetentionPeriod;
+
+use super::transcription::TimedSegment;
+use super::transcription_jobs::TranscriptionJobStatus;
 
 /// Database migrations for transcription history.
 /// Each migration is applied in order. The library tracks which migrations
@@ -38,12 +41,22 @@ static MIGRATIONS: &[M] = &[
 
 /// Nullable columns added outside [`MIGRATIONS`]; see
 /// [`HistoryManager::apply_migrations`].
-const ADDED_COLUMNS: &[&str] = &["source_name", "language", "language_source"];
+const ADDED_COLUMNS: &[&str] = &[
+    "source_name",
+    "language",
+    "language_source",
+    "timed_segments",
+    "import_path",
+    "job_outcome",
+    "watch_folder",
+    "watch_revision",
+];
 
 /// Every column a [`HistoryEntry`] is read from.
 const ENTRY_COLUMNS: &str = "id, file_name, timestamp, saved, title, transcription_text, \
     post_processed_text, post_process_prompt, post_process_requested, source_name, language, \
-    language_source";
+    language_source, timed_segments IS NOT NULL AS has_timed_segments, \
+    import_path IS NOT NULL AS audio_pending, job_outcome";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PaginatedHistory {
@@ -82,13 +95,43 @@ pub struct HistoryEntry {
     pub language: Option<String>,
     /// How that language was chosen; `None` before it was recorded.
     pub language_source: Option<LanguageSource>,
+    #[serde(default)]
+    pub has_timed_segments: bool,
+    #[serde(default)]
+    pub audio_pending: bool,
+    #[serde(default)]
+    pub job_outcome: Option<TranscriptionJobStatus>,
 }
+
+#[derive(Debug)]
+pub(super) struct DiskJobsPaused;
+
+impl std::fmt::Display for DiskJobsPaused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "File transcription and disk retries are disabled while RAM-only privacy mode is active",
+        )
+    }
+}
+
+impl std::error::Error for DiskJobsPaused {}
 
 pub struct HistoryManager {
     app_handle: EngineContext,
     recordings_dir: PathBuf,
     db_path: PathBuf,
     ram: Mutex<RamHistory>,
+}
+
+pub(super) struct WatchedImport<'a> {
+    pub folder: &'a Path,
+    pub fingerprint: &'a str,
+    pub revision: &'a str,
+}
+
+pub(super) struct ImportSource {
+    pub path: PathBuf,
+    pub watch_revision: Option<String>,
 }
 
 #[derive(Default)]
@@ -207,9 +250,11 @@ impl HistoryManager {
 
         // Not a migration: a higher user_version makes released builds refuse
         // the database, while an extra nullable column is invisible to them.
+        let tx = conn.transaction()?;
+        let needs_watch_provenance = !Self::has_column(&tx, "watch_revision")?;
         for column in ADDED_COLUMNS {
-            if !Self::has_column(conn, column)? {
-                conn.execute(
+            if !Self::has_column(&tx, column)? {
+                tx.execute(
                     &format!("ALTER TABLE transcription_history ADD COLUMN {column} TEXT"),
                     [],
                 )?;
@@ -217,14 +262,26 @@ impl HistoryManager {
             }
         }
 
-        conn.execute_batch(
+        tx.execute_batch(
             "CREATE INDEX IF NOT EXISTS history_retention_idx
                 ON transcription_history (timestamp DESC, id DESC)
                 WHERE saved = 0 AND source_name IS NULL;
              CREATE INDEX IF NOT EXISTS history_file_name_idx
-                ON transcription_history (file_name);",
+                ON transcription_history (file_name);
+             CREATE TABLE IF NOT EXISTS history_watched_folders (path TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS history_watched_imports (fingerprint TEXT PRIMARY KEY);",
         )?;
-
+        if needs_watch_provenance {
+            // Older databases recorded fingerprints without linking them to entries.
+            // Pending paths in those databases need a new, explicit import.
+            tx.execute(
+                "UPDATE transcription_history SET watch_revision = ''
+                 WHERE import_path IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM history_watched_imports)",
+                [],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -314,6 +371,11 @@ impl HistoryManager {
                 .get::<_, Option<String>>("language_source")?
                 .as_deref()
                 .and_then(LanguageSource::parse),
+            has_timed_segments: row.get("has_timed_segments")?,
+            audio_pending: row.get("audio_pending")?,
+            job_outcome: row
+                .get::<_, Option<String>>("job_outcome")?
+                .and_then(|json| serde_json::from_str(&json).ok()),
         })
     }
 
@@ -332,6 +394,7 @@ impl HistoryManager {
         post_processed_text: Option<String>,
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
+        timed_segments: Option<Vec<TimedSegment>>,
         ram_limit: Option<usize>,
         timestamp: i64,
     ) -> Result<()> {
@@ -349,6 +412,9 @@ impl HistoryManager {
             source_name: None,
             language,
             language_source,
+            has_timed_segments: false,
+            audio_pending: false,
+            job_outcome: None,
         };
         if let Some(limit) = ram_limit {
             entry.title = self.format_timestamp_title(entry.timestamp);
@@ -369,7 +435,11 @@ impl HistoryManager {
         }
 
         let mut conn = self.get_connection()?;
-        self.insert_entry(&conn, entry)?;
+        let timed_segments = timed_segments
+            .map(|segments| serde_json::to_string(&segments))
+            .transpose()?;
+        entry.has_timed_segments = timed_segments.is_some();
+        self.announce_added(self.insert_entry(&conn, entry, None, timed_segments.as_deref())?);
         if let Some(cutoff) = self.retention_cutoff() {
             self.cleanup_with_conn(&mut conn, cutoff)?;
         }
@@ -378,9 +448,7 @@ impl HistoryManager {
 
     pub(crate) fn ensure_disk_jobs_allowed(&self) -> Result<()> {
         if crate::settings::get_settings(&self.app_handle).privacy_mode_ram_only {
-            return Err(anyhow!(
-                "File transcription and disk retries are disabled while RAM-only privacy mode is active"
-            ));
+            return Err(DiskJobsPaused.into());
         }
         Ok(())
     }
@@ -394,21 +462,118 @@ impl HistoryManager {
     ) -> Result<HistoryEntry> {
         crate::settings::with_disk_job_settings(|| {
             self.ensure_disk_jobs_allowed()?;
-            let conn = self.get_connection()?;
-            let recording = self.get_audio_file_path(&file_name);
-            // Written aside and renamed, so a crash never leaves a partial recording.
-            let partial = recording.with_extension("wav.partial");
-            if let Err(error) = crate::audio_toolkit::save_wav_file(&partial, samples)
-                .and_then(|()| fs::rename(&partial, &recording).map_err(Into::into))
-            {
-                remove_failed_import(&partial);
-                return Err(error);
-            }
+            let entry = self.save_file_entry_with(
+                &mut self.get_connection()?,
+                file_name,
+                source_name,
+                samples,
+                false,
+                |_, _| Ok(()),
+            )?;
+            self.announce_added(entry.clone());
+            Ok(entry)
+        })
+    }
+
+    /// Save the recording and commit its History row and metadata under the disk job settings lock.
+    pub(crate) fn save_file_entry_with(
+        &self,
+        conn: &mut Connection,
+        file_name: String,
+        source_name: String,
+        samples: &[f32],
+        saved: bool,
+        insert_metadata: impl FnOnce(&rusqlite::Transaction<'_>, i64) -> Result<()>,
+    ) -> Result<HistoryEntry> {
+        let recording = self.get_audio_file_path(&file_name);
+        Self::write_file_audio(&recording, samples)?;
+        let entry = (|| {
+            let tx = conn.transaction()?;
             let entry = self.insert_entry(
-                &conn,
+                &tx,
                 HistoryEntry {
                     id: 0,
                     file_name,
+                    timestamp: Utc::now().timestamp(),
+                    saved,
+                    title: String::new(),
+                    transcription_text: String::new(),
+                    post_processed_text: None,
+                    post_process_prompt: None,
+                    post_process_requested: false,
+                    source_name: Some(source_name),
+                    language: None,
+                    language_source: None,
+                    has_timed_segments: false,
+                    audio_pending: false,
+                    job_outcome: None,
+                },
+                None,
+                None,
+            )?;
+            insert_metadata(&tx, entry.id)?;
+            tx.commit()?;
+            Ok(entry)
+        })();
+        if entry.is_err() {
+            remove_failed_import(&recording);
+        }
+        entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_file_save_test(path: &Path) -> Self {
+        let history = Self {
+            app_handle: crate::settings::backend_with_settings(crate::settings::AppSettings {
+                privacy_mode_ram_only: false,
+                ..Default::default()
+            }),
+            recordings_dir: path.join("recordings"),
+            db_path: path.join("history.db"),
+            ram: Mutex::default(),
+        };
+        fs::create_dir_all(&history.recordings_dir).unwrap();
+        history.init_database().unwrap();
+        history
+    }
+
+    pub(super) fn queue_file_entry(
+        &self,
+        source: &Path,
+        watched: Option<WatchedImport<'_>>,
+    ) -> Result<Option<HistoryEntry>> {
+        crate::settings::with_disk_job_settings(|| {
+            self.ensure_disk_jobs_allowed()?;
+            let mut conn = self.get_connection()?;
+            let tx = conn.transaction()?;
+            if let Some(watched) = &watched {
+                let active = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM history_watched_folders WHERE path = ?1)",
+                    [watched.folder.to_string_lossy()],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if !active
+                    || tx.execute(
+                        "INSERT OR IGNORE INTO history_watched_imports (fingerprint) VALUES (?1)",
+                        [watched.fingerprint],
+                    )? == 0
+                {
+                    return Ok(None);
+                }
+            }
+            let source_name = source
+                .file_name()
+                .unwrap_or(source.as_os_str())
+                .to_string_lossy()
+                .into_owned();
+            let entry = self.insert_entry(
+                &tx,
+                HistoryEntry {
+                    id: 0,
+                    file_name: format!(
+                        "handy-file-{}.wav",
+                        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                    ),
                     timestamp: Utc::now().timestamp(),
                     saved: false,
                     title: String::new(),
@@ -419,17 +584,217 @@ impl HistoryManager {
                     source_name: Some(source_name),
                     language: None,
                     language_source: None,
+                    has_timed_segments: false,
+                    audio_pending: true,
+                    job_outcome: None,
                 },
-            );
-            if entry.is_err() {
-                remove_failed_import(&recording);
+                Some(
+                    source
+                        .to_str()
+                        .ok_or_else(|| anyhow!("Invalid file path"))?,
+                ),
+                None,
+            )?;
+            if let Some(watched) = watched {
+                tx.execute(
+                    "UPDATE transcription_history SET watch_folder = ?1, watch_revision = ?2
+                     WHERE id = ?3",
+                    params![watched.folder.to_string_lossy(), watched.revision, entry.id],
+                )?;
             }
-            entry
+            tx.commit()?;
+            Ok(Some(entry))
         })
     }
 
-    /// Insert `entry`, filling in its id and title, and announce it.
-    fn insert_entry(&self, conn: &Connection, mut entry: HistoryEntry) -> Result<HistoryEntry> {
+    pub(super) fn import_source(&self, id: i64) -> Result<ImportSource> {
+        let source = self.get_connection()?.query_row(
+            "SELECT import_path, watch_revision FROM transcription_history WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(ImportSource {
+                    path: PathBuf::from(row.get::<_, String>(0)?),
+                    watch_revision: row.get(1)?,
+                })
+            },
+        )?;
+        if source.watch_revision.as_deref() == Some("") {
+            return Err(anyhow!(
+                "Import source could not be verified. Import the file again."
+            ));
+        }
+        Ok(source)
+    }
+
+    pub(super) fn watched_import_exists(&self, fingerprint: &str) -> Result<bool> {
+        Ok(self.get_connection()?.query_row(
+            "SELECT EXISTS (SELECT 1 FROM history_watched_imports WHERE fingerprint = ?1)",
+            [fingerprint],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn recover_watched_jobs(&self) -> Result<VecDeque<i64>> {
+        let conn = self.get_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT h.id FROM transcription_history h
+             JOIN history_watched_folders w ON w.path = h.watch_folder
+             WHERE h.job_outcome IS NULL AND h.transcription_text = ''
+             ORDER BY h.id",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(super) fn ensure_job_watch_enabled(&self, id: i64) -> Result<()> {
+        Self::check_job_watch(&self.get_connection()?, id)
+    }
+
+    fn check_job_watch(conn: &Connection, id: i64) -> Result<()> {
+        let enabled = conn.query_row(
+            "SELECT watch_folder IS NULL OR EXISTS (
+                SELECT 1 FROM history_watched_folders WHERE path = watch_folder
+             ) FROM transcription_history WHERE id = ?1",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        anyhow::ensure!(enabled, "The import's watch folder is disabled");
+        Ok(())
+    }
+
+    pub(super) fn attach_import_audio(&self, entry: &HistoryEntry, samples: &[f32]) -> Result<()> {
+        crate::settings::with_disk_job_settings(|| {
+            self.ensure_disk_jobs_allowed()?;
+            let conn = self.get_connection()?;
+            Self::check_job_watch(&conn, entry.id)?;
+            let recording = self.get_audio_file_path(&entry.file_name);
+            Self::write_file_audio(&recording, samples)?;
+            match conn.execute(
+                "UPDATE transcription_history SET import_path = NULL WHERE id = ?1",
+                [entry.id],
+            ) {
+                Ok(1) => Ok(()),
+                result => {
+                    remove_failed_import(&recording);
+                    Err(result
+                        .err()
+                        .map_or_else(|| anyhow!("History entry was removed"), Into::into))
+                }
+            }
+        })?;
+        crate::events::publish_history_changed(&self.app_handle, entry.id);
+        Ok(())
+    }
+
+    fn write_file_audio(recording: &Path, samples: &[f32]) -> Result<()> {
+        let partial = recording.with_extension("wav.partial");
+        if let Err(error) = crate::audio_toolkit::save_wav_file(&partial, samples)
+            .and_then(|()| fs::rename(&partial, recording).map_err(Into::into))
+        {
+            remove_failed_import(&partial);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_job_outcome(
+        &self,
+        id: i64,
+        status: &TranscriptionJobStatus,
+        only_recoverable_watch: bool,
+    ) -> Result<()> {
+        crate::settings::with_disk_job_settings(|| -> Result<()> {
+            // Explicit cancellation must survive a restart, even in RAM-only
+            // mode. This updates existing job metadata without storing output.
+            if *status != TranscriptionJobStatus::Cancelled {
+                self.ensure_disk_jobs_allowed()?;
+            }
+            self.get_connection()?.execute(
+                "UPDATE transcription_history SET job_outcome = ?1
+                 WHERE id = ?2 AND (NOT ?3 OR (
+                    watch_folder IS NOT NULL AND job_outcome IS NULL AND transcription_text = ''
+                 ))",
+                params![serde_json::to_string(status)?, id, only_recoverable_watch],
+            )?;
+            Ok(())
+        })?;
+        crate::events::publish_history_changed(&self.app_handle, id);
+        Ok(())
+    }
+
+    pub(crate) fn timed_segments(&self, id: i64) -> Result<Option<Vec<TimedSegment>>> {
+        if id <= 0 {
+            return Ok(None);
+        }
+        let json: Option<String> = self
+            .get_connection()?
+            .query_row(
+                "SELECT timed_segments FROM transcription_history WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        json.map(|json| serde_json::from_str(&json).map_err(Into::into))
+            .transpose()
+    }
+
+    pub(super) fn watched_folders(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.get_connection()?;
+        let mut statement =
+            conn.prepare("SELECT path FROM history_watched_folders ORDER BY path")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(super) fn set_watched_folder(&self, folder: &Path, watching: bool) -> Result<Vec<i64>> {
+        let folder = folder
+            .to_str()
+            .ok_or_else(|| anyhow!("Invalid folder path"))?;
+        crate::settings::with_disk_job_settings(|| {
+            if watching {
+                self.ensure_disk_jobs_allowed()?;
+                self.get_connection()?.execute(
+                    "INSERT OR IGNORE INTO history_watched_folders (path) VALUES (?1)",
+                    [folder],
+                )?;
+                return Ok(Vec::new());
+            }
+
+            // Revocation and the outcomes for jobs eligible for recovery
+            // must commit together before a folder can be added again.
+            let mut conn = self.get_connection()?;
+            let tx = conn.transaction()?;
+            let ids = {
+                let mut statement =
+                    tx.prepare("SELECT id FROM transcription_history WHERE watch_folder = ?1")?;
+                let rows = statement.query_map([folder], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            tx.execute(
+                "DELETE FROM history_watched_folders WHERE path = ?1",
+                [folder],
+            )?;
+            tx.execute(
+                "UPDATE transcription_history SET job_outcome = ?1
+                 WHERE watch_folder = ?2 AND job_outcome IS NULL AND transcription_text = ''",
+                params![
+                    serde_json::to_string(&TranscriptionJobStatus::Cancelled)?,
+                    folder
+                ],
+            )?;
+            tx.commit()?;
+            Ok(ids)
+        })
+    }
+
+    fn insert_entry(
+        &self,
+        conn: &Connection,
+        mut entry: HistoryEntry,
+        import_path: Option<&str>,
+        timed_segments: Option<&str>,
+    ) -> Result<HistoryEntry> {
         entry.title = self.format_timestamp_title(entry.timestamp);
 
         conn.execute(
@@ -444,8 +809,10 @@ impl HistoryManager {
                 post_process_requested,
                 source_name,
                 language,
-                language_source
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                language_source,
+                import_path,
+                timed_segments
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 &entry.file_name,
                 entry.timestamp,
@@ -458,13 +825,14 @@ impl HistoryManager {
                 &entry.source_name,
                 &entry.language,
                 entry.language_source.map(LanguageSource::as_str),
+                import_path,
+                timed_segments,
             ],
         )?;
         entry.id = conn.last_insert_rowid();
 
         debug!("Saved history entry with id {}", entry.id);
 
-        self.announce_added(entry.clone());
         Ok(entry)
     }
 
@@ -480,6 +848,7 @@ impl HistoryManager {
     }
 
     /// Update an existing history entry with new transcription results (used by retry).
+    #[allow(clippy::too_many_arguments)]
     pub fn update_transcription(
         &self,
         id: i64,
@@ -487,25 +856,34 @@ impl HistoryManager {
         post_processed_text: Option<String>,
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
+        timed_segments: Option<Vec<TimedSegment>>,
     ) -> Result<HistoryEntry> {
         let entry = crate::settings::with_disk_job_settings(|| -> Result<_> {
             self.ensure_disk_jobs_allowed()?;
             let (language, language_source) = split_language(language);
             let conn = self.get_connection()?;
+            Self::check_job_watch(&conn, id)?;
             let updated = conn.execute(
                 "UPDATE transcription_history
                  SET transcription_text = ?1,
                      post_processed_text = ?2,
                      post_process_prompt = ?3,
                      language = ?4,
-                     language_source = ?5
-                 WHERE id = ?6",
+                     language_source = ?5,
+                     timed_segments = ?6,
+                     job_outcome = NULL,
+                     watch_folder = NULL,
+                     watch_revision = NULL
+                 WHERE id = ?7",
                 params![
                     transcription_text,
                     post_processed_text,
                     post_process_prompt,
                     language,
                     language_source.map(LanguageSource::as_str),
+                    timed_segments
+                        .map(|segments| serde_json::to_string(&segments))
+                        .transpose()?,
                     id
                 ],
             )?;
@@ -923,25 +1301,26 @@ impl HistoryManager {
                 .emit("history-update", HistoryUpdatePayload::Deleted { id });
             return Ok(());
         }
-        let conn = self.get_connection()?;
-
-        // Get the entry to find the file name
-        if let Some(entry) = self.get_entry_by_id(id).await? {
-            // Delete the audio file first
-            let file_path = self.get_audio_file_path(&entry.file_name);
-            if file_path.exists() {
-                if let Err(e) = fs::remove_file(&file_path) {
-                    error!("Failed to delete audio file {}: {}", entry.file_name, e);
-                    // Continue with database deletion even if file deletion fails
+        crate::settings::with_disk_job_settings(|| -> Result<()> {
+            let conn = self.get_connection()?;
+            let file_name = conn
+                .query_row(
+                    "SELECT file_name FROM transcription_history WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            conn.execute("DELETE FROM transcription_history WHERE id = ?1", [id])?;
+            if let Some(file_name) = file_name {
+                let path = self.get_audio_file_path(&file_name);
+                if let Err(error) = fs::remove_file(path) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        error!("Failed to delete audio file {file_name}: {error}");
+                    }
                 }
             }
-        }
-
-        // Delete from database
-        conn.execute(
-            "DELETE FROM transcription_history WHERE id = ?1",
-            params![id],
-        )?;
+            Ok(())
+        })?;
 
         debug!("Deleted history entry with id: {}", id);
 
@@ -1055,6 +1434,41 @@ mod tests {
     }
 
     #[test]
+    fn timed_segments_round_trip_without_inflating_history_pages() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = HistoryManager {
+            app_handle: EngineContext::new(),
+            recordings_dir: temp.path().join("recordings"),
+            db_path: temp.path().join("history.db"),
+            ram: Mutex::new(RamHistory::default()),
+        };
+        let mut conn = history.get_connection().unwrap();
+        HistoryManager::apply_migrations(&mut conn).unwrap();
+        insert_entry(&conn, 5, "Untimed", None);
+        insert_entry(&conn, 6, "Timed", None);
+        let track = vec![TimedSegment {
+            start_ms: 30_230,
+            end_ms: 33_806,
+            text: "Next chunk".to_string(),
+        }];
+        conn.execute(
+            "UPDATE transcription_history SET timed_segments = ?1 WHERE id = 2",
+            [serde_json::to_string(&track).unwrap()],
+        )
+        .unwrap();
+        let page = history.search_history(None, 10, None).unwrap();
+        assert!(page.entries[0].has_timed_segments);
+        assert!(!page.entries[1].has_timed_segments);
+        assert!(serde_json::to_value(&page.entries[0])
+            .unwrap()
+            .get("timed_segments")
+            .is_none());
+        assert_eq!(history.timed_segments(2).unwrap(), Some(track));
+        assert_eq!(history.timed_segments(1).unwrap(), None);
+        assert_eq!(history.timed_segments(-1).unwrap(), None);
+    }
+
+    #[test]
     fn migrating_adds_columns_without_raising_the_version() {
         let mut conn = Connection::open_in_memory().expect("open in-memory db");
         HistoryManager::apply_migrations(&mut conn).expect("migrate");
@@ -1066,6 +1480,177 @@ mod tests {
         // Opening it again changes nothing.
         HistoryManager::apply_migrations(&mut conn).expect("migrate again");
         assert_eq!(user_version(&conn), MIGRATIONS.len() as i32);
+    }
+
+    fn history_for_recovery(path: &Path, privacy_mode_ram_only: bool) -> HistoryManager {
+        let history = HistoryManager {
+            app_handle: crate::settings::backend_with_settings_path(
+                crate::settings::AppSettings {
+                    privacy_mode_ram_only,
+                    ..crate::settings::AppSettings::default()
+                },
+                &path.join("settings.json"),
+            ),
+            recordings_dir: path.join("recordings"),
+            db_path: path.join("history.db"),
+            ram: Mutex::default(),
+        };
+        fs::create_dir_all(&history.recordings_dir).unwrap();
+        history.init_database().unwrap();
+        history
+    }
+
+    #[test]
+    fn watched_recovery_resumes_unfinished_entries_and_preserves_terminal_outcomes() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = history_for_recovery(temp.path(), false);
+        let enabled = temp.path().join("incoming");
+        let disabled = temp.path().join("disabled");
+        history.set_watched_folder(&enabled, true).unwrap();
+        history.set_watched_folder(&disabled, true).unwrap();
+        let queue = |folder: &Path, name: &str| {
+            history
+                .queue_file_entry(
+                    &folder.join(format!("{name}.wav")),
+                    Some(WatchedImport {
+                        folder,
+                        fingerprint: name,
+                        revision: "original revision",
+                    }),
+                )
+                .unwrap()
+        };
+        let queued = queue(&enabled, "queued").unwrap();
+        let interrupted = queue(&enabled, "interrupted").unwrap();
+        history.attach_import_audio(&interrupted, &[0.25]).unwrap();
+        let completed = queue(&enabled, "completed").unwrap();
+        history.attach_import_audio(&completed, &[0.25]).unwrap();
+        history
+            .update_transcription(completed.id, "finished".into(), None, None, None, None)
+            .unwrap();
+        assert!(queue(&enabled, "completed").is_none());
+        let cancelled = queue(&enabled, "cancelled").unwrap();
+        history
+            .record_job_outcome(cancelled.id, &TranscriptionJobStatus::Cancelled, true)
+            .unwrap();
+        let failed = queue(&enabled, "failed").unwrap();
+        history
+            .record_job_outcome(
+                failed.id,
+                &TranscriptionJobStatus::Failed {
+                    error: "No audio".into(),
+                },
+                false,
+            )
+            .unwrap();
+        let unwatched = queue(&disabled, "unwatched").unwrap();
+        history.set_watched_folder(&disabled, false).unwrap();
+        assert!(history.ensure_job_watch_enabled(unwatched.id).is_err());
+        history
+            .queue_file_entry(&enabled.join("manual.wav"), None)
+            .unwrap();
+        drop(history);
+
+        let restarted = history_for_recovery(temp.path(), false);
+        let expected = VecDeque::from([queued.id, interrupted.id]);
+        assert_eq!(restarted.recover_watched_jobs().unwrap(), expected);
+        assert_eq!(restarted.recover_watched_jobs().unwrap(), expected);
+        assert_eq!(
+            restarted
+                .import_source(queued.id)
+                .unwrap()
+                .watch_revision
+                .as_deref(),
+            Some("original revision")
+        );
+        assert!(restarted
+            .get_audio_file_path(&interrupted.file_name)
+            .is_file());
+        let private = history_for_recovery(temp.path(), true);
+        assert_eq!(private.recover_watched_jobs().unwrap(), expected);
+        let mut settings = crate::settings::get_settings(&private.app_handle);
+        settings.privacy_mode_ram_only = false;
+        crate::settings::persist_settings(&private.app_handle, &settings).unwrap();
+        assert_eq!(private.recover_watched_jobs().unwrap(), expected);
+    }
+
+    #[test]
+    fn watched_recovery_excludes_jobs_cancelled_in_private_mode_or_by_stopping_a_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = history_for_recovery(temp.path(), false);
+        let stopped_folder = temp.path().join("stopped");
+        let enabled_folder = temp.path().join("enabled");
+        let queue = |folder: &Path, name: &str| {
+            history.set_watched_folder(folder, true).unwrap();
+            history
+                .queue_file_entry(
+                    &folder.join(name),
+                    Some(WatchedImport {
+                        folder,
+                        fingerprint: name,
+                        revision: "original revision",
+                    }),
+                )
+                .unwrap()
+                .unwrap()
+        };
+        let stopped = queue(&stopped_folder, "stop.wav");
+        let cancelled = queue(&enabled_folder, "cancel.wav");
+        let resumable = queue(&enabled_folder, "resume.wav");
+        drop(history);
+
+        let private = history_for_recovery(temp.path(), true);
+        private
+            .record_job_outcome(cancelled.id, &TranscriptionJobStatus::Cancelled, true)
+            .unwrap();
+        assert_eq!(
+            private.set_watched_folder(&stopped_folder, false).unwrap(),
+            [stopped.id]
+        );
+        assert!(private
+            .update_transcription(resumable.id, "private text".into(), None, None, None, None)
+            .is_err());
+        drop(private);
+
+        let restarted = history_for_recovery(temp.path(), false);
+        restarted.set_watched_folder(&stopped_folder, true).unwrap();
+        assert_eq!(
+            restarted.recover_watched_jobs().unwrap(),
+            VecDeque::from([resumable.id])
+        );
+        for id in [stopped.id, cancelled.id, resumable.id] {
+            let entry = crate::runtime::block_on(restarted.get_entry_by_id(id))
+                .unwrap()
+                .unwrap();
+            assert!(entry.transcription_text.is_empty());
+            assert!(entry.audio_pending);
+            assert_eq!(
+                entry.job_outcome,
+                (id != resumable.id).then_some(TranscriptionJobStatus::Cancelled)
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_pending_imports_without_watch_provenance_require_a_new_import() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = history_for_recovery(temp.path(), false);
+        let source = temp.path().join("legacy.wav");
+        let legacy = history.queue_file_entry(&source, None).unwrap().unwrap();
+        let conn = history.get_connection().unwrap();
+        conn.execute_batch(
+            "ALTER TABLE transcription_history DROP COLUMN watch_revision;
+             INSERT INTO history_watched_imports VALUES ('legacy-fingerprint');",
+        )
+        .unwrap();
+        drop(conn);
+        drop(history);
+
+        let restarted = history_for_recovery(temp.path(), false);
+        assert_eq!(restarted.recover_watched_jobs().unwrap(), VecDeque::new());
+        assert!(restarted.import_source(legacy.id).is_err());
+        let manual = restarted.queue_file_entry(&source, None).unwrap().unwrap();
+        assert_eq!(restarted.import_source(manual.id).unwrap().path, source);
     }
 
     #[test]
@@ -1206,6 +1791,9 @@ mod tests {
             source_name: Some("interview.m4a".into()),
             language: Some("ru".into()),
             language_source: Some(LanguageSource::Detected),
+            has_timed_segments: false,
+            audio_pending: false,
+            job_outcome: None,
         };
         for needle in [
             "hello",

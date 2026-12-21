@@ -778,7 +778,11 @@ fn file_is_regular_single_link(metadata: &fs::Metadata) -> bool {
     }
 }
 
-fn scan_project(config: &ContextConfig, root: &Path) -> Vec<String> {
+pub fn scan_repository_vocabulary(root: &Path) -> Vec<String> {
+    scan_project(None, root)
+}
+
+fn scan_project(config: Option<&ContextConfig>, root: &Path) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_millis(350);
     let files_deadline = deadline
         .checked_sub(Duration::from_millis(120))
@@ -803,7 +807,10 @@ fn scan_project(config: &ContextConfig, root: &Path) -> Vec<String> {
             }
         }
     }
-    for word in kb_terms(&config.kb_projects_dir, root) {
+    for word in config
+        .into_iter()
+        .flat_map(|config| kb_terms(&config.kb_projects_dir, root))
+    {
         terms.add(&word);
         if terms.len() >= 28 {
             break;
@@ -971,7 +978,7 @@ impl ContextService {
         pending: Arc<Mutex<HashMap<PathBuf, Arc<PendingRefresh>>>>,
     ) {
         let terms = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            scan_project(&config, &root)
+            scan_project(Some(&config), &root)
         }))
         .unwrap_or_default();
         if let Ok(mut cache) = cache.lock() {
