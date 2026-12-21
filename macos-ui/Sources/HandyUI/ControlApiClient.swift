@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 enum ControlApiError: Error, Equatable, Sendable {
@@ -11,7 +10,7 @@ enum ControlApiError: Error, Equatable, Sendable {
     case cancelled
 }
 
-/// Reads `control_api.json`, streams `GET /v1/events`, and issues REST calls.
+/// Streams events and issues REST calls only to the private engine IPC endpoint.
 actor ControlApiClient {
     struct Handlers: Sendable {
         var onConnected: @Sendable () -> Void
@@ -26,21 +25,11 @@ actor ControlApiClient {
     private var streamTask: Task<Void, Never>?
     private var running = false
     private var handlers: Handlers?
-    private var didSignalReady = false
     private var reconnectDelay: TimeInterval = 0.25
-    private let readyFile: String?
-    private let readyFd: Int32?
-    private let discoveryOverride: String?
+    private let enginePID: Int32?
 
-    init(
-        readyFile: String? = nil,
-        readyFd: Int32? = nil,
-        discoveryOverride: String? = nil,
-        session: URLSession? = nil
-    ) {
-        self.readyFile = readyFile
-        self.readyFd = readyFd
-        self.discoveryOverride = discoveryOverride
+    init(enginePID: Int32? = nil, session: URLSession? = nil) {
+        self.enginePID = enginePID
         if let session {
             self.session = session
         } else {
@@ -74,62 +63,29 @@ actor ControlApiClient {
 
     // MARK: - Discovery
 
-    /// Ordered discovery file candidates:
-    /// 1. `--ui-discovery <path>` CLI override (authoritative).
-    /// 2. `HANDY_UI_IPC_DISCOVERY` environment override (authoritative).
-    /// 3. `~/Library/Application Support/com.pais.handy/ui_ipc.json`.
-    /// 4. `~/Library/Application Support/com.pais.handy/control_api.json`
-    ///    (or `HANDY_CONTROL_API_DISCOVERY` when that legacy override is set).
-    static func discoveryCandidates(
-        cliPath: String? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        home: String = NSHomeDirectory()
-    ) -> [String] {
-        if let cliPath, !cliPath.isEmpty {
-            return [cliPath]
-        }
-        if let override = environment["HANDY_UI_IPC_DISCOVERY"], !override.isEmpty {
-            return [override]
-        }
-        let directory = (home as NSString)
-            .appendingPathComponent("Library/Application Support/com.pais.handy")
-        var candidates = [(directory as NSString).appendingPathComponent("ui_ipc.json")]
-        if let legacy = environment["HANDY_CONTROL_API_DISCOVERY"], !legacy.isEmpty {
-            candidates.append(legacy)
-        } else {
-            candidates.append((directory as NSString).appendingPathComponent("control_api.json"))
-        }
-        return candidates
-    }
-
     static func discoveryPath(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory()
     ) -> String {
-        discoveryCandidates(environment: environment, home: home).first ?? ""
+        if let override = environment["HANDY_UI_IPC_DISCOVERY"], !override.isEmpty { return override }
+        return (home as NSString).appendingPathComponent("Library/Application Support/com.pais.handy/ui_ipc.json")
     }
 
     func loadDiscovery() throws -> ControlDiscovery {
-        let candidates = Self.discoveryCandidates(cliPath: discoveryOverride)
-        var sawExistingFile = false
-        for path in candidates {
-            let url = URL(fileURLWithPath: path)
-            guard let data = try? Data(contentsOf: url) else { continue }
-            sawExistingFile = true
-            guard let decoded = try? HandyJSON.decoder.decode(ControlDiscovery.self, from: data),
-                  !decoded.url.isEmpty,
-                  URL(string: decoded.url) != nil,
-                  decoded.token.count == 64,
-                  decoded.token.unicodeScalars.allSatisfy({
-                      CharacterSet(charactersIn: "0123456789abcdefABCDEF").contains($0)
-                  })
-            else {
-                continue
-            }
-            discovery = decoded
-            return decoded
-        }
-        throw sawExistingFile ? ControlApiError.invalidDiscovery : ControlApiError.discoveryMissing
+        let url = URL(fileURLWithPath: Self.discoveryPath())
+        guard let data = try? Data(contentsOf: url) else { throw ControlApiError.discoveryMissing }
+        let decoded = try Self.decodeDiscovery(data, enginePID: enginePID)
+        discovery = decoded
+        return decoded
+    }
+
+    static func decodeDiscovery(_ data: Data, enginePID: Int32?) throws -> ControlDiscovery {
+        guard let decoded = try? HandyJSON.decoder.decode(ControlDiscovery.self, from: data),
+              enginePID == nil || decoded.pid == enginePID,
+              let url = URL(string: decoded.url), url.scheme == "http", url.host == "127.0.0.1",
+              url.port != nil, decoded.token.utf8.count == 64, decoded.token.allSatisfy(\.isHexDigit)
+        else { throw ControlApiError.invalidDiscovery }
+        return decoded
     }
 
     // MARK: - REST
@@ -253,10 +209,6 @@ actor ControlApiClient {
         try await post("/v1/ui/window-ack", body: WindowAckRequest(id: id))
     }
 
-    func quit() async throws -> OkResponse {
-        try await postEmpty("/v1/ui/quit")
-    }
-
     func transcribeFile(path: String) async throws -> HistoryEntry {
         try await post("/v1/transcribe/file", body: TranscribeFileRequest(path: path))
     }
@@ -312,25 +264,13 @@ actor ControlApiClient {
                 break
             } catch {
                 handlers?.onDisconnected()
-                if shouldRediscover(error) {
-                    discovery = nil
-                }
+                discovery = nil
                 let nanos = UInt64(reconnectDelay * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanos)
                 reconnectDelay = min(reconnectDelay * 2, 5.0)
             }
         }
         handlers?.onDisconnected()
-    }
-
-    private func shouldRediscover(_ error: Error) -> Bool {
-        switch error {
-        case ControlApiError.unauthorized, ControlApiError.forbidden,
-             ControlApiError.discoveryMissing, ControlApiError.invalidDiscovery:
-            return true
-        default:
-            return true
-        }
     }
 
     private func consumeEvents(discovery: ControlDiscovery) async throws {
@@ -357,7 +297,6 @@ actor ControlApiClient {
             if !sawSnapshot, payload.isSnapshot {
                 sawSnapshot = true
                 reconnectDelay = 0.25
-                signalReadyIfNeeded()
             }
             dispatch(payload)
         }
@@ -374,42 +313,6 @@ actor ControlApiClient {
         case .micLevel(let level):
             handlers?.onMicLevel(level)
         }
-    }
-
-    private func signalReadyIfNeeded() {
-        guard !didSignalReady else { return }
-        let payload = Data("ready\n".utf8)
-        if let readyFile {
-            guard Self.writeReadyFileAtomically(payload, to: readyFile) else { return }
-        }
-        if let readyFd {
-            payload.withUnsafeBytes { buffer in
-                guard let base = buffer.baseAddress else { return }
-                _ = write(readyFd, base, payload.count)
-            }
-        }
-        didSignalReady = true
-    }
-
-    /// Writes `ready\n` to a sibling temp file, then `rename`s onto `path`.
-    static func writeReadyFileAtomically(_ payload: Data, to path: String) -> Bool {
-        let tempPath = path + ".tmp"
-        let tempURL = URL(fileURLWithPath: tempPath)
-        do {
-            try payload.write(to: tempURL, options: [])
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            return false
-        }
-        if rename(tempPath, path) == 0 {
-            return FileManager.default.fileExists(atPath: path)
-        }
-        try? FileManager.default.removeItem(atPath: path)
-        let renamed = rename(tempPath, path) == 0
-        if !renamed {
-            try? FileManager.default.removeItem(at: tempURL)
-        }
-        return renamed && FileManager.default.fileExists(atPath: path)
     }
 
     // MARK: - HTTP helpers

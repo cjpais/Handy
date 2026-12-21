@@ -63,7 +63,7 @@ struct MenuBarView: View {
                 .keyboardShortcut(",", modifiers: .command)
                 .help(t("Settings") + "  ⌘,")
                 Spacer(minLength: 0)
-                Button { Task { await quitHandy() } } label: {
+                Button { NSApp.terminate(nil) } label: {
                     Text(t("Quit") + " ⌘Q").foregroundStyle(.secondary)
                 }
                 .keyboardShortcut("q", modifiers: .command)
@@ -174,19 +174,6 @@ struct MenuBarView: View {
             Task {
                 do { _ = try await client.openWindow(target: target) }
                 catch { menu.lastError = MainWindowModel.errorMessage(error) }
-            }
-        }
-    }
-
-    private func quitHandy() async {
-        do {
-            _ = try await client.quit()
-            menu.lastError = nil
-        } catch {
-            if hud.connected {
-                menu.lastError = MainWindowModel.errorMessage(error)
-            } else {
-                NSApp.terminate(nil)
             }
         }
     }

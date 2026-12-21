@@ -122,83 +122,50 @@ struct PhaseN2MainWindowTests {
         """
         let discovery = try decoder.decode(ControlDiscovery.self, from: Data(json.utf8))
         #expect(discovery.url == "http://127.0.0.1:54321")
-        #expect(discovery.mcpUrl == "")
         #expect(discovery.pid == 42)
         #expect(discovery.version == "0.7.0")
     }
 
-    // MARK: - --ui-discovery CLI parsing
+    @Test func launchOverridesDoNotHideOnboardingOrChangePreferences() throws {
+        let options = LaunchOptions.parse(["HandyUI", "-psn_0_1234", "--start-hidden", "--no-tray", "--debug"])
+        #expect(options.engineArguments == ["--start-hidden", "--no-tray", "--debug"])
+        let settings = SettingsPayload(startHidden: false, showTrayIcon: true)
+        #expect(!options.showWindow(settings: settings, needsOnboarding: false))
+        #expect(options.showWindow(settings: settings, needsOnboarding: true))
+        #expect(!options.showMenuBar(settings: settings))
 
-    @Test func parsesUIDiscoverySeparatedAndEqualsForms() {
-        let separated = LaunchOptions.parse([
-            "HandyUI",
-            "--ui-discovery",
-            "/tmp/handy-ui-ipc.json",
-            "--no-menubar",
-            "--ready-file",
-            "/tmp/ready",
-        ])
-        #expect(separated.uiDiscovery == "/tmp/handy-ui-ipc.json")
-        #expect(!separated.showMenuBar)
-        #expect(separated.readyFile == "/tmp/ready")
-
-        let equals = LaunchOptions.parse([
-            "HandyUI",
-            "--ui-discovery=/tmp/other-ui-ipc.json",
-        ])
-        #expect(equals.uiDiscovery == "/tmp/other-ui-ipc.json")
-        #expect(equals.showMenuBar)
-        #expect(equals.readyFile == nil)
-
-        let emptyEquals = LaunchOptions.parse(["HandyUI", "--ui-discovery="])
-        #expect(emptyEquals.uiDiscovery == nil)
-
-        let defaults = LaunchOptions.parse(["HandyUI"])
-        #expect(defaults.uiDiscovery == nil)
-        #expect(defaults.showMenuBar)
-        #expect(defaults.readyFile == nil)
+        let normal = LaunchOptions.parse(["HandyUI"])
+        #expect(normal.showWindow(settings: settings, needsOnboarding: false))
+        #expect(normal.showMenuBar(settings: settings))
+        let hidden = try HandyJSON.decoder.decode(SettingsPayload.self, from: Data(
+            #"{"start_hidden":true,"show_tray_icon":false}"#.utf8
+        ))
+        #expect(!normal.showWindow(settings: hidden, needsOnboarding: false))
+        #expect(normal.showWindow(settings: hidden, needsOnboarding: true))
+        #expect(!normal.showMenuBar(settings: hidden))
     }
 
-    @Test func discoveryCandidatesPreferCLIThenEnvThenUIIPCThenControlAPI() {
-        let home = "/Users/example"
-        let cli = ControlApiClient.discoveryCandidates(
-            cliPath: "/tmp/cli.json",
-            environment: ["HANDY_UI_IPC_DISCOVERY": "/tmp/env.json"],
-            home: home
-        )
-        #expect(cli == ["/tmp/cli.json"])
+    @Test func forwardsFilePathsAndDistinguishesCommandsThatMayStartRecording() {
+        let arguments = ["--transcribe-file", "/tmp/a b.wav", "--model", "small", "--json"]
+        let options = LaunchOptions.parse(["HandyUI"] + arguments)
+        #expect(options.engineArguments == arguments)
+        #expect(options.headless)
+        #expect(LaunchOptions.parse(["HandyUI", "--cancel"]).headless)
+        #expect(!LaunchOptions.parse(["HandyUI", "--toggle-transcription"]).headless)
+    }
 
-        let env = ControlApiClient.discoveryCandidates(
-            cliPath: nil,
-            environment: ["HANDY_UI_IPC_DISCOVERY": "/tmp/env.json"],
-            home: home
+    @Test func discoveryUsesOnlyPrivateIPCForThisChild() throws {
+        let path = ControlApiClient.discoveryPath(
+            environment: ["HANDY_CONTROL_API_DISCOVERY": "/tmp/public.json"], home: "/Users/example"
         )
-        #expect(env == ["/tmp/env.json"])
-
-        let defaults = ControlApiClient.discoveryCandidates(
-            cliPath: nil,
-            environment: [:],
-            home: home
-        )
-        #expect(defaults.count == 2)
-        #expect(defaults[0].hasSuffix("Library/Application Support/com.pais.handy/ui_ipc.json"))
-        #expect(defaults[1].hasSuffix("Library/Application Support/com.pais.handy/control_api.json"))
-
-        let legacy = ControlApiClient.discoveryCandidates(
-            cliPath: nil,
-            environment: ["HANDY_CONTROL_API_DISCOVERY": "/tmp/legacy.json"],
-            home: home
-        )
-        #expect(legacy.count == 2)
-        #expect(legacy[0].hasSuffix("Library/Application Support/com.pais.handy/ui_ipc.json"))
-        #expect(legacy[1] == "/tmp/legacy.json")
-
-        let emptyCLI = ControlApiClient.discoveryCandidates(
-            cliPath: "",
-            environment: ["HANDY_UI_IPC_DISCOVERY": "/tmp/env.json"],
-            home: home
-        )
-        #expect(emptyCLI == ["/tmp/env.json"])
+        #expect(path == "/Users/example/Library/Application Support/com.pais.handy/ui_ipc.json")
+        let saved = ControlDiscovery(url: "http://127.0.0.1:12345", token: String(repeating: "a", count: 64),
+                                     pid: 123, version: "1")
+        let data = try HandyJSON.encoder.encode(saved)
+        #expect(try ControlApiClient.decodeDiscovery(data, enginePID: 123) == saved)
+        #expect(throws: ControlApiError.invalidDiscovery) {
+            try ControlApiClient.decodeDiscovery(data, enginePID: 124)
+        }
     }
 
     // MARK: - WindowRequestRouter ack flow
@@ -292,13 +259,13 @@ struct PhaseN2SettingsTests {
         let patch = SettingsPatch([
             "selected_microphone": .null,
             "always_on_microphone": .bool(true),
-            "hud_renderer": .string("native_hud"),
+            "show_tray_icon": .bool(false),
         ])
         let data = try HandyJSON.encoder.encode(patch)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         #expect(object?["selected_microphone"] is NSNull)
         #expect(object?["always_on_microphone"] as? Bool == true)
-        #expect(object?["hud_renderer"] as? String == "native_hud")
+        #expect(object?["show_tray_icon"] as? Bool == false)
 
         var settings = SettingsPayload()
         settings.selectedMicrophone = "mic-2"
@@ -306,7 +273,7 @@ struct PhaseN2SettingsTests {
         let next = patch.applying(to: settings)
         #expect(next.selectedMicrophone == nil)
         #expect(next.alwaysOnMicrophone == true)
-        #expect(next.hudRenderer == "native_hud")
+        #expect(next.showTrayIcon == false)
         #expect(next.overlayStyle == "live")
     }
 

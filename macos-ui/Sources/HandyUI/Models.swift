@@ -7,42 +7,13 @@ enum HandyJSON {
     static let encoder = JSONEncoder()
 }
 
-// MARK: - Discovery (`control_api.json`)
+// MARK: - Discovery (`ui_ipc.json`)
 
-/// Matches `control_api::Discovery` written to `control_api.json` and
-/// `control_api::ui_ipc::Discovery` written to `ui_ipc.json` (`mcp_url` is
-/// absent from the private UI IPC discovery file).
 struct ControlDiscovery: Codable, Equatable, Sendable {
     var url: String
-    var mcpUrl: String
     var token: String
-    var pid: UInt32
+    var pid: Int32
     var version: String
-
-    init(url: String, mcpUrl: String = "", token: String, pid: UInt32, version: String) {
-        self.url = url
-        self.mcpUrl = mcpUrl
-        self.token = token
-        self.pid = pid
-        self.version = version
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case mcpUrl = "mcp_url"
-        case token
-        case pid
-        case version
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        url = try container.decode(String.self, forKey: .url)
-        mcpUrl = try container.decodeIfPresent(String.self, forKey: .mcpUrl) ?? ""
-        token = try container.decode(String.self, forKey: .token)
-        pid = try container.decode(UInt32.self, forKey: .pid)
-        version = try container.decode(String.self, forKey: .version)
-    }
 }
 
 /// Durable request from the backend to open the native main window. Survives
@@ -650,7 +621,6 @@ struct SettingsPayload: Codable, Equatable, Sendable {
     var appProfiles: [AppProfile]?
     var overlayPosition: String?
     var overlayStyle: String?
-    var hudRenderer: String?
     var selectedMicrophone: String?
     var selectedOutputDevice: String?
     var clamshellMicrophone: String?
@@ -662,7 +632,7 @@ struct SettingsPayload: Codable, Equatable, Sendable {
     var autoSubmit: Bool?
     var startHidden: Bool?
     var autostartEnabled: Bool?
-    var lazyMainWindow: Bool?
+    var showTrayIcon: Bool?
     var bindings: [String: ShortcutBindingInfo]?
 
     enum CodingKeys: String, CodingKey {
@@ -677,7 +647,6 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case debugMode = "debug_mode"
         case theme
         case voiceHermesMode = "voice_hermes_mode"
-        case hudRenderer = "hud_renderer"
         case selectedMicrophone = "selected_microphone"
         case selectedOutputDevice = "selected_output_device"
         case clamshellMicrophone = "clamshell_microphone"
@@ -689,7 +658,7 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case autoSubmit = "auto_submit"
         case startHidden = "start_hidden"
         case autostartEnabled = "autostart_enabled"
-        case lazyMainWindow = "lazy_main_window"
+        case showTrayIcon = "show_tray_icon"
         case bindings
     }
 }
@@ -832,8 +801,6 @@ struct SettingsPatch: Encodable, Equatable, Sendable {
             case "app_language": next.appLanguage = value.stringValue
             case "theme": next.theme = value.stringValue
             case "debug_mode": next.debugMode = value.boolValue
-            case "hud_renderer":
-                next.hudRenderer = value.stringValue
             case "selected_microphone":
                 next.selectedMicrophone = value.stringValue
             case "selected_output_device":
@@ -856,8 +823,8 @@ struct SettingsPatch: Encodable, Equatable, Sendable {
                 next.startHidden = value.boolValue
             case "autostart_enabled":
                 next.autostartEnabled = value.boolValue
-            case "lazy_main_window":
-                next.lazyMainWindow = value.boolValue
+            case "show_tray_icon":
+                next.showTrayIcon = value.boolValue
             default:
                 break
             }

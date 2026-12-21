@@ -8,7 +8,6 @@ import SwiftUI
 final class AboutState {
     var version: String?
     var lastError: String?
-    var quitting = false
 
     func refresh(client: ControlApiClient) async {
         do {
@@ -16,22 +15,6 @@ final class AboutState {
             lastError = nil
         } catch {
             lastError = MainWindowModel.errorMessage(error)
-        }
-    }
-
-    func quit(client: ControlApiClient, connected: Bool) async {
-        guard !quitting else { return }
-        quitting = true
-        defer { quitting = false }
-        do {
-            _ = try await client.quit()
-            lastError = nil
-        } catch {
-            if connected {
-                lastError = MainWindowModel.errorMessage(error)
-            } else {
-                NSApp.terminate(nil)
-            }
         }
     }
 }
@@ -83,13 +66,12 @@ struct AboutView: View {
                 }
 
                 Button(role: .destructive) {
-                    Task { await state.quit(client: client, connected: model.connected) }
+                    NSApp.terminate(nil)
                 } label: {
-                    Text(state.quitting ? t("Quitting…") : t("Quit Handy"))
+                    Text(t("Quit Handy"))
                         .frame(minWidth: 120)
                 }
                 .buttonStyle(RosePillButtonStyle(tone: .destructive))
-                .disabled(state.quitting)
             }
             .padding(.horizontal, 32)
             .padding(.vertical, 36)

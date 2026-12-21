@@ -637,15 +637,6 @@ struct CompleteOnboardingResponse: Codable, Equatable, Sendable {
     }
 }
 
-struct MenubarReadyRequest: Codable, Equatable, Sendable {
-    var ready: Bool
-}
-
-struct MenubarReadyResponse: Codable, Equatable, Sendable {
-    var ok: Bool
-    var ready: Bool?
-}
-
 /// Voice-related keys from `GET /v1/settings`. Extra keys are ignored.
 struct VoiceSettingsPayload: Codable, Equatable, Sendable {
     var voiceTtsVolume: Float?
@@ -902,10 +893,6 @@ extension ControlApiClient {
 
     func completeOnboarding() async throws -> CompleteOnboardingResponse {
         try await phaseN4PostEmpty("/v1/ui/complete-onboarding")
-    }
-
-    func menubarReady(_ ready: Bool = true) async throws -> MenubarReadyResponse {
-        try await phaseN4Post("/v1/ui/menubar-ready", body: MenubarReadyRequest(ready: ready))
     }
 
     func getVoiceSettings() async throws -> VoiceSettingsPayload {

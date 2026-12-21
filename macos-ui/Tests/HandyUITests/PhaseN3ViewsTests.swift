@@ -359,8 +359,6 @@ struct PhaseN3ViewsTests {
           "redact_secrets_before_llm": false,
           "control_api_enabled": false,
           "control_api_port": 18424,
-          "hud_renderer": "native_hud",
-          "lazy_main_window": true,
           "app_profiles_enabled": false
         }
         """
@@ -395,8 +393,6 @@ struct PhaseN3ViewsTests {
         #expect(!settings.redactSecretsBeforeLlm)
         #expect(!settings.controlApiEnabled)
         #expect(settings.controlApiPort == 18424)
-        #expect(settings.hudRenderer == "native_hud")
-        #expect(settings.lazyMainWindow)
         #expect(!settings.appProfilesEnabled)
 
         let defaults = try decoder.decode(PhaseN3Settings.self, from: Data("{}".utf8))
@@ -415,8 +411,6 @@ struct PhaseN3ViewsTests {
         #expect(defaults.redactSecretsBeforeLlm)
         #expect(defaults.controlApiEnabled)
         #expect(defaults.controlApiPort == 18423)
-        #expect(defaults.hudRenderer == "webview")
-        #expect(!defaults.lazyMainWindow)
         #expect(defaults.appProfilesEnabled)
     }
 

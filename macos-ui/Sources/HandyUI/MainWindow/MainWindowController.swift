@@ -2,9 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Owns the native SwiftUI settings window.
-/// The app runs as an `.accessory` menu-bar helper; the Dock icon appears only
-/// while this window is open by switching to `.regular` and restoring
-/// `.accessory` on close.
+/// Keep a Dock icon when there is no menu bar item to reopen the window.
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
     static let initialSize = NSSize(width: 920, height: 640)
@@ -15,6 +13,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var hostingView: NSHostingView<MainWindowView>?
     private(set) var isOpen = false
+    var hasMenuBar = false
 
     init(model: MainWindowModel, client: ControlApiClient) {
         self.model = model
@@ -41,9 +40,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     private func presentWindow() {
         NSApp.setActivationPolicy(.regular)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         model.windowVisible = true
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         isOpen = true
     }
 
@@ -105,7 +105,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         hostingView = nil
         window?.delegate = nil
         window = nil
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(hasMenuBar ? .accessory : .regular)
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

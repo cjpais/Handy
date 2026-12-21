@@ -1,17 +1,31 @@
 [tools]
-bun = "1.5.0"
+rust = "stable"
+
+[env]
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
 [tasks.setup]
-run = "bun install --frozen-lockfile"
+run = """
+xcrun --find swift
+cmake --version
+cargo fetch --locked --manifest-path backend/Cargo.toml
+swift package --package-path macos-ui resolve
+"""
 
 [tasks.dev]
-run = "bun run dev"
+run = "./scripts/build-macos.sh debug && open backend/target/debug/Handy.app"
 
 [tasks.check]
 run = "./scripts/check.sh"
 
 [tasks.test]
-run = "bun run test:keyboard"
+run = "cargo test --locked --manifest-path backend/Cargo.toml && swift test --package-path macos-ui"
 
 [tasks.build]
-run = "bun run build"
+run = "./scripts/build-macos.sh release"
+
+[tasks.install]
+run = "./scripts/install-local.sh"
+
+[tasks."install:editor"]
+run = "bash services/handy-ru-mlx/install.sh"
