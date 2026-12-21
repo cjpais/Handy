@@ -1,0 +1,601 @@
+import Foundation
+
+// MARK: - JSON helpers
+
+enum HandyJSON {
+    static let decoder = JSONDecoder()
+    static let encoder = JSONEncoder()
+}
+
+// MARK: - Discovery (`control_api.json`)
+
+/// Matches `control_api::Discovery` written to `control_api.json`.
+struct ControlDiscovery: Codable, Equatable, Sendable {
+    var url: String
+    var mcpUrl: String
+    var token: String
+    var pid: UInt32
+    var version: String
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case mcpUrl = "mcp_url"
+        case token
+        case pid
+        case version
+    }
+}
+
+// MARK: - Event bus (`events.rs` + SSE `mic_level`)
+
+/// Latest microphone meter sample. SSE `mic_level` includes `seq`; the
+/// `UiEvent::MicLevel` variant does not.
+struct MicLevel: Codable, Equatable, Sendable {
+    var rms: Float
+    var peak: Float
+    var seq: UInt64
+
+    init(rms: Float, peak: Float, seq: UInt64 = 0) {
+        self.rms = rms
+        self.peak = peak
+        self.seq = seq
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rms = try container.decode(Float.self, forKey: .rms)
+        peak = try container.decode(Float.self, forKey: .peak)
+        seq = try container.decodeIfPresent(UInt64.self, forKey: .seq) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case rms, peak, seq
+    }
+}
+
+/// Authoritative UI projection. Field names match `events::UiSnapshot`.
+struct UiSnapshot: Codable, Equatable, Sendable {
+    var instanceId: String
+    var revision: UInt64
+    var generation: UInt64
+    var phase: String
+    var profile: String?
+    var lang: String?
+    var overlayState: String?
+    var partialText: String?
+    var translated: String?
+    var finalText: String?
+    var original: String?
+    var noticeCode: String?
+    var noticeLevel: String?
+    var noticeDetail: String?
+    var noticeCleared: Bool
+    var secureInput: Bool
+    var ttsSpeaking: Bool
+    var voiceActive: Bool
+    var voiceMode: String
+    var voicePaused: Bool
+    var voiceSpeaking: Bool
+    var voiceStatus: String?
+    var hermesPendingCount: Int
+    var hermesApprovalId: String?
+    var hermesSummary: String?
+
+    static func idle(instanceId: String = "") -> UiSnapshot {
+        UiSnapshot(
+            instanceId: instanceId,
+            revision: 0,
+            generation: 0,
+            phase: "idle",
+            profile: nil,
+            lang: nil,
+            overlayState: nil,
+            partialText: nil,
+            translated: nil,
+            finalText: nil,
+            original: nil,
+            noticeCode: nil,
+            noticeLevel: nil,
+            noticeDetail: nil,
+            noticeCleared: true,
+            secureInput: false,
+            ttsSpeaking: false,
+            voiceActive: false,
+            voiceMode: "off",
+            voicePaused: false,
+            voiceSpeaking: false,
+            voiceStatus: nil,
+            hermesPendingCount: 0,
+            hermesApprovalId: nil,
+            hermesSummary: nil
+        )
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case instanceId = "instance_id"
+        case revision
+        case generation
+        case phase
+        case profile
+        case lang
+        case overlayState = "overlay_state"
+        case partialText = "partial_text"
+        case translated
+        case finalText = "final_text"
+        case original
+        case noticeCode = "notice_code"
+        case noticeLevel = "notice_level"
+        case noticeDetail = "notice_detail"
+        case noticeCleared = "notice_cleared"
+        case secureInput = "secure_input"
+        case ttsSpeaking = "tts_speaking"
+        case voiceActive = "voice_active"
+        case voiceMode = "voice_mode"
+        case voicePaused = "voice_paused"
+        case voiceSpeaking = "voice_speaking"
+        case voiceStatus = "voice_status"
+        case hermesPendingCount = "hermes_pending_count"
+        case hermesApprovalId = "hermes_approval_id"
+        case hermesSummary = "hermes_summary"
+    }
+}
+
+/// Tagged UI events. Serialized as `{ "type": "<snake_case>", ... }`.
+enum UiEvent: Equatable, Sendable {
+    case snapshot(UiSnapshot)
+    case phase(phase: String, profile: String?, lang: String?, overlayState: String?)
+    case micLevel(rms: Float, peak: Float)
+    case partialText(text: String, translated: String?)
+    case finalText(text: String, original: String?)
+    case notice(code: String, level: String, detail: String?, cleared: Bool)
+    case secureInput(active: Bool)
+    case ttsState(speaking: Bool)
+    case voiceState(active: Bool, mode: String, paused: Bool, speaking: Bool, status: String?)
+    case hermesApproval(pendingCount: Int, approvalId: String?, summary: String?)
+    case settingsChanged
+
+    var typeName: String {
+        switch self {
+        case .snapshot: return "snapshot"
+        case .phase: return "phase"
+        case .micLevel: return "mic_level"
+        case .partialText: return "partial_text"
+        case .finalText: return "final_text"
+        case .notice: return "notice"
+        case .secureInput: return "secure_input"
+        case .ttsState: return "tts_state"
+        case .voiceState: return "voice_state"
+        case .hermesApproval: return "hermes_approval"
+        case .settingsChanged: return "settings_changed"
+        }
+    }
+}
+
+extension UiEvent: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case phase
+        case profile
+        case lang
+        case overlayState = "overlay_state"
+        case rms
+        case peak
+        case text
+        case translated
+        case original
+        case code
+        case level
+        case detail
+        case cleared
+        case active
+        case speaking
+        case mode
+        case paused
+        case status
+        case pendingCount = "pending_count"
+        case approvalId = "approval_id"
+        case summary
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "snapshot":
+            self = .snapshot(try UiSnapshot(from: decoder))
+        case "phase":
+            self = .phase(
+                phase: try container.decode(String.self, forKey: .phase),
+                profile: try container.decodeIfPresent(String.self, forKey: .profile),
+                lang: try container.decodeIfPresent(String.self, forKey: .lang),
+                overlayState: try container.decodeIfPresent(String.self, forKey: .overlayState)
+            )
+        case "mic_level":
+            self = .micLevel(
+                rms: try container.decode(Float.self, forKey: .rms),
+                peak: try container.decode(Float.self, forKey: .peak)
+            )
+        case "partial_text":
+            self = .partialText(
+                text: try container.decode(String.self, forKey: .text),
+                translated: try container.decodeIfPresent(String.self, forKey: .translated)
+            )
+        case "final_text":
+            self = .finalText(
+                text: try container.decode(String.self, forKey: .text),
+                original: try container.decodeIfPresent(String.self, forKey: .original)
+            )
+        case "notice":
+            self = .notice(
+                code: try container.decode(String.self, forKey: .code),
+                level: try container.decode(String.self, forKey: .level),
+                detail: try container.decodeIfPresent(String.self, forKey: .detail),
+                cleared: try container.decode(Bool.self, forKey: .cleared)
+            )
+        case "secure_input":
+            self = .secureInput(active: try container.decode(Bool.self, forKey: .active))
+        case "tts_state":
+            self = .ttsState(speaking: try container.decode(Bool.self, forKey: .speaking))
+        case "voice_state":
+            self = .voiceState(
+                active: try container.decode(Bool.self, forKey: .active),
+                mode: try container.decode(String.self, forKey: .mode),
+                paused: try container.decode(Bool.self, forKey: .paused),
+                speaking: try container.decode(Bool.self, forKey: .speaking),
+                status: try container.decodeIfPresent(String.self, forKey: .status)
+            )
+        case "hermes_approval":
+            self = .hermesApproval(
+                pendingCount: try container.decode(Int.self, forKey: .pendingCount),
+                approvalId: try container.decodeIfPresent(String.self, forKey: .approvalId),
+                summary: try container.decodeIfPresent(String.self, forKey: .summary)
+            )
+        case "settings_changed":
+            self = .settingsChanged
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown UiEvent type \(type)"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(typeName, forKey: .type)
+        switch self {
+        case .snapshot(let snapshot):
+            try snapshot.encode(to: encoder)
+            try container.encode("snapshot", forKey: .type)
+        case .phase(let phase, let profile, let lang, let overlayState):
+            try container.encode(phase, forKey: .phase)
+            try container.encodeIfPresent(profile, forKey: .profile)
+            try container.encodeIfPresent(lang, forKey: .lang)
+            try container.encodeIfPresent(overlayState, forKey: .overlayState)
+        case .micLevel(let rms, let peak):
+            try container.encode(rms, forKey: .rms)
+            try container.encode(peak, forKey: .peak)
+        case .partialText(let text, let translated):
+            try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(translated, forKey: .translated)
+        case .finalText(let text, let original):
+            try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(original, forKey: .original)
+        case .notice(let code, let level, let detail, let cleared):
+            try container.encode(code, forKey: .code)
+            try container.encode(level, forKey: .level)
+            try container.encodeIfPresent(detail, forKey: .detail)
+            try container.encode(cleared, forKey: .cleared)
+        case .secureInput(let active):
+            try container.encode(active, forKey: .active)
+        case .ttsState(let speaking):
+            try container.encode(speaking, forKey: .speaking)
+        case .voiceState(let active, let mode, let paused, let speaking, let status):
+            try container.encode(active, forKey: .active)
+            try container.encode(mode, forKey: .mode)
+            try container.encode(paused, forKey: .paused)
+            try container.encode(speaking, forKey: .speaking)
+            try container.encodeIfPresent(status, forKey: .status)
+        case .hermesApproval(let pendingCount, let approvalId, let summary):
+            try container.encode(pendingCount, forKey: .pendingCount)
+            try container.encodeIfPresent(approvalId, forKey: .approvalId)
+            try container.encodeIfPresent(summary, forKey: .summary)
+        case .settingsChanged:
+            break
+        }
+    }
+}
+
+/// Broadcast payload. Subscribers discard `revision <= snapshot.revision`.
+struct UiEventEnvelope: Codable, Equatable, Sendable {
+    var instanceId: String
+    var revision: UInt64
+    var generation: UInt64
+    var event: UiEvent
+
+    enum CodingKeys: String, CodingKey {
+        case instanceId = "instance_id"
+        case revision
+        case generation
+        case event
+    }
+}
+
+/// SSE frames from `GET /v1/events`. Snapshot/phase/etc. are envelopes;
+/// `mic_level` is a bare `{ rms, peak, seq }` payload.
+enum SsePayload: Equatable, Sendable {
+    case envelope(UiEventEnvelope)
+    case micLevel(MicLevel)
+}
+
+// MARK: - REST payloads
+
+struct ModelLoadStatus: Codable, Equatable, Sendable {
+    var isLoaded: Bool
+    var currentModel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case isLoaded = "is_loaded"
+        case currentModel = "current_model"
+    }
+}
+
+struct StatusResponse: Codable, Equatable, Sendable {
+    var version: String
+    var isRecording: Bool
+    var modelLoadStatus: ModelLoadStatus?
+    var selectedModel: String
+    var selectedLanguage: String?
+    var selectedMicrophone: String?
+    var postProcessEnabled: Bool
+    var postProcessProviderId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case isRecording = "is_recording"
+        case modelLoadStatus = "model_load_status"
+        case selectedModel = "selected_model"
+        case selectedLanguage = "selected_language"
+        case selectedMicrophone = "selected_microphone"
+        case postProcessEnabled = "post_process_enabled"
+        case postProcessProviderId = "post_process_provider_id"
+    }
+}
+
+struct ModelInfo: Codable, Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var description: String
+    var filename: String
+    var sizeMb: UInt64
+    var isDownloaded: Bool
+    var isDownloading: Bool
+    var partialSize: UInt64
+    var accuracyScore: Float
+    var speedScore: Float
+    var supportsTranslation: Bool
+    var isRecommended: Bool
+    var supportedLanguages: [String]
+    var supportsLanguageSelection: Bool
+    var isCustom: Bool
+    var supportsStreaming: Bool
+    var supportsLanguageDetection: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, filename
+        case sizeMb = "size_mb"
+        case isDownloaded = "is_downloaded"
+        case isDownloading = "is_downloading"
+        case partialSize = "partial_size"
+        case accuracyScore = "accuracy_score"
+        case speedScore = "speed_score"
+        case supportsTranslation = "supports_translation"
+        case isRecommended = "is_recommended"
+        case supportedLanguages = "supported_languages"
+        case supportsLanguageSelection = "supports_language_selection"
+        case isCustom = "is_custom"
+        case supportsStreaming = "supports_streaming"
+        case supportsLanguageDetection = "supports_language_detection"
+    }
+}
+
+struct AppProfile: Codable, Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var enabled: Bool
+    var appBundleIds: [String]
+    var appNamePatterns: [String]
+    var selectedLanguage: String?
+    var postProcessEnabled: Bool?
+    var postProcessPromptId: String?
+    var customWords: [String]
+    var autoSubmit: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled
+        case appBundleIds = "app_bundle_ids"
+        case appNamePatterns = "app_name_patterns"
+        case selectedLanguage = "selected_language"
+        case postProcessEnabled = "post_process_enabled"
+        case postProcessPromptId = "post_process_prompt_id"
+        case customWords = "custom_words"
+        case autoSubmit = "auto_submit"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        appBundleIds = try container.decodeIfPresent([String].self, forKey: .appBundleIds) ?? []
+        appNamePatterns = try container.decodeIfPresent([String].self, forKey: .appNamePatterns) ?? []
+        selectedLanguage = try container.decodeIfPresent(String.self, forKey: .selectedLanguage)
+        postProcessEnabled = try container.decodeIfPresent(Bool.self, forKey: .postProcessEnabled)
+        postProcessPromptId = try container.decodeIfPresent(String.self, forKey: .postProcessPromptId)
+        customWords = try container.decodeIfPresent([String].self, forKey: .customWords) ?? []
+        autoSubmit = try container.decodeIfPresent(Bool.self, forKey: .autoSubmit)
+    }
+}
+
+struct HistoryEntry: Codable, Equatable, Sendable, Identifiable {
+    var id: Int64
+    var fileName: String
+    var timestamp: Int64
+    var saved: Bool
+    var title: String
+    var transcriptionText: String
+    var postProcessedText: String?
+    var postProcessPrompt: String?
+    var postProcessRequested: Bool
+    var sourceName: String?
+    var language: String?
+    var languageSource: String?
+
+    var displayText: String {
+        if let processed = postProcessedText, !processed.isEmpty {
+            return processed
+        }
+        return transcriptionText
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case fileName = "file_name"
+        case timestamp
+        case saved
+        case title
+        case transcriptionText = "transcription_text"
+        case postProcessedText = "post_processed_text"
+        case postProcessPrompt = "post_process_prompt"
+        case postProcessRequested = "post_process_requested"
+        case sourceName = "source_name"
+        case language
+        case languageSource = "language_source"
+    }
+}
+
+struct HistoryPage: Codable, Equatable, Sendable {
+    var entries: [HistoryEntry]
+    var hasMore: Bool
+    var nextCursor: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case entries
+        case hasMore = "has_more"
+        case nextCursor = "next_cursor"
+    }
+}
+
+/// Subset of `GET /v1/settings` used by the menu bar. Extra keys are ignored.
+struct SettingsPayload: Codable, Equatable, Sendable {
+    var selectedModel: String?
+    var selectedLanguage: String?
+    var postProcessEnabled: Bool?
+    var appProfilesEnabled: Bool?
+    var appProfiles: [AppProfile]?
+
+    enum CodingKeys: String, CodingKey {
+        case selectedModel = "selected_model"
+        case selectedLanguage = "selected_language"
+        case postProcessEnabled = "post_process_enabled"
+        case appProfilesEnabled = "app_profiles_enabled"
+        case appProfiles = "app_profiles"
+    }
+}
+
+struct OpenWindowRequest: Codable, Equatable, Sendable {
+    var target: String?
+}
+
+struct OpenWindowResponse: Codable, Equatable, Sendable {
+    var ok: Bool
+    var target: String
+}
+
+struct ToggleRequest: Codable, Equatable, Sendable {
+    var mode: String?
+    var postProcess: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case mode
+        case postProcess = "post_process"
+    }
+}
+
+struct ToggleResponse: Codable, Equatable, Sendable {
+    var queued: Bool
+}
+
+struct OkResponse: Codable, Equatable, Sendable {
+    var ok: Bool
+}
+
+struct SelectModelRequest: Codable, Equatable, Sendable {
+    var modelId: String
+
+    enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+    }
+}
+
+struct SelectModelResponse: Codable, Equatable, Sendable {
+    var selectedModel: String
+
+    enum CodingKeys: String, CodingKey {
+        case selectedModel = "selected_model"
+    }
+}
+
+struct SettingsPatch: Codable, Equatable, Sendable {
+    var postProcessEnabled: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case postProcessEnabled = "post_process_enabled"
+    }
+}
+
+/// `POST /v1/voice/convo/pause` and `/resume` return `ConversationStatus`.
+struct ConversationStatus: Codable, Equatable, Sendable {
+    var state: String
+    var mode: String
+    var active: Bool
+    var hermesMode: String?
+    var hermesConnected: Bool?
+    var epoch: UInt64?
+    var turnCount: Int?
+    var providerId: String?
+    var model: String?
+    var t3ThreadId: String?
+    var planPath: String?
+    var lastError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case state, mode, active, epoch, model
+        case hermesMode = "hermes_mode"
+        case hermesConnected = "hermes_connected"
+        case turnCount = "turn_count"
+        case providerId = "provider_id"
+        case t3ThreadId = "t3_thread_id"
+        case planPath = "plan_path"
+        case lastError = "last_error"
+    }
+}
+
+struct ApiErrorBody: Codable, Equatable, Sendable {
+    var error: String
+}
+
+/// `GET /v1/active-app`: frontmost app plus the matched profile, honoring
+/// the global profiles-enabled setting.
+struct ActiveAppResponse: Codable, Equatable, Sendable {
+    var bundleId: String?
+    var appName: String?
+    var matchedProfileId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case bundleId = "bundle_id"
+        case appName = "app_name"
+        case matchedProfileId = "matched_profile_id"
+    }
+}

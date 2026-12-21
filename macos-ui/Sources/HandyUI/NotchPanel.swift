@@ -1,0 +1,260 @@
+import AppKit
+import SwiftUI
+
+/// Borderless floating panel that never becomes key or main, so dictation
+/// never steals focus from the app the user is typing into.
+final class NonActivatingPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    convenience init(contentRect: NSRect) {
+        self.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        hidesOnDeactivate = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = false
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        animationBehavior = .utilityWindow
+        isReleasedWhenClosed = false
+    }
+}
+
+@MainActor
+@Observable
+final class NotchChrome {
+    var hasNotch = false
+    var notchInset: CGFloat = 0
+}
+
+@MainActor
+enum NotchLayout {
+    static let compactSize = NSSize(width: 196, height: 40)
+    static let workingSize = NSSize(width: 228, height: 40)
+    static let liveSize = NSSize(width: 400, height: 118)
+    static let voiceSize = NSSize(width: 304, height: 56)
+    static let noticeSize = NSSize(width: 260, height: 40)
+    static let externalTopGap: CGFloat = 10
+    static let fadeDuration: TimeInterval = 0.22
+
+    static func hasHardwareNotch(_ screen: NSScreen) -> Bool {
+        if screen.safeAreaInsets.top > 0 { return true }
+        return screen.auxiliaryTopLeftArea != nil || screen.auxiliaryTopRightArea != nil
+    }
+
+    /// Height of the camera housing. Content must sit below this inset.
+    static func notchInset(for screen: NSScreen) -> CGFloat {
+        let top = screen.safeAreaInsets.top
+        if top > 0 { return top }
+        if let left = screen.auxiliaryTopLeftArea {
+            return max(0, screen.frame.maxY - left.maxY)
+        }
+        if let right = screen.auxiliaryTopRightArea {
+            return max(0, screen.frame.maxY - right.maxY)
+        }
+        return 0
+    }
+
+    static func activeScreen() -> NSScreen {
+        let mouse = NSEvent.mouseLocation
+        if let match = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+            return match
+        }
+        return NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    static func hudSize(for state: HudState) -> NSSize {
+        if state.snapshot.voiceActive { return voiceSize }
+        if state.snapshot.secureInput { return compactSize }
+        if state.noticeVisible && !state.isRecordingLike && !state.isWorking {
+            return noticeSize
+        }
+        if state.isWorking && state.previewText.isEmpty && state.translatedText.isEmpty {
+            return workingSize
+        }
+        if !state.previewText.isEmpty || !state.translatedText.isEmpty || state.noticeVisible {
+            return liveSize
+        }
+        if state.isRecordingLike {
+            return compactSize
+        }
+        return compactSize
+    }
+
+    static func panelFrame(size: NSSize, screen: NSScreen, hasNotch: Bool) -> NSRect {
+        let inset = hasNotch ? notchInset(for: screen) : 0
+        let width = size.width
+        let height = size.height + inset
+        let x = screen.frame.midX - width / 2
+        let y: CGFloat
+        if hasNotch {
+            // Pin to the top of the display; the extra inset is the chin
+            // below the camera housing so controls stay unobscured.
+            y = screen.frame.maxY - height
+        } else {
+            y = screen.visibleFrame.maxY - height - externalTopGap
+        }
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// Owns the overlay `NSPanel` and keeps it pinned to the active screen.
+@MainActor
+final class NotchPanelController {
+    private let panel: NonActivatingPanel
+    private let hosting: NSHostingView<NotchHudView>
+    private let chrome: NotchChrome
+    private var fadeWork: DispatchWorkItem?
+    private var hiding = false
+    private var screenObserver: NSObjectProtocol?
+    private var mouseMonitor: Any?
+    private var lastScreenFrame: NSRect?
+    private var lastPanelFrame: NSRect?
+    private(set) var visible = false
+
+    init(state: HudState, client: ControlApiClient) {
+        let chrome = NotchChrome()
+        self.chrome = chrome
+        let size = NotchLayout.compactSize
+        panel = NonActivatingPanel(contentRect: NSRect(origin: .zero, size: size))
+        hosting = NSHostingView(rootView: NotchHudView(state: state, client: client, chrome: chrome))
+        hosting.frame = NSRect(origin: .zero, size: size)
+        panel.contentView = hosting
+        panel.alphaValue = 0
+        panel.orderOut(nil)
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.relayout(state: state, animated: false)
+            }
+        }
+    }
+
+    func teardownObservers() {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        removeMouseMonitor()
+    }
+
+    func sync(state: HudState) {
+        if state.shouldShowHud {
+            show(state: state)
+        } else {
+            hide()
+        }
+    }
+
+    func relayout(state: HudState, animated: Bool) {
+        guard visible || state.shouldShowHud else { return }
+        let screen = NotchLayout.activeScreen()
+        let hasNotch = NotchLayout.hasHardwareNotch(screen)
+        let inset = hasNotch ? NotchLayout.notchInset(for: screen) : 0
+        if chrome.hasNotch != hasNotch {
+            chrome.hasNotch = hasNotch
+        }
+        if chrome.notchInset != inset {
+            chrome.notchInset = inset
+        }
+        let size = NotchLayout.hudSize(for: state)
+        let frame = NotchLayout.panelFrame(size: size, screen: screen, hasNotch: hasNotch)
+        lastScreenFrame = screen.frame
+        guard lastPanelFrame != frame else { return }
+        lastPanelFrame = frame
+        if animated {
+            panel.animator().setFrame(frame, display: true)
+        } else {
+            panel.setFrame(frame, display: true)
+        }
+        hosting.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    private func show(state: HudState) {
+        fadeWork?.cancel()
+        fadeWork = nil
+        hiding = false
+        relayout(state: state, animated: visible)
+        installMouseMonitor(state: state)
+        if !visible {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NotchLayout.fadeDuration
+                panel.animator().alphaValue = 1
+            }
+            visible = true
+        } else if panel.alphaValue < 1 {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NotchLayout.fadeDuration
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func hide() {
+        guard visible else { return }
+        if hiding { return }
+        hiding = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NotchLayout.fadeDuration
+            panel.animator().alphaValue = 0
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.panel.orderOut(nil)
+            self.visible = false
+            self.hiding = false
+            self.fadeWork = nil
+            self.removeMouseMonitor()
+        }
+        fadeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NotchLayout.fadeDuration, execute: work)
+    }
+
+    func shutdown() {
+        fadeWork?.cancel()
+        fadeWork = nil
+        hiding = false
+        teardownObservers()
+        panel.orderOut(nil)
+        visible = false
+    }
+
+    private func installMouseMonitor(state: HudState) {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+            Task { @MainActor in
+                self?.followMouseIfNeeded(state: state)
+            }
+        }
+    }
+
+    private func removeMouseMonitor() {
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+    }
+
+    private func followMouseIfNeeded(state: HudState) {
+        guard visible, !hiding else { return }
+        let screen = NotchLayout.activeScreen()
+        if lastScreenFrame == screen.frame { return }
+        relayout(state: state, animated: false)
+    }
+}

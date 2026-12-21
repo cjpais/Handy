@@ -45,3 +45,6 @@ result
 
 # Python bytecode (scripts/)
 __pycache__/
+
+# SwiftPM native macOS HUD build artifacts
+macos-ui/.build/
