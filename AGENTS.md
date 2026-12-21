@@ -10,7 +10,7 @@ Guidance for AI coding assistants working in this repository (`dadg-tech/Handy`,
 # Full verification (plist lint, rustfmt, clippy, cargo test, swift test)
 ./scripts/check.sh
 
-# Build signed app bundle (ad-hoc by default; set HANDY_SIGN_IDENTITY for persistent TCC)
+# Build signed app bundle (prefers Apple Development / Handy Local Dev; falls back to ad-hoc)
 ./scripts/build-macos.sh debug
 open backend/target/debug/Handy.app
 
@@ -95,7 +95,7 @@ Handy is a **macOS 15+ native dictation and voice-assistant app** composed of tw
 
 ## Signing & TCC Notes
 
-- `./scripts/build-macos.sh` signs `handy-engine` first, then `Handy.app` (inside-out, never `--deep`), with `--options runtime --entitlements backend/Entitlements.plist`.
+- `./scripts/build-macos.sh` signs `handy-engine` first, then `Handy.app` (inside-out, never `--deep`), with `--options runtime --entitlements backend/Entitlements.plist`. When `HANDY_SIGN_IDENTITY` is unset, it prefers an installed `Apple Development:` certificate (falling back to `Handy Local Dev`, then ad-hoc `-`).
 - `./scripts/install-local.sh` prefers an installed `Apple Development:` certificate (falling back to `Handy Local Dev`) so macOS Microphone and Accessibility TCC grants survive rebuilds.
 - Always open the signed `.app` bundle rather than executing bare binaries directly, and never kill running `mcp-stdio` bridge processes during reinstalls.
 - Audio device settings (`selected_microphone`, `clamshell_microphone`, `selected_output_device`) persist device **names** (or `null` for Default), matching `AudioRecordingManager::resolve_microphone_device` and `audio_feedback::play_audio_file`.
