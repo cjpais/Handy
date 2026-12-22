@@ -206,9 +206,11 @@ fn try_send_key_combo_linux(paste_method: &PasteMethod) -> bool {
 /// Returns `Ok(true)` if a native tool handled it, `Ok(false)` to fall back to enigo.
 #[cfg(target_os = "linux")]
 fn try_direct_typing_linux(text: &str, preferred_tool: TypingTool) -> Result<bool, String> {
-    // If user specified a tool, try only that one
+    // A tool the user picked is tried first. If it fails (wtype exits non-zero when
+    // the compositor lacks zwp_virtual_keyboard_v1), fall through to the Auto chain
+    // instead of leaving direct typing dead (#2006).
     if preferred_tool != TypingTool::Auto {
-        return match preferred_tool {
+        let explicit = (|| match preferred_tool {
             TypingTool::Wtype if is_wtype_available() => {
                 info!("Using user-specified wtype");
                 type_text_via_wtype(text)?;
@@ -238,7 +240,15 @@ fn try_direct_typing_linux(text: &str, preferred_tool: TypingTool) -> Result<boo
                 "Typing tool {:?} is not available on this system",
                 preferred_tool
             )),
-        };
+        })();
+        match explicit {
+            Ok(handled) => return Ok(handled),
+            Err(e) => log::warn!(
+                "Typing tool {:?} failed ({}), trying Auto",
+                preferred_tool,
+                e
+            ),
+        }
     }
 
     // Auto mode - existing fallback chain
@@ -285,15 +295,35 @@ fn try_direct_typing_linux(text: &str, preferred_tool: TypingTool) -> Result<boo
     Ok(false)
 }
 
+/// Whether `tool` can work in this session, mirroring what the Auto chain allows:
+/// wtype needs a Wayland compositor with zwp_virtual_keyboard_v1 (not KWin or
+/// Mutter), kwtype needs KDE Wayland. The inputs are the session facts from
+/// `utils`, so this stays pure.
+#[cfg(target_os = "linux")]
+fn tool_supported_in_session(
+    tool: TypingTool,
+    wayland: bool,
+    kde_wayland: bool,
+    gnome_wayland: bool,
+) -> bool {
+    match tool {
+        TypingTool::Wtype => wayland && !kde_wayland && !gnome_wayland,
+        TypingTool::Kwtype => kde_wayland,
+        _ => true,
+    }
+}
+
 /// Returns the list of available typing tools on this system.
 /// Always includes "auto" as the first entry.
 #[cfg(target_os = "linux")]
 pub fn get_available_typing_tools() -> Vec<String> {
+    let supported =
+        |tool| tool_supported_in_session(tool, is_wayland(), is_kde_wayland(), is_gnome_wayland());
     let mut tools = vec!["auto".to_string()];
-    if is_wtype_available() {
+    if supported(TypingTool::Wtype) && is_wtype_available() {
         tools.push("wtype".to_string());
     }
-    if is_kwtype_available() {
+    if supported(TypingTool::Kwtype) && is_kwtype_available() {
         tools.push("kwtype".to_string());
     }
     if is_dotool_available() {
@@ -1025,6 +1055,60 @@ fn paste_as_configured(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    // (wayland, kde_wayland, gnome_wayland), as `utils` would report them.
+    #[cfg(target_os = "linux")]
+    const X11: (bool, bool, bool) = (false, false, false);
+    #[cfg(target_os = "linux")]
+    const GNOME_WAYLAND: (bool, bool, bool) = (true, false, true);
+    #[cfg(target_os = "linux")]
+    const KDE_WAYLAND: (bool, bool, bool) = (true, true, false);
+    #[cfg(target_os = "linux")]
+    const WLROOTS_WAYLAND: (bool, bool, bool) = (true, false, false);
+
+    #[cfg(target_os = "linux")]
+    fn supported(tool: TypingTool, (w, k, g): (bool, bool, bool)) -> bool {
+        tool_supported_in_session(tool, w, k, g)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wtype_is_hidden_where_the_compositor_lacks_virtual_keyboard() {
+        assert!(!supported(TypingTool::Wtype, GNOME_WAYLAND));
+        assert!(!supported(TypingTool::Wtype, KDE_WAYLAND));
+        assert!(!supported(TypingTool::Wtype, X11));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wtype_stays_on_wlroots_and_unknown_wayland_desktops() {
+        // Unknown desktops are wlroots-shaped here: Wayland, neither KDE nor GNOME.
+        assert!(supported(TypingTool::Wtype, WLROOTS_WAYLAND));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kwtype_is_only_for_kde_wayland() {
+        assert!(supported(TypingTool::Kwtype, KDE_WAYLAND));
+        assert!(!supported(TypingTool::Kwtype, GNOME_WAYLAND));
+        assert!(!supported(TypingTool::Kwtype, WLROOTS_WAYLAND));
+        assert!(!supported(TypingTool::Kwtype, X11));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn other_tools_and_auto_are_never_filtered() {
+        for session in [X11, GNOME_WAYLAND, KDE_WAYLAND, WLROOTS_WAYLAND] {
+            for tool in [
+                TypingTool::Auto,
+                TypingTool::Dotool,
+                TypingTool::Ydotool,
+                TypingTool::Xdotool,
+            ] {
+                assert!(supported(tool, session), "{tool:?} in {session:?}");
+            }
+        }
+    }
 
     #[cfg(target_os = "linux")]
     const YDOTOOL_0_1_8_HELP: &str = r#"
