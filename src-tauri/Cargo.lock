@@ -6373,7 +6373,7 @@ dependencies = [
 [[package]]
 name = "tao"
 version = "0.35.3"
-source = "git+https://github.com/cjpais/tao?rev=c3bee28c1d446d95f08c95c3b6f8d4bde052b876#c3bee28c1d446d95f08c95c3b6f8d4bde052b876"
+source = "git+https://github.com/cjpais/tao?rev=0d64c7bd716b7b24e092353c7839a728118927cc#0d64c7bd716b7b24e092353c7839a728118927cc"
 dependencies = [
  "bitflags 2.11.0",
  "block2",
@@ -6412,7 +6412,7 @@ dependencies = [
 [[package]]
 name = "tao-macros"
 version = "0.1.3"
-source = "git+https://github.com/cjpais/tao?rev=c3bee28c1d446d95f08c95c3b6f8d4bde052b876#c3bee28c1d446d95f08c95c3b6f8d4bde052b876"
+source = "git+https://github.com/cjpais/tao?rev=0d64c7bd716b7b24e092353c7839a728118927cc#0d64c7bd716b7b24e092353c7839a728118927cc"
 dependencies = [
  "proc-macro2",
  "quote",
