@@ -471,6 +471,9 @@ jobs:
           # linuxdeploy passes this to appimagetool, which writes it as
           # X-AppImage-Version for desktop integration tools such as Gear Lever.
           LINUXDEPLOY_OUTPUT_VERSION: ${{ contains(inputs.platform, 'ubuntu') && steps.get-version.outputs.version || '' }}
+          # Embedded in the AppImage before Tauri signs it, so AppImageUpdate, Gear
+          # Lever, etc. can find the .zsync published with the latest release.
+          LDAI_UPDATE_INFORMATION: ${{ contains(inputs.platform, 'ubuntu') && format('gh-releases-zsync|{0}|{1}|latest|Handy_*_{2}.AppImage.zsync', github.repository_owner, github.event.repository.name, contains(inputs.platform, 'arm') && 'aarch64' || 'amd64') || '' }}
         with:
           tagName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseName: ${{ inputs.release-id && format('v{0}', steps.get-version.outputs.version) || '' }}
@@ -511,6 +514,45 @@ jobs:
               exit 1
             fi
           )
+
+      # Runs after the build because the .zsync must describe the final AppImage.
+      # tauri-action doesn't know about .zsync files, so upload it separately.
+      - name: Generate AppImage zsync file
+        if: contains(inputs.platform, 'ubuntu') && contains(inputs.build-args, 'appimage')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ inputs.release-id }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y zsync
+          cd "src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage"
+          APPIMAGE="$(find . -maxdepth 1 -name '*.AppImage' -printf '%f\n' -quit)"
+          ZSYNC="${APPIMAGE}.zsync"
+
+          # The embedded pattern must match the published name, or updaters will
+          # never find the file.
+          UPDATE_INFO="$("./$APPIMAGE" --appimage-updateinformation)"
+          PATTERN="${UPDATE_INFO##*|}"
+          if [[ "$UPDATE_INFO" != gh-releases-zsync\|* || "$ZSYNC" != $PATTERN ]]; then
+            echo "ERROR: AppImage update information '$UPDATE_INFO' does not match '$ZSYNC'" >&2
+            exit 1
+          fi
+
+          # A relative URL resolves to the AppImage in the same release.
+          zsyncmake -u "$APPIMAGE" -o "$ZSYNC" "$APPIMAGE"
+
+          if [ -n "$RELEASE_ID" ]; then
+            # Replace any asset left by an earlier attempt, as tauri-action does.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+              --jq ".[] | select(.name == \"$ZSYNC\") | .id" |
+              while read -r id; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+              done
+            gh api -X POST -H "Content-Type: application/x-zsync" --input "$ZSYNC" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$ZSYNC" \
+              --jq .browser_download_url
+          fi
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')
@@ -724,6 +766,7 @@ jobs:
           path: |
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
+            src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage.zsync
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/handy-rpm.asc
           retention-days: 30
