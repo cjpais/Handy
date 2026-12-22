@@ -216,7 +216,24 @@ Without these tools, Handy falls back to enigo which may have limited compatibil
 - The recording overlay is disabled by default on Linux (`Overlay Position: None`) because certain compositors treat it as the active window. When the overlay is visible it can steal focus, which prevents Handy from pasting back into the application that triggered transcription. If you enable the overlay anyway, be aware that clipboard-based pasting might fail or end up in the wrong window.
 - Handy picks the WebKit renderer on Linux from the linked WebKitGTK version: 2.54 and newer keep the compositor on shared memory (`WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`), older releases disable DMA-BUF rendering (`WEBKIT_DISABLE_DMABUF_RENDERER=1`). Explicit values for either variable are preserved. For rendering workarounds, see [Troubleshooting → Configure the WebKit renderer](#3-configure-the-webkit-renderer).
 - If Handy fails to start reliably on Linux, see [Troubleshooting → Linux Startup Crashes or Instability](#linux-startup-crashes-or-instability).
-- **Global keyboard shortcuts (Wayland):** On Wayland, system-level shortcuts must be configured through your desktop environment or window manager. Use the [CLI flags](#cli-parameters) as the command for your custom shortcut.
+- **Global keyboard shortcuts (Wayland):** On Wayland, use either the Handy Keys implementation or a shortcut from your desktop environment or window manager.
+
+  **Handy Keys (supports Hold / push-to-talk):** Handy Keys reads keyboards from `/dev/input` directly, so it works in any Wayland compositor. It needs read access to `/dev/input/event*` and write access to `/dev/uinput`, which it uses to keep the shortcut from also reaching the focused app. Without this access, Handy goes back to the default implementation.
+  1. Give your user access, for example with this udev rule (from the [handy-keys documentation](https://docs.rs/handy-keys/latest/handy_keys/#linux)):
+
+     ```bash
+     sudo tee /etc/udev/rules.d/70-handy-input.rules > /dev/null << 'EOF'
+     KERNEL=="uinput", TAG+="uaccess"
+     SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"
+     EOF
+     sudo udevadm control --reload && sudo udevadm trigger
+     ```
+
+  2. Press `Ctrl+Shift+D` to show **Debug**, and set **Keyboard Implementation** to **Handy Keys**.
+
+  Note that with this access, any program you run can read your keyboard input.
+
+  **Desktop environment or window manager shortcut:** Use the [CLI flags](#cli-parameters) as the command for your custom shortcut. A shortcut that runs `handy --toggle-transcription` toggles recording on and off; Hold mode is not available this way. If your compositor repeats a binding while the key is held, turn repeat off for it.
 
   **GNOME:**
   1. Open **Settings > Keyboard > Keyboard Shortcuts > Custom Shortcuts**
@@ -246,6 +263,16 @@ Without these tools, Handy falls back to enigo which may have limited compatibil
 
   ```ini
   bind = $mainMod, O, exec, handy --toggle-transcription
+  ```
+
+  **niri:**
+
+  Add to your config file (`~/.config/niri/config.kdl`):
+
+  ```kdl
+  binds {
+      Mod+O repeat=false { spawn "handy" "--toggle-transcription"; }
+  }
   ```
 
 - You can also trigger Handy externally via Unix signals or the CLI flags, which lets Wayland window managers or other hotkey daemons keep ownership of keybindings:
