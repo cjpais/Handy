@@ -175,6 +175,11 @@ const PostProcessingSettingsApiComponent: React.FC = () => {
               />
             </ResetButton>
           </div>
+          {state.isCustomProvider && !state.model.trim() && (
+            <Alert variant="warning" className="mt-2">
+              {t("settings.postProcessing.api.model.descriptionCustom")}
+            </Alert>
+          )}
         </SettingContainer>
       )}
     </>
