@@ -23,10 +23,10 @@ export const isDense = (langs: string[]) =>
 /** The grade, speed and size columns: the same grid in heads and rows. */
 export const columnsClass = (langs: string[]) =>
   gradeMode(langs) === "overall"
-    ? "grid-cols-[44px_40px_52px] gap-x-[6px]"
+    ? "grid-cols-[44px_42px_52px] gap-x-[6px]"
     : isDense(langs)
-      ? "grid-cols-[repeat(var(--n),26px)_36px_50px] gap-x-[3px]"
-      : "grid-cols-[repeat(var(--n),32px)_40px_52px] gap-x-[6px]";
+      ? "grid-cols-[repeat(var(--n),26px)_42px_50px] gap-x-[3px]"
+      : "grid-cols-[repeat(var(--n),32px)_42px_52px] gap-x-[6px]";
 
 export const columnsStyle = (langs: string[]) =>
   ({ "--n": langs.length }) as React.CSSProperties;
@@ -64,12 +64,25 @@ export const Codes: React.FC<{ langs: string[]; vt?: VtName }> = ({
           </span>
         ))
       ) : (
-        <span className={CODE_CLASS} title={t("modelTable.accuracy")}>
+        <span
+          className={`max-w-full truncate ${CODE_CLASS}`}
+          title={t("modelTable.accuracy")}
+        >
           {t("modelTable.allLanguages")}
         </span>
       )}
-      <span className={CODE_CLASS}>{t("modelTable.speed")}</span>
-      <span className={CODE_CLASS}>{t("modelTable.size")}</span>
+      <span
+        className={`max-w-full truncate ${CODE_CLASS}`}
+        title={t("modelTable.speed")}
+      >
+        {t("modelTable.speed")}
+      </span>
+      <span
+        className={`max-w-full truncate ${CODE_CLASS}`}
+        title={t("modelTable.size")}
+      >
+        {t("modelTable.size")}
+      </span>
     </span>
   );
 };
