@@ -203,6 +203,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           progress={progress}
           onBack={back}
           onContinue={next}
+          onSkip={next}
         />
       );
     case "model":

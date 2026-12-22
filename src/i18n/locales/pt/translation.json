@@ -73,8 +73,10 @@
         "requestFailed": "Erro ao solicitar permissão. Por favor, tente novamente."
       },
       "titleMac": "Duas permissões e pronto",
+      "titleDone": "Tudo pronto",
       "titleWindows": "Uma permissão e pronto",
       "subtitleMac": "O macOS pergunta antes de qualquer app poder ouvir ou digitar.",
+      "subtitleDone": "O Handy pode ouvir você e digitar por você.",
       "subtitleWindows": "O Windows pergunta antes de qualquer app poder ouvir.",
       "allow": "Permitir",
       "openSettings": "Abrir ajustes",
@@ -85,7 +87,34 @@
       "hintBoth": "Permita as duas para continuar",
       "hintMicrophone": "Permita o microfone para continuar",
       "welcomeBack": "Bem-vindo de volta. Retomando de onde você parou.",
-      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá."
+      "relaunch": "O atalho não responde depois disso? <relaunch>Reinicie o Handy</relaunch> e você volta direto para cá.",
+      "autoPaste": {
+        "name": "Atalho e colagem automática",
+        "setUp": "Configurar",
+        "follow": "Siga estes passos em Ajustes do Sistema:",
+        "steps": {
+          "add": "Clique em <key>+</key> abaixo da lista e escolha <b>Handy</b>",
+          "override": "Escolha <key>Ignorar Proteções do Sistema</key>, não “Escolher Apps”",
+          "confirm": "Clique em <key>OK</key> nos cinco avisos, depois em <key>Permitir</key> e digite sua senha"
+        },
+        "reassure": "Os avisos assustam, mas o macOS mostra os mesmos para todo app que pode digitar por você. O Handy usa isso para o seu atalho e para colar suas palavras.",
+        "showSettings": "Mostrar Ajustes do Sistema",
+        "limited": {
+          "status": "Falta uma mudança",
+          "why": "O Handy só pode controlar alguns apps, então seu atalho ainda não vai funcionar.",
+          "remove": "Selecione <b>Handy</b> em Ajustes do Sistema e clique em <key>−</key>",
+          "addAgain": "Clique em <key>+</key> e escolha <b>Handy</b> novamente",
+          "override": "Desta vez, escolha <key>Ignorar Proteções do Sistema</key>"
+        },
+        "skip": "Pular, eu mesmo colo",
+        "skipDialog": {
+          "title": "Pular a colagem automática?",
+          "best": "O Handy funciona melhor quando pode colocar suas palavras exatamente onde você está digitando.",
+          "cost": "Sem ela, o Handy copia suas palavras e <b>você pressiona ⌘V toda vez</b>. Atalhos com Fn ou só com teclas modificadoras também não vão funcionar.",
+          "skip": "Pular por enquanto",
+          "setUp": "Configurar colagem automática"
+        }
+      }
     },
     "shell": {
       "back": "Voltar",
@@ -154,6 +183,8 @@
       "title": "Fale em qualquer app, com um único atalho",
       "hold": "<0>Clique onde você digitaria.</0> <1>Mantenha o atalho pressionado e fale.</1> <2>Solte, e suas palavras aparecem.</2>",
       "tap": "<0>Clique onde você digitaria.</0> <1>Toque no atalho e fale.</1> <2>Toque de novo, e suas palavras aparecem.</2>",
+      "holdCopy": "<0>Clique onde você digitaria.</0> <1>Mantenha o atalho pressionado e fale.</1> <2>Solte e pressione ⌘V.</2>",
+      "tapCopy": "<0>Clique onde você digitaria.</0> <1>Toque no atalho e fale.</1> <2>Toque de novo e pressione ⌘V.</2>",
       "apps": {
         "messages": "Mensagens",
         "notes": "Notas"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Agora, o jeito sem as mãos.",
       "doneTap": "Toca aqui! Isso foi tocar.",
       "doneTapNext": "Agora tente segurá-las enquanto fala.",
+      "copied": "Copiado. Agora pressione <keys/>",
+      "copiedSub": "O Handy copia suas palavras até a colagem automática ser configurada.",
       "giveFive": "Mandou bem! Toca aqui",
       "highFive": "Toca aqui",
       "slowLine": "{{name}} levou {{wait}} neste computador. <faster>Experimente um modelo mais rápido</faster>",
@@ -200,6 +233,7 @@
       "title": "Tudo pronto",
       "subMac": "O Handy agora está na barra de menus. Mantenha pressionado ou toque em <keys/> em qualquer app para falar.",
       "subTray": "O Handy agora está na bandeja do sistema. Mantenha pressionado ou toque em <keys/> em qualquer app para falar.",
+      "subCopy": "Mantenha pressionado ou toque em <keys/> em qualquer app para falar e depois pressione ⌘V para colar.",
       "hint": "Você pode alterar isso depois nos Ajustes",
       "highFiveLabel": "Toca aqui",
       "atLogin": "Abrir o Handy quando eu entrar",
@@ -954,6 +988,7 @@
     "pasteFailed": "Não foi possível colar o texto no aplicativo ativo.",
     "pasteBlockedElevatedTitle": "Colagem bloqueada por app admin",
     "pasteBlockedElevated": "O aplicativo ativo está sendo executado como administrador, então o Handy não consegue colar nele. Você pode copiar a transcrição do Histórico.",
+    "copiedToClipboardTitle": "Copiado. Cole com ⌘V",
     "postProcessFailedTitle": "Colado sem pós-processamento",
     "postProcessFailed": "O pós-processamento não terminou, então a transcrição foi colada como está.",
     "filePostProcessFailedTitle": "Transcrito sem pós-processamento",
@@ -996,5 +1031,11 @@
     "learnMore": "Como resolver isso",
     "recorderBlocked": "Não é possível gravar atalhos agora — o Secure Input do macOS está bloqueando os eventos de tecla. Resolva primeiro o aviso do Secure Input.",
     "dismiss": "Dispensar"
+  },
+  "autoPasteBanner": {
+    "title": "Termine de configurar a colagem automática",
+    "copies": "Por enquanto, o Handy copia suas palavras e você pressiona ⌘V.",
+    "deadShortcut": "Seu atalho não vai funcionar até lá. Ou mude para um com uma tecla comum, como Option+Space.",
+    "finish": "Concluir"
   }
 }

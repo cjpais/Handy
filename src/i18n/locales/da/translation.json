@@ -73,8 +73,10 @@
         "requestFailed": "Kunne ikke anmode om tilladelse. Prøv igen."
       },
       "titleMac": "To tilladelser, så er du klar",
+      "titleDone": "Så er du klar",
       "titleWindows": "Én tilladelse, så er du klar",
       "subtitleMac": "macOS spørger, før en app må lytte eller skrive.",
+      "subtitleDone": "Handy kan høre dig og skrive for dig.",
       "subtitleWindows": "Windows spørger, før en app må lytte.",
       "allow": "Tillad",
       "openSettings": "Åbn indstillinger",
@@ -85,7 +87,34 @@
       "hintBoth": "Tillad begge for at fortsætte",
       "hintMicrophone": "Tillad mikrofonen for at fortsætte",
       "welcomeBack": "Velkommen tilbage. Vi fortsætter, hvor du slap.",
-      "relaunch": "Reagerer genvejen ikke efter dette? <relaunch>Genstart Handy</relaunch>, så lander du lige her igen."
+      "relaunch": "Reagerer genvejen ikke efter dette? <relaunch>Genstart Handy</relaunch>, så lander du lige her igen.",
+      "autoPaste": {
+        "name": "Genvej og automatisk indsættelse",
+        "setUp": "Konfigurer",
+        "follow": "Følg disse trin i Systemindstillinger:",
+        "steps": {
+          "add": "Klik på <key>+</key> under listen, og vælg <b>Handy</b>",
+          "override": "Vælg <key>Tilsidesæt systembeskyttelser</key>, ikke Vælg apps",
+          "confirm": "Tryk på <key>OK</key> ved alle fem advarsler og derefter <key>Tillad</key>, og indtast din adgangskode"
+        },
+        "reassure": "Advarslerne ser skræmmende ud, men macOS viser de samme for alle apps, der kan skrive for dig. Handy bruger det til din genvej og til at indsætte dine ord.",
+        "showSettings": "Vis Systemindstillinger",
+        "limited": {
+          "status": "Kræver én ændring",
+          "why": "Handy kan kun styre nogle apps, så din genvej virker ikke endnu.",
+          "remove": "Vælg <b>Handy</b> i Systemindstillinger, og klik på <key>−</key>",
+          "addAgain": "Klik på <key>+</key>, og vælg <b>Handy</b> igen",
+          "override": "Vælg denne gang <key>Tilsidesæt systembeskyttelser</key>"
+        },
+        "skip": "Spring over, jeg indsætter selv",
+        "skipDialog": {
+          "title": "Spring automatisk indsættelse over?",
+          "best": "Handy fungerer bedst, når den kan sætte dine ord ind lige der, hvor du skriver.",
+          "cost": "Uden den kopierer Handy dine ord, og <b>du trykker på ⌘V hver gang</b>. Genveje med Fn eller kun med ændringstaster virker heller ikke.",
+          "skip": "Spring over for nu",
+          "setUp": "Konfigurer automatisk indsættelse"
+        }
+      }
     },
     "shell": {
       "back": "Tilbage",
@@ -154,6 +183,8 @@
       "title": "Tal i enhver app med én genvej",
       "hold": "<0>Klik dér, hvor du vil skrive.</0> <1>Hold din genvej nede, og tal.</1> <2>Slip, og dine ord dukker op.</2>",
       "tap": "<0>Klik dér, hvor du vil skrive.</0> <1>Tryk på din genvej, og tal.</1> <2>Tryk igen, og dine ord dukker op.</2>",
+      "holdCopy": "<0>Klik dér, hvor du vil skrive.</0> <1>Hold din genvej nede, og tal.</1> <2>Slip, og tryk på ⌘V.</2>",
+      "tapCopy": "<0>Klik dér, hvor du vil skrive.</0> <1>Tryk på din genvej, og tal.</1> <2>Tryk igen, og tryk derefter på ⌘V.</2>",
       "apps": {
         "messages": "Beskeder",
         "notes": "Noter"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Nu til den håndfri måde.",
       "doneTap": "Highfive! Det var at trykke.",
       "doneTapNext": "Prøv nu at holde dem nede, mens du taler.",
+      "copied": "Kopieret. Tryk nu på <keys/>",
+      "copiedSub": "Handy kopierer dine ord, indtil automatisk indsættelse er konfigureret.",
       "giveFive": "Du fik det til! Highfive",
       "highFive": "Highfive",
       "slowLine": "{{name}} brugte {{wait}} på denne computer. <faster>Prøv en hurtigere model</faster>",
@@ -200,6 +233,7 @@
       "title": "Så er du klar",
       "subMac": "Handy ligger nu i din menulinje. Hold eller tryk på <keys/> i en vilkårlig app for at tale.",
       "subTray": "Handy ligger nu i dit meddelelsesområde. Hold eller tryk på <keys/> i en vilkårlig app for at tale.",
+      "subCopy": "Hold eller tryk på <keys/> i en vilkårlig app for at tale, og tryk derefter på ⌘V for at indsætte.",
       "hint": "Du kan ændre disse senere i Indstillinger",
       "highFiveLabel": "Highfive",
       "atLogin": "Start Handy, når jeg logger ind",
@@ -954,6 +988,7 @@
     "pasteFailed": "Teksten kunne ikke indsættes i det aktive program.",
     "pasteBlockedElevatedTitle": "Kan ikke indsætte i admin-apps",
     "pasteBlockedElevated": "Det aktive program kører som administrator, så Handy kan ikke indsætte i det. Du kan kopiere transskriptionen fra Historik.",
+    "copiedToClipboardTitle": "Kopieret. Indsæt med ⌘V",
     "postProcessFailedTitle": "Indsat uden efterbehandling",
     "postProcessFailed": "Efterbehandlingen blev ikke færdig, så transskriptionen blev indsat, som den er.",
     "filePostProcessFailedTitle": "Transskriberet uden efterbehandling",
@@ -996,5 +1031,11 @@
     "learnMore": "Sådan løser du det",
     "recorderBlocked": "Genveje kan ikke optages lige nu — macOS Secure Input blokerer tastehændelser. Løs advarslen om Secure Input først.",
     "dismiss": "Afvis"
+  },
+  "autoPasteBanner": {
+    "title": "Gør konfigurationen af automatisk indsættelse færdig",
+    "copies": "Indtil videre kopierer Handy dine ord, og du trykker på ⌘V.",
+    "deadShortcut": "Din genvej virker ikke før da. Eller skift den til en med en almindelig tast, f.eks. Option+Space.",
+    "finish": "Gør færdig"
   }
 }

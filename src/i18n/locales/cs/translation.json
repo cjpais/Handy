@@ -73,8 +73,10 @@
         "requestFailed": "Nepodařilo se požádat o oprávnění. Zkuste to prosím znovu."
       },
       "titleMac": "Dvě oprávnění a máte hotovo",
+      "titleDone": "Vše je připraveno",
       "titleWindows": "Jedno oprávnění a máte hotovo",
       "subtitleMac": "macOS se zeptá, než jakákoli aplikace smí poslouchat nebo psát.",
+      "subtitleDone": "Handy vás slyší a může psát za vás.",
       "subtitleWindows": "Windows se zeptá, než jakákoli aplikace smí poslouchat.",
       "allow": "Povolit",
       "openSettings": "Otevřít nastavení",
@@ -85,7 +87,34 @@
       "hintBoth": "Pro pokračování povolte obojí",
       "hintMicrophone": "Pro pokračování povolte mikrofon",
       "welcomeBack": "Vítejte zpět. Pokračujeme tam, kde jste skončili.",
-      "relaunch": "Zkratka po tomhle nereaguje? <relaunch>Restartujte Handy</relaunch> a skončíte hned zase tady."
+      "relaunch": "Zkratka po tomhle nereaguje? <relaunch>Restartujte Handy</relaunch> a skončíte hned zase tady.",
+      "autoPaste": {
+        "name": "Zkratka a automatické vkládání",
+        "setUp": "Nastavit",
+        "follow": "Postupujte podle těchto kroků v Nastavení systému:",
+        "steps": {
+          "add": "Klikněte na <key>+</key> pod seznamem a vyberte <b>Handy</b>",
+          "override": "Zvolte <key>Obejít systémové ochrany</key>, ne Vybrat aplikace",
+          "confirm": "U všech pěti varování klikněte na <key>OK</key>, pak na <key>Povolit</key> a zadejte heslo"
+        },
+        "reassure": "Varování vypadají děsivě, ale macOS zobrazuje stejná u každé aplikace, která může psát za vás. Handy to používá pro vaši zkratku a k vkládání vašich slov.",
+        "showSettings": "Zobrazit Nastavení systému",
+        "limited": {
+          "status": "Je potřeba jedna změna",
+          "why": "Handy může ovládat jen některé aplikace, takže vaše zkratka zatím nebude fungovat.",
+          "remove": "V Nastavení systému vyberte <b>Handy</b> a klikněte na <key>−</key>",
+          "addAgain": "Klikněte na <key>+</key> a znovu vyberte <b>Handy</b>",
+          "override": "Tentokrát zvolte <key>Obejít systémové ochrany</key>"
+        },
+        "skip": "Přeskočit, vložím to ručně",
+        "skipDialog": {
+          "title": "Přeskočit automatické vkládání?",
+          "best": "Handy funguje nejlépe, když může vložit vaše slova přímo tam, kde píšete.",
+          "cost": "Bez něj Handy vaše slova zkopíruje a <b>vy pokaždé stisknete ⌘V</b>. Nebudou fungovat ani zkratky s Fn nebo jen s modifikačními klávesami.",
+          "skip": "Zatím přeskočit",
+          "setUp": "Nastavit automatické vkládání"
+        }
+      }
     },
     "shell": {
       "back": "Zpět",
@@ -154,6 +183,8 @@
       "title": "Mluvte v jakékoli aplikaci jedinou zkratkou",
       "hold": "<0>Klikněte tam, kam byste psali.</0> <1>Podržte zkratku a mluvte.</1> <2>Pusťte ji a vaše slova se objeví.</2>",
       "tap": "<0>Klikněte tam, kam byste psali.</0> <1>Klepněte na zkratku a mluvte.</1> <2>Klepněte znovu a vaše slova se objeví.</2>",
+      "holdCopy": "<0>Klikněte tam, kam byste psali.</0> <1>Podržte zkratku a mluvte.</1> <2>Pusťte ji a stiskněte ⌘V.</2>",
+      "tapCopy": "<0>Klikněte tam, kam byste psali.</0> <1>Klepněte na zkratku a mluvte.</1> <2>Klepněte znovu a stiskněte ⌘V.</2>",
       "apps": {
         "messages": "Zprávy",
         "notes": "Poznámky"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Teď to bez rukou.",
       "doneTap": "Plácnem si! Tohle bylo klepnutí.",
       "doneTapNext": "Teď to zkuste s podržením, zatímco mluvíte.",
+      "copied": "Zkopírováno. Teď stiskněte <keys/>",
+      "copiedSub": "Handy vaše slova kopíruje, dokud nenastavíte automatické vkládání.",
       "giveFive": "Povedlo se! Plácněte si",
       "highFive": "Plácnout si",
       "slowLine": "{{name}} to na tomto počítači trvalo {{wait}}. <faster>Zkuste rychlejší model</faster>",
@@ -200,6 +233,7 @@
       "title": "Hotovo",
       "subMac": "Handy je teď na řádku nabídek. Podržte nebo klepněte na <keys/> v jakékoli aplikaci a mluvte.",
       "subTray": "Handy je teď v oznamovací oblasti. Podržte nebo klepněte na <keys/> v jakékoli aplikaci a mluvte.",
+      "subCopy": "Podržte nebo klepněte na <keys/> v jakékoli aplikaci, mluvte a pak stiskněte ⌘V pro vložení.",
       "hint": "Tohle můžete později změnit v Nastavení",
       "highFiveLabel": "Plácnout si",
       "atLogin": "Spustit Handy po přihlášení",
@@ -954,6 +988,7 @@
     "pasteFailed": "Text nebylo možné vložit do aktivní aplikace.",
     "pasteBlockedElevatedTitle": "Nelze vložit do aplikace správce",
     "pasteBlockedElevated": "Aktivní aplikace běží jako správce, takže do ní Handy nemůže vkládat. Přepis můžete zkopírovat z Historie.",
+    "copiedToClipboardTitle": "Zkopírováno. Vložte pomocí ⌘V",
     "postProcessFailedTitle": "Vloženo bez následného zpracování",
     "postProcessFailed": "Následné zpracování se nedokončilo, takže byl přepis vložen beze změn.",
     "filePostProcessFailedTitle": "Přepsáno bez následného zpracování",
@@ -996,5 +1031,11 @@
     "learnMore": "Jak to vyřešit",
     "recorderBlocked": "Zkratky teď nelze nahrát — Secure Input v macOS blokuje události kláves. Nejprve vyřešte upozornění na Secure Input.",
     "dismiss": "Zavřít"
+  },
+  "autoPasteBanner": {
+    "title": "Dokončete nastavení automatického vkládání",
+    "copies": "Handy zatím vaše slova kopíruje a vy stisknete ⌘V.",
+    "deadShortcut": "Do té doby vaše zkratka nebude fungovat. Nebo ji změňte na zkratku s běžnou klávesou, například Option+Space.",
+    "finish": "Dokončit nastavení"
   }
 }

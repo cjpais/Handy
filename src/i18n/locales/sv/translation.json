@@ -73,8 +73,10 @@
         "requestFailed": "Misslyckades med att begära behörighet. Försök igen."
       },
       "titleMac": "Två behörigheter, sedan är du klar",
+      "titleDone": "Allt är klart",
       "titleWindows": "En behörighet, sedan är du klar",
       "subtitleMac": "macOS frågar innan en app får lyssna eller skriva.",
+      "subtitleDone": "Handy kan höra dig och skriva åt dig.",
       "subtitleWindows": "Windows frågar innan en app får lyssna.",
       "allow": "Tillåt",
       "openSettings": "Öppna inställningar",
@@ -85,7 +87,34 @@
       "hintBoth": "Tillåt båda för att fortsätta",
       "hintMicrophone": "Tillåt mikrofonen för att fortsätta",
       "welcomeBack": "Välkommen tillbaka. Vi fortsätter där du slutade.",
-      "relaunch": "Svarar inte genvägen efter detta? <relaunch>Starta om Handy</relaunch> så hamnar du direkt här igen."
+      "relaunch": "Svarar inte genvägen efter detta? <relaunch>Starta om Handy</relaunch> så hamnar du direkt här igen.",
+      "autoPaste": {
+        "name": "Genväg och automatisk inklistring",
+        "setUp": "Ställ in",
+        "follow": "Följ de här stegen i Systeminställningar:",
+        "steps": {
+          "add": "Klicka på <key>+</key> under listan och välj <b>Handy</b>",
+          "override": "Välj <key>Förbigå systemskydd</key>, inte ”Välj appar”",
+          "confirm": "Klicka på <key>OK</key> på alla fem varningarna, sedan på <key>Tillåt</key> och ange ditt lösenord"
+        },
+        "reassure": "Varningarna ser skrämmande ut, men macOS visar samma för alla appar som kan skriva åt dig. Handy använder detta för din genväg och för att klistra in dina ord.",
+        "showSettings": "Visa Systeminställningar",
+        "limited": {
+          "status": "En ändring behövs",
+          "why": "Handy kan bara styra vissa appar, så din genväg fungerar inte än.",
+          "remove": "Markera <b>Handy</b> i Systeminställningar och klicka på <key>−</key>",
+          "addAgain": "Klicka på <key>+</key> och välj <b>Handy</b> igen",
+          "override": "Välj <key>Förbigå systemskydd</key> den här gången"
+        },
+        "skip": "Hoppa över, jag klistrar in själv",
+        "skipDialog": {
+          "title": "Hoppa över automatisk inklistring?",
+          "best": "Handy fungerar bäst när den kan sätta in dina ord precis där du skriver.",
+          "cost": "Utan det kopierar Handy dina ord och <b>du trycker på ⌘V varje gång</b>. Genvägar med Fn eller enbart specialtangenter fungerar inte heller.",
+          "skip": "Hoppa över för nu",
+          "setUp": "Ställ in automatisk inklistring"
+        }
+      }
     },
     "shell": {
       "back": "Tillbaka",
@@ -154,6 +183,8 @@
       "title": "Tala i vilken app som helst, med en enda genväg",
       "hold": "<0>Klicka där du vill skriva.</0> <1>Håll in genvägen och tala.</1> <2>Släpp, så dyker orden upp.</2>",
       "tap": "<0>Klicka där du vill skriva.</0> <1>Tryck på genvägen och tala.</1> <2>Tryck igen, så dyker orden upp.</2>",
+      "holdCopy": "<0>Klicka där du vill skriva.</0> <1>Håll in genvägen och tala.</1> <2>Släpp och tryck sedan på ⌘V.</2>",
+      "tapCopy": "<0>Klicka där du vill skriva.</0> <1>Tryck på genvägen och tala.</1> <2>Tryck igen och tryck sedan på ⌘V.</2>",
       "apps": {
         "messages": "Meddelanden",
         "notes": "Anteckningar"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Nu till det handsfree-sättet.",
       "doneTap": "Klappa till! Så fungerar det att trycka.",
       "doneTapNext": "Prova nu att hålla in dem medan du talar.",
+      "copied": "Kopierat. Tryck nu på <keys/>",
+      "copiedSub": "Handy kopierar dina ord tills automatisk inklistring är inställd.",
       "giveFive": "Du klarade det! Ge mig en femma",
       "highFive": "Femman",
       "slowLine": "{{name}} tog {{wait}} på den här datorn. <faster>Prova en snabbare modell</faster>",
@@ -200,6 +233,7 @@
       "title": "Nu är allt klart",
       "subMac": "Handy finns nu i menyraden. Håll in eller tryck på <keys/> i valfri app för att tala.",
       "subTray": "Handy finns nu i systemfältet. Håll in eller tryck på <keys/> i valfri app för att tala.",
+      "subCopy": "Håll in eller tryck på <keys/> i valfri app för att tala och tryck sedan på ⌘V för att klistra in.",
       "hint": "Du kan ändra detta senare i Inställningar",
       "highFiveLabel": "Femman",
       "atLogin": "Starta Handy när jag loggar in",
@@ -954,6 +988,7 @@
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
     "pasteBlockedElevatedTitle": "Kan inte klistra in i admin-appar",
     "pasteBlockedElevated": "Det aktiva programmet körs som administratör, så Handy kan inte klistra in i det. Du kan kopiera transkriptionen från Historik.",
+    "copiedToClipboardTitle": "Kopierat. Klistra in med ⌘V",
     "postProcessFailedTitle": "Inklistrat utan efterbearbetning",
     "postProcessFailed": "Efterbearbetningen slutfördes inte, så transkriptionen klistrades in som den är.",
     "filePostProcessFailedTitle": "Transkriberat utan efterbearbetning",
@@ -996,5 +1031,11 @@
     "learnMore": "Så här löser du det",
     "recorderBlocked": "Det går inte att spela in kortkommandon just nu — macOS Secure Input blockerar tangenthändelser. Lös varningen om Secure Input först.",
     "dismiss": "Avfärda"
+  },
+  "autoPasteBanner": {
+    "title": "Slutför inställningen av automatisk inklistring",
+    "copies": "Tills vidare kopierar Handy dina ord och du trycker på ⌘V.",
+    "deadShortcut": "Din genväg fungerar inte förrän dess. Eller byt till en med en vanlig tangent, som Option+Space.",
+    "finish": "Slutför"
   }
 }

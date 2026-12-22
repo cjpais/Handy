@@ -73,8 +73,10 @@
         "requestFailed": "No s'ha pogut sol·licitar el permís. Torneu-ho a provar."
       },
       "titleMac": "Dos permisos i ja està",
+      "titleDone": "Ja ho teniu tot a punt",
       "titleWindows": "Un permís i ja està",
       "subtitleMac": "El macOS pregunta abans que qualsevol aplicació pugui escoltar o escriure.",
+      "subtitleDone": "El Handy us pot sentir i escriure per vosaltres.",
       "subtitleWindows": "El Windows pregunta abans que qualsevol aplicació pugui escoltar.",
       "allow": "Permet",
       "openSettings": "Obre la configuració",
@@ -85,7 +87,34 @@
       "hintBoth": "Permeteu-los tots dos per continuar",
       "hintMicrophone": "Permeteu el micròfon per continuar",
       "welcomeBack": "Us donem la benvinguda de nou. Continuem on ho havíeu deixat.",
-      "relaunch": "La drecera no respon després d'això? <relaunch>Reinicieu el Handy</relaunch> i tornareu a aparèixer just aquí."
+      "relaunch": "La drecera no respon després d'això? <relaunch>Reinicieu el Handy</relaunch> i tornareu a aparèixer just aquí.",
+      "autoPaste": {
+        "name": "Drecera i enganxament automàtic",
+        "setUp": "Configura",
+        "follow": "Seguiu aquests passos a Configuració del Sistema:",
+        "steps": {
+          "add": "Feu clic a <key>+</key> sota la llista i trieu <b>Handy</b>",
+          "override": "Trieu <key>Ignora les proteccions del sistema</key>, no «Selecciona apps»",
+          "confirm": "Premeu <key>D’acord</key> als cinc avisos, després <key>Permet</key> i introduïu la contrasenya"
+        },
+        "reassure": "Els avisos espanten, però macOS mostra els mateixos per a cada app que pot escriure per vosaltres. El Handy ho fa servir per a la drecera i per enganxar les vostres paraules.",
+        "showSettings": "Mostra Configuració del Sistema",
+        "limited": {
+          "status": "Cal un canvi",
+          "why": "El Handy només pot controlar algunes apps, de manera que la drecera encara no funcionarà.",
+          "remove": "Seleccioneu <b>Handy</b> a Configuració del Sistema i feu clic a <key>−</key>",
+          "addAgain": "Feu clic a <key>+</key> i torneu a triar <b>Handy</b>",
+          "override": "Aquesta vegada, trieu <key>Ignora les proteccions del sistema</key>"
+        },
+        "skip": "Omet-ho, ja ho enganxaré jo",
+        "skipDialog": {
+          "title": "Voleu ometre l'enganxament automàtic?",
+          "best": "El Handy funciona millor quan pot posar les paraules just on esteu escrivint.",
+          "cost": "Sense això, el Handy copia les paraules i <b>heu de prémer ⌘V cada vegada</b>. Les dreceres amb Fn o només amb tecles modificadores tampoc no funcionaran.",
+          "skip": "Omet-ho per ara",
+          "setUp": "Configura l'enganxament automàtic"
+        }
+      }
     },
     "shell": {
       "back": "Enrere",
@@ -154,6 +183,8 @@
       "title": "Parleu a qualsevol aplicació, amb una sola drecera",
       "hold": "<0>Feu clic on voldríeu escriure.</0> <1>Manteniu premuda la drecera i parleu.</1> <2>Deixeu-la anar i les paraules apareixeran.</2>",
       "tap": "<0>Feu clic on voldríeu escriure.</0> <1>Premeu la drecera i parleu.</1> <2>Torneu-la a prémer i les paraules apareixeran.</2>",
+      "holdCopy": "<0>Feu clic on voldríeu escriure.</0> <1>Manteniu premuda la drecera i parleu.</1> <2>Deixeu-la anar i premeu ⌘V.</2>",
+      "tapCopy": "<0>Feu clic on voldríeu escriure.</0> <1>Premeu la drecera i parleu.</1> <2>Torneu-la a prémer i després premeu ⌘V.</2>",
       "apps": {
         "messages": "Missatges",
         "notes": "Notes"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Ara, la manera sense mans.",
       "doneTap": "Xoqueu-la! Això era prémer una vegada.",
       "doneTapNext": "Ara proveu de mantenir-les premudes mentre parleu.",
+      "copied": "Copiat. Ara premeu <keys/>",
+      "copiedSub": "El Handy copia les paraules fins que configureu l'enganxament automàtic.",
       "giveFive": "Ho heu aconseguit! Xoqueu-la",
       "highFive": "Xoqueu-la",
       "slowLine": "{{name}} ha trigat {{wait}} en aquest ordinador. <faster>Proveu un model més ràpid</faster>",
@@ -200,6 +233,7 @@
       "title": "Tot a punt",
       "subMac": "El Handy ja és a la barra de menús. Manteniu premut o premeu <keys/> a qualsevol aplicació per parlar.",
       "subTray": "El Handy ja és a la safata del sistema. Manteniu premut o premeu <keys/> a qualsevol aplicació per parlar.",
+      "subCopy": "Manteniu premut o premeu <keys/> a qualsevol aplicació per parlar i després premeu ⌘V per enganxar.",
       "hint": "Podeu canviar-ho més tard a la configuració",
       "highFiveLabel": "Xoqueu-la",
       "atLogin": "Inicia el Handy quan entri a la sessió",
@@ -954,6 +988,7 @@
     "pasteFailed": "No s'ha pogut enganxar el text a l'aplicació activa.",
     "pasteBlockedElevatedTitle": "No es pot enganxar en apps admin",
     "pasteBlockedElevated": "L'aplicació activa s'executa com a administrador, així que Handy no hi pot enganxar. Pots copiar la transcripció des d'Historial.",
+    "copiedToClipboardTitle": "Copiat. Premeu ⌘V per enganxar",
     "postProcessFailedTitle": "Enganxat sense postprocessament",
     "postProcessFailed": "El postprocessament no ha acabat, així que la transcripció s'ha enganxat tal qual.",
     "filePostProcessFailedTitle": "Transcrit sense postprocessament",
@@ -996,5 +1031,11 @@
     "learnMore": "Com es resol",
     "recorderBlocked": "Ara no se'n poden enregistrar dreceres: l'entrada segura del macOS bloca els esdeveniments de tecla. Resol primer l'avís d'entrada segura.",
     "dismiss": "Descarta"
+  },
+  "autoPasteBanner": {
+    "title": "Acabeu de configurar l'enganxament automàtic",
+    "copies": "De moment, el Handy copia les paraules i vosaltres premeu ⌘V.",
+    "deadShortcut": "La drecera no funcionarà fins que ho feu. O canvieu-la per una amb una tecla normal, com Option+Space.",
+    "finish": "Acaba la configuració"
   }
 }

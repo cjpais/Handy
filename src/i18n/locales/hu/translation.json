@@ -73,8 +73,10 @@
         "requestFailed": "Az engedély kérése sikertelen. Próbáld újra."
       },
       "titleMac": "Két engedély, és kész is vagy",
+      "titleDone": "Minden készen áll",
       "titleWindows": "Egy engedély, és kész is vagy",
       "subtitleMac": "A macOS rákérdez, mielőtt egy alkalmazás hallgathatna vagy gépelhetne.",
+      "subtitleDone": "A Handy hall téged, és tud helyetted gépelni.",
       "subtitleWindows": "A Windows rákérdez, mielőtt egy alkalmazás hallgathatna.",
       "allow": "Engedélyezés",
       "openSettings": "Beállítások megnyitása",
@@ -85,7 +87,34 @@
       "hintBoth": "A folytatáshoz engedélyezd mindkettőt",
       "hintMicrophone": "A folytatáshoz engedélyezd a mikrofont",
       "welcomeBack": "Üdv újra! Ott folytatjuk, ahol abbahagytad.",
-      "relaunch": "Ezután sem reagál a billentyűparancs? <relaunch>Indítsd újra a Handyt</relaunch>, és pontosan ide térsz vissza."
+      "relaunch": "Ezután sem reagál a billentyűparancs? <relaunch>Indítsd újra a Handyt</relaunch>, és pontosan ide térsz vissza.",
+      "autoPaste": {
+        "name": "Billentyűparancs és automatikus beillesztés",
+        "setUp": "Beállítás",
+        "follow": "Kövesd ezeket a lépéseket a Rendszerbeállításokban:",
+        "steps": {
+          "add": "Kattints a lista alatt a <key>+</key> gombra, és válaszd: <b>Handy</b>",
+          "override": "Válaszd ezt: <key>Rendszerbiztonsági funkciók felülbírálása</key>, ne ezt: „Appok kiválasztása”",
+          "confirm": "Mind az öt figyelmeztetésnél <key>OK</key>, majd <key>Engedélyezés</key> és a jelszavad"
+        },
+        "reassure": "Ijesztőek, de a macOS minden helyetted gépelő appnál ezeket mutatja. A Handy a billentyűparancsodhoz és a szavaid beillesztéséhez használja.",
+        "showSettings": "Rendszerbeállítások megjelenítése",
+        "limited": {
+          "status": "Egy módosítás kell",
+          "why": "A Handy csak néhány appot vezérelhet, ezért a billentyűparancsod még nem fog működni.",
+          "remove": "Jelöld ki a <b>Handy</b> appot a Rendszerbeállításokban, és kattints a <key>−</key> gombra",
+          "addAgain": "Kattints a <key>+</key> gombra, és válaszd újra a <b>Handy</b> appot",
+          "override": "Ezúttal válaszd ezt: <key>Rendszerbiztonsági funkciók felülbírálása</key>"
+        },
+        "skip": "Kihagyom, majd én beillesztem",
+        "skipDialog": {
+          "title": "Kihagyod az automatikus beillesztést?",
+          "best": "A Handy akkor működik a legjobban, ha a szavaidat pont oda teheti, ahol gépelsz.",
+          "cost": "Enélkül a Handy kimásolja a szavaidat, és <b>minden alkalommal neked kell megnyomnod a ⌘V-t</b>. Az Fn-t vagy csak módosítóbillentyűket használó parancsok sem fognak működni.",
+          "skip": "Kihagyás most",
+          "setUp": "Automatikus beillesztés beállítása"
+        }
+      }
     },
     "shell": {
       "back": "Vissza",
@@ -154,6 +183,8 @@
       "title": "Beszélj bármelyik alkalmazásban, egyetlen billentyűparanccsal",
       "hold": "<0>Kattints oda, ahová gépelnél.</0> <1>Tartsd lenyomva a billentyűparancsot, és beszélj.</1> <2>Engedd el, és megjelennek a szavaid.</2>",
       "tap": "<0>Kattints oda, ahová gépelnél.</0> <1>Koppints a billentyűparancsra, és beszélj.</1> <2>Koppints újra, és megjelennek a szavaid.</2>",
+      "holdCopy": "<0>Kattints oda, ahová gépelnél.</0> <1>Tartsd lenyomva a billentyűparancsot, és beszélj.</1> <2>Engedd el, majd nyomd meg a ⌘V-t.</2>",
+      "tapCopy": "<0>Kattints oda, ahová gépelnél.</0> <1>Koppints a billentyűparancsra, és beszélj.</1> <2>Koppints újra, majd nyomd meg a ⌘V-t.</2>",
       "apps": {
         "messages": "Üzenetek",
         "notes": "Jegyzetek"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Jöhet a kézmentes mód.",
       "doneTap": "Csapj bele! Ez volt a koppintás.",
       "doneTapNext": "Most próbáld nyomva tartani beszéd közben.",
+      "copied": "Kimásolva. Most nyomd meg: <keys/>",
+      "copiedSub": "A Handy kimásolja a szavaidat, amíg be nem állítod az automatikus beillesztést.",
       "giveFive": "Megy ez! Adj egy pacsit!",
       "highFive": "Pacsi!",
       "slowLine": "{{name}} ezen a számítógépen {{wait}} alatt végzett. <faster>Próbálj gyorsabb modellt</faster>",
@@ -200,6 +233,7 @@
       "title": "Minden kész",
       "subMac": "A Handy mostantól a menüsorban van. Bármelyik alkalmazásban tartsd lenyomva vagy koppints: <keys/>, és beszélj.",
       "subTray": "A Handy mostantól a tálcán van. Bármelyik alkalmazásban tartsd lenyomva vagy koppints: <keys/>, és beszélj.",
+      "subCopy": "Bármelyik alkalmazásban tartsd lenyomva vagy koppints: <keys/>, beszélj, majd illeszd be a ⌘V-vel.",
       "hint": "Ezeket később módosíthatod a Beállításokban",
       "highFiveLabel": "Pacsi",
       "atLogin": "A Handy indítása bejelentkezéskor",
@@ -954,6 +988,7 @@
     "pasteFailed": "A szöveget nem sikerült beilleszteni az aktív alkalmazásba.",
     "pasteBlockedElevatedTitle": "Rendszergazdai alkalmazásba nem lehet beilleszteni",
     "pasteBlockedElevated": "Az aktív alkalmazás rendszergazdaként fut, ezért a Handy nem tud beilleszteni bele. Az átiratot az Előzményekből másolhatod ki.",
+    "copiedToClipboardTitle": "Kimásolva. Beillesztés: ⌘V",
     "postProcessFailedTitle": "Beillesztve utófeldolgozás nélkül",
     "postProcessFailed": "Az utófeldolgozás nem fejeződött be, ezért az eredeti átirat lett beillesztve.",
     "filePostProcessFailedTitle": "Átírva utófeldolgozás nélkül",
@@ -996,5 +1031,11 @@
     "learnMore": "Megoldás",
     "recorderBlocked": "Most nem lehet billentyűparancsot rögzíteni: a macOS Biztonságos bevitele blokkolja a billentyűeseményeket. Előbb szüntesd meg a Biztonságos bevitel okozta problémát.",
     "dismiss": "Elrejtés"
+  },
+  "autoPasteBanner": {
+    "title": "Fejezd be az automatikus beillesztés beállítását",
+    "copies": "Egyelőre a Handy kimásolja a szavaidat, te pedig megnyomod a ⌘V-t.",
+    "deadShortcut": "Addig a billentyűparancsod nem fog működni. Vagy cseréld olyanra, amelyben van normál billentyű, például Option+Space.",
+    "finish": "Befejezés"
   }
 }

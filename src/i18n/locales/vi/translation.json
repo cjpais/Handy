@@ -73,8 +73,10 @@
         "requestFailed": "Không thể yêu cầu quyền. Vui lòng thử lại."
       },
       "titleMac": "Hai quyền, rồi là xong",
+      "titleDone": "Mọi thứ đã sẵn sàng",
       "titleWindows": "Một quyền, rồi là xong",
       "subtitleMac": "macOS sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe hoặc gõ.",
+      "subtitleDone": "Handy có thể nghe bạn và gõ thay bạn.",
       "subtitleWindows": "Windows sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe.",
       "allow": "Cho phép",
       "openSettings": "Mở cài đặt",
@@ -85,7 +87,34 @@
       "hintBoth": "Hãy cho phép cả hai để tiếp tục",
       "hintMicrophone": "Hãy cho phép micrô để tiếp tục",
       "welcomeBack": "Chào mừng bạn quay lại. Tiếp tục từ chỗ bạn đã dừng.",
-      "relaunch": "Phím tắt không phản hồi sau bước này? <relaunch>Khởi chạy lại Handy</relaunch> và bạn sẽ quay lại đúng chỗ này."
+      "relaunch": "Phím tắt không phản hồi sau bước này? <relaunch>Khởi chạy lại Handy</relaunch> và bạn sẽ quay lại đúng chỗ này.",
+      "autoPaste": {
+        "name": "Phím tắt và tự động dán",
+        "setUp": "Thiết lập",
+        "follow": "Làm theo các bước này trong Cài đặt Hệ thống:",
+        "steps": {
+          "add": "Nhấp <key>+</key> bên dưới danh sách và chọn <b>Handy</b>",
+          "override": "Chọn <key>Ghi đè biện pháp bảo vệ hệ thống</key>, không phải “Chọn ứng dụng”",
+          "confirm": "Nhấn <key>OK</key> ở cả năm cảnh báo, sau đó nhấn <key>Cho phép</key> và nhập mật khẩu"
+        },
+        "reassure": "Các cảnh báo trông đáng sợ, nhưng macOS hiển thị giống nhau cho mọi ứng dụng có thể gõ thay bạn. Handy dùng quyền này cho phím tắt và để dán lời bạn nói.",
+        "showSettings": "Hiện Cài đặt Hệ thống",
+        "limited": {
+          "status": "Cần một thay đổi",
+          "why": "Handy chỉ có thể điều khiển một số ứng dụng, nên phím tắt của bạn chưa hoạt động.",
+          "remove": "Chọn <b>Handy</b> trong Cài đặt Hệ thống và nhấp <key>−</key>",
+          "addAgain": "Nhấp <key>+</key> và chọn lại <b>Handy</b>",
+          "override": "Lần này, chọn <key>Ghi đè biện pháp bảo vệ hệ thống</key>"
+        },
+        "skip": "Bỏ qua, tôi sẽ tự dán",
+        "skipDialog": {
+          "title": "Bỏ qua tự động dán?",
+          "best": "Handy hoạt động tốt nhất khi có thể đặt lời bạn nói ngay tại nơi bạn đang gõ.",
+          "cost": "Nếu không, Handy sẽ sao chép lời bạn nói và <b>bạn phải tự nhấn ⌘V mỗi lần</b>. Phím tắt dùng Fn hoặc chỉ dùng phím bổ trợ cũng sẽ không hoạt động.",
+          "skip": "Bỏ qua lúc này",
+          "setUp": "Thiết lập tự động dán"
+        }
+      }
     },
     "shell": {
       "back": "Quay lại",
@@ -154,6 +183,8 @@
       "title": "Nói trong mọi ứng dụng, chỉ với một phím tắt",
       "hold": "<0>Nhấp vào nơi bạn muốn gõ.</0> <1>Giữ phím tắt và nói.</1> <2>Thả ra, và lời bạn nói sẽ hiện lên.</2>",
       "tap": "<0>Nhấp vào nơi bạn muốn gõ.</0> <1>Nhấn phím tắt và nói.</1> <2>Nhấn lại, và lời bạn nói sẽ hiện lên.</2>",
+      "holdCopy": "<0>Nhấp vào nơi bạn muốn gõ.</0> <1>Giữ phím tắt và nói.</1> <2>Thả ra, rồi nhấn ⌘V.</2>",
+      "tapCopy": "<0>Nhấp vào nơi bạn muốn gõ.</0> <1>Nhấn phím tắt và nói.</1> <2>Nhấn lại, rồi nhấn ⌘V.</2>",
       "apps": {
         "messages": "Tin nhắn",
         "notes": "Ghi chú"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Tiếp theo, cách rảnh tay.",
       "doneTap": "Đập tay nào! Đó là cách nhấn phím.",
       "doneTapNext": "Giờ thử giữ phím trong lúc nói nhé.",
+      "copied": "Đã sao chép. Giờ hãy nhấn <keys/>",
+      "copiedSub": "Handy sao chép lời bạn nói cho đến khi thiết lập xong tự động dán.",
       "giveFive": "Bạn làm được rồi! Đập tay nào",
       "highFive": "Đập tay",
       "slowLine": "{{name}} mất {{wait}} trên máy tính này. <faster>Thử mô hình nhanh hơn</faster>",
@@ -200,6 +233,7 @@
       "title": "Mọi thứ đã sẵn sàng",
       "subMac": "Handy giờ đã ở trên thanh menu. Giữ hoặc nhấn <keys/> trong bất kỳ ứng dụng nào để nói.",
       "subTray": "Handy giờ đã ở trong khay hệ thống. Giữ hoặc nhấn <keys/> trong bất kỳ ứng dụng nào để nói.",
+      "subCopy": "Giữ hoặc nhấn <keys/> trong bất kỳ ứng dụng nào để nói, rồi nhấn ⌘V để dán.",
       "hint": "Bạn có thể thay đổi những mục này sau trong Cài đặt",
       "highFiveLabel": "Đập tay",
       "atLogin": "Khởi động Handy khi tôi đăng nhập",
@@ -954,6 +988,7 @@
     "pasteFailed": "Không thể dán văn bản vào ứng dụng đang hoạt động.",
     "pasteBlockedElevatedTitle": "Không thể dán vào ứng dụng admin",
     "pasteBlockedElevated": "Ứng dụng đang hoạt động chạy với quyền quản trị viên nên Handy không thể dán vào đó. Bạn có thể sao chép bản chép lời từ Lịch sử.",
+    "copiedToClipboardTitle": "Đã sao chép. Nhấn ⌘V để dán",
     "postProcessFailedTitle": "Đã dán không qua xử lý sau",
     "postProcessFailed": "Xử lý sau chưa hoàn tất nên bản chép lời được dán nguyên trạng.",
     "filePostProcessFailedTitle": "Đã chép lời không qua xử lý sau",
@@ -996,5 +1031,11 @@
     "learnMore": "Cách khắc phục",
     "recorderBlocked": "Hiện không thể ghi phím tắt — Secure Input của macOS đang chặn các sự kiện phím. Hãy xử lý cảnh báo Secure Input trước.",
     "dismiss": "Bỏ qua"
+  },
+  "autoPasteBanner": {
+    "title": "Hoàn tất thiết lập tự động dán",
+    "copies": "Hiện tại, Handy sao chép lời bạn nói và bạn nhấn ⌘V.",
+    "deadShortcut": "Phím tắt của bạn sẽ chưa hoạt động cho đến khi đó. Hoặc đổi sang phím tắt có phím thường, như Option+Space.",
+    "finish": "Hoàn tất"
   }
 }

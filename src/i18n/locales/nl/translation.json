@@ -73,8 +73,10 @@
         "requestFailed": "Machtiging aanvragen mislukt. Probeer het opnieuw."
       },
       "titleMac": "Twee machtigingen, en klaar",
+      "titleDone": "Je bent klaar",
       "titleWindows": "Eén machtiging, en klaar",
       "subtitleMac": "macOS vraagt eerst toestemming voordat een app kan luisteren of typen.",
+      "subtitleDone": "Handy kan je horen en voor je typen.",
       "subtitleWindows": "Windows vraagt eerst toestemming voordat een app kan luisteren.",
       "allow": "Toestaan",
       "openSettings": "Instellingen openen",
@@ -85,7 +87,34 @@
       "hintBoth": "Sta beide toe om door te gaan",
       "hintMicrophone": "Sta de microfoon toe om door te gaan",
       "welcomeBack": "Welkom terug. We gaan verder waar je was gebleven.",
-      "relaunch": "Reageert de sneltoets hierna niet? <relaunch>Start Handy opnieuw</relaunch> en je komt direct weer hier uit."
+      "relaunch": "Reageert de sneltoets hierna niet? <relaunch>Start Handy opnieuw</relaunch> en je komt direct weer hier uit.",
+      "autoPaste": {
+        "name": "Sneltoets en automatisch plakken",
+        "setUp": "Instellen",
+        "follow": "Volg deze stappen in Systeeminstellingen:",
+        "steps": {
+          "add": "Klik op <key>+</key> onder de lijst en kies <b>Handy</b>",
+          "override": "Kies <key>Opheffing systeembeveiligingen</key>, niet 'Kies apps'",
+          "confirm": "Klik bij alle vijf waarschuwingen op <key>OK</key>, daarna op <key>Sta toe</key> en voer je wachtwoord in"
+        },
+        "reassure": "De waarschuwingen zien er eng uit, maar macOS toont ze bij elke app die voor je kan typen. Handy gebruikt dit voor je sneltoets en om je woorden te plakken.",
+        "showSettings": "Toon Systeeminstellingen",
+        "limited": {
+          "status": "Eén wijziging nodig",
+          "why": "Handy kan maar enkele apps bedienen, dus je sneltoets werkt nog niet.",
+          "remove": "Selecteer <b>Handy</b> in Systeeminstellingen en klik op <key>−</key>",
+          "addAgain": "Klik op <key>+</key> en kies <b>Handy</b> opnieuw",
+          "override": "Kies deze keer <key>Opheffing systeembeveiligingen</key>"
+        },
+        "skip": "Overslaan, ik plak het zelf",
+        "skipDialog": {
+          "title": "Automatisch plakken overslaan?",
+          "best": "Handy werkt het best als het je woorden precies kan plaatsen waar je typt.",
+          "cost": "Zonder dit kopieert Handy je woorden en <b>druk je zelf elke keer op ⌘V</b>. Sneltoetsen met Fn of alleen speciale toetsen werken dan ook niet.",
+          "skip": "Nu overslaan",
+          "setUp": "Automatisch plakken instellen"
+        }
+      }
     },
     "shell": {
       "back": "Terug",
@@ -154,6 +183,8 @@
       "title": "Praat in elke app, met één sneltoets",
       "hold": "<0>Klik waar je wilt typen.</0> <1>Houd je sneltoets ingedrukt en praat.</1> <2>Laat los en je woorden verschijnen.</2>",
       "tap": "<0>Klik waar je wilt typen.</0> <1>Tik op je sneltoets en praat.</1> <2>Tik nogmaals en je woorden verschijnen.</2>",
+      "holdCopy": "<0>Klik waar je wilt typen.</0> <1>Houd je sneltoets ingedrukt en praat.</1> <2>Laat los en druk op ⌘V.</2>",
+      "tapCopy": "<0>Klik waar je wilt typen.</0> <1>Tik op je sneltoets en praat.</1> <2>Tik nogmaals en druk daarna op ⌘V.</2>",
       "apps": {
         "messages": "Berichten",
         "notes": "Notities"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Nu de handsfree manier.",
       "doneTap": "Top! Dat was tikken.",
       "doneTapNext": "Probeer ze nu ingedrukt te houden terwijl je praat.",
+      "copied": "Gekopieerd. Druk nu op <keys/>",
+      "copiedSub": "Handy kopieert je woorden totdat automatisch plakken is ingesteld.",
       "giveFive": "Gelukt! Geef me een high five",
       "highFive": "High five",
       "slowLine": "{{name}} deed er {{wait}} over op deze computer. <faster>Probeer een sneller model</faster>",
@@ -200,6 +233,7 @@
       "title": "Alles is klaar",
       "subMac": "Handy staat nu in je menubalk. Houd <keys/> ingedrukt of tik erop in elke app om te praten.",
       "subTray": "Handy staat nu in je systeemvak. Houd <keys/> ingedrukt of tik erop in elke app om te praten.",
+      "subCopy": "Houd <keys/> ingedrukt of tik erop in elke app om te praten, en druk daarna op ⌘V om te plakken.",
       "hint": "Je kunt dit later wijzigen in de instellingen",
       "highFiveLabel": "High five",
       "atLogin": "Handy starten als ik inlog",
@@ -954,6 +988,7 @@
     "pasteFailed": "Tekst kon niet worden geplakt in de actieve applicatie.",
     "pasteBlockedElevatedTitle": "Kan niet plakken in admin-apps",
     "pasteBlockedElevated": "De actieve applicatie draait als administrator, dus Handy kan er niet in plakken. Je kunt de transcriptie kopiëren vanuit Geschiedenis.",
+    "copiedToClipboardTitle": "Gekopieerd. Plak met ⌘V",
     "postProcessFailedTitle": "Geplakt zonder naverwerking",
     "postProcessFailed": "De naverwerking is niet voltooid, dus de transcriptie is ongewijzigd geplakt.",
     "filePostProcessFailedTitle": "Getranscribeerd zonder naverwerking",
@@ -996,5 +1031,11 @@
     "learnMore": "Hoe je dit oplost",
     "recorderBlocked": "Sneltoetsen kunnen nu niet worden opgenomen — Secure Input van macOS blokkeert toetsgebeurtenissen. Los eerst de Secure Input-waarschuwing op.",
     "dismiss": "Sluiten"
+  },
+  "autoPasteBanner": {
+    "title": "Rond het instellen van automatisch plakken af",
+    "copies": "Voorlopig kopieert Handy je woorden en druk jij op ⌘V.",
+    "deadShortcut": "Tot die tijd werkt je sneltoets niet. Of wijzig hem in een sneltoets met een gewone toets, zoals Option+Space.",
+    "finish": "Afronden"
   }
 }

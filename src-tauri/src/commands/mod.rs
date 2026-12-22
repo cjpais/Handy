@@ -148,6 +148,12 @@ pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
+    // Enigo asks macOS for its own prompt when it isn't allowed, and sends keys
+    // nowhere with limited access. Setup calls this again once access is full.
+    if !crate::input_access::is_full() {
+        return Err("Handy isn't allowed to send keystrokes yet".to_string());
+    }
+
     // Try to initialize
     match EnigoState::new() {
         Ok(enigo_state) => {
@@ -173,7 +179,8 @@ pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
 pub struct ShortcutsInitialized;
 
 /// Initialize keyboard shortcuts.
-/// On macOS, this should be called after accessibility permissions are granted.
+/// On macOS without full input access this registers what the system's own
+/// hotkeys can do; call it again after a grant to switch to all of them.
 /// This is idempotent - calling it multiple times is safe.
 #[specta::specta]
 #[tauri::command]
@@ -181,6 +188,7 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
     // Check if already initialized
     if app.try_state::<ShortcutsInitialized>().is_some() {
         log::debug!("Shortcuts already initialized");
+        crate::shortcut::leave_basic_mode_if_allowed(&app);
         return Ok(());
     }
 
@@ -193,26 +201,6 @@ pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
 
     log::info!("Shortcuts initialized successfully");
     Ok(())
-}
-
-/// Open System Settings at the Accessibility list. macOS shows its own prompt
-/// only sometimes, so onboarding opens the list itself when none appears.
-#[specta::specta]
-#[tauri::command]
-pub fn open_accessibility_settings() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .spawn()
-            .map_err(|e| format!("Failed to open macOS accessibility settings: {e}"))?;
-        Ok(())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err("Opening accessibility settings is only supported on macOS".to_string())
-    }
 }
 
 /// Mark onboarding as finished; called when its last screen closes, so quitting

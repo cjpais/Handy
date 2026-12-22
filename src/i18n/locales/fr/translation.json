@@ -73,8 +73,10 @@
         "requestFailed": "Échec de la demande d'autorisation. Veuillez réessayer."
       },
       "titleMac": "Deux autorisations, et c'est prêt",
+      "titleDone": "Tout est prêt",
       "titleWindows": "Une autorisation, et c'est prêt",
       "subtitleMac": "macOS demande votre accord avant qu'une app puisse écouter ou saisir du texte.",
+      "subtitleDone": "Handy peut vous entendre et écrire pour vous.",
       "subtitleWindows": "Windows demande votre accord avant qu'une app puisse écouter.",
       "allow": "Autoriser",
       "openSettings": "Ouvrir les réglages",
@@ -85,7 +87,34 @@
       "hintBoth": "Autorisez les deux pour continuer",
       "hintMicrophone": "Autorisez le microphone pour continuer",
       "welcomeBack": "Content de vous revoir. On reprend là où vous en étiez.",
-      "relaunch": "Le raccourci ne répond pas après ça ? <relaunch>Relancez Handy</relaunch> et vous reviendrez directement ici."
+      "relaunch": "Le raccourci ne répond pas après ça ? <relaunch>Relancez Handy</relaunch> et vous reviendrez directement ici.",
+      "autoPaste": {
+        "name": "Raccourci et collage automatique",
+        "setUp": "Configurer",
+        "follow": "Suivez ces étapes dans Réglages Système :",
+        "steps": {
+          "add": "Cliquez sur <key>+</key> sous la liste et choisissez <b>Handy</b>",
+          "override": "Choisissez <key>Ignorer les protections système</key>, pas « Choisir des apps »",
+          "confirm": "Cliquez sur <key>OK</key> pour les cinq avertissements, puis sur <key>Autoriser</key> et saisissez votre mot de passe"
+        },
+        "reassure": "Les avertissements font peur, mais macOS affiche les mêmes pour chaque app capable d'écrire pour vous. Handy s'en sert pour votre raccourci et pour coller vos mots.",
+        "showSettings": "Afficher Réglages Système",
+        "limited": {
+          "status": "Une modification requise",
+          "why": "Handy ne peut contrôler que certaines apps, votre raccourci ne fonctionnera donc pas encore.",
+          "remove": "Sélectionnez <b>Handy</b> dans Réglages Système et cliquez sur <key>−</key>",
+          "addAgain": "Cliquez sur <key>+</key> et choisissez à nouveau <b>Handy</b>",
+          "override": "Cette fois, choisissez <key>Ignorer les protections système</key>"
+        },
+        "skip": "Passer, je collerai moi-même",
+        "skipDialog": {
+          "title": "Passer le collage automatique ?",
+          "best": "Handy fonctionne mieux quand il peut placer vos mots là où vous écrivez.",
+          "cost": "Sans cela, Handy copie vos mots et <b>vous appuyez sur ⌘V à chaque fois</b>. Les raccourcis avec Fn ou uniquement des touches de modification ne fonctionneront pas non plus.",
+          "skip": "Passer pour l'instant",
+          "setUp": "Configurer le collage automatique"
+        }
+      }
     },
     "shell": {
       "back": "Retour",
@@ -154,6 +183,8 @@
       "title": "Parlez dans n'importe quelle app, avec un seul raccourci",
       "hold": "<0>Cliquez là où vous voulez écrire.</0> <1>Maintenez votre raccourci et parlez.</1> <2>Relâchez, et vos mots apparaissent.</2>",
       "tap": "<0>Cliquez là où vous voulez écrire.</0> <1>Appuyez sur votre raccourci et parlez.</1> <2>Appuyez à nouveau, et vos mots apparaissent.</2>",
+      "holdCopy": "<0>Cliquez là où vous voulez écrire.</0> <1>Maintenez votre raccourci et parlez.</1> <2>Relâchez, puis appuyez sur ⌘V.</2>",
+      "tapCopy": "<0>Cliquez là où vous voulez écrire.</0> <1>Appuyez sur votre raccourci et parlez.</1> <2>Appuyez à nouveau, puis appuyez sur ⌘V.</2>",
       "apps": {
         "messages": "Messages",
         "notes": "Notes"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Place à la méthode mains libres.",
       "doneTap": "Tope là ! Ça, c'était en appuyant.",
       "doneTapNext": "Essayez maintenant de les maintenir enfoncées pendant que vous parlez.",
+      "copied": "Copié. Appuyez maintenant sur <keys/>",
+      "copiedSub": "Handy copie vos mots tant que le collage automatique n'est pas configuré.",
       "giveFive": "Bien joué ! Tope là",
       "highFive": "Tope là",
       "slowLine": "{{name}} a mis {{wait}} sur cet ordinateur. <faster>Essayer un modèle plus rapide</faster>",
@@ -200,6 +233,7 @@
       "title": "Tout est prêt",
       "subMac": "Handy est maintenant dans votre barre des menus. Maintenez ou appuyez sur <keys/> dans n'importe quelle app pour parler.",
       "subTray": "Handy est maintenant dans votre zone de notification. Maintenez ou appuyez sur <keys/> dans n'importe quelle app pour parler.",
+      "subCopy": "Maintenez ou appuyez sur <keys/> dans n'importe quelle app pour parler, puis appuyez sur ⌘V pour coller.",
       "hint": "Vous pourrez modifier tout cela plus tard dans les Paramètres",
       "highFiveLabel": "Tope là",
       "atLogin": "Lancer Handy à l'ouverture de ma session",
@@ -954,6 +988,7 @@
     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",
     "pasteBlockedElevatedTitle": "Collage bloqué par une app admin",
     "pasteBlockedElevated": "L'application active s'exécute en tant qu'administrateur, Handy ne peut donc pas y coller de texte. Vous pouvez copier la transcription depuis Historique.",
+    "copiedToClipboardTitle": "Copié. Appuyez sur ⌘V",
     "postProcessFailedTitle": "Collé sans post-traitement",
     "postProcessFailed": "Le post-traitement n'a pas abouti, la transcription a donc été collée telle quelle.",
     "filePostProcessFailedTitle": "Transcrit sans post-traitement",
@@ -996,5 +1031,11 @@
     "learnMore": "Comment résoudre ce problème",
     "recorderBlocked": "Impossible d'enregistrer un raccourci pour le moment : Secure Input de macOS bloque les événements clavier. Résolvez d'abord l'avertissement Secure Input.",
     "dismiss": "Ignorer"
+  },
+  "autoPasteBanner": {
+    "title": "Terminez la configuration du collage automatique",
+    "copies": "Pour l'instant, Handy copie vos mots et vous appuyez sur ⌘V.",
+    "deadShortcut": "Votre raccourci ne fonctionnera pas d'ici là. Ou changez-le pour un raccourci avec une touche normale, comme Option+Space.",
+    "finish": "Terminer"
   }
 }

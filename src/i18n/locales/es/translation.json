@@ -73,8 +73,10 @@
         "requestFailed": "Error al solicitar permiso. Por favor, inténtalo de nuevo."
       },
       "titleMac": "Dos permisos y listo",
+      "titleDone": "Todo listo",
       "titleWindows": "Un permiso y listo",
       "subtitleMac": "macOS pregunta antes de que una app pueda escuchar o escribir.",
+      "subtitleDone": "Handy puede oírte y escribir por ti.",
       "subtitleWindows": "Windows pregunta antes de que una app pueda escuchar.",
       "allow": "Permitir",
       "openSettings": "Abrir configuración",
@@ -85,7 +87,34 @@
       "hintBoth": "Permite ambos para continuar",
       "hintMicrophone": "Permite el micrófono para continuar",
       "welcomeBack": "Te damos la bienvenida de nuevo. Seguimos donde lo dejaste.",
-      "relaunch": "¿El atajo no responde después de esto? <relaunch>Reinicia Handy</relaunch> y volverás justo aquí."
+      "relaunch": "¿El atajo no responde después de esto? <relaunch>Reinicia Handy</relaunch> y volverás justo aquí.",
+      "autoPaste": {
+        "name": "Atajo y pegado automático",
+        "setUp": "Configurar",
+        "follow": "Sigue estos pasos en Ajustes del Sistema:",
+        "steps": {
+          "add": "Haz clic en <key>+</key> debajo de la lista y elige <b>Handy</b>",
+          "override": "Elige <key>Anular protecciones del sistema</key>, no «Seleccionar apps»",
+          "confirm": "Pulsa <key>Aceptar</key> en los cinco avisos, luego <key>Permitir</key> e introduce tu contraseña"
+        },
+        "reassure": "Los avisos asustan, pero macOS muestra los mismos para cada app que puede escribir por ti. Handy usa esto para tu atajo y para pegar tus palabras.",
+        "showSettings": "Mostrar Ajustes del Sistema",
+        "limited": {
+          "status": "Falta un cambio",
+          "why": "Handy solo puede controlar algunas apps, así que tu atajo aún no funcionará.",
+          "remove": "Selecciona <b>Handy</b> en Ajustes del Sistema y haz clic en <key>−</key>",
+          "addAgain": "Haz clic en <key>+</key> y elige <b>Handy</b> de nuevo",
+          "override": "Esta vez, elige <key>Anular protecciones del sistema</key>"
+        },
+        "skip": "Omitir, lo pegaré yo",
+        "skipDialog": {
+          "title": "¿Omitir el pegado automático?",
+          "best": "Handy funciona mejor cuando puede poner tus palabras justo donde escribes.",
+          "cost": "Sin él, Handy copia tus palabras y <b>tú pulsas ⌘V cada vez</b>. Los atajos con Fn o solo con teclas modificadoras tampoco funcionarán.",
+          "skip": "Omitir por ahora",
+          "setUp": "Configurar pegado automático"
+        }
+      }
     },
     "shell": {
       "back": "Atrás",
@@ -154,6 +183,8 @@
       "title": "Habla en cualquier app, con un solo atajo",
       "hold": "<0>Haz clic donde escribirías.</0> <1>Mantén pulsado tu atajo y habla.</1> <2>Suéltalo y tus palabras aparecen.</2>",
       "tap": "<0>Haz clic donde escribirías.</0> <1>Toca tu atajo y habla.</1> <2>Tócalo de nuevo y tus palabras aparecen.</2>",
+      "holdCopy": "<0>Haz clic donde escribirías.</0> <1>Mantén pulsado tu atajo y habla.</1> <2>Suéltalo y pulsa ⌘V.</2>",
+      "tapCopy": "<0>Haz clic donde escribirías.</0> <1>Toca tu atajo y habla.</1> <2>Tócalo de nuevo y pulsa ⌘V.</2>",
       "apps": {
         "messages": "Mensajes",
         "notes": "Notas"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Ahora, la forma manos libres.",
       "doneTap": "¡Esos cinco! Eso era tocar.",
       "doneTapNext": "Ahora prueba a mantenerlas pulsadas mientras hablas.",
+      "copied": "Copiado. Ahora pulsa <keys/>",
+      "copiedSub": "Handy copia tus palabras hasta que configures el pegado automático.",
       "giveFive": "¡Lo lograste! Choca esos cinco",
       "highFive": "Choca esos cinco",
       "slowLine": "{{name}} tardó {{wait}} en este equipo. <faster>Prueba un modelo más rápido</faster>",
@@ -200,6 +233,7 @@
       "title": "Todo listo",
       "subMac": "Handy ya está en la barra de menús. Mantén pulsado o toca <keys/> en cualquier app para hablar.",
       "subTray": "Handy ya está en la bandeja del sistema. Mantén pulsado o toca <keys/> en cualquier app para hablar.",
+      "subCopy": "Mantén pulsado o toca <keys/> en cualquier app para hablar y luego pulsa ⌘V para pegar.",
       "hint": "Puedes cambiar esto más tarde en Configuración",
       "highFiveLabel": "Choca esos cinco",
       "atLogin": "Iniciar Handy al iniciar sesión",
@@ -954,6 +988,7 @@
     "pasteFailed": "No se pudo pegar el texto en la aplicación activa.",
     "pasteBlockedElevatedTitle": "No se puede pegar en apps admin",
     "pasteBlockedElevated": "La aplicación activa se ejecuta como administrador, así que Handy no puede pegar en ella. Puedes copiar la transcripción desde Historial.",
+    "copiedToClipboardTitle": "Copiado. Pulsa ⌘V para pegar",
     "postProcessFailedTitle": "Pegado sin post proceso",
     "postProcessFailed": "El post proceso no terminó, así que la transcripción se pegó tal cual.",
     "filePostProcessFailedTitle": "Transcrito sin post proceso",
@@ -996,5 +1031,11 @@
     "learnMore": "Cómo solucionarlo",
     "recorderBlocked": "Ahora mismo no se pueden grabar atajos: Secure Input de macOS está bloqueando los eventos de teclado. Resuelve primero el aviso de Secure Input.",
     "dismiss": "Descartar"
+  },
+  "autoPasteBanner": {
+    "title": "Termina de configurar el pegado automático",
+    "copies": "Por ahora, Handy copia tus palabras y tú pulsas ⌘V.",
+    "deadShortcut": "Tu atajo no funcionará hasta que lo hagas. O cámbialo por uno con una tecla normal, como Option+Space.",
+    "finish": "Terminar"
   }
 }

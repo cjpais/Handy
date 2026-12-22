@@ -8,11 +8,9 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
-import {
-  checkAccessibilityPermission,
-  checkMicrophonePermission,
-} from "tauri-plugin-macos-permissions-api";
+import { checkMicrophonePermission } from "tauri-plugin-macos-permissions-api";
 import "./App.css";
+import AutoPasteBanner from "./components/AutoPasteBanner";
 import SecureInputWarning from "./components/SecureInputWarning";
 import Footer from "./components/footer";
 import { OnboardingFlow } from "./components/onboarding/OnboardingFlow";
@@ -31,6 +29,7 @@ import { FileDropOverlay } from "./components/FileDropOverlay";
 import { Sidebar, SidebarSection, SECTIONS_CONFIG } from "./components/Sidebar";
 import { WhatsNewGate } from "./components/whats-new";
 import { useSettings } from "./hooks/useSettings";
+import { useInputAccessStore } from "./stores/inputAccessStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { commands } from "@/bindings";
 import { deleteRetiredModel } from "@/lib/models/retired";
@@ -192,11 +191,12 @@ function App() {
 
         if (currentPlatform === "macos") {
           try {
-            const [hasAccessibility, hasMicrophone] = await Promise.all([
-              checkAccessibilityPermission(),
+            const [access, hasMicrophone] = await Promise.all([
+              useInputAccessStore.getState().refresh(),
               checkMicrophonePermission(),
             ]);
-            if (!hasAccessibility || !hasMicrophone) {
+            const { skipped } = useInputAccessStore.getState();
+            if (!hasMicrophone || (access !== "full" && !skipped)) {
               await revealMainWindowForPermissions();
               setOnboardingStep("permissions");
               return;
@@ -338,6 +338,9 @@ function App() {
                 className={`flex flex-col items-center p-4 gap-4 ${currentSection === "models" ? "h-full" : ""}`}
               >
                 <SecureInputWarning />
+                <AutoPasteBanner
+                  onSetUp={() => setOnboardingStep("permissions")}
+                />
                 {renderSettingsContent(
                   currentSection,
                   setOnboardingPreview,

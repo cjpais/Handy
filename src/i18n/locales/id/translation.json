@@ -73,8 +73,10 @@
         "requestFailed": "Gagal meminta izin. Silakan coba lagi."
       },
       "titleMac": "Dua izin, lalu selesai",
+      "titleDone": "Semuanya siap",
       "titleWindows": "Satu izin, lalu selesai",
       "subtitleMac": "macOS meminta persetujuan sebelum aplikasi apa pun dapat mendengar atau mengetik.",
+      "subtitleDone": "Handy dapat mendengar Anda dan mengetik untuk Anda.",
       "subtitleWindows": "Windows meminta persetujuan sebelum aplikasi apa pun dapat mendengar.",
       "allow": "Izinkan",
       "openSettings": "Buka pengaturan",
@@ -85,7 +87,34 @@
       "hintBoth": "Izinkan keduanya untuk melanjutkan",
       "hintMicrophone": "Izinkan mikrofon untuk melanjutkan",
       "welcomeBack": "Selamat datang kembali. Kita lanjutkan dari tadi.",
-      "relaunch": "Pintasan tidak merespons setelah ini? <relaunch>Luncurkan ulang Handy</relaunch> dan Anda akan kembali tepat ke sini."
+      "relaunch": "Pintasan tidak merespons setelah ini? <relaunch>Luncurkan ulang Handy</relaunch> dan Anda akan kembali tepat ke sini.",
+      "autoPaste": {
+        "name": "Pintasan dan tempel otomatis",
+        "setUp": "Siapkan",
+        "follow": "Ikuti langkah-langkah ini di Pengaturan Sistem:",
+        "steps": {
+          "add": "Klik <key>+</key> di bawah daftar dan pilih <b>Handy</b>",
+          "override": "Pilih <key>Abaikan Perlindungan Sistem</key>, bukan Pilih App",
+          "confirm": "Tekan <key>OKE</key> pada lima peringatan, lalu <key>Izinkan</key> dan isi kata sandi"
+        },
+        "reassure": "macOS menampilkan peringatan yang sama untuk setiap aplikasi yang dapat mengetik untuk Anda. Handy memakainya untuk pintasan dan menempel teks.",
+        "showSettings": "Tampilkan Pengaturan Sistem",
+        "limited": {
+          "status": "Perlu satu perubahan",
+          "why": "Handy hanya dapat mengontrol beberapa aplikasi, jadi pintasan Anda belum akan berfungsi.",
+          "remove": "Pilih <b>Handy</b> di Pengaturan Sistem dan klik <key>−</key>",
+          "addAgain": "Klik <key>+</key> dan pilih <b>Handy</b> lagi",
+          "override": "Kali ini, pilih <key>Abaikan Perlindungan Sistem</key>"
+        },
+        "skip": "Lewati, saya tempel sendiri",
+        "skipDialog": {
+          "title": "Lewati tempel otomatis?",
+          "best": "Handy bekerja paling baik jika dapat menaruh kata-kata Anda tepat di tempat Anda mengetik.",
+          "cost": "Tanpanya, Handy menyalin kata-kata Anda dan <b>Anda menekan ⌘V setiap kali</b>. Pintasan yang memakai Fn atau hanya tombol pengubah juga tidak akan berfungsi.",
+          "skip": "Lewati untuk saat ini",
+          "setUp": "Siapkan tempel otomatis"
+        }
+      }
     },
     "shell": {
       "back": "Kembali",
@@ -154,6 +183,8 @@
       "title": "Bicara di aplikasi apa pun, dengan satu pintasan",
       "hold": "<0>Klik di tempat Anda ingin mengetik.</0> <1>Tahan pintasan Anda dan bicara.</1> <2>Lepaskan, dan kata-kata Anda muncul.</2>",
       "tap": "<0>Klik di tempat Anda ingin mengetik.</0> <1>Ketuk pintasan Anda dan bicara.</1> <2>Ketuk lagi, dan kata-kata Anda muncul.</2>",
+      "holdCopy": "<0>Klik di tempat Anda ingin mengetik.</0> <1>Tahan pintasan Anda dan bicara.</1> <2>Lepaskan, lalu tekan ⌘V.</2>",
+      "tapCopy": "<0>Klik di tempat Anda ingin mengetik.</0> <1>Ketuk pintasan Anda dan bicara.</1> <2>Ketuk lagi, lalu tekan ⌘V.</2>",
       "apps": {
         "messages": "Pesan",
         "notes": "Catatan"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Selanjutnya, cara tanpa tangan.",
       "doneTap": "Tos! Itu cara mengetuk.",
       "doneTapNext": "Sekarang coba tahan tombolnya sambil bicara.",
+      "copied": "Disalin. Sekarang tekan <keys/>",
+      "copiedSub": "Handy menyalin kata-kata Anda sampai tempel otomatis disiapkan.",
       "giveFive": "Berhasil! Tos dong",
       "highFive": "Tos",
       "slowLine": "{{name}} butuh {{wait}} di komputer ini. <faster>Coba model yang lebih cepat</faster>",
@@ -200,6 +233,7 @@
       "title": "Semua siap",
       "subMac": "Handy kini ada di bilah menu Anda. Tahan atau ketuk <keys/> di aplikasi apa pun untuk bicara.",
       "subTray": "Handy kini ada di baki sistem Anda. Tahan atau ketuk <keys/> di aplikasi apa pun untuk bicara.",
+      "subCopy": "Tahan atau ketuk <keys/> di aplikasi apa pun untuk bicara, lalu tekan ⌘V untuk menempel.",
       "hint": "Anda dapat mengubahnya nanti di Pengaturan",
       "highFiveLabel": "Tos",
       "atLogin": "Jalankan Handy saat saya masuk",
@@ -954,6 +988,7 @@
     "pasteFailed": "Teks tidak dapat ditempelkan ke aplikasi aktif.",
     "pasteBlockedElevatedTitle": "Gagal Tempel ke Aplikasi Admin",
     "pasteBlockedElevated": "Aplikasi aktif berjalan sebagai administrator, jadi Handy tidak dapat menempel ke dalamnya. Anda dapat menyalin transkrip dari Riwayat.",
+    "copiedToClipboardTitle": "Disalin. Tekan ⌘V untuk Tempel",
     "postProcessFailedTitle": "Ditempel Tanpa Pascaproses",
     "postProcessFailed": "Pascaproses tidak selesai, jadi transkrip ditempelkan apa adanya.",
     "filePostProcessFailedTitle": "Ditranskripsi Tanpa Pascaproses",
@@ -996,5 +1031,11 @@
     "learnMore": "Cara memperbaiki",
     "recorderBlocked": "Pintasan tidak dapat direkam saat ini — macOS Secure Input memblokir peristiwa tombol. Selesaikan peringatan Secure Input terlebih dahulu.",
     "dismiss": "Tutup"
+  },
+  "autoPasteBanner": {
+    "title": "Selesaikan penyiapan tempel otomatis",
+    "copies": "Untuk saat ini, Handy menyalin kata-kata Anda dan Anda menekan ⌘V.",
+    "deadShortcut": "Pintasan Anda tidak akan berfungsi sampai Anda melakukannya. Atau ubah ke pintasan dengan tombol biasa, seperti Option+Space.",
+    "finish": "Selesaikan"
   }
 }
