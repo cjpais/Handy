@@ -215,9 +215,13 @@ export const HistorySettings: React.FC = () => {
         setEntries((prev) =>
           prev.map((e) => (e.id === payload.entry.id ? payload.entry : e)),
         );
+      } else if (payload.action === "deleted") {
+        // Also fires when the history limit prunes old entries. Filtering
+        // by id is a no-op after an optimistic delete, so this is safe.
+        setEntries((prev) => prev.filter((e) => e.id !== payload.id));
       }
-      // "deleted" and "toggled" are handled by optimistic updates only,
-      // so we intentionally ignore them here to avoid double-mutation.
+      // "toggled" is handled by optimistic updates only, so we intentionally
+      // ignore it here to avoid double-mutation.
     });
 
     return () => {
