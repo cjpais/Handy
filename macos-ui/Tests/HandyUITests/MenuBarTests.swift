@@ -89,4 +89,42 @@ struct MenuBarTests {
         menu.recentQuery = "   "
         #expect(menu.matchingRecents.map(\.id) == [2, 1])
     }
+
+    @Test func translationToggleTargetsNativeEditorOrWhisperSetting() {
+        let window = MainWindowModel()
+        let menu = MenuBarModel(window: window)
+
+        // Native editor active (e.g. GigaAM + per-app en_prompt mode).
+        window.settings = SettingsPayload(
+            selectedLanguage: "ru",
+            translateToEnglish: false,
+            nativeEditorEnabled: true,
+            nativeEditorTranslationEnabled: true
+        )
+        #expect(menu.selectedLanguage == "ru")
+        #expect(menu.translationEnabled)
+        #expect(menu.translationPatch(false).fields == ["native_editor_translation_enabled": .bool(false)])
+
+        let disabled = menu.translationPatch(false).applying(to: window.settings!)
+        window.settings = disabled
+        #expect(!menu.translationEnabled)
+        #expect(menu.translationPatch(true).fields == ["native_editor_translation_enabled": .bool(true)])
+
+        // Turning off while Whisper translate_to_english is also on clears both.
+        window.settings?.nativeEditorTranslationEnabled = true
+        window.settings?.translateToEnglish = true
+        #expect(menu.translationPatch(false).fields == [
+            "native_editor_translation_enabled": .bool(false),
+            "translate_to_english": .bool(false),
+        ])
+
+        // Standard mode (native editor disabled).
+        window.settings = SettingsPayload(
+            selectedLanguage: "ru",
+            translateToEnglish: false,
+            nativeEditorEnabled: false
+        )
+        #expect(!menu.translationEnabled)
+        #expect(menu.translationPatch(true).fields == ["translate_to_english": .bool(true)])
+    }
 }

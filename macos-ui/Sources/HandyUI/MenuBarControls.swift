@@ -15,6 +15,7 @@ struct MenuBarControls: View {
         VStack(spacing: 4) {
             HStack(spacing: 6) {
                 Text(t("Model"))
+                    .fixedSize(horizontal: true, vertical: false)
                 modelState
                 Spacer(minLength: 0)
                 modelMenu
@@ -23,6 +24,7 @@ struct MenuBarControls: View {
             Rectangle().fill(palette.hairline).frame(height: 1)
             HStack(spacing: 6) {
                 Text(t("Microphone"))
+                    .fixedSize(horizontal: true, vertical: false)
                 if menu.pending == .microphone { ProgressView().controlSize(.mini) }
                 Spacer(minLength: 0)
                 microphoneMenu
@@ -30,7 +32,33 @@ struct MenuBarControls: View {
             .disabled(busy || recording)
             Rectangle().fill(palette.hairline).frame(height: 1)
             HStack(spacing: 6) {
+                Text(t("Language"))
+                    .fixedSize(horizontal: true, vertical: false)
+                if menu.pending == .language { ProgressView().controlSize(.mini) }
+                Spacer(minLength: 0)
+                languageMenu
+            }
+            .disabled(busy || recording)
+            Rectangle().fill(palette.hairline).frame(height: 1)
+            HStack(spacing: 6) {
+                Text(t("Translate to English"))
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                if menu.pending == .translation { ProgressView().controlSize(.mini) }
+                Toggle(t("Translate to English"), isOn: Binding(get: { menu.translationEnabled }, set: { enabled in
+                    Task { await menu.setTranslationEnabled(enabled, client: client) }
+                }))
+                .toggleStyle(RoseSwitchStyle(showsLabel: false))
+                .disabled(busy)
+            }
+            .frame(minHeight: 24)
+            .help(t(menu.nativeEditorEnabled
+                ? "Toggle English translation in the native editor. When off, dictation stays in its original language."
+                : "Translate spoken audio into English when supported by the active model."))
+            Rectangle().fill(palette.hairline).frame(height: 1)
+            HStack(spacing: 6) {
                 Text(t("Post-Processing"))
+                    .fixedSize(horizontal: true, vertical: false)
                 if menu.paused {
                     Text(t("Paused")).foregroundStyle(RoseGlass.amber)
                 }
@@ -160,6 +188,27 @@ struct MenuBarControls: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .accessibilityLabel(t("Microphone"))
+        .accessibilityValue(name)
+        .help(name)
+    }
+
+    private var languageMenu: some View {
+        let code = menu.selectedLanguage
+        let name = LanguageCatalog.displayName(for: code, language: t.language)
+        return Menu {
+            Picker(t("Language"), selection: Binding(get: { menu.selectedLanguage }, set: { next in
+                Task { await menu.setLanguage(next, client: client) }
+            })) {
+                ForEach(LanguageCatalog.options(including: code), id: \.self) { option in
+                    Text(LanguageCatalog.displayName(for: option, language: t.language)).tag(option)
+                }
+            }
+        } label: {
+            menuLabel(name)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel(t("Language"))
         .accessibilityValue(name)
         .help(name)
     }

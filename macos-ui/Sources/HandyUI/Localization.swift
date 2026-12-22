@@ -833,6 +833,8 @@ struct L10n: Sendable, Equatable {
         "Transcribing…": "Расшифровка…",
         "Transcription & Audio": "Расшифровка и звук",
         "Transcription Failed": "Ошибка транскрипции",
+        "Toggle English translation in the native editor. When off, dictation stays in its original language.": "Включает или выключает перевод на английский в редакторе. Когда выключено, диктовка остаётся на исходном языке.",
+        "Translate spoken audio into English when supported by the active model.": "Переводить речь на английский, если активная модель поддерживает перевод.",
         "Translate to English": "Переводить на английский",
         "Translates": "Перевод",
         "Trigger": "Фраза активации",

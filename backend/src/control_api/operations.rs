@@ -1217,7 +1217,8 @@ fn update_locked(
                 reject_remote_privacy_patch(&patch)?;
             }
             editor_keys_in_patch = patch.get("native_editor_enabled").is_some()
-                || patch.get("native_editor_compat_port").is_some();
+                || patch.get("native_editor_compat_port").is_some()
+                || patch.get("native_editor_translation_enabled").is_some();
             settings = apply_patch(&previous, patch)?;
             validate_model_change(app, &previous, &settings)?;
             serialize(redact(settings.clone()))?
@@ -1465,6 +1466,7 @@ fn apply_runtime_settings(
     if editor_keys_in_patch
         || previous.native_editor_enabled != current.native_editor_enabled
         || previous.native_editor_compat_port != current.native_editor_compat_port
+        || previous.native_editor_translation_enabled != current.native_editor_translation_enabled
         || previous.privacy_mode_ram_only != current.privacy_mode_ram_only
         || previous.redact_secrets_before_llm != current.redact_secrets_before_llm
     {

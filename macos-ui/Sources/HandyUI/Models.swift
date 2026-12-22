@@ -715,6 +715,8 @@ struct SettingsPayload: Codable, Equatable, Sendable {
     var muteWhileRecording: Bool?
     var audioFeedback: Bool?
     var translateToEnglish: Bool?
+    var nativeEditorEnabled: Bool?
+    var nativeEditorTranslationEnabled: Bool?
     var shortcutActivation: String?
     var autoSubmit: Bool?
     var startHidden: Bool?
@@ -742,6 +744,8 @@ struct SettingsPayload: Codable, Equatable, Sendable {
         case muteWhileRecording = "mute_while_recording"
         case audioFeedback = "audio_feedback"
         case translateToEnglish = "translate_to_english"
+        case nativeEditorEnabled = "native_editor_enabled"
+        case nativeEditorTranslationEnabled = "native_editor_translation_enabled"
         case shortcutActivation = "shortcut_activation"
         case autoSubmit = "auto_submit"
         case startHidden = "start_hidden"
@@ -904,6 +908,10 @@ struct SettingsPatch: Encodable, Equatable, Sendable {
                 next.audioFeedback = value.boolValue
             case "translate_to_english":
                 next.translateToEnglish = value.boolValue
+            case "native_editor_enabled":
+                next.nativeEditorEnabled = value.boolValue
+            case "native_editor_translation_enabled":
+                next.nativeEditorTranslationEnabled = value.boolValue
             case "shortcut_activation":
                 next.shortcutActivation = value.stringValue
             case "auto_submit":

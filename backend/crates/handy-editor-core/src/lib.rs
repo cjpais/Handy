@@ -262,6 +262,7 @@ pub struct EditorService {
     local_model_loaded: AtomicBool,
     ram_only: AtomicBool,
     redact_secrets: AtomicBool,
+    translation_disabled: AtomicBool,
     bg: Mutex<BgState>,
     preroute_timer: AtomicU64,
 }
@@ -365,6 +366,7 @@ impl EditorService {
             local_model_loaded: AtomicBool::new(local_loaded),
             ram_only: AtomicBool::new(ram_only),
             redact_secrets: AtomicBool::new(false),
+            translation_disabled: AtomicBool::new(false),
             bg: Mutex::new(BgState {
                 key: None,
                 cancel: None,
@@ -442,6 +444,20 @@ impl EditorService {
         let persist = self.config().persist_cache() && !ram_only;
         self.edit_cache.set_persist(persist);
         self.originals.set_persist(persist);
+    }
+
+    /// Enable or disable `en_prompt` translation at runtime without altering
+    /// `local.json`. When disabled, `en_prompt` falls back to a non-translating
+    /// cleanup mode so dictation stays in its original language.
+    pub fn set_translation_disabled(&self, disabled: bool) {
+        self.translation_disabled.store(disabled, Ordering::SeqCst);
+        if disabled {
+            self.preview.cancel_live_preview();
+        }
+    }
+
+    pub fn translation_disabled(&self) -> bool {
+        self.translation_disabled.load(Ordering::SeqCst)
     }
 
     fn redact_remote_input(&self, text: &str) -> (String, Vec<(String, String)>) {
@@ -833,13 +849,27 @@ impl EditorService {
                             && value != "en_prompt_live"
                             && prompts::is_prompt_mode(value)
                         {
-                            return value.clone();
+                            return self.apply_translation_toggle(value.clone(), &default_mode);
                         }
                     }
                 }
             }
         }
-        default_mode
+        self.apply_translation_toggle(default_mode.clone(), &default_mode)
+    }
+
+    fn apply_translation_toggle(&self, resolved: String, default_mode: &str) -> String {
+        if self.translation_disabled() && resolved == "en_prompt" {
+            if default_mode != "en_prompt"
+                && !prompts::is_draft_mode(default_mode)
+                && default_mode != "en_prompt_live"
+                && prompts::is_prompt_mode(default_mode)
+            {
+                return default_mode.to_string();
+            }
+            return "clear".to_string();
+        }
+        resolved
     }
 
     pub fn should_preroute(&self) -> bool {
@@ -1128,8 +1158,9 @@ impl EditorService {
         raw_ctx: Option<&str>,
     ) -> PreviewOutcome {
         let config = self.config();
-        if self.resolve_post_process_mode() != "en_prompt"
-            && !config.live_preview_translate_enabled()
+        if self.translation_disabled()
+            || (self.resolve_post_process_mode() != "en_prompt"
+                && !config.live_preview_translate_enabled())
         {
             return PreviewOutcome::Empty204;
         }
@@ -1709,6 +1740,7 @@ impl EditorService {
             "mlx_bytes": 0,
             "cache_bytes": 0,
             "ticket_enabled": self.ticket_enabled(),
+            "translation_disabled": self.translation_disabled(),
         })
     }
 
@@ -1832,6 +1864,40 @@ mod tests {
         assert_eq!(
             service.edit(draft, "en_prompt", &mut HashMap::new()).await,
             "Open the project settings."
+        );
+    }
+
+    #[tokio::test]
+    async fn translation_toggle_switches_en_prompt_to_non_translating_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let service = EditorService::new(
+            EditorConfig {
+                post_process_mode: Some("en_prompt".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        assert!(!service.translation_disabled());
+        assert_eq!(service.resolve_post_process_mode(), "en_prompt");
+
+        service.set_translation_disabled(true);
+        assert!(service.translation_disabled());
+        assert_eq!(service.resolve_post_process_mode(), "clear");
+        assert!(matches!(
+            service.handle_live_preview("Привет", None).await,
+            PreviewOutcome::Empty204
+        ));
+
+        service.set_translation_disabled(false);
+        assert_eq!(service.resolve_post_process_mode(), "en_prompt");
+
+        service.set_translation_disabled(true);
+        assert_eq!(
+            service.apply_translation_toggle("en_prompt".into(), "expert"),
+            "expert"
         );
     }
 }

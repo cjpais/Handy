@@ -485,6 +485,11 @@ pub struct AppSettings {
     /// Loopback port for the Glasshouse compatibility listener. `0` disables it.
     #[serde(default = "default_native_editor_compat_port")]
     pub native_editor_compat_port: u16,
+    /// Allows native editor `en_prompt` translation (including per-app modes
+    /// from `local.json`). When false, `en_prompt` falls back to cleanup in the
+    /// original language without translating to English.
+    #[serde(default = "default_native_editor_translation_enabled")]
+    pub native_editor_translation_enabled: bool,
     /// Internal settings schema marker for one-time migrations. Fresh installs
     /// start at the current version; existing stores missing this key are
     /// treated as version 0 and migrated forward.
@@ -1158,6 +1163,10 @@ fn default_native_editor_compat_port() -> u16 {
     61966
 }
 
+fn default_native_editor_translation_enabled() -> bool {
+    true
+}
+
 pub fn get_default_settings() -> AppSettings {
     let default_shortcut = "option+space";
 
@@ -1233,6 +1242,7 @@ pub fn get_default_settings() -> AppSettings {
         control_api_port: default_control_api_port(),
         native_editor_enabled: false,
         native_editor_compat_port: default_native_editor_compat_port(),
+        native_editor_translation_enabled: default_native_editor_translation_enabled(),
         settings_schema_version: default_settings_schema_version(),
         bindings,
         shortcut_activation: ShortcutActivation::default(),

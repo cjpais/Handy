@@ -47,7 +47,7 @@ final class MenuBarModel {
     private(set) var copiedLast = false
 
     enum Action: Equatable {
-        case copyLast, microphone, processing, load(String), unload, dictate, voice
+        case copyLast, microphone, language, translation, processing, load(String), unload, dictate, voice
     }
     private(set) var pending: Action?
 
@@ -58,6 +58,16 @@ final class MenuBarModel {
     }
     var microphones: [AudioDeviceInfo] {
         status?.availableMicrophones ?? window.audioDevices?.microphones ?? []
+    }
+    var selectedLanguage: String {
+        settings?.selectedLanguage ?? status?.selectedLanguage ?? LanguageCatalog.auto
+    }
+    var nativeEditorEnabled: Bool { settings?.nativeEditorEnabled ?? false }
+    var translationEnabled: Bool {
+        if nativeEditorEnabled {
+            return settings?.nativeEditorTranslationEnabled ?? true
+        }
+        return settings?.translateToEnglish ?? false
     }
     var postProcessEnabled: Bool { settings?.postProcessEnabled ?? status?.postProcessEnabled ?? false }
     var automaticProcessingEnabled: Bool {
@@ -177,6 +187,28 @@ final class MenuBarModel {
         guard selection != selectedMicrophone else { return }
         let patch = SettingsPatch(["selected_microphone": selection.patchValue])
         await save(.microphone, patch: patch, client: client)
+    }
+
+    func setLanguage(_ code: String, client: ControlApiClient) async {
+        guard code != selectedLanguage else { return }
+        await save(.language, patch: SettingsPatch(["selected_language": .string(code)]), client: client)
+    }
+
+    func setTranslationEnabled(_ enabled: Bool, client: ControlApiClient) async {
+        await save(.translation, patch: translationPatch(enabled), client: client)
+    }
+
+    func translationPatch(_ enabled: Bool) -> SettingsPatch {
+        var fields: [String: SettingsPatchValue]
+        if nativeEditorEnabled {
+            fields = ["native_editor_translation_enabled": .bool(enabled)]
+            if !enabled && settings?.translateToEnglish == true {
+                fields["translate_to_english"] = .bool(false)
+            }
+        } else {
+            fields = ["translate_to_english": .bool(enabled)]
+        }
+        return SettingsPatch(fields)
     }
 
     func setProcessingEnabled(_ enabled: Bool, client: ControlApiClient) async {

@@ -126,6 +126,7 @@ impl EditorRuntime {
                 settings.redact_secrets_before_llm,
             ) {
                 Ok(service) => {
+                    service.set_translation_disabled(!settings.native_editor_translation_enabled);
                     inner.service = Some(Arc::new(service));
                 }
                 Err(error) => {
@@ -140,6 +141,7 @@ impl EditorRuntime {
                 settings.privacy_mode_ram_only,
                 settings.redact_secrets_before_llm,
             );
+            service.set_translation_disabled(!settings.native_editor_translation_enabled);
         }
 
         let wanted_port = settings.native_editor_compat_port;

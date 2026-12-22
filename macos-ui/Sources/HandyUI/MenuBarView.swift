@@ -130,7 +130,7 @@ struct MenuBarView: View {
                         }
                     } else {
                         Text(voice ? "Hermes · " + t.mode(menu.settings?.voiceHermesMode ?? "hybrid") :
-                             LanguageCatalog.displayName(for: menu.settings?.selectedLanguage ?? "auto", language: t.language))
+                             LanguageCatalog.displayName(for: menu.selectedLanguage, language: t.language))
                     }
                 }
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
