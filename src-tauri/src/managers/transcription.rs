@@ -1272,7 +1272,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
     post_process_transcription_text(
         text,
         settings,
-        setup.custom_words_prompted(),
+        setup.custom_words_prompted,
         &output_language,
         &setup.languages,
     )
@@ -1282,6 +1282,8 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
 /// configured on the loaded model, and what post-processing needs to know.
 struct RunSetup {
     run_options: RunOptions,
+    /// Custom words went into the model's prompt; skip fuzzy correction.
+    custom_words_prompted: bool,
     /// The language every run uses, and how it was chosen.
     language: LanguageDecision,
     languages: Vec<String>,
@@ -1290,11 +1292,6 @@ struct RunSetup {
 }
 
 impl RunSetup {
-    /// Custom words went to the model as vocabulary; skip fuzzy correction.
-    fn custom_words_prompted(&self) -> bool {
-        !self.run_options.vocabulary.is_empty()
-    }
-
     /// The language the runs were in. When the model decided, the language
     /// it reported (if any).
     fn spoken_language(&self, model_detected_language: Option<&str>) -> LanguageDecision {
@@ -1390,6 +1387,7 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
     );
 
     RunSetup {
+        custom_words_prompted: vocabulary_is_prompted(&info.arch, &run_options.vocabulary),
         run_options,
         language,
         languages,
@@ -1609,6 +1607,15 @@ fn with_model_detected_language(
         }
         (evidence, _) => evidence,
     }
+}
+
+/// Whether custom words sent as `vocabulary` reach the model as a prompt, so
+/// it writes them itself and fuzzy correction is skipped. Parakeet has no
+/// prompt slot: transcribe-cpp boosts a term only once the model has begun to
+/// write it, and ignores vocabulary when streaming, so a word the model spells
+/// another way still needs fuzzy correction.
+fn vocabulary_is_prompted(arch: &str, vocabulary: &[String]) -> bool {
+    !vocabulary.is_empty() && arch != "parakeet"
 }
 
 /// Custom words for transcribe-cpp's `vocabulary` slot, in priority order.
@@ -2439,6 +2446,19 @@ mod tests {
             &supported,
         );
         assert_eq!(corrected, "i use Handy every day");
+    }
+
+    #[test]
+    fn parakeet_vocabulary_does_not_replace_fuzzy_correction() {
+        let words = vec!["Handy".to_string()];
+
+        // A prompted model writes the terms itself.
+        assert!(vocabulary_is_prompted("whisper", &words));
+        assert!(vocabulary_is_prompted("qwen3_asr", &words));
+        // Parakeet only boosts them, and not at all when streaming.
+        assert!(!vocabulary_is_prompted("parakeet", &words));
+        // Nothing was sent.
+        assert!(!vocabulary_is_prompted("whisper", &[]));
     }
 
     #[test]
