@@ -11,6 +11,7 @@ import {
 import { usePermissions } from "./usePermissions";
 import type { ChineseScriptChoice } from "@/lib/utils/languageSuggestions";
 import { isChinese } from "@/lib/utils/languageSuggestions";
+import { getTranslatedModelName } from "@/lib/utils/modelTranslation";
 import { Welcome } from "./screens/Welcome";
 import { Permissions } from "./screens/Permissions";
 import { Model } from "./screens/Model";
@@ -46,7 +47,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   previewStep,
   onComplete,
 }) => {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const store = useOnboardingStore();
   const { settings, updateSetting } = useSettings();
   const permissions = usePermissions(preview);
@@ -81,7 +82,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   // Select the picked model as soon as it's on disk, so Try it can use it.
   const downloaded = models.offered.find((m) => m.id === store.downloadId);
-  const downloadedInfo = downloaded && models.infoFor(downloaded);
+  const local = models.localFor(store.downloadId);
+  const downloadedInfo = local ?? (downloaded && models.infoFor(downloaded));
   useEffect(() => {
     if (preview || !downloadedInfo?.is_downloaded) return;
     if (currentModel !== downloadedInfo.id) selectModel(downloadedInfo.id);
@@ -171,9 +173,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       downloadId: id,
     });
   };
-  const downloadNow = preview
-    ? ({ state: "ready" } as const)
-    : models.downloadState(downloaded);
+  const downloadNow =
+    preview || local
+      ? ({ state: "ready" } as const)
+      : models.downloadState(downloaded);
   const modelReady = downloadNow.state === "ready";
 
   const saveLanguages = () => {
@@ -237,8 +240,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           os={osType}
           finished={step === "done"}
           // Falls back to the selected model in a preview.
-          model={
-            downloaded ?? models.catalogFor(settings?.selected_model ?? "")
+          modelName={
+            local
+              ? getTranslatedModelName(local, t)
+              : (
+                  downloaded ??
+                  models.catalogFor(settings?.selected_model ?? "")
+                )?.name
           }
           ready={modelReady}
           download={<DownloadStatus models={models} model={downloaded} />}

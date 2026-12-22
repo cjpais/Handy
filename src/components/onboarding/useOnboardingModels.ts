@@ -1,5 +1,6 @@
 import { useModelStore } from "@/stores/modelStore";
 import { useModelCatalog } from "@/hooks/useModelCatalog";
+import type { ModelInfo } from "@/bindings";
 import type { CatalogModel } from "@/lib/models/catalog";
 import {
   downloadStateOf,
@@ -8,6 +9,12 @@ import {
 import { useOnboardingStore } from "./onboardingStore";
 
 export type { DownloadState };
+
+/**
+ * What onboarding stores for a model that isn't in the catalog. Prefixed
+ * because "whisper-small.bin" would otherwise share a catalog id.
+ */
+export const localModelId = (info: ModelInfo) => `local:${info.id}`;
 
 /** The shared model catalog, plus onboarding's downloads (which can fail). */
 export const useOnboardingModels = (languages: string[]) => {
@@ -23,6 +30,16 @@ export const useOnboardingModels = (languages: string[]) => {
   const failedId = useOnboardingStore((s) =>
     s.downloadFailed ? s.downloadId : null,
   );
+
+  // On disk but not offered: the README's .bin files, custom models, other quants.
+  const offeredInfoIds = new Set(
+    models.offered.map((m) => models.infoFor(m)?.id),
+  );
+  const local = sources.models.filter(
+    (info) => info.is_downloaded && !offeredInfoIds.has(info.id),
+  );
+  const localFor = (id: string | null) =>
+    local.find((info) => localModelId(info) === id);
 
   const downloadState = (model: CatalogModel | undefined): DownloadState => {
     const info = model && models.infoFor(model);
@@ -48,5 +65,5 @@ export const useOnboardingModels = (languages: string[]) => {
     });
   };
 
-  return { ...models, downloadState, startDownload };
+  return { ...models, local, localFor, downloadState, startDownload };
 };
