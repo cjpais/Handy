@@ -73,8 +73,10 @@
         "requestFailed": "請求權限失敗，請重試"
       },
       "titleMac": "兩項權限，然後就大功告成",
+      "titleDone": "一切就緒",
       "titleWindows": "一項權限，然後就大功告成",
       "subtitleMac": "macOS 會先詢問，才允許應用程式聆聽或輸入。",
+      "subtitleDone": "Handy 可以聽到你說話，並替你輸入文字。",
       "subtitleWindows": "Windows 會先詢問，才允許應用程式聆聽。",
       "allow": "允許",
       "openSettings": "開啟設定",
@@ -85,7 +87,34 @@
       "hintBoth": "請允許兩項權限以繼續",
       "hintMicrophone": "請允許麥克風以繼續",
       "welcomeBack": "歡迎回來，我們從上次中斷的地方繼續。",
-      "relaunch": "之後快捷鍵沒有反應嗎？<relaunch>重新啟動 Handy</relaunch>，就會直接回到這裡。"
+      "relaunch": "之後快捷鍵沒有反應嗎？<relaunch>重新啟動 Handy</relaunch>，就會直接回到這裡。",
+      "autoPaste": {
+        "name": "快捷鍵和自動貼上",
+        "setUp": "設定",
+        "follow": "請在「系統設定」中依照以下步驟操作：",
+        "steps": {
+          "add": "按一下列表下方的 <key>+</key>，然後選擇 <b>Handy</b>",
+          "override": "選擇 <key>覆蓋系統防護</key>，不要選「選擇App」",
+          "confirm": "在五則警告上都按 <key>好</key>，再按 <key>允許</key> 並輸入密碼"
+        },
+        "reassure": "這些警告看起來很嚇人，但 macOS 對每個能替你輸入的應用程式都會顯示相同內容。Handy 用它來回應快捷鍵和貼上文字。",
+        "showSettings": "顯示系統設定",
+        "limited": {
+          "status": "需要更改一處",
+          "why": "Handy 只能控制部分應用程式，因此快捷鍵暫時無法使用。",
+          "remove": "在「系統設定」中選取 <b>Handy</b>，然後按一下 <key>−</key>",
+          "addAgain": "按一下 <key>+</key>，再次選擇 <b>Handy</b>",
+          "override": "這次選擇 <key>覆蓋系統防護</key>"
+        },
+        "skip": "略過，我自己貼上",
+        "skipDialog": {
+          "title": "略過自動貼上？",
+          "best": "能把文字直接放到你正在輸入的位置時，Handy 最好用。",
+          "cost": "不設定的話，Handy 會拷貝文字，<b>每次都要你自己按 ⌘V</b>。使用 Fn 或僅由變更鍵組成的快捷鍵也無法使用。",
+          "skip": "暫時略過",
+          "setUp": "設定自動貼上"
+        }
+      }
     },
     "shell": {
       "back": "返回",
@@ -154,6 +183,8 @@
       "title": "一個快捷鍵，在任何應用程式中開口說話",
       "hold": "<0>點一下想輸入文字的地方。</0><1>按住快捷鍵並開始說話。</1><2>放開後，文字就會出現。</2>",
       "tap": "<0>點一下想輸入文字的地方。</0><1>輕按快捷鍵並開始說話。</1><2>再按一次，文字就會出現。</2>",
+      "holdCopy": "<0>點一下想輸入文字的地方。</0><1>按住快捷鍵並開始說話。</1><2>放開後，按 ⌘V。</2>",
+      "tapCopy": "<0>點一下想輸入文字的地方。</0><1>輕按快捷鍵並開始說話。</1><2>再按一次，然後按 ⌘V。</2>",
       "apps": {
         "messages": "訊息",
         "notes": "備忘錄"
@@ -183,6 +214,8 @@
       "doneHoldNext": "接下來，試試免持的方式。",
       "doneTap": "擊掌！這就是輕按的用法。",
       "doneTapNext": "現在試試邊說話邊按住。",
+      "copied": "已拷貝。現在按 <keys/>",
+      "copiedSub": "設定好自動貼上之前，Handy 會拷貝你的文字。",
       "giveFive": "你學會了！擊個掌吧",
       "highFive": "擊掌",
       "slowLine": "{{name}} 在這台電腦上花了 {{wait}}。<faster>試試更快的模型</faster>",
@@ -200,6 +233,7 @@
       "title": "全部設定完成",
       "subMac": "Handy 現在位於選單列中。在任何應用程式中按住或輕按 <keys/> 即可開口說話。",
       "subTray": "Handy 現在位於系統匣中。在任何應用程式中按住或輕按 <keys/> 即可開口說話。",
+      "subCopy": "在任何應用程式中按住或輕按 <keys/> 說話，然後按 ⌘V 貼上。",
       "hint": "之後可以隨時在「設定」中變更",
       "highFiveLabel": "擊掌",
       "atLogin": "登入時啟動 Handy",
@@ -954,6 +988,7 @@
     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",
     "pasteBlockedElevatedTitle": "無法貼上到系統管理員應用程式",
     "pasteBlockedElevated": "目前作用中的應用程式以系統管理員身分執行，因此 Handy 無法貼上到其中。可以從歷史紀錄中複製轉錄內容。",
+    "copiedToClipboardTitle": "已拷貝，按 ⌘V 貼上",
     "postProcessFailedTitle": "已貼上，未經後處理",
     "postProcessFailed": "後處理未完成，因此按原樣貼上轉錄內容。",
     "filePostProcessFailedTitle": "已轉錄，未經後處理",
@@ -996,5 +1031,11 @@
     "learnMore": "如何解決",
     "recorderBlocked": "目前無法錄製快捷鍵——macOS 的 Secure Input 正在阻擋按鍵事件。請先解決 Secure Input 警告。",
     "dismiss": "關閉"
+  },
+  "autoPasteBanner": {
+    "title": "完成自動貼上設定",
+    "copies": "目前 Handy 會拷貝文字，由你按 ⌘V 貼上。",
+    "deadShortcut": "在此之前快捷鍵無法使用。你也可以改用包含一般按鍵的快捷鍵，例如 Option+Space。",
+    "finish": "完成設定"
   }
 }

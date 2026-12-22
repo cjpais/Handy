@@ -15,7 +15,13 @@ export const ReturningPermissions: React.FC<{ onComplete: () => void }> = ({
 }) => {
   const permissions = usePermissions(false);
   if (!permissions.checked) return null;
-  return <Permissions permissions={permissions} onContinue={onComplete} />;
+  return (
+    <Permissions
+      permissions={permissions}
+      onContinue={onComplete}
+      onSkip={onComplete}
+    />
+  );
 };
 
 export const ReplaceModel: React.FC<{

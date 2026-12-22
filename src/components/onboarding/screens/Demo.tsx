@@ -17,6 +17,7 @@ import { CapturedKeys, captureHintKey, Keycaps } from "../../shared/Keycaps";
 import { DesktopBar } from "../DesktopBar";
 import { WindowBar } from "../WindowBar";
 import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
+import { useCopiesOnly } from "@/stores/inputAccessStore";
 import { useOnboardingStore } from "../onboardingStore";
 import { demoLine } from "../data/samples";
 import "./demo.css";
@@ -321,6 +322,7 @@ const DemoSentence: React.FC<{
   say: string | null;
 }> = ({ mode, phrase, say }) => {
   const { t } = useTranslation();
+  const copiesOnly = useCopiesOnly();
   const cell = "col-start-1 row-start-1";
   return (
     <>
@@ -333,7 +335,7 @@ const DemoSentence: React.FC<{
             className={`${cell} ${on ? "demo-swap" : "invisible"}`}
           >
             <Trans
-              i18nKey={`onboarding.demo.${m}`}
+              i18nKey={`onboarding.demo.${m}${copiesOnly ? "Copy" : ""}`}
               components={[0, 1, 2].map((i) => (
                 <Lit key={i} on={on && phrase === i} />
               ))}

@@ -20,6 +20,7 @@ import { useOnboardingStore } from "../onboardingStore";
 import { useTryEngine } from "../useTryEngine";
 import { MicrophoneDropdown } from "../../settings/MicrophoneSelector";
 import { useSettings } from "@/hooks/useSettings";
+import { useCopiesOnly } from "@/stores/inputAccessStore";
 import type { CatalogModel } from "@/lib/models/catalog";
 import "./tryit.css";
 
@@ -46,7 +47,7 @@ type Say =
   | {
       shape: "outcome" | "problem";
       id: string;
-      line: string;
+      line: React.ReactNode;
       sub: React.ReactNode;
       mood: Mood;
     };
@@ -185,6 +186,7 @@ export const TryIt: React.FC<TryItProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const e = useTryEngine({ os });
+  const copiesOnly = useCopiesOnly();
   const anyDone = e.lessons.hold || e.lessons.tap;
   const { languages, atLogin, set } = useOnboardingStore();
   const { refreshAudioDevices } = useSettings();
@@ -421,6 +423,28 @@ export const TryIt: React.FC<TryItProps> = ({
               sub: t("onboarding.try.doneTapNext"),
               mood: "cheer",
             };
+      case "copied":
+        return {
+          shape: "outcome",
+          id: "copied",
+          line: (
+            <Trans
+              i18nKey="onboarding.try.copied"
+              components={{
+                keys: (
+                  <Keycaps
+                    className="try-keys"
+                    binding="command+v"
+                    osType={os}
+                    size="line"
+                  />
+                ),
+              }}
+            />
+          ),
+          sub: t("onboarding.try.copiedSub"),
+          mood: "ready",
+        };
       // Silent mic: offer the picker inline, keeping focus in the note.
       case "silent":
         return {
@@ -549,7 +573,11 @@ export const TryIt: React.FC<TryItProps> = ({
           {after ? (
             <Trans
               i18nKey={
-                isMac ? "onboarding.done.subMac" : "onboarding.done.subTray"
+                copiesOnly
+                  ? "onboarding.done.subCopy"
+                  : isMac
+                    ? "onboarding.done.subMac"
+                    : "onboarding.done.subTray"
               }
               components={{
                 keys: (

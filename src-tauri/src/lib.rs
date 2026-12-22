@@ -12,6 +12,7 @@ mod commands;
 pub mod engine_supervisor;
 mod helpers;
 mod input;
+mod input_access;
 mod language_detection;
 mod languages;
 mod llm_client;
@@ -774,6 +775,10 @@ pub fn run(cli_args: CliArgs) {
             commands::check_apple_intelligence_available,
             commands::initialize_enigo,
             commands::initialize_shortcuts,
+            input_access::get_input_access,
+            input_access::uses_protection_override,
+            input_access::open_accessibility_settings,
+            input_access::float_setup_window,
             commands::complete_onboarding,
             commands::models::get_available_models,
             commands::models::get_model_info,

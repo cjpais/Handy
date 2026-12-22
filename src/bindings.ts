@@ -667,12 +667,48 @@ async initializeEnigo() : Promise<Result<null, string>> {
 },
 /**
  * Initialize keyboard shortcuts.
- * On macOS, this should be called after accessibility permissions are granted.
+ * On macOS without full input access this registers what the system's own
+ * hotkeys can do; call it again after a grant to switch to all of them.
  * This is idempotent - calling it multiple times is safe.
  */
 async initializeShortcuts() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("initialize_shortcuts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getInputAccess() : Promise<InputAccess> {
+    return await TAURI_INVOKE("get_input_access");
+},
+/**
+ * Whether macOS grants this under System & App Protection Override (27.3 and
+ * later). There apps can't prompt for it: the user adds Handy with + in that
+ * list and picks Override System Protections.
+ */
+async usesProtectionOverride() : Promise<boolean> {
+    return await TAURI_INVOKE("uses_protection_override");
+},
+/**
+ * Open System Settings where the user allows this. macOS shows its own prompt
+ * only sometimes before 27.3, and never from then on.
+ */
+async openAccessibilitySettings() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_accessibility_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keeps the main window above System Settings, at the screen's left edge,
+ * while it shows the setup steps. Ending it puts the window back in front.
+ */
+async floatSetupWindow(floating: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("float_setup_window", { floating }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1237,6 +1273,15 @@ export type ImplementationChangeResult = { success: boolean;
  * List of binding IDs that were reset to defaults due to incompatibility
  */
 reset_bindings: string[] }
+export type InputAccess = 
+/**
+ * Handy can use any shortcut and paste into any app. Always, off macOS.
+ */
+"full" | 
+/**
+ * Only for apps the user chose, which isn't enough for either.
+ */
+"limited" | "none"
 export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_pid: number | null; culprit_name: string | null; 
 /**
  * Counts only — key identity is deliberately never captured.
@@ -1343,7 +1388,7 @@ detail: string | null }
 /**
  * The frontend maps each code to its text in `src/lib/notices.ts`.
  */
-export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed"
+export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | "CopiedToClipboard" | "NoMicrophone" | "MicrophoneSilent" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Handy can't do its job.
@@ -1540,6 +1585,10 @@ export type TranscriptionOutcome =
  * The text was typed.
  */
 "typed" | 
+/**
+ * Handy may not type, so the text is on the clipboard for the user to paste.
+ */
+"copied" | 
 /**
  * Nothing was heard, so nothing was typed.
  */

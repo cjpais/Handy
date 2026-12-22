@@ -34,6 +34,8 @@ use tauri_specta::Event;
 pub enum TranscriptionOutcome {
     /// The text was typed.
     Typed,
+    /// Handy may not type, so the text is on the clipboard for the user to paste.
+    Copied,
     /// Nothing was heard, so nothing was typed.
     Empty,
     /// The microphone sent only digital silence (e.g. muted).
@@ -935,6 +937,21 @@ impl ShortcutAction for TranscribeAction {
                                                     });
                                                     (TranscriptionOutcome::Typed, notice)
                                                 }
+                                                Ok(utils::PasteOutcome::Copied) => {
+                                                    if owns_ui() {
+                                                        notices::clear(
+                                                            &ah_clone,
+                                                            NoticeSource::Dictation,
+                                                        );
+                                                    }
+                                                    (
+                                                        TranscriptionOutcome::Copied,
+                                                        Some(Notice::new(
+                                                            NoticeCode::CopiedToClipboard,
+                                                            NoticeSource::Dictation,
+                                                        )),
+                                                    )
+                                                }
                                                 Ok(utils::PasteOutcome::Blocked) => (
                                                     TranscriptionOutcome::Failed,
                                                     Some(Notice::new(
@@ -954,6 +971,18 @@ impl ShortcutAction for TranscribeAction {
                                                 }
                                             };
                                         match (owns_ui(), notice) {
+                                            // Expected until setup is finished, so
+                                            // it's a passing hint on the overlay and
+                                            // never waits in the tray or footer.
+                                            (owns, Some(notice))
+                                                if notice.code == NoticeCode::CopiedToClipboard =>
+                                            {
+                                                if owns {
+                                                    crate::overlay::show_overlay_notice(
+                                                        &ah_clone, &notice,
+                                                    );
+                                                }
+                                            }
                                             (true, Some(notice)) => {
                                                 notices::raise(&ah_clone, notice)
                                             }

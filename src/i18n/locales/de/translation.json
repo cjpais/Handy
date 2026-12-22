@@ -73,8 +73,10 @@
         "requestFailed": "Berechtigungsanfrage fehlgeschlagen. Bitte erneut versuchen."
       },
       "titleMac": "Zwei Berechtigungen, dann bist du startklar",
+      "titleDone": "Alles bereit",
       "titleWindows": "Eine Berechtigung, dann bist du startklar",
       "subtitleMac": "macOS fragt nach, bevor eine App zuhören oder tippen darf.",
+      "subtitleDone": "Handy kann dich hören und für dich tippen.",
       "subtitleWindows": "Windows fragt nach, bevor eine App zuhören darf.",
       "allow": "Erlauben",
       "openSettings": "Einstellungen öffnen",
@@ -85,7 +87,34 @@
       "hintBoth": "Erlaube beides, um fortzufahren",
       "hintMicrophone": "Erlaube das Mikrofon, um fortzufahren",
       "welcomeBack": "Willkommen zurück. Es geht dort weiter, wo du aufgehört hast.",
-      "relaunch": "Tastenkürzel reagiert danach nicht? <relaunch>Handy neu starten</relaunch> und du landest direkt wieder hier."
+      "relaunch": "Tastenkürzel reagiert danach nicht? <relaunch>Handy neu starten</relaunch> und du landest direkt wieder hier.",
+      "autoPaste": {
+        "name": "Tastenkürzel und automatisches Einfügen",
+        "setUp": "Einrichten",
+        "follow": "Folge diesen Schritten in den Systemeinstellungen:",
+        "steps": {
+          "add": "Klicke unter der Liste auf <key>+</key> und wähle <b>Handy</b>",
+          "override": "Wähle <key>Schutzfunktionen des Systems umgehen</key>, nicht „Apps“",
+          "confirm": "Klicke bei allen fünf Warnungen auf <key>OK</key>, dann auf <key>Erlauben</key> und gib dein Passwort ein"
+        },
+        "reassure": "Die Warnungen sehen beängstigend aus, aber macOS zeigt sie bei jeder App, die für dich tippen kann. Handy nutzt das für dein Tastenkürzel und zum Einfügen deiner Worte.",
+        "showSettings": "Systemeinstellungen anzeigen",
+        "limited": {
+          "status": "Eine Änderung nötig",
+          "why": "Handy kann nur einige Apps steuern, daher funktioniert dein Tastenkürzel noch nicht.",
+          "remove": "Wähle <b>Handy</b> in den Systemeinstellungen aus und klicke auf <key>−</key>",
+          "addAgain": "Klicke auf <key>+</key> und wähle <b>Handy</b> erneut",
+          "override": "Wähle diesmal <key>Schutzfunktionen des Systems umgehen</key>"
+        },
+        "skip": "Überspringen, ich füge selbst ein",
+        "skipDialog": {
+          "title": "Automatisches Einfügen überspringen?",
+          "best": "Handy funktioniert am besten, wenn es deine Worte direkt dort einfügen kann, wo du tippst.",
+          "cost": "Ohne das kopiert Handy deine Worte und <b>du drückst jedes Mal ⌘V</b>. Auch Tastenkürzel mit Fn oder nur mit Sondertasten funktionieren dann nicht.",
+          "skip": "Vorerst überspringen",
+          "setUp": "Automatisches Einfügen einrichten"
+        }
+      }
     },
     "shell": {
       "back": "Zurück",
@@ -154,6 +183,8 @@
       "title": "Sprich in jeder App, mit einem Tastenkürzel",
       "hold": "<0>Klicke dorthin, wo du tippen würdest.</0> <1>Halte dein Tastenkürzel gedrückt und sprich.</1> <2>Lass los, und deine Worte erscheinen.</2>",
       "tap": "<0>Klicke dorthin, wo du tippen würdest.</0> <1>Tippe auf dein Tastenkürzel und sprich.</1> <2>Tippe erneut, und deine Worte erscheinen.</2>",
+      "holdCopy": "<0>Klicke dorthin, wo du tippen würdest.</0> <1>Halte dein Tastenkürzel gedrückt und sprich.</1> <2>Lass los und drücke ⌘V.</2>",
+      "tapCopy": "<0>Klicke dorthin, wo du tippen würdest.</0> <1>Tippe auf dein Tastenkürzel und sprich.</1> <2>Tippe erneut und drücke dann ⌘V.</2>",
       "apps": {
         "messages": "Nachrichten",
         "notes": "Notizen"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Als Nächstes: freihändig.",
       "doneTap": "Hoch die Hände! Das war Tippen.",
       "doneTapNext": "Probier jetzt, sie beim Sprechen gedrückt zu halten.",
+      "copied": "Kopiert. Drücke jetzt <keys/>",
+      "copiedSub": "Handy kopiert deine Worte, bis das automatische Einfügen eingerichtet ist.",
       "giveFive": "Geschafft! Gib mir fünf",
       "highFive": "High Five",
       "slowLine": "{{name}} hat auf diesem Computer {{wait}} gebraucht. <faster>Probier ein schnelleres Modell</faster>",
@@ -200,6 +233,7 @@
       "title": "Alles bereit",
       "subMac": "Handy ist jetzt in deiner Menüleiste. Halte <keys/> gedrückt oder tippe darauf, um in jeder App zu sprechen.",
       "subTray": "Handy ist jetzt in deinem Infobereich. Halte <keys/> gedrückt oder tippe darauf, um in jeder App zu sprechen.",
+      "subCopy": "Halte <keys/> gedrückt oder tippe darauf, um in jeder App zu sprechen, und drücke dann ⌘V zum Einfügen.",
       "hint": "Du kannst das später in den Einstellungen ändern",
       "highFiveLabel": "High Five",
       "atLogin": "Handy beim Anmelden starten",
@@ -954,6 +988,7 @@
     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",
     "pasteBlockedElevatedTitle": "Kein Einfügen in Admin-Apps",
     "pasteBlockedElevated": "Die aktive Anwendung läuft als Administrator, daher kann Handy dort nichts einfügen. Du kannst das Transkript aus dem Verlauf kopieren.",
+    "copiedToClipboardTitle": "Kopiert. Mit ⌘V einfügen",
     "postProcessFailedTitle": "Ohne Nachbearbeitung eingefügt",
     "postProcessFailed": "Die Nachbearbeitung wurde nicht abgeschlossen, daher wurde das Transkript unverändert eingefügt.",
     "filePostProcessFailedTitle": "Ohne Nachbearbeitung transkribiert",
@@ -996,5 +1031,11 @@
     "learnMore": "So behebst du das",
     "recorderBlocked": "Tastenkürzel können gerade nicht aufgezeichnet werden — macOS Secure Input blockiert Tastenereignisse. Behebe zuerst die Secure-Input-Warnung.",
     "dismiss": "Ausblenden"
+  },
+  "autoPasteBanner": {
+    "title": "Automatisches Einfügen fertig einrichten",
+    "copies": "Vorerst kopiert Handy deine Worte und du drückst ⌘V.",
+    "deadShortcut": "Bis dahin funktioniert dein Tastenkürzel nicht. Oder ändere es in eines mit einer normalen Taste, z. B. Option+Space.",
+    "finish": "Fertig einrichten"
   }
 }

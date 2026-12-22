@@ -73,8 +73,10 @@
         "requestFailed": "권한 요청에 실패했습니다. 다시 시도해주세요."
       },
       "titleMac": "권한 두 가지만 허용하면 끝나요",
+      "titleDone": "준비가 끝났어요",
       "titleWindows": "권한 한 가지만 허용하면 끝나요",
       "subtitleMac": "macOS는 앱이 소리를 듣거나 입력하기 전에 먼저 허락을 구합니다.",
+      "subtitleDone": "Handy가 말을 듣고 대신 입력할 수 있습니다.",
       "subtitleWindows": "Windows는 앱이 소리를 듣기 전에 먼저 허락을 구합니다.",
       "allow": "허용",
       "openSettings": "설정 열기",
@@ -85,7 +87,34 @@
       "hintBoth": "계속하려면 둘 다 허용하세요",
       "hintMicrophone": "계속하려면 마이크를 허용하세요",
       "welcomeBack": "다시 오셨네요. 하던 곳에서 이어갑니다.",
-      "relaunch": "이후에도 단축키가 반응하지 않나요? <relaunch>Handy를 다시 실행</relaunch>하면 바로 이 화면으로 돌아옵니다."
+      "relaunch": "이후에도 단축키가 반응하지 않나요? <relaunch>Handy를 다시 실행</relaunch>하면 바로 이 화면으로 돌아옵니다.",
+      "autoPaste": {
+        "name": "단축키 및 자동 붙여넣기",
+        "setUp": "설정하기",
+        "follow": "시스템 설정에서 다음 단계를 따르세요:",
+        "steps": {
+          "add": "목록 아래의 <key>+</key>를 클릭하고 <b>Handy</b>를 선택하세요",
+          "override": "‘앱 선택’이 아니라 <key>시스템 보호 기능 오버라이드</key>를 선택하세요",
+          "confirm": "경고 다섯 개에서 모두 <key>확인</key>을 누른 다음 <key>허용</key>을 누르고 암호를 입력하세요"
+        },
+        "reassure": "경고가 무섭게 보이지만, macOS는 대신 입력할 수 있는 모든 앱에 같은 경고를 표시합니다. Handy는 단축키와 말한 내용을 붙여넣는 데 이 권한을 사용합니다.",
+        "showSettings": "시스템 설정 보기",
+        "limited": {
+          "status": "변경이 하나 필요해요",
+          "why": "Handy가 일부 앱만 제어할 수 있어서 단축키가 아직 작동하지 않습니다.",
+          "remove": "시스템 설정에서 <b>Handy</b>를 선택하고 <key>−</key>를 클릭하세요",
+          "addAgain": "<key>+</key>를 클릭하고 <b>Handy</b>를 다시 선택하세요",
+          "override": "이번에는 <key>시스템 보호 기능 오버라이드</key>를 선택하세요"
+        },
+        "skip": "건너뛰고 직접 붙여넣기",
+        "skipDialog": {
+          "title": "자동 붙여넣기를 건너뛸까요?",
+          "best": "Handy는 입력 중인 곳에 바로 말을 넣을 수 있을 때 가장 잘 작동합니다.",
+          "cost": "이 기능이 없으면 Handy가 말한 내용을 복사하고 <b>매번 직접 ⌘V를 눌러야 합니다</b>. Fn이나 보조 키만 사용하는 단축키도 작동하지 않습니다.",
+          "skip": "지금은 건너뛰기",
+          "setUp": "자동 붙여넣기 설정"
+        }
+      }
     },
     "shell": {
       "back": "뒤로",
@@ -154,6 +183,8 @@
       "title": "단축키 하나로 어떤 앱에서든 말하세요",
       "hold": "<0>입력할 곳을 클릭하세요.</0> <1>단축키를 누른 채 말하세요.</1> <2>손을 떼면 말한 내용이 나타납니다.</2>",
       "tap": "<0>입력할 곳을 클릭하세요.</0> <1>단축키를 탭하고 말하세요.</1> <2>다시 탭하면 말한 내용이 나타납니다.</2>",
+      "holdCopy": "<0>입력할 곳을 클릭하세요.</0> <1>단축키를 누른 채 말하세요.</1> <2>손을 뗀 다음 ⌘V를 누르세요.</2>",
+      "tapCopy": "<0>입력할 곳을 클릭하세요.</0> <1>단축키를 탭하고 말하세요.</1> <2>다시 탭한 다음 ⌘V를 누르세요.</2>",
       "apps": {
         "messages": "메시지",
         "notes": "메모"
@@ -183,6 +214,8 @@
       "doneHoldNext": "다음은 손이 자유로운 방식이에요.",
       "doneTap": "하이파이브! 탭하기 성공이에요.",
       "doneTapNext": "이번에는 누른 채로 말해 보세요.",
+      "copied": "복사했어요. 이제 <keys/>를 누르세요",
+      "copiedSub": "자동 붙여넣기를 설정할 때까지 Handy가 말한 내용을 복사합니다.",
       "giveFive": "잘했어요! 하이파이브",
       "highFive": "하이파이브",
       "slowLine": "이 컴퓨터에서 {{name}}은(는) {{wait}} 걸렸습니다. <faster>더 빠른 모델 써보기</faster>",
@@ -200,6 +233,7 @@
       "title": "준비 완료!",
       "subMac": "이제 Handy가 메뉴 막대에 있습니다. 어떤 앱에서든 <keys/>를 누르거나 탭해서 말하세요.",
       "subTray": "이제 Handy가 시스템 트레이에 있습니다. 어떤 앱에서든 <keys/>를 누르거나 탭해서 말하세요.",
+      "subCopy": "어떤 앱에서든 <keys/>를 누르거나 탭해서 말한 다음 ⌘V를 눌러 붙여넣으세요.",
       "hint": "나중에 설정에서 바꿀 수 있습니다",
       "highFiveLabel": "하이파이브",
       "atLogin": "로그인할 때 Handy 시작",
@@ -954,6 +988,7 @@
     "pasteFailed": "활성 애플리케이션에 텍스트를 붙여넣을 수 없습니다.",
     "pasteBlockedElevatedTitle": "관리자 앱에는 붙여넣을 수 없음",
     "pasteBlockedElevated": "활성 애플리케이션이 관리자 권한으로 실행 중이어서 Handy가 붙여넣을 수 없습니다. 히스토리에서 받아쓰기 결과를 복사할 수 있습니다.",
+    "copiedToClipboardTitle": "복사됨. ⌘V로 붙여넣기",
     "postProcessFailedTitle": "후처리 없이 붙여넣음",
     "postProcessFailed": "후처리가 완료되지 않아 받아쓰기 결과를 그대로 붙여넣었습니다.",
     "filePostProcessFailedTitle": "후처리 없이 받아씀",
@@ -996,5 +1031,11 @@
     "learnMore": "해결 방법",
     "recorderBlocked": "지금은 단축키를 등록할 수 없습니다. macOS Secure Input이 키 이벤트를 차단하고 있습니다. Secure Input 경고를 먼저 해결하세요.",
     "dismiss": "닫기"
+  },
+  "autoPasteBanner": {
+    "title": "자동 붙여넣기 설정을 완료하세요",
+    "copies": "지금은 Handy가 말한 내용을 복사하고, 직접 ⌘V를 누릅니다.",
+    "deadShortcut": "그때까지 단축키가 작동하지 않습니다. 또는 Option+Space처럼 일반 키가 포함된 단축키로 바꾸세요.",
+    "finish": "설정 완료하기"
   }
 }

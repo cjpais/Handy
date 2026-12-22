@@ -6,6 +6,7 @@ import { notify } from "@/stores/noticeStore";
 import { commands } from "@/bindings";
 import { SECURE_INPUT_HELP_URL } from "@/components/SecureInputWarning";
 import { useSettings } from "@/hooks/useSettings";
+import { useCopiesOnly } from "@/stores/inputAccessStore";
 import {
   getKeyName,
   MODIFIERS,
@@ -36,8 +37,12 @@ export const useShortcutCapture = (
 ) => {
   const { t } = useTranslation();
   const { getSetting, updateBinding } = useSettings();
+  // handy-keys hears no keys until macOS gives Handy full access.
+  const copiesOnly = useCopiesOnly();
   const handyKeys =
-    !inert && getSetting("keyboard_implementation") === "handy_keys";
+    !inert &&
+    !copiesOnly &&
+    getSetting("keyboard_implementation") === "handy_keys";
   const [capturing, setCapturing] = useState(false);
   const [partial, setPartial] = useState("");
   const onDoneRef = useRef(onDone);

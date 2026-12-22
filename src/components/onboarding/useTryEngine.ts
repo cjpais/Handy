@@ -1,5 +1,5 @@
 /** Try it's state: recording events mapped to phase, hold vs tap, and each take's result. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
 import { useShortcutCapture } from "@/hooks/useShortcutCapture";
@@ -15,6 +15,8 @@ type TakeResult =
   | { kind: "done"; way: Mode }
   /** Both ways done. */
   | { kind: "finale" }
+  /** Handy copied the words; it counts once they paste them. */
+  | { kind: "copied"; way: Mode }
   /** It transcribed, but the cursor wasn't in the note. */
   | { kind: "nothingTyped" }
   /** The microphone sent only digital silence. */
@@ -101,6 +103,41 @@ export const useTryEngine = ({ os }: { os: OSType }) => {
 
   /* ---------- takes ---------- */
 
+  /** The words reached the note, so this way of using it is done. */
+  const credit = useCallback(
+    (way: Mode) => {
+      // Read fresh: listeners outlive the render they were made in.
+      const before = useOnboardingStore.getState().lessons;
+      if (before[way]) {
+        setResult({ kind: "none" });
+        return;
+      }
+      setLessons({ [way]: true });
+      // The finale does its own high five, so no fives++ here.
+      if (!WAYS.some((w) => w !== way && !before[w])) {
+        setResult({ kind: "finale" });
+        return;
+      }
+      setFives((n) => n + 1);
+      setResult({ kind: "done", way });
+      resultTimer.current = setTimeout(
+        () => setResult({ kind: "none" }),
+        ADVANCE_MS,
+      );
+    },
+    [setLessons],
+  );
+
+  // Without auto-paste, ⌘V is the last step of a take.
+  const copiedWay = result.kind === "copied" ? result.way : null;
+  useEffect(() => {
+    const note = field.current;
+    if (!copiedWay || !note) return;
+    const onPaste = () => credit(copiedWay);
+    note.addEventListener("paste", onPaste);
+    return () => note.removeEventListener("paste", onPaste);
+  }, [copiedWay, credit]);
+
   useEffect(() => {
     const stopWaiting = () => {
       clearTimeout(waitTimer.current);
@@ -183,32 +220,16 @@ export const useTryEngine = ({ os }: { os: OSType }) => {
           );
           return;
         }
-        if (!landed) {
+        const copied = payload.outcome === "copied";
+        if (!landed && !copied) {
           setResult({ kind: "nothingTyped" });
           return;
         }
-        // Read fresh: this listener outlives the render it was made in.
-        const before = useOnboardingStore.getState().lessons;
-        const fresh = !before[way];
-        if (fresh) setLessons({ [way]: true });
         // Slow still counts; Try it suggests a faster model.
         if (isTooSlow(payload.audio_seconds, payload.wait_seconds))
           setSlowWait(payload.wait_seconds);
-        if (!fresh) {
-          setResult({ kind: "none" });
-          return;
-        }
-        // The finale does its own high five, so no fives++ here.
-        if (!WAYS.some((w) => w !== way && !before[w])) {
-          setResult({ kind: "finale" });
-          return;
-        }
-        setFives((n) => n + 1);
-        setResult({ kind: "done", way });
-        resultTimer.current = setTimeout(
-          () => setResult({ kind: "none" }),
-          ADVANCE_MS,
-        );
+        if (copied) setResult({ kind: "copied", way });
+        else credit(way);
       };
       // If the wait message is up, keep it for WAIT_SHOWN_MS before settling.
       const shown =
@@ -230,7 +251,7 @@ export const useTryEngine = ({ os }: { os: OSType }) => {
       offState.then((off) => off());
       offDone.then((off) => off());
     };
-  }, [setLessons, threshold]);
+  }, [credit, threshold]);
 
   // Refocus the note after a shortcut change so the next take lands there.
   const capture = useShortcutCapture("transcribe", os, {

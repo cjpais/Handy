@@ -882,6 +882,8 @@ fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasteOutcome {
     Pasted,
+    /// macOS doesn't let Handy paste, so the text is on the clipboard instead.
+    Copied,
     /// The focused window takes no input from Handy, so nothing arrived.
     Blocked,
 }
@@ -902,6 +904,19 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = get_settings(&app_handle);
+
+    // macOS drops these keystrokes without saying so. Leave the text where the
+    // user can paste it, whatever the clipboard setting says.
+    if sends_keys(settings.paste_method) && !crate::input_access::is_full() {
+        info!("No full input access: copying the text instead of pasting it");
+        let text = if settings.append_trailing_space {
+            format!("{text} ")
+        } else {
+            text
+        };
+        write_text_to_clipboard(&app_handle, &text)?;
+        return Ok(PasteOutcome::Copied);
+    }
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
     // not say so, so ask before pasting instead of trusting the result. The

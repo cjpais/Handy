@@ -31,6 +31,102 @@ use crate::tray;
 
 // Note: Commands are accessed via shortcut::handy_keys:: in lib.rs
 
+/// handy-keys needs full input access (see `input_access`). Until macOS grants
+/// it, its bindings go through the system's own hotkeys, which need no
+/// permission but can't do fn, modifier-only or mouse shortcuts. The user's
+/// settings stay as they are, so everything works once access arrives.
+static BASIC_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn in_basic_mode() -> bool {
+    BASIC_MODE.load(Ordering::SeqCst)
+}
+
+fn basic_binding(binding: ShortcutBinding) -> Result<ShortcutBinding, String> {
+    #[cfg(target_os = "macos")]
+    return crate::secure_input::carbon_binding(&binding).ok_or_else(|| {
+        format!(
+            "'{}' needs full access in System Settings",
+            binding.current_binding
+        )
+    });
+    #[cfg(not(target_os = "macos"))]
+    Ok(binding)
+}
+
+fn register_with(
+    app: &AppHandle,
+    implementation: KeyboardImplementation,
+    binding: ShortcutBinding,
+) -> Result<(), String> {
+    match implementation {
+        KeyboardImplementation::Tauri => tauri_impl::register_shortcut(app, binding),
+        KeyboardImplementation::HandyKeys if in_basic_mode() => {
+            tauri_impl::register_shortcut(app, basic_binding(binding)?)
+        }
+        KeyboardImplementation::HandyKeys => handy_keys::register_shortcut(app, binding),
+        KeyboardImplementation::None => Ok(()),
+    }
+}
+
+fn unregister_with(
+    app: &AppHandle,
+    implementation: KeyboardImplementation,
+    binding: ShortcutBinding,
+) -> Result<(), String> {
+    match implementation {
+        KeyboardImplementation::Tauri => tauri_impl::unregister_shortcut(app, binding),
+        KeyboardImplementation::HandyKeys if in_basic_mode() => {
+            tauri_impl::unregister_shortcut(app, basic_binding(binding)?)
+        }
+        KeyboardImplementation::HandyKeys => handy_keys::unregister_shortcut(app, binding),
+        KeyboardImplementation::None => Ok(()),
+    }
+}
+
+/// Switch from the system's hotkeys to handy-keys after a grant, without a
+/// relaunch. Does nothing in any other case.
+pub fn leave_basic_mode_if_allowed(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        if !in_basic_mode() || !crate::input_access::is_full() {
+            return;
+        }
+        let implementation = get_settings(app).keyboard_implementation;
+        if implementation != KeyboardImplementation::HandyKeys {
+            BASIC_MODE.store(false, Ordering::SeqCst);
+            return;
+        }
+
+        // Held throughout, so a recording can't add its Cancel shortcut to the
+        // side being left.
+        let mut cancel_registered = CANCEL_REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+        unregister_all_shortcuts(app, implementation);
+        if *cancel_registered {
+            if let Some(cancel) = get_settings(app).bindings.get("cancel").cloned() {
+                if let Err(e) = unregister_shortcut(app, cancel) {
+                    warn!("Failed to unregister the cancel shortcut: {e}");
+                }
+            }
+            *cancel_registered = false;
+        }
+
+        BASIC_MODE.store(false, Ordering::SeqCst);
+        if app.try_state::<handy_keys::HandyKeysState>().is_some() {
+            resume_all_shortcuts(app);
+        } else if let Err(e) = handy_keys::init_shortcuts(app) {
+            error!("Failed to start handy-keys after the grant: {e}");
+            BASIC_MODE.store(true, Ordering::SeqCst);
+            resume_all_shortcuts(app);
+        } else {
+            info!("Full input access: switched to handy-keys");
+        }
+        drop(cancel_registered);
+        schedule_cancel_reconcile(app);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Initialize shortcuts using the configured implementation
 pub fn init_shortcuts(app: &AppHandle) {
     let user_settings = settings::load_or_create_app_settings(app);
@@ -39,6 +135,11 @@ pub fn init_shortcuts(app: &AppHandle) {
     match user_settings.keyboard_implementation {
         KeyboardImplementation::Tauri => {
             tauri_impl::init_shortcuts(app);
+        }
+        KeyboardImplementation::HandyKeys if !crate::input_access::is_full() => {
+            info!("No full input access: using the system's own hotkeys for now");
+            BASIC_MODE.store(true, Ordering::SeqCst);
+            resume_all_shortcuts(app);
         }
         KeyboardImplementation::HandyKeys => {
             if let Err(e) = handy_keys::init_shortcuts(app) {
@@ -135,22 +236,12 @@ fn reconcile_cancel_shortcut(app: &AppHandle) {
 
 /// Register a shortcut using the appropriate implementation
 pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    let settings = get_settings(app);
-    match settings.keyboard_implementation {
-        KeyboardImplementation::Tauri => tauri_impl::register_shortcut(app, binding),
-        KeyboardImplementation::HandyKeys => handy_keys::register_shortcut(app, binding),
-        KeyboardImplementation::None => Ok(()),
-    }
+    register_with(app, get_settings(app).keyboard_implementation, binding)
 }
 
 /// Unregister a shortcut using the appropriate implementation
 pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    let settings = get_settings(app);
-    match settings.keyboard_implementation {
-        KeyboardImplementation::Tauri => tauri_impl::unregister_shortcut(app, binding),
-        KeyboardImplementation::HandyKeys => handy_keys::unregister_shortcut(app, binding),
-        KeyboardImplementation::None => Ok(()),
-    }
+    unregister_with(app, get_settings(app).keyboard_implementation, binding)
 }
 
 // ============================================================================
@@ -227,9 +318,14 @@ pub fn change_binding(
         error!("change_binding error: {}", error_msg);
     }
 
-    // Validate the new shortcut for the current keyboard implementation
-    if let Err(e) = validate_shortcut_for_implementation(&binding, settings.keyboard_implementation)
-    {
+    // Validate the new shortcut for the current keyboard implementation. Basic
+    // mode has the system hotkeys' limits.
+    let implementation = if in_basic_mode() {
+        KeyboardImplementation::Tauri
+    } else {
+        settings.keyboard_implementation
+    };
+    if let Err(e) = validate_shortcut_for_implementation(&binding, implementation) {
         warn!("change_binding validation error: {}", e);
         restore_registration(&app, &binding_to_modify);
         return Err(e);
@@ -476,13 +572,7 @@ fn unregister_all_shortcuts(app: &AppHandle, implementation: KeyboardImplementat
             continue;
         }
 
-        let result = match implementation {
-            KeyboardImplementation::Tauri => tauri_impl::unregister_shortcut(app, binding),
-            KeyboardImplementation::HandyKeys => handy_keys::unregister_shortcut(app, binding),
-            KeyboardImplementation::None => Ok(()),
-        };
-
-        if let Err(e) = result {
+        if let Err(e) = unregister_with(app, implementation, binding) {
             warn!(
                 "Failed to unregister shortcut '{}' during switch: {}",
                 id, e
@@ -535,13 +625,7 @@ fn register_all_shortcuts_for_implementation(
         }
 
         // Register with the appropriate implementation
-        let result = match implementation {
-            KeyboardImplementation::Tauri => tauri_impl::register_shortcut(app, binding),
-            KeyboardImplementation::HandyKeys => handy_keys::register_shortcut(app, binding),
-            KeyboardImplementation::None => Ok(()),
-        };
-
-        if let Err(e) = result {
+        if let Err(e) = register_with(app, implementation, binding) {
             error!(
                 "Failed to register shortcut '{}' for {:?}: {}",
                 id, implementation, e
@@ -559,6 +643,13 @@ fn register_all_shortcuts_for_implementation(
 
 /// Initialize HandyKeys if not already initialized, with rollback on failure
 fn initialize_handy_keys_with_rollback(app: &AppHandle) -> Result<bool, String> {
+    // handy-keys can't start yet; the caller registers through basic mode.
+    if !crate::input_access::is_full() {
+        BASIC_MODE.store(true, Ordering::SeqCst);
+        return Ok(false);
+    }
+    BASIC_MODE.store(false, Ordering::SeqCst);
+
     if app.try_state::<handy_keys::HandyKeysState>().is_some() {
         return Ok(false); // Already initialized, caller should continue
     }

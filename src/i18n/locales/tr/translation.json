@@ -73,8 +73,10 @@
         "requestFailed": "İzin isteği başarısız oldu. Lütfen tekrar deneyin."
       },
       "titleMac": "İki izin, sonra hazırsınız",
+      "titleDone": "Her şey hazır",
       "titleWindows": "Bir izin, sonra hazırsınız",
       "subtitleMac": "macOS, bir uygulamanın dinlemesine veya yazmasına izin vermeden önce sorar.",
+      "subtitleDone": "Handy sizi duyabilir ve sizin yerinize yazabilir.",
       "subtitleWindows": "Windows, bir uygulamanın dinlemesine izin vermeden önce sorar.",
       "allow": "İzin ver",
       "openSettings": "Ayarları aç",
@@ -85,7 +87,34 @@
       "hintBoth": "Devam etmek için ikisine de izin verin",
       "hintMicrophone": "Devam etmek için mikrofona izin verin",
       "welcomeBack": "Tekrar hoş geldiniz. Kaldığınız yerden devam ediyoruz.",
-      "relaunch": "Bundan sonra kısayol yanıt vermiyor mu? <relaunch>Handy'yi yeniden başlatın</relaunch>, doğrudan buraya döneceksiniz."
+      "relaunch": "Bundan sonra kısayol yanıt vermiyor mu? <relaunch>Handy'yi yeniden başlatın</relaunch>, doğrudan buraya döneceksiniz.",
+      "autoPaste": {
+        "name": "Kısayol ve otomatik yapıştırma",
+        "setUp": "Ayarla",
+        "follow": "Sistem Ayarları'nda şu adımları izleyin:",
+        "steps": {
+          "add": "Listenin altındaki <key>+</key> düğmesine tıklayın ve <b>Handy</b> uygulamasını seçin",
+          "override": "“Uygulama Seç” yerine <key>Sistem Korumalarını Geçersiz Kıl</key> seçeneğini seçin",
+          "confirm": "Beş uyarının hepsinde <key>Tamam</key> düğmesine, ardından <key>İzin Ver</key> düğmesine basın ve parolanızı girin"
+        },
+        "reassure": "Uyarılar ürkütücü görünür ama macOS, sizin yerinize yazabilen her uygulama için aynılarını gösterir. Handy bunu kısayolunuz ve sözcüklerinizi yapıştırmak için kullanır.",
+        "showSettings": "Sistem Ayarları'nı göster",
+        "limited": {
+          "status": "Bir değişiklik gerekiyor",
+          "why": "Handy yalnızca bazı uygulamaları denetleyebiliyor, bu yüzden kısayolunuz henüz çalışmaz.",
+          "remove": "Sistem Ayarları'nda <b>Handy</b> uygulamasını seçin ve <key>−</key> düğmesine tıklayın",
+          "addAgain": "<key>+</key> düğmesine tıklayın ve <b>Handy</b> uygulamasını yeniden seçin",
+          "override": "Bu kez <key>Sistem Korumalarını Geçersiz Kıl</key> seçeneğini seçin"
+        },
+        "skip": "Atla, kendim yapıştırırım",
+        "skipDialog": {
+          "title": "Otomatik yapıştırma atlansın mı?",
+          "best": "Handy, sözcüklerinizi tam yazdığınız yere koyabildiğinde en iyi şekilde çalışır.",
+          "cost": "Bu olmadan Handy sözcüklerinizi kopyalar ve <b>her seferinde ⌘V tuşlarına siz basarsınız</b>. Fn veya yalnızca değiştirici tuş kullanan kısayollar da çalışmaz.",
+          "skip": "Şimdilik atla",
+          "setUp": "Otomatik yapıştırmayı ayarla"
+        }
+      }
     },
     "shell": {
       "back": "Geri",
@@ -154,6 +183,8 @@
       "title": "Tek kısayolla her uygulamada konuşun",
       "hold": "<0>Yazacağınız yere tıklayın.</0> <1>Kısayolunuzu basılı tutup konuşun.</1> <2>Bırakın, sözcükleriniz belirsin.</2>",
       "tap": "<0>Yazacağınız yere tıklayın.</0> <1>Kısayolunuza dokunup konuşun.</1> <2>Tekrar dokunun, sözcükleriniz belirsin.</2>",
+      "holdCopy": "<0>Yazacağınız yere tıklayın.</0> <1>Kısayolunuzu basılı tutup konuşun.</1> <2>Bırakın, sonra ⌘V tuşlarına basın.</2>",
+      "tapCopy": "<0>Yazacağınız yere tıklayın.</0> <1>Kısayolunuza dokunup konuşun.</1> <2>Tekrar dokunun, sonra ⌘V tuşlarına basın.</2>",
       "apps": {
         "messages": "Mesajlar",
         "notes": "Notlar"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Sıradaki: eller serbest yöntem.",
       "doneTap": "Çak bir beşlik! Bu, dokunmaydı.",
       "doneTapNext": "Şimdi konuşurken basılı tutmayı deneyin.",
+      "copied": "Kopyalandı. Şimdi <keys/> tuşlarına basın",
+      "copiedSub": "Otomatik yapıştırma ayarlanana kadar Handy sözcüklerinizi kopyalar.",
       "giveFive": "Tamamdır! Çak bir beşlik",
       "highFive": "Çak bir beşlik",
       "slowLine": "{{name}} bu bilgisayarda {{wait}} sürdü. <faster>Daha hızlı bir model deneyin</faster>",
@@ -200,6 +233,7 @@
       "title": "Hazırsınız",
       "subMac": "Handy artık menü çubuğunuzda. Konuşmak için herhangi bir uygulamada <keys/> tuşlarını basılı tutun veya dokunun.",
       "subTray": "Handy artık sistem tepsinizde. Konuşmak için herhangi bir uygulamada <keys/> tuşlarını basılı tutun veya dokunun.",
+      "subCopy": "Konuşmak için herhangi bir uygulamada <keys/> tuşlarını basılı tutun veya dokunun, sonra yapıştırmak için ⌘V tuşlarına basın.",
       "hint": "Bunları daha sonra Ayarlar'dan değiştirebilirsiniz",
       "highFiveLabel": "Çak bir beşlik",
       "atLogin": "Oturum açtığımda Handy'yi başlat",
@@ -954,6 +988,7 @@
     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",
     "pasteBlockedElevatedTitle": "Yapıştırma engellendi",
     "pasteBlockedElevated": "Etkin uygulama yönetici olarak çalışıyor, bu yüzden Handy içine yapıştıramıyor. Metni Geçmiş'ten kopyalayabilirsiniz.",
+    "copiedToClipboardTitle": "Kopyalandı. ⌘V ile yapıştırın",
     "postProcessFailedTitle": "Son işlem olmadan yapıştırıldı",
     "postProcessFailed": "Son işlem tamamlanmadı, bu yüzden metin olduğu gibi yapıştırıldı.",
     "filePostProcessFailedTitle": "Son işlem olmadan yazıya döküldü",
@@ -996,5 +1031,11 @@
     "learnMore": "Bu nasıl düzeltilir",
     "recorderBlocked": "Şu anda kısayol kaydedilemiyor — macOS Secure Input tuş olaylarını engelliyor. Önce Secure Input uyarısını giderin.",
     "dismiss": "Kapat"
+  },
+  "autoPasteBanner": {
+    "title": "Otomatik yapıştırma ayarını tamamlayın",
+    "copies": "Şimdilik Handy sözcüklerinizi kopyalar, siz de ⌘V tuşlarına basarsınız.",
+    "deadShortcut": "O zamana kadar kısayolunuz çalışmaz. Ya da Option+Space gibi normal bir tuş içeren bir kısayola geçin.",
+    "finish": "Ayarı tamamla"
   }
 }

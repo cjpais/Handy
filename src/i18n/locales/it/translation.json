@@ -73,8 +73,10 @@
         "requestFailed": "Impossibile richiedere il permesso. Riprova."
       },
       "titleMac": "Due permessi e sei pronto",
+      "titleDone": "Tutto pronto",
       "titleWindows": "Un permesso e sei pronto",
       "subtitleMac": "macOS chiede il consenso prima che un'app possa ascoltare o scrivere.",
+      "subtitleDone": "Handy può sentirti e scrivere per te.",
       "subtitleWindows": "Windows chiede il consenso prima che un'app possa ascoltare.",
       "allow": "Consenti",
       "openSettings": "Apri le impostazioni",
@@ -85,7 +87,34 @@
       "hintBoth": "Consenti entrambi per continuare",
       "hintMicrophone": "Consenti il microfono per continuare",
       "welcomeBack": "Bentornato. Riprendiamo da dove eri rimasto.",
-      "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui."
+      "relaunch": "La scorciatoia non risponde dopo questo passaggio? <relaunch>Riavvia Handy</relaunch> e tornerai subito qui.",
+      "autoPaste": {
+        "name": "Scorciatoia e incolla automatico",
+        "setUp": "Configura",
+        "follow": "Segui questi passaggi in Impostazioni di Sistema:",
+        "steps": {
+          "add": "Clicca <key>+</key> sotto l'elenco e scegli <b>Handy</b>",
+          "override": "Scegli <key>Ignora protezioni di sistema</key>, non “Scegli app”",
+          "confirm": "Premi <key>OK</key> su tutti e cinque gli avvisi, poi <key>Consenti</key> e inserisci la tua password"
+        },
+        "reassure": "Gli avvisi fanno paura, ma macOS mostra gli stessi per ogni app che può scrivere per te. Handy lo usa per la tua scorciatoia e per incollare le tue parole.",
+        "showSettings": "Mostra Impostazioni di Sistema",
+        "limited": {
+          "status": "Serve una modifica",
+          "why": "Handy può controllare solo alcune app, quindi la tua scorciatoia non funzionerà ancora.",
+          "remove": "Seleziona <b>Handy</b> in Impostazioni di Sistema e clicca <key>−</key>",
+          "addAgain": "Clicca <key>+</key> e scegli di nuovo <b>Handy</b>",
+          "override": "Questa volta scegli <key>Ignora protezioni di sistema</key>"
+        },
+        "skip": "Salta, incollo io",
+        "skipDialog": {
+          "title": "Saltare l'incolla automatico?",
+          "best": "Handy funziona al meglio quando può mettere le tue parole proprio dove stai scrivendo.",
+          "cost": "Senza, Handy copia le tue parole e <b>premi tu ⌘V ogni volta</b>. Non funzioneranno nemmeno le scorciatoie con Fn o con soli tasti modificatori.",
+          "skip": "Salta per ora",
+          "setUp": "Configura incolla automatico"
+        }
+      }
     },
     "shell": {
       "back": "Indietro",
@@ -154,6 +183,8 @@
       "title": "Parla in qualsiasi app, con una sola scorciatoia",
       "hold": "<0>Clicca dove scriveresti.</0> <1>Tieni premuta la scorciatoia e parla.</1> <2>Rilascia e le tue parole appaiono.</2>",
       "tap": "<0>Clicca dove scriveresti.</0> <1>Tocca la scorciatoia e parla.</1> <2>Tocca di nuovo e le tue parole appaiono.</2>",
+      "holdCopy": "<0>Clicca dove scriveresti.</0> <1>Tieni premuta la scorciatoia e parla.</1> <2>Rilascia, poi premi ⌘V.</2>",
+      "tapCopy": "<0>Clicca dove scriveresti.</0> <1>Tocca la scorciatoia e parla.</1> <2>Tocca di nuovo, poi premi ⌘V.</2>",
       "apps": {
         "messages": "Messaggi",
         "notes": "Note"
@@ -183,6 +214,8 @@
       "doneHoldNext": "Ora, la modalità a mani libere.",
       "doneTap": "Batti il cinque! Questo era toccare.",
       "doneTapNext": "Ora prova a tenerli premuti mentre parli.",
+      "copied": "Copiato. Ora premi <keys/>",
+      "copiedSub": "Handy copia le tue parole finché non configuri l'incolla automatico.",
       "giveFive": "Ce l'hai fatta! Batti il cinque",
       "highFive": "Batti il cinque",
       "slowLine": "{{name}} ha impiegato {{wait}} su questo computer. <faster>Prova un modello più veloce</faster>",
@@ -200,6 +233,7 @@
       "title": "È tutto pronto",
       "subMac": "Handy ora è nella barra dei menu. Tieni premuto o tocca <keys/> in qualsiasi app per parlare.",
       "subTray": "Handy ora è nell'area di notifica. Tieni premuto o tocca <keys/> in qualsiasi app per parlare.",
+      "subCopy": "Tieni premuto o tocca <keys/> in qualsiasi app per parlare, poi premi ⌘V per incollare.",
       "hint": "Puoi cambiare queste scelte più tardi nelle Impostazioni",
       "highFiveLabel": "Batti il cinque",
       "atLogin": "Avvia Handy quando accedo",
@@ -954,6 +988,7 @@
     "pasteFailed": "Non è stato possibile incollare il testo nell'applicazione attiva.",
     "pasteBlockedElevatedTitle": "Impossibile incollare in app admin",
     "pasteBlockedElevated": "L'applicazione attiva è in esecuzione come amministratore, quindi Handy non può incollarvi il testo. Puoi copiare la trascrizione da Cronologia.",
+    "copiedToClipboardTitle": "Copiato. Premi ⌘V per incollare",
     "postProcessFailedTitle": "Incollato senza post-elaborazione",
     "postProcessFailed": "La post-elaborazione non è terminata, quindi la trascrizione è stata incollata così com'è.",
     "filePostProcessFailedTitle": "Trascritto senza post-elaborazione",
@@ -996,5 +1031,11 @@
     "learnMore": "Come risolvere",
     "recorderBlocked": "Non è possibile registrare scorciatoie in questo momento: Secure Input di macOS sta bloccando gli eventi dei tasti. Risolvi prima l'avviso di Secure Input.",
     "dismiss": "Ignora"
+  },
+  "autoPasteBanner": {
+    "title": "Completa la configurazione dell'incolla automatico",
+    "copies": "Per ora Handy copia le tue parole e tu premi ⌘V.",
+    "deadShortcut": "Fino ad allora la tua scorciatoia non funzionerà. Oppure cambiala con una che usa un tasto normale, come Option+Space.",
+    "finish": "Completa"
   }
 }
