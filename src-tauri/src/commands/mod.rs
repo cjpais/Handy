@@ -205,3 +205,10 @@ pub fn complete_onboarding(app: AppHandle) -> Result<(), String> {
     crate::settings::write_settings(&app, settings);
     Ok(())
 }
+
+/// Relaunch Handy cleanly (cleaning up AppImage runtime state on Linux).
+#[specta::specta]
+#[tauri::command]
+pub fn relaunch_app(app: AppHandle) -> Result<(), String> {
+    crate::utils::relaunch_app(&app)
+}
