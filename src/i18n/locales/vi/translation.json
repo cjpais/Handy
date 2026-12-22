@@ -950,6 +950,7 @@
     "noModelSelected": "Tải xuống hoặc chọn một mô hình trong Cài đặt > Mô hình.",
     "noModelSelectedTitle": "Chưa chọn mô hình",
     "modelDownloadFailed": "Tải xuống thất bại",
+    "updateInstallFailed": "Không thể cài đặt bản cập nhật",
     "pasteFailedTitle": "Không thể dán văn bản",
     "pasteFailed": "Không thể dán văn bản vào ứng dụng đang hoạt động.",
     "pasteBlockedElevatedTitle": "Không thể dán vào ứng dụng admin",

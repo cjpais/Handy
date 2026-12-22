@@ -950,6 +950,7 @@
     "noModelSelected": "Tölts le vagy válassz modellt a Beállítások > Modellek részben.",
     "noModelSelectedTitle": "Nincs kiválasztott modell",
     "modelDownloadFailed": "A letöltés sikertelen",
+    "updateInstallFailed": "A frissítés telepítése sikertelen",
     "pasteFailedTitle": "A szöveg beillesztése sikertelen",
     "pasteFailed": "A szöveget nem sikerült beilleszteni az aktív alkalmazásba.",
     "pasteBlockedElevatedTitle": "Rendszergazdai alkalmazásba nem lehet beilleszteni",

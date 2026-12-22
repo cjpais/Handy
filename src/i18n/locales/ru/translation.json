@@ -950,6 +950,7 @@
     "noModelSelected": "Скачайте или выберите модель в разделе Настройки > Модели.",
     "noModelSelectedTitle": "Модель не выбрана",
     "modelDownloadFailed": "Ошибка загрузки",
+    "updateInstallFailed": "Не удалось установить обновление",
     "pasteFailedTitle": "Не удалось вставить текст",
     "pasteFailed": "Не удалось вставить текст в активное приложение.",
     "pasteBlockedElevatedTitle": "Вставка заблокирована",

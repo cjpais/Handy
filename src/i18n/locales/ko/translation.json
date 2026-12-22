@@ -950,6 +950,7 @@
     "noModelSelected": "설정 > 모델에서 모델을 다운로드하거나 선택하세요.",
     "noModelSelectedTitle": "선택된 모델이 없습니다",
     "modelDownloadFailed": "다운로드 실패",
+    "updateInstallFailed": "업데이트 설치 실패",
     "pasteFailedTitle": "텍스트 붙여넣기 실패",
     "pasteFailed": "활성 애플리케이션에 텍스트를 붙여넣을 수 없습니다.",
     "pasteBlockedElevatedTitle": "관리자 앱에는 붙여넣을 수 없음",

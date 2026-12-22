@@ -950,6 +950,7 @@
     "noModelSelected": "सेटिंग > मॉडल में कोई मॉडल डाउनलोड करें या चुनें।",
     "noModelSelectedTitle": "कोई मॉडल नहीं चुना गया",
     "modelDownloadFailed": "डाउनलोड विफल रहा",
+    "updateInstallFailed": "अपडेट इंस्टॉल नहीं हो सका",
     "pasteFailedTitle": "टेक्स्ट पेस्ट नहीं हो सका",
     "pasteFailed": "खुले हुए ऐप्लिकेशन में टेक्स्ट पेस्ट नहीं किया जा सका.",
     "pasteBlockedElevatedTitle": "एडमिन ऐप में पेस्ट नहीं हो सकता",
