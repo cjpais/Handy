@@ -9,6 +9,10 @@
   --color-text: var(--color-text);
   --color-background: var(--color-background);
   --color-background-ui: var(--color-background-ui);
+  --color-on-background-ui: var(--color-on-background-ui);
+  --color-on-logo-primary: var(--color-on-logo-primary);
+  --color-switch-knob: var(--color-switch-knob);
+  --color-scrim: var(--color-scrim);
   --color-logo-primary: var(--color-logo-primary);
   --color-warning: var(--color-warning);
   --color-error: var(--color-error);
@@ -17,6 +21,9 @@
   --color-plum-pick: var(--color-plum-pick);
   --color-demo-window: var(--color-demo-window);
   --color-mascot-line: var(--color-mascot-line);
+  --color-mascot-glove: var(--color-mascot-glove);
+  --color-mascot-shade: var(--color-mascot-shade);
+  --color-mascot-tongue: var(--color-mascot-tongue);
   --color-wash: var(--color-wash);
   --color-moss-wash: var(--color-moss-wash);
   --color-warning-wash: var(--color-warning-wash);
@@ -25,6 +32,9 @@
   --color-ink-3: var(--color-ink-3);
   --color-line: var(--color-line);
   --color-line-strong: var(--color-line-strong);
+  --shadow-menu: var(--shadow-menu);
+  --shadow-popover: var(--shadow-popover);
+  --shadow-tooltip: var(--shadow-tooltip);
 }
 
 /* Noto Sans CJK subset (see src/lib/utils/cjkFont.ts): Windows' CJK fonts
@@ -196,7 +206,11 @@
   /* Log console surface — a subtle shade off the app background so the live log
      viewer reads as a distinct console. In light mode this is a faint gray code
      block (matching other surfaces); the dark theme overrides it below. */
-  --color-log-surface: color-mix(in srgb, var(--color-background), black 6%);
+  --color-log-surface: color-mix(
+    in srgb,
+    var(--color-background),
+    var(--color-shade) 6%
+  );
 
   /* Apply colors */
   color: var(--color-text);
@@ -226,7 +240,11 @@
 @media (prefers-color-scheme: dark) {
   :root {
     /* Just a bit darker than the (already dark) background, keeping its warm tint */
-    --color-log-surface: color-mix(in srgb, var(--color-background), black 15%);
+    --color-log-surface: color-mix(
+      in srgb,
+      var(--color-background),
+      var(--color-shade) 15%
+    );
   }
 }
 
@@ -269,4 +287,8 @@
   fill: var(--color-wordmark-stroke);
   stroke: var(--color-wordmark-stroke);
   stroke-width: 1;
+}
+
+.logo-shine {
+  fill: var(--color-wordmark-shine);
 }
