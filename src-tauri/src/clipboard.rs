@@ -643,21 +643,54 @@ fn type_text_via_kwtype(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Write text to clipboard via wl-copy (Wayland clipboard tool).
-/// Uses Stdio::null() to avoid blocking on repeated calls — wl-copy forks a
-/// daemon that inherits piped fds, causing read_to_end to hang indefinitely.
+/// Runs `program` (wl-copy) with `args`, handing it `text` on stdin.
+///
+/// The text is never an argument: every local user can read a process's
+/// arguments (`ps`, `/proc/<pid>/cmdline`), and wl-copy's forked server keeps
+/// them for as long as it owns the selection. With no text argument wl-copy
+/// copies its stdin, which only Handy and wl-copy can see.
+///
+/// stdout and stderr are not piped: the forked server inherits them, and
+/// reading them would block until the selection is replaced.
 #[cfg(target_os = "linux")]
-fn write_clipboard_via_wl_copy(text: &str) -> Result<(), String> {
+pub(crate) fn run_wl_copy_with_stdin(
+    program: &std::ffi::OsStr,
+    args: &[&str],
+    text: &str,
+) -> Result<bool, String> {
+    use std::io::Write;
     use std::process::Stdio;
-    let status = Command::new("wl-copy")
-        .arg("--")
-        .arg(text)
+
+    let mut child = Command::new(program)
+        .args(args)
+        // wl-copy guesses the type of stdin from its bytes; arguments were
+        // always offered as text.
+        .args(["--type", "text/plain"])
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|e| format!("Failed to execute wl-copy: {}", e))?;
 
-    if !status.success() {
+    // Dropping stdin closes the pipe, which is how wl-copy knows the text ended.
+    let written = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(text.as_bytes()));
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed to wait for wl-copy: {}", e))?;
+    if let Some(Err(e)) = written {
+        return Err(format!("Failed to send the text to wl-copy: {}", e));
+    }
+
+    Ok(status.success())
+}
+
+/// Write text to clipboard via wl-copy (Wayland clipboard tool).
+#[cfg(target_os = "linux")]
+fn write_clipboard_via_wl_copy(text: &str) -> Result<(), String> {
+    if !run_wl_copy_with_stdin("wl-copy".as_ref(), &[], text)? {
         return Err("wl-copy failed".into());
     }
 
@@ -1187,5 +1220,37 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
             .expect("external script should return without waiting for its child");
         fs::remove_file(script_path).expect("remove external script");
         assert!(result.is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wl_copy_gets_the_text_on_stdin_not_in_its_arguments() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        // Stands in for wl-copy: records its arguments and its stdin.
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let script = dir.path().join("wl-copy");
+        fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\ncat > \"$0.stdin\"\n",
+        )
+        .expect("write fake wl-copy");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
+            .expect("make fake wl-copy executable");
+
+        let secret = "-n my password is hunter2\nsecond line";
+        let ok = run_wl_copy_with_stdin(script.as_os_str(), &["--primary"], secret)
+            .expect("run fake wl-copy");
+        assert!(ok);
+
+        let args = fs::read_to_string(dir.path().join("wl-copy.args")).expect("read args");
+        let stdin = fs::read_to_string(dir.path().join("wl-copy.stdin")).expect("read stdin");
+        assert!(
+            !args.contains("hunter2"),
+            "the text must not be in wl-copy's arguments, which other users can read: {args}"
+        );
+        assert_eq!(args, "--primary\n--type\ntext/plain\n");
+        assert_eq!(stdin, secret);
     }
 }
