@@ -13,8 +13,8 @@ export const downloadPick = (
   downloadId: string | null,
 ): boolean => {
   const model = models.offered.find((m) => m.id === id);
-  const info = model && models.infoFor(model);
-  if (!model || !info) return false;
+  const info = models.localFor(id) ?? (model && models.infoFor(model));
+  if (!info) return false;
   const previous = models.offered.find((m) => m.id === downloadId);
   const previousInfo = previous && models.infoFor(previous);
   if (
@@ -25,6 +25,7 @@ export const downloadPick = (
     useModelStore.getState().cancelDownload(previousInfo.id);
   // A new pick, or a retry after a failed download.
   if (
+    model &&
     !info.is_downloaded &&
     (downloadId !== id || models.downloadState(model).state === "failed")
   )

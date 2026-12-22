@@ -32,12 +32,14 @@ import {
   ROLE_KEYS as PICK_ROLE_KEYS,
 } from "../../shared/modelTable/ModelTableRow";
 import { formatModelSize } from "@/lib/utils/format";
+import { getTranslatedModelName } from "@/lib/utils/modelTranslation";
 import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
 import { useDownloadWords } from "../DownloadStatus";
 import { languageName } from "@/lib/constants/languages";
+import type { ModelInfo } from "@/bindings";
 import type { CatalogModel, ModelRow, PickRole } from "@/lib/models/catalog";
-import type { useOnboardingModels } from "../useOnboardingModels";
+import { localModelId, type useOnboardingModels } from "../useOnboardingModels";
 import { moveModels } from "./modelTransitions";
 import "./modelTransitions.css";
 
@@ -97,12 +99,17 @@ export const Model: React.FC<ModelProps> = ({
     m.capabilities[CAPABILITIES[c].flag];
   const previews = (m: CatalogModel) => has(m, "preview");
   const pick = picks.find((p) => p.role === "pick") ?? picks[0];
-  const selectedId = modelId ?? downloadId ?? pick?.model.id ?? null;
+  // A saved pick may be gone, such as a file deleted since.
+  const known = (id: string | null) =>
+    models.localFor(id) || offered.some((m) => m.id === id) ? id : null;
+  const selectedId =
+    known(modelId) ?? known(downloadId) ?? pick?.model.id ?? null;
+  const localSelected = models.localFor(selectedId);
   const isPick = (id: string | null) =>
     !!id && picks.some((p) => p.model.id === id);
   // A model picked from the full list stays as a fourth card unless a pick.
   const extraId =
-    selectedId && !isPick(selectedId)
+    selectedId && !localSelected && !isPick(selectedId)
       ? selectedId
       : isPick(extraModelId)
         ? null
@@ -470,12 +477,45 @@ export const Model: React.FC<ModelProps> = ({
     );
   };
 
+  /** A model already on disk that the catalog doesn't offer. */
+  const localCard = (info: ModelInfo) => {
+    const id = localModelId(info);
+    const on = id === selectedId;
+    return (
+      <button
+        key={id}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        {...vt(id)}
+        data-vt-row=""
+        onClick={() => choose(id, true)}
+        className={`flex w-full min-w-0 cursor-pointer items-center gap-[10px] whitespace-nowrap rounded-card border-[1.5px] bg-background px-5 py-[8px] text-start text-small text-text [view-transition-class:mf-row_mf-box] ${on ? "border-plum-pick" : "border-line hover:border-ink-3 hover:bg-wash"}`}
+      >
+        {mark(id, on)}
+        <b {...vt(id, "r")} className={`${roleBase} text-label text-text`}>
+          {t("settings.models.sections.yours")}
+        </b>
+        <span
+          {...vt(id, "n")}
+          className="min-w-0 flex-[1_1_0] overflow-hidden text-ellipsis font-semibold text-ink-2"
+        >
+          {getTranslatedModelName(info, t)}
+        </span>
+        <span {...vt(id, "s")} className={sizeClass}>
+          {formatModelSize(info.size_mb)}
+        </span>
+      </button>
+    );
+  };
+
   /* ---------------- the footer ---------------- */
 
   // Nothing to download for a model on disk, or the one already downloading.
   // Its download stopped: the button downloads it again.
   const selectedState = models.downloadState(selected).state;
   const continuing =
+    !!localSelected ||
     selectedState === "ready" ||
     (downloadId === selectedId && selectedState !== "failed");
   // Switching mid-download pauses it (the partial stays on disk), so no dialog.
@@ -545,9 +585,11 @@ export const Model: React.FC<ModelProps> = ({
           <div
             role="radiogroup"
             aria-label={t("onboarding.model.label")}
-            className="flex w-full flex-none flex-col gap-[8px] text-start"
+            // The padding keeps focus rings from being clipped by the scroll.
+            className="-m-[4px] flex min-h-0 flex-col gap-[8px] overflow-y-auto p-[4px] text-start"
           >
             {items}
+            {models.local.map(localCard)}
           </div>
           <button
             type="button"
