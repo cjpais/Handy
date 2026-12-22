@@ -23,10 +23,10 @@ export const isDense = (langs: string[]) =>
 /** The grade, speed and size columns: the same grid in heads and rows. */
 export const columnsClass = (langs: string[]) =>
   gradeMode(langs) === "overall"
-    ? "grid-cols-[44px_40px_52px] gap-x-[6px]"
+    ? "grid-cols-[44px_42px_52px] gap-x-[6px]"
     : isDense(langs)
-      ? "grid-cols-[repeat(var(--n),26px)_36px_50px] gap-x-[3px]"
-      : "grid-cols-[repeat(var(--n),32px)_40px_52px] gap-x-[6px]";
+      ? "grid-cols-[repeat(var(--n),26px)_42px_50px] gap-x-[3px]"
+      : "grid-cols-[repeat(var(--n),32px)_42px_52px] gap-x-[6px]";
 
 export const columnsStyle = (langs: string[]) =>
   ({ "--n": langs.length }) as React.CSSProperties;
@@ -37,10 +37,6 @@ export const rowGrid = (actions: boolean) =>
 
 export const CODE_CLASS =
   "text-tag font-semibold leading-[14px] tracking-[0.02em] text-ink-3 uppercase";
-
-/** Truncates instead of spilling into its neighbour, since translations often outgrow the column.
- * The extra 6px lets a word that is just too wide borrow the gap. */
-const HEAD_CLASS = `min-w-0 max-w-[calc(100%+6px)] truncate ${CODE_CLASS}`;
 
 /** A part's view-transition name (onboarding's moves), or nothing. */
 export type VtName = (part?: string) => Record<string, string> | undefined;
@@ -68,14 +64,23 @@ export const Codes: React.FC<{ langs: string[]; vt?: VtName }> = ({
           </span>
         ))
       ) : (
-        <span className={HEAD_CLASS} title={t("modelTable.accuracy")}>
+        <span
+          className={`max-w-full truncate ${CODE_CLASS}`}
+          title={t("modelTable.accuracy")}
+        >
           {t("modelTable.allLanguages")}
         </span>
       )}
-      <span className={HEAD_CLASS} title={t("modelTable.speed")}>
-        {t("modelTable.speedHeader")}
+      <span
+        className={`max-w-full truncate ${CODE_CLASS}`}
+        title={t("modelTable.speed")}
+      >
+        {t("modelTable.speed")}
       </span>
-      <span className={HEAD_CLASS} title={t("modelTable.size")}>
+      <span
+        className={`max-w-full truncate ${CODE_CLASS}`}
+        title={t("modelTable.size")}
+      >
         {t("modelTable.size")}
       </span>
     </span>
