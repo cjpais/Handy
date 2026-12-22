@@ -950,6 +950,7 @@
     "noModelSelected": "Завантажте або виберіть модель у розділі Налаштування > Моделі.",
     "noModelSelectedTitle": "Модель не вибрано",
     "modelDownloadFailed": "Помилка завантаження",
+    "updateInstallFailed": "Не вдалося встановити оновлення",
     "pasteFailedTitle": "Не вдалося вставити текст",
     "pasteFailed": "Не вдалося вставити текст до активної програми.",
     "pasteBlockedElevatedTitle": "Вставлення заблоковано",
