@@ -19,6 +19,28 @@ use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 /// the user's clipboard. Only taken by `paste`, which never runs on the main thread.
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
 
+/// The transcript Handy itself left on the clipboard on Linux: after a paste
+/// that had nothing to put back (see `paste_via_clipboard`), or by request
+/// ("Copy to Clipboard"). Only touched under `PASTE_LOCK`. In memory only: after
+/// a restart a leftover that is still on the clipboard counts as the user's.
+#[cfg(target_os = "linux")]
+static LEFT_ON_CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+fn remember_left_on_clipboard(left: Option<&str>) {
+    *LEFT_ON_CLIPBOARD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = left.map(str::to_owned);
+}
+
+/// Drops `saved` when it is only the transcript a previous paste left behind:
+/// that is not the user's content, and restoring it after the keystroke would
+/// race the new paste and could deliver the previous transcript instead.
+#[cfg(target_os = "linux")]
+fn unless_left_by_handy(saved: Option<String>, left: Option<&str>) -> Option<String> {
+    saved.filter(|t| Some(t.as_str()) != left)
+}
+
 /// Runs `f` with the shared Enigo on the main thread (macOS TIS APIs require it)
 /// and waits for the result. Runs inline if already on the main thread, so no deadlock.
 fn with_enigo<T: Send + 'static>(
@@ -70,7 +92,7 @@ fn finish_clipboard_paste(
     paste_result
 }
 
-/// Pastes text using the clipboard: saves current content, writes text, sends paste keystroke, restores clipboard.
+/// Pastes text using the clipboard: saves current content, writes text, sends paste keystroke, restores the clipboard when it held something.
 fn paste_via_clipboard(
     text: &str,
     app_handle: &AppHandle,
@@ -80,6 +102,14 @@ fn paste_via_clipboard(
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
+    // A transcript the previous paste left behind is not the user's to restore.
+    #[cfg(target_os = "linux")]
+    let saved_text = {
+        let left = LEFT_ON_CLIPBOARD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        unless_left_by_handy(saved_text, left.as_deref())
+    };
     // Only probe for an image when there is no text to restore. Text is by far the
     // common case, and reading an image decodes the full bitmap, so this keeps the
     // text path exactly as cheap as it was before.
@@ -144,23 +174,44 @@ fn paste_via_clipboard(
     })();
 
     finish_clipboard_paste(paste_result, paste_delay_after_ms, || {
+        // On Linux the primary selection is deliberately not restored here
+        // (saved_primary only serves the pre-keystroke error path above).
+        // It is the paste vehicle for Shift+Insert terminals, which request
+        // it whenever key injection and the compositor deliver the
+        // keystroke - tens of ms when idle, longer under CPU load, exactly
+        // the state right after a dictation. Writing the saved selection
+        // back, or clearing it, overtakes that request and the terminal
+        // silently pastes the old selection or nothing. The transcript
+        // stays on PRIMARY; the user's next selection replaces it.
+
         // Restore original clipboard content even when key injection failed.
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
         // the case that used to silently wipe screenshots.
-        if let Some(clipboard_content) = saved_text {
-            let _ = write_text_to_clipboard(app_handle, &clipboard_content);
+        let restored = if let Some(clipboard_content) = saved_text {
+            write_text_to_clipboard(app_handle, &clipboard_content).is_ok()
         } else if let Some(image) = saved_image {
             info!("Restoring image to clipboard");
-            let _ = clipboard.write_image(&image);
+            clipboard.write_image(&image).is_ok()
         } else {
-            // Nothing was there to begin with — don't leave the transcription behind.
-            let _ = clipboard.clear();
-        }
+            // Nothing was there to begin with. On Linux, leave the transcript
+            // on the clipboard instead of clearing it: clearing races the paste
+            // it cleans up after, and a target that reads late gets an
+            // ownerless clipboard, which GTK completes silently with empty data.
+            #[cfg(not(target_os = "linux"))]
+            {
+                // Don't leave the transcription behind.
+                let _ = clipboard.clear();
+            }
+            false
+        };
+        // Whenever nothing was put back, the transcript is what is left on the
+        // clipboard. The next paste must treat it as "nothing saved", or it
+        // would restore it over a later transcript after the keystroke.
         #[cfg(target_os = "linux")]
-        if let Some(saved) = saved_primary {
-            crate::primary_selection::restore(saved);
-        }
+        remember_left_on_clipboard((!restored).then_some(text));
+        #[cfg(not(target_os = "linux"))]
+        let _ = restored;
     })
 }
 
@@ -1016,6 +1067,10 @@ fn paste_as_configured(
     // After pasting, optionally copy to clipboard based on settings
     if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
         write_text_to_clipboard(&app_handle, &text)?;
+        // Handy's own transcript, not the user's: the next paste must not
+        // restore it over its new transcript after the keystroke.
+        #[cfg(target_os = "linux")]
+        remember_left_on_clipboard(Some(&text));
     }
 
     Ok(())
@@ -1025,6 +1080,25 @@ fn paste_as_configured(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_transcript_handy_left_is_not_restored_over_the_next_one() {
+        let left = Some("first transcript");
+        assert_eq!(
+            unless_left_by_handy(Some("first transcript".into()), left),
+            None
+        );
+        assert_eq!(
+            unless_left_by_handy(Some("copied by the user".into()), left),
+            Some("copied by the user".into())
+        );
+        assert_eq!(
+            unless_left_by_handy(Some("copied by the user".into()), None),
+            Some("copied by the user".into())
+        );
+        assert_eq!(unless_left_by_handy(None, left), None);
+    }
 
     #[cfg(target_os = "linux")]
     const YDOTOOL_0_1_8_HELP: &str = r#"
