@@ -75,7 +75,7 @@
       "titleMac": "Hai quyền, rồi là xong",
       "titleWindows": "Một quyền, rồi là xong",
       "subtitleMac": "macOS sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe hoặc gõ.",
-      "subtitleWindows": "Windows sẽ hỏi trước khi bất kỳ ứng dụng nào được nghe.",
+      "subtitleWindows": "Windows đang tắt quyền truy cập micrô cho Handy.",
       "allow": "Cho phép",
       "openSettings": "Mở cài đặt",
       "allowed": "Đã cho phép",
@@ -83,7 +83,7 @@
       "turnOnMac": "Bật Handy trong Cài đặt Hệ thống, rồi quay lại đây.",
       "turnOnWindows": "Bật quyền truy cập micrô trong Cài đặt Windows, rồi quay lại đây.",
       "hintBoth": "Hãy cho phép cả hai để tiếp tục",
-      "hintMicrophone": "Hãy cho phép micrô để tiếp tục",
+      "hintMicrophoneWindows": "Handy không thể nghe bạn cho đến khi bật quyền truy cập micrô",
       "welcomeBack": "Chào mừng bạn quay lại. Tiếp tục từ chỗ bạn đã dừng.",
       "relaunch": "Phím tắt không phản hồi sau bước này? <relaunch>Khởi chạy lại Handy</relaunch> và bạn sẽ quay lại đúng chỗ này."
     },

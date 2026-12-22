@@ -75,7 +75,7 @@
       "titleMac": "Två behörigheter, sedan är du klar",
       "titleWindows": "En behörighet, sedan är du klar",
       "subtitleMac": "macOS frågar innan en app får lyssna eller skriva.",
-      "subtitleWindows": "Windows frågar innan en app får lyssna.",
+      "subtitleWindows": "Windows har stängt av mikrofonåtkomst för Handy.",
       "allow": "Tillåt",
       "openSettings": "Öppna inställningar",
       "allowed": "Tillåten",
@@ -83,7 +83,7 @@
       "turnOnMac": "Slå på Handy i Systeminställningar och kom sedan tillbaka hit.",
       "turnOnWindows": "Slå på mikrofonåtkomst i Inställningar i Windows och kom sedan tillbaka hit.",
       "hintBoth": "Tillåt båda för att fortsätta",
-      "hintMicrophone": "Tillåt mikrofonen för att fortsätta",
+      "hintMicrophoneWindows": "Handy kan inte höra dig förrän mikrofonåtkomst är på",
       "welcomeBack": "Välkommen tillbaka. Vi fortsätter där du slutade.",
       "relaunch": "Svarar inte genvägen efter detta? <relaunch>Starta om Handy</relaunch> så hamnar du direkt här igen."
     },

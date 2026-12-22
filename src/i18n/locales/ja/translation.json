@@ -75,7 +75,7 @@
       "titleMac": "許可は2つだけで準備完了です",
       "titleWindows": "許可は1つだけで準備完了です",
       "subtitleMac": "macOS では、アプリが音声を聞いたり入力したりする前に許可が求められます。",
-      "subtitleWindows": "Windows では、アプリが音声を聞く前に許可が求められます。",
+      "subtitleWindows": "Windows で Handy のマイクへのアクセスがオフになっています。",
       "allow": "許可",
       "openSettings": "設定を開く",
       "allowed": "許可済み",
@@ -83,7 +83,7 @@
       "turnOnMac": "システム設定で Handy をオンにして、ここに戻ってください。",
       "turnOnWindows": "Windows の設定でマイクへのアクセスをオンにして、ここに戻ってください。",
       "hintBoth": "続けるには両方を許可してください",
-      "hintMicrophone": "続けるにはマイクを許可してください",
+      "hintMicrophoneWindows": "マイクへのアクセスをオンにするまで、Handy はあなたの声を聞き取れません",
       "welcomeBack": "おかえりなさい。前回の続きから始めます。",
       "relaunch": "このあとショートカットが反応しない場合は、<relaunch>Handy を再起動</relaunch>してください。この画面にすぐ戻れます。"
     },

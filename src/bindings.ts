@@ -820,8 +820,15 @@ async getMicrophoneMode() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getWindowsMicrophonePermissionStatus() : Promise<WindowsMicrophonePermissionStatus> {
-    return await TAURI_INVOKE("get_windows_microphone_permission_status");
+/**
+ * Windows: opens the selected microphone for a moment and closes it. The
+ * privacy switches in the registry are only a copy of the real setting and
+ * miss Group Policy, so only opening it tells: WASAPI refuses a blocked app
+ * with E_ACCESSDENIED, which handy-recorder reports as `PermissionDenied`.
+ * Windows never prompts a desktop app, so this asks nothing of the user.
+ */
+async checkMicrophoneAccess() : Promise<MicrophoneAccess> {
+    return await TAURI_INVOKE("check_microphone_access");
 },
 async openMicrophonePrivacySettings() : Promise<Result<null, string>> {
     try {
@@ -1308,6 +1315,15 @@ export type LanguageStatus =
  */
 { kind: "auto_unavailable"; language: string; reason: AutoUnavailableReason }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
+/**
+ * What opening the microphone said about access to it.
+ */
+export type MicrophoneAccess = "allowed" | "denied" | 
+/**
+ * Not tested (not Windows), or it failed for another reason: no
+ * microphone, device busy. Not a permission problem.
+ */
+"unknown"
 export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 /**
@@ -1378,7 +1394,6 @@ export type OverlayPosition = "top" | "bottom"
 export type OverlayStyle = "none" | "minimal" | "live"
 export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
 export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
-export type PermissionAccess = "allowed" | "denied" | "unknown"
 /**
  * Request format a post-processing endpoint speaks. Built-in providers have a
  * fixed format; only the custom provider lets the user change it.
@@ -1554,7 +1569,6 @@ export type TranscriptionOutcome =
 "failed"
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
 export type VadBackend = "silero" | "earshot"
-export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 
 /** tauri-specta globals **/
 

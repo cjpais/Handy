@@ -75,7 +75,7 @@
       "titleMac": "Dvě oprávnění a máte hotovo",
       "titleWindows": "Jedno oprávnění a máte hotovo",
       "subtitleMac": "macOS se zeptá, než jakákoli aplikace smí poslouchat nebo psát.",
-      "subtitleWindows": "Windows se zeptá, než jakákoli aplikace smí poslouchat.",
+      "subtitleWindows": "Windows má pro Handy vypnutý přístup k mikrofonu.",
       "allow": "Povolit",
       "openSettings": "Otevřít nastavení",
       "allowed": "Povoleno",
@@ -83,7 +83,7 @@
       "turnOnMac": "Zapněte Handy v Nastavení systému a pak se vraťte sem.",
       "turnOnWindows": "Zapněte přístup k mikrofonu v Nastavení Windows a pak se vraťte sem.",
       "hintBoth": "Pro pokračování povolte obojí",
-      "hintMicrophone": "Pro pokračování povolte mikrofon",
+      "hintMicrophoneWindows": "Handy vás neuslyší, dokud nezapnete přístup k mikrofonu",
       "welcomeBack": "Vítejte zpět. Pokračujeme tam, kde jste skončili.",
       "relaunch": "Zkratka po tomhle nereaguje? <relaunch>Restartujte Handy</relaunch> a skončíte hned zase tady."
     },
