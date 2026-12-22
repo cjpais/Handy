@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} beállításai"
+      "title": "{{model}} beállításai",
+      "contextPrompt": {
+        "title": "Kontextusmegadó prompt",
+        "description": "Add meg a Qwen3-ASR számára, milyen nevek vagy témák merülhetnek fel. Ha üresen hagyod a mezőt, a rendszer nem küld promptot.",
+        "placeholder": "Például egy beszélgetés a Git használatáról és a HTTP-kérésekről."
+      }
     },
     "general": {
       "title": "Általános",

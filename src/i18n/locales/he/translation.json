@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "הגדרות עבור {{model}}"
+      "title": "הגדרות עבור {{model}}",
+      "contextPrompt": {
+        "title": "פרומפט להקשר",
+        "description": "ציין עבור Qwen3-ASR שמות או נושאים שעשויים לעלות בשיחה. השאר את השדה ריק כדי לא לשלוח פרומפט.",
+        "placeholder": "לדוגמה, שיחה על Git ועל בקשות HTTP."
+      }
     },
     "general": {
       "title": "כללי",

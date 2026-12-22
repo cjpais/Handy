@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Ustawienia {{model}}"
+      "title": "Ustawienia {{model}}",
+      "contextPrompt": {
+        "title": "Prompt kontekstowy",
+        "description": "Podaj modelowi Qwen3-ASR nazwy lub tematy, które mogą pojawić się w rozmowie. Pozostaw pole puste, aby nie wysyłać promptu.",
+        "placeholder": "Na przykład rozmowa o systemie Git i żądaniach HTTP."
+      }
     },
     "general": {
       "title": "Ogólne",

@@ -14,6 +14,7 @@ use crate::language_detection::{
 };
 use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
 use crate::managers::model::ModelManager;
+use crate::managers::model_capabilities::QWEN3_ASR_ARCH;
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
@@ -639,6 +640,7 @@ impl TranscriptionManager {
             caps.supports_streaming,
             caps.supports_translate,
             caps.supports_language_detect,
+            supports_qwen_context_prompt(&info),
             caps.languages.clone(),
         );
         // The bound backend may differ from the request (e.g. CPU
@@ -1327,6 +1329,10 @@ impl RunSetup {
     }
 }
 
+fn supports_qwen_context_prompt(info: &LoadedInfo) -> bool {
+    info.arch == QWEN3_ASR_ARCH && info.supports_context_prompt
+}
+
 /// The loaded model's live capabilities (cheap GGUF-metadata reads) are the
 /// source of truth, not the ModelManager copy; translate is gated on what the
 /// model advertises.
@@ -1374,19 +1380,23 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         language
     };
 
+    let prompt = settings.qwen_context_prompt.trim();
     let run_options = RunOptions {
         task: run_plan.task,
         language: run_plan.language,
         target_language: run_plan.target_language,
         vocabulary: vocabulary_for_model(info.supports_vocabulary, &settings.custom_words),
+        prompt: (supports_qwen_context_prompt(info) && !prompt.is_empty())
+            .then(|| prompt.to_owned()),
         ..Default::default()
     };
 
     debug!(
-        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}",
+        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}, context_prompt={}",
         run_options.task,
         run_options.language,
-        run_options.vocabulary.len()
+        run_options.vocabulary.len(),
+        run_options.prompt.is_some()
     );
 
     RunSetup {
@@ -2408,6 +2418,59 @@ mod tests {
         assert!(matches!(plan.task, Task::Transcribe));
         assert_eq!(plan.language.as_deref(), Some("es"));
         assert_eq!(plan.target_language, None);
+    }
+
+    #[test]
+    fn qwen_context_prompt_follows_the_loaded_model_and_preserves_vocabulary() {
+        let mut info = LoadedInfo {
+            arch: "qwen3_asr".into(),
+            variant: String::new(),
+            backend: "cpu".into(),
+            device: "cpu".into(),
+            device_uuid: None,
+            on_gpu: false,
+            capabilities: transcribe_cpp::Capabilities {
+                native_sample_rate: 16000,
+                languages: languages(&["yue", "en"]),
+                translate_target_languages: Vec::new(),
+                max_timestamp_kind: transcribe_cpp::TimestampKind::None,
+                supports_language_detect: true,
+                supports_translate: false,
+                supports_streaming: false,
+                supports_spec_decode: false,
+                max_audio_ms: 0,
+            },
+            supports_initial_prompt: false,
+            supports_long_form: false,
+            supports_vocabulary: true,
+            supports_context_prompt: true,
+        };
+        let options = |info: &LoadedInfo, prompt: &str| {
+            let settings = AppSettings {
+                custom_words: vec!["Git".into()],
+                qwen_context_prompt: prompt.into(),
+                ..AppSettings::default()
+            };
+            let language = LanguageDecision {
+                language: Some("yue".into()),
+                source: LanguageSource::Selected,
+            };
+            run_setup(info, &settings, language).run_options
+        };
+
+        assert_eq!(options(&info, "  \n ").prompt, None);
+        let run = options(&info, "  香港粵語\nGit 版本控制  ");
+        assert_eq!(run.prompt.as_deref(), Some("香港粵語\nGit 版本控制"));
+        assert_eq!(run.vocabulary, ["Git"]);
+        assert_eq!(run.language.as_deref(), Some("yue"));
+        assert_eq!(options(&info, "").prompt, None);
+        info.supports_context_prompt = false;
+        assert_eq!(options(&info, "Git").prompt, None);
+        info.supports_context_prompt = true;
+        info.arch = "whisper".into();
+        let other = options(&info, "Git");
+        assert_eq!(other.prompt, None);
+        assert_eq!(other.vocabulary, ["Git"]);
     }
 
     #[test]

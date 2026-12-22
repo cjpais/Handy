@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "การตั้งค่า {{model}}"
+      "title": "การตั้งค่า {{model}}",
+      "contextPrompt": {
+        "title": "พรอมต์บริบท",
+        "description": "บอกชื่อหรือหัวข้อที่อาจพูดถึงให้ Qwen3-ASR ทราบ หากเว้นว่างไว้ ระบบจะไม่ส่งพรอมต์",
+        "placeholder": "เช่น การสนทนาเกี่ยวกับ Git และคำขอ HTTP"
+      }
     },
     "general": {
       "title": "ทั่วไป",

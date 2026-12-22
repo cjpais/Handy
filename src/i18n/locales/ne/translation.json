@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} सेटिङहरू"
+      "title": "{{model}} सेटिङहरू",
+      "contextPrompt": {
+        "title": "सन्दर्भ प्रम्प्ट",
+        "description": "कुराकानीमा आउन सक्ने नाम वा विषयहरू Qwen3-ASR लाई बताउनुहोस्। प्रम्प्ट नपठाउन यो ठाउँ खाली छोड्नुहोस्।",
+        "placeholder": "उदाहरणका लागि, Git र HTTP अनुरोधहरूबारे छलफल।"
+      }
     },
     "general": {
       "title": "सामान्य",
