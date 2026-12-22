@@ -5,7 +5,10 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "macos")]
 mod macos {
     use super::Key;
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use log::{debug, warn};
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
     use std::ffi::c_void;
 
     type TisInputSourceRef = *const c_void;
@@ -130,21 +133,105 @@ mod macos {
         Ok(keycode)
     }
 
-    pub(super) fn command_v_key() -> Key {
+    pub(super) fn command_v_keycode() -> u16 {
         match resolve_command_v_keycode() {
             Ok(keycode) => {
                 debug!("Resolved Cmd+V for the active macOS layout to keycode {keycode}");
-                Key::Other(u32::from(keycode))
+                keycode
             }
             Err(error) => {
                 warn!(
                     "Could not resolve Cmd+V for the active macOS layout ({error}); using ANSI V keycode {ANSI_V_KEYCODE}"
                 );
-                Key::Other(u32::from(ANSI_V_KEYCODE))
+                ANSI_V_KEYCODE
             }
         }
     }
+
+    pub(super) fn command_v_key() -> Key {
+        Key::Other(u32::from(command_v_keycode()))
+    }
+
+    // Virtual keycodes (kVK_*) of the keys Handy posts itself.
+    pub(crate) const KEY_RETURN: u16 = 36;
+    pub(crate) const KEY_COMMAND: u16 = 55;
+    pub(crate) const KEY_SHIFT: u16 = 56;
+    pub(crate) const KEY_CONTROL: u16 = 59;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightPostEventAccess() -> bool;
+    }
+
+    /// Whether keys must be posted to the session event tap instead of through
+    /// enigo, which posts them at the HID level.
+    ///
+    /// macOS 27.3's System & App Protection Override can give Handy control of
+    /// chosen apps only. With that grant, macOS drops keys posted at the HID
+    /// level but delivers keys posted to the session to the chosen apps, and
+    /// `CGPreflightPostEventAccess` reads false. Earlier macOS, and a grant
+    /// where it reads true, keep the enigo path.
+    pub(crate) fn needs_session_tap() -> bool {
+        let per_app_grants = NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(
+            NSOperatingSystemVersion {
+                majorVersion: 27,
+                minorVersion: 3,
+                patchVersion: 0,
+            },
+        );
+        // SAFETY: takes no arguments and only reads Handy's own permission.
+        per_app_grants && !unsafe { CGPreflightPostEventAccess() }
+    }
+
+    fn modifier_flag(keycode: u16) -> CGEventFlags {
+        match keycode {
+            KEY_COMMAND => CGEventFlags::CGEventFlagCommand,
+            KEY_SHIFT => CGEventFlags::CGEventFlagShift,
+            KEY_CONTROL => CGEventFlags::CGEventFlagControl,
+            _ => CGEventFlags::CGEventFlagNull,
+        }
+    }
+
+    /// Presses `modifiers` in order, clicks `key`, waits `hold_ms`, then releases
+    /// the modifiers in reverse, posting every event to the session event tap.
+    pub(crate) fn send_chord_via_session(
+        modifiers: &[u16],
+        key: u16,
+        hold_ms: u64,
+    ) -> Result<(), String> {
+        debug!("Posting keys to the session: macOS lets Handy control chosen apps only");
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .map_err(|()| "Failed to create a macOS event source".to_string())?;
+        let post = |keycode: u16, down: bool, flags: CGEventFlags| {
+            let event = CGEvent::new_keyboard_event(source.clone(), keycode, down)
+                .map_err(|()| format!("Failed to create a key event for keycode {keycode}"))?;
+            event.set_flags(flags);
+            event.post(CGEventTapLocation::Session);
+            Ok::<(), String>(())
+        };
+
+        let mut flags = CGEventFlags::CGEventFlagNull;
+        for &modifier in modifiers {
+            flags |= modifier_flag(modifier);
+            post(modifier, true, flags)?;
+        }
+        post(key, true, flags)?;
+        post(key, false, flags)?;
+
+        std::thread::sleep(std::time::Duration::from_millis(hold_ms));
+
+        for &modifier in modifiers.iter().rev() {
+            flags.remove(modifier_flag(modifier));
+            post(modifier, false, flags)?;
+        }
+        Ok(())
+    }
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{
+    needs_session_tap, send_chord_via_session, KEY_COMMAND, KEY_CONTROL, KEY_RETURN,
+};
 
 /// Wrapper for Enigo to store in Tauri's managed state.
 /// Enigo is wrapped in a Mutex since it requires mutable access.
@@ -177,6 +264,15 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
 /// against those. Callers that can detect a failed chord (e.g. the
 /// receipt-sequenced paste path) may use a much shorter hold.
 pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if macos::needs_session_tap() {
+        return macos::send_chord_via_session(
+            &[macos::KEY_COMMAND],
+            macos::command_v_keycode(),
+            hold_ms,
+        );
+    }
+
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
@@ -206,6 +302,15 @@ pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> 
 /// This is commonly used in terminal applications on Linux to paste without formatting.
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
 pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if macos::needs_session_tap() {
+        return macos::send_chord_via_session(
+            &[macos::KEY_COMMAND, macos::KEY_SHIFT],
+            macos::command_v_keycode(),
+            hold_ms,
+        );
+    }
+
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
