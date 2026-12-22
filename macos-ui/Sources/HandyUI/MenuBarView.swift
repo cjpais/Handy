@@ -6,12 +6,10 @@ struct MenuBarView: View {
     @Bindable var menu: MenuBarModel
     let client: ControlApiClient
     var onOpenWindow: (@MainActor (String) -> Void)? = nil
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.rosePalette) private var palette
     @Environment(\.roseMotion) private var motion
 
     private var t: L10n { menu.appearance.strings }
-    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: reduceTransparency) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -77,7 +75,7 @@ struct MenuBarView: View {
         .frame(width: 300)
         .background {
             MenuBackdrop(hud: hud)
-                .opacity(!reduceTransparency ? 0.86 : 1)
+                .opacity(!palette.opaque ? 0.86 : 1)
         }
         .handyAppearance(menu.appearance)
         .environment(\.roseSuspended, !menu.visible)
@@ -140,7 +138,7 @@ struct MenuBarView: View {
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if reduceTransparency { shape.fill(palette.cardFill) }
+                if palette.opaque { shape.fill(palette.cardFill) }
                 shape.fill(.linearGradient(colors: [tint.opacity(startOpacity), endTint.opacity(endOpacity)],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
                 shape.strokeBorder(tint.opacity(borderOpacity))

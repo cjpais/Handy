@@ -48,12 +48,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
-        window?.close()
+        window?.performClose(nil)
     }
 
     func shutdown() {
         model.windowVisible = false
         model.stopPlayback()
+        model.meetings.releaseCapture()
         window?.delegate = nil
         window?.orderOut(nil)
         window?.close()
@@ -94,8 +95,20 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - NSWindowDelegate
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.navigationLocked else { return true }
+        explainPendingRecording()
+        return false
+    }
+
+    func explainPendingRecording() {
+        model.meetings.error = "Save or discard the meeting recording before closing Handy."
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         model.windowVisible = false
+        model.historyCommand = nil
         isOpen = false
         model.stopPlayback()
         Task { [model, client] in

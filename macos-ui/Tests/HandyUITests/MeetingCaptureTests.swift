@@ -37,7 +37,7 @@ struct MeetingCaptureTests {
             #expect(FileManager.default.fileExists(atPath: request.path))
             model.discard()
             model.releaseCapture()
-            #expect(model.blocksDismissal)
+            #expect(model.isBusy)
             return 42
         })
         #expect(id == 42)
@@ -46,7 +46,7 @@ struct MeetingCaptureTests {
     }
 
     @MainActor
-    @Test func failedSubmissionKeepsCaptureIDForRetryAndAllowsDismissal() async {
+    @Test func failedSubmissionKeepsCaptureIDForRetry() async {
         let model = readyMeeting()
         var captureID: String?
         let id = await model.save(defaultTitle: "Planning", ramOnly: { false }, submit: { request in
@@ -55,7 +55,6 @@ struct MeetingCaptureTests {
         })
         #expect(id == nil)
         #expect(model.isBusy)
-        #expect(!model.blocksDismissal)
         model.discard()
         let retried = await model.save(defaultTitle: "Planning", ramOnly: { false }, submit: { request in
             #expect(request.capture_id == captureID)

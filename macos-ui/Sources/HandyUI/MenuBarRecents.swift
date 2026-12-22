@@ -6,8 +6,7 @@ struct MenuBarRecents: View {
     @FocusState private var focused: Bool
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.rosePalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -126,8 +125,7 @@ struct MenuBarRecents: View {
             ? CompactRelativeTime.format(Date(timeIntervalSince1970: Double(entry.timestamp)),
                                          relativeTo: Date(), language: t.language)
             : ""
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
-        let fill = opaque ? palette.cardFill
+        let fill = palette.opaque ? palette.cardFill
             : (palette.dark ? Color.white.opacity(0.04) : Color.black.opacity(0.035))
         return Button { menu.copy(entry) } label: {
             HStack(spacing: 6) {

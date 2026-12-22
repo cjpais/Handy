@@ -23,6 +23,8 @@ struct RoseMotion {
 enum HudGlass {
     static let liveCornerRadius = RoseGlass.outer
     static let menuButtonRadius: CGFloat = 8
+    static let idleControlOpacity = 0.62
+    static let symbolOpacity = 0.78
 }
 
 extension View {
@@ -54,12 +56,12 @@ struct HudGlassIconButton: View {
                 .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
                 .animation(motion.snappy, value: systemName)
                 .font(.system(size: symbolSize, weight: .bold))
-                .foregroundStyle(Color.white.opacity(0.78))
+                .foregroundStyle(Color.white.opacity(HudGlass.symbolOpacity))
                 .frame(width: size, height: size)
                 .contentShape(Circle())
                 .hudGlass(in: Circle(), reduceTransparency: reduceTransparency)
                 .overlay {
-                    HoverFillOverlay(kind: .circle, color: NSColor.white.withAlphaComponent(0.10))
+                    HoverFillOverlay(kind: .circle, color: NSColor.white.withAlphaComponent(0.10), activeAlways: true)
                 }
         }
         .buttonStyle(.plain)
@@ -94,7 +96,7 @@ private struct MenuBarHoverButtonBody: View {
                 if isEnabled && !configuration.isPressed {
                     HoverFillOverlay(
                         kind: .roundedRect(HudGlass.menuButtonRadius),
-                        color: NSColor.labelColor.withAlphaComponent(fillOpacity)
+                        color: NSColor.labelColor.withAlphaComponent(fillOpacity), activeAlways: true
                     )
                 }
             }
@@ -112,9 +114,11 @@ struct HoverFillOverlay: NSViewRepresentable {
     var kind: HoverFillKind
     var color: NSColor
     var border: NSColor? = nil
+    var activeAlways = false
 
     func makeNSView(context: Context) -> HoverFillView {
         let view = HoverFillView()
+        view.activeAlways = activeAlways
         view.kind = kind
         view.fillColor = color
         view.borderColor = border
@@ -133,10 +137,26 @@ final class HoverFillView: NSView {
     var kind: HoverFillKind = .circle
     var fillColor: NSColor = .clear
     var borderColor: NSColor?
+    var activeAlways = false
     private var hovering = false
     private var tracking: NSTrackingArea?
 
     override var isOpaque: Bool { false }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        hovering = false
+        if let newWindow, !activeAlways {
+            NotificationCenter.default.addObserver(self, selector: #selector(clearHover),
+                                                   name: NSWindow.didResignKeyNotification, object: newWindow)
+        }
+    }
+
+    @objc private func clearHover() {
+        hovering = false
+        needsDisplay = true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -145,7 +165,7 @@ final class HoverFillView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, activeAlways ? .activeAlways : .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -159,8 +179,7 @@ final class HoverFillView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        hovering = false
-        needsDisplay = true
+        clearHover()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -203,25 +222,35 @@ final class WindowDragView: NSView {
     }
 }
 
+extension EnvironmentValues {
+    var rosePalette: RosePalette {
+        RosePalette(colorScheme: colorScheme, reduceTransparency: accessibilityReduceTransparency,
+                    increasedContrast: colorSchemeContrast == .increased)
+    }
+}
+
 struct RosePalette {
-    enum Accent { case rose, roseDeep, moss, cyan, amber }
+    enum Accent { case rose, roseDeep, switchTrack, moss, cyan, amber }
 
     let colorScheme: ColorScheme
     let reduceTransparency: Bool
+    var increasedContrast = false
+    var opaque: Bool { reduceTransparency || increasedContrast }
     var dark: Bool { colorScheme == .dark }
 
     func rgb(_ accent: Accent) -> UInt32 {
         switch (accent, dark) {
         case (.rose, true): 0xF28CBB
-        case (.roseDeep, true): 0xDA5893
+        case (.roseDeep, true): 0xEA7CAE
+        case (.switchTrack, true): 0xB83772
         case (.moss, true): 0x86C9A4
         case (.cyan, true): 0x69C9FF
         case (.amber, true): 0xFBBF24
         case (.rose, false): 0xC93B7D
-        case (.roseDeep, false): 0xB82E6F
+        case (.roseDeep, false), (.switchTrack, false): 0xB82E6F
         case (.moss, false): 0x22704D
         case (.cyan, false): 0x0B6EA8
-        case (.amber, false): 0xA15C00
+        case (.amber, false): 0x854D00
         }
     }
 
@@ -237,18 +266,22 @@ struct RosePalette {
     var lavender: Color { Self.color(dark ? 0x69A5FF : 0xC7B9EF).opacity(dark ? 0.12 : 0.16) }
     var label: Color { dark ? .white : Self.color(0x1A1619) }
     var sidebarFill: Color {
-        if reduceTransparency { return Self.color(dark ? 0x201D26 : 0xFCF8FB) }
+        if opaque { return Self.color(dark ? 0x201D26 : 0xFCF8FB) }
         return .white.opacity(dark ? 0.035 : 0.45)
     }
-    var hairline: Color { dark ? .white.opacity(0.08) : .black.opacity(0.07) }
+    var hairline: Color {
+        (dark ? Color.white : .black).opacity(increasedContrast ? 0.48 : (dark ? 0.08 : 0.07))
+    }
     var activeFill: Color { Self.color(dark ? 0xF28CBB : 0xDA5893).opacity(dark ? 0.16 : 0.13) }
-    var activeBorder: Color { Self.color(dark ? 0xF28CBB : 0xDA5893).opacity(0.28) }
+    var activeBorder: Color { Self.color(dark ? 0xF28CBB : 0xDA5893).opacity(increasedContrast ? 0.85 : 0.28) }
     var activeIcon: Color { Self.color(dark ? 0xF28CBB : 0xC23878) }
     var cardFill: Color {
-        if reduceTransparency { return Self.color(dark ? 0x28242F : 0xFFFFFF) }
+        if opaque { return Self.color(dark ? 0x28242F : 0xFFFFFF) }
         return .white.opacity(dark ? 0.055 : 0.76)
     }
-    var cardBorder: Color { dark ? .white.opacity(0.10) : .black.opacity(0.08) }
+    var cardBorder: Color {
+        (dark ? Color.white : .black).opacity(increasedContrast ? 0.55 : (dark ? 0.10 : 0.08))
+    }
 
     static func adaptive(_ accent: Accent) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -263,6 +296,7 @@ struct RosePalette {
 
 enum RoseGlass {
     static let rose = RosePalette.adaptive(.rose)
+    static let switchTrack = RosePalette.adaptive(.switchTrack)
     static let deepRose = RosePalette.adaptive(.roseDeep)
     static let moss = RosePalette.adaptive(.moss)
     static let cyan = RosePalette.adaptive(.cyan)
@@ -276,17 +310,15 @@ struct RoseWindowBackdrop: View {
     var frosted = true
     var activeEnergy = false
     @Environment(\.roseMotion) private var motion
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
 
     var body: some View {
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         GeometryReader { geometry in
             ZStack {
-                if frosted && !opaque { RoseWindowFrost() }
+                if frosted && !palette.opaque { RoseWindowFrost() }
                 LinearGradient(colors: [palette.backdropStart, palette.backdropEnd],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .opacity(frosted && !opaque ? 0.92 : 1)
+                    .opacity(frosted && !palette.opaque ? 0.92 : 1)
                 RadialGradient(colors: [palette.blush, .clear],
                                center: UnitPoint(x: 0.90, y: 0.06), startRadius: 0,
                                endRadius: geometry.size.width * 0.57)
@@ -307,9 +339,9 @@ struct RoseWindowBackdrop: View {
 private struct RoseWindowFrost: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .hudWindow
+        view.material = .underWindowBackground
         view.blendingMode = .behindWindow
-        view.state = .active
+        view.state = .followsWindowActiveState
         return view
     }
 
@@ -321,11 +353,9 @@ struct RoseGlassCard: ViewModifier {
     var strength: Double = 0.04
     var endTint: Color? = nil
     var highlighted = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
 
     func body(content: Content) -> some View {
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         let shape = RoundedRectangle(cornerRadius: RoseGlass.inner)
         content.background {
             shape.fill(palette.cardFill)
@@ -382,6 +412,35 @@ struct RoseStatusDot: View {
     }
 }
 
+private struct RoseFocusRing: View {
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        if focused {
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(RoseGlass.deepRose, lineWidth: 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    func rosePlainButton() -> some View {
+        buttonStyle(RosePlainButtonStyle()).focusEffectDisabled()
+    }
+}
+
+private struct RosePlainButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .overlay { RoseFocusRing().padding(-2) }
+    }
+}
+
 struct RoseCardButtonStyle: ButtonStyle {
     @Environment(\.roseMotion) private var motion
 
@@ -408,6 +467,7 @@ struct RoseSettingsPage<Content: View>: View {
 
 struct RoseSectionCard<Content: View, Header: View, Footer: View>: View {
     @ViewBuilder var content: () -> Content
+    @Environment(\.rosePalette) private var palette
     @ViewBuilder var header: () -> Header
     @ViewBuilder var footer: () -> Footer
 
@@ -423,7 +483,7 @@ struct RoseSectionCard<Content: View, Header: View, Footer: View>: View {
                 Group(subviews: content()) { rows in
                     ForEach(rows) { row in
                         if row.id != rows.first?.id {
-                            Rectangle().fill(.primary.opacity(0.08)).frame(height: 1)
+                            Rectangle().fill(palette.hairline).frame(height: 1)
                         }
                         row
                             .padding(.vertical, 7)
@@ -515,18 +575,16 @@ extension RoseToggleRow where Accessory == EmptyView {
 }
 
 struct RoseTextFieldStyle: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
 
     func body(content: Content) -> some View {
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         let shape = RoundedRectangle(cornerRadius: 7)
         content
             .textFieldStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background {
-                if opaque { shape.fill(palette.cardFill) }
+                if palette.opaque { shape.fill(palette.cardFill) }
                 shape.fill(.primary.opacity(0.05))
                 shape.strokeBorder(palette.cardBorder)
             }
@@ -539,18 +597,17 @@ struct RosePillButtonStyle: ButtonStyle {
     var tone: Tone = .neutral
     var glass = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
     @Environment(\.roseMotion) private var motion
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         let color: Color = switch tone {
         case .neutral: .primary
-        case .rose: scheme == .dark ? RoseGlass.rose : RoseGlass.deepRose
+        case .rose: palette.dark ? RoseGlass.rose : RoseGlass.deepRose
         case .moss: RoseGlass.moss
         case .amber: RoseGlass.amber
-        case .destructive: RosePalette.color(scheme == .dark ? 0xF87171 : 0xB52543)
+        case .destructive: RosePalette.color(palette.dark ? 0xF87171 : 0xB52543)
         }
         return surface(configuration.label
             .font(.caption.weight(.semibold))
@@ -560,8 +617,8 @@ struct RosePillButtonStyle: ButtonStyle {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background {
-                if opaque {
-                    shape.fill(RosePalette(colorScheme: scheme, reduceTransparency: true).cardFill)
+                if palette.opaque {
+                    shape.fill(palette.cardFill)
                 }
                 shape.fill(color.opacity(configuration.isPressed ? 0.20 : 0.07))
                 shape.strokeBorder(color.opacity(0.18))
@@ -580,7 +637,7 @@ struct RosePillButtonStyle: ButtonStyle {
     @ViewBuilder
     private func surface<Label: View>(_ label: Label, in shape: RoundedRectangle) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *), glass && !opaque {
+        if #available(macOS 26.0, *), glass && !palette.opaque {
             label.glassEffect(.regular.interactive(enabled && motion.enabled), in: shape)
         } else {
             label
@@ -593,7 +650,6 @@ struct RosePillButtonStyle: ButtonStyle {
 
 struct RoseSwitchStyle: ToggleStyle {
     var showsLabel = true
-    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         HStack {
@@ -605,15 +661,14 @@ struct RoseSwitchStyle: ToggleStyle {
                 configuration.isOn.toggle()
             } label: {
                 Capsule()
-                    .fill(configuration.isOn ? RoseGlass.deepRose : Color.primary.opacity(0.14))
+                    .fill(configuration.isOn ? RoseGlass.switchTrack : Color.primary.opacity(0.14))
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                         Circle().fill(.white).frame(width: 12, height: 12).padding(2)
                     }
                     .frame(width: 28, height: 16)
                     .contentShape(Capsule())
-                    .opacity(enabled ? 1 : 0.45)
             }
-            .buttonStyle(.plain)
+            .rosePlainButton()
         }
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
@@ -629,11 +684,9 @@ struct RoseSegmentedPill<Value: Hashable>: View {
     let label: (Value) -> String
     @Namespace private var selectionGeometry
     @Environment(\.roseMotion) private var motion
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
 
     var body: some View {
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { value in
                 Button { selection = value } label: {
@@ -658,7 +711,7 @@ struct RoseSegmentedPill<Value: Hashable>: View {
                         }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .rosePlainButton()
                 .accessibilityAddTraits(selection == value ? .isSelected : [])
             }
         }

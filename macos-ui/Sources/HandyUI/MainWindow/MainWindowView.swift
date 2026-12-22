@@ -60,10 +60,8 @@ struct MainWindowView: View {
     let client: ControlApiClient
 
     @ViewState private var dictationSettings = DictationSettingsState()
-    @FocusState private var focusedSection: MainWindowSection?
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
+    @Environment(\.roseMotion) private var motion
+    @Environment(\.rosePalette) private var palette
 
     private var t: L10n { model.appearance.strings }
     private var voiceActivity: Bool {
@@ -72,10 +70,13 @@ struct MainWindowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(palette.hairline).frame(width: 1)
+            if !model.sidebarCollapsed {
+                sidebar.transition(.move(edge: .leading).combined(with: .opacity))
+                Rectangle().fill(palette.hairline).frame(width: 1)
+            }
             detail
         }
+        .animation(motion.snappy, value: model.sidebarCollapsed)
         .background { RoseWindowBackdrop(frosted: true, activeEnergy: voiceActivity) }
         .ignoresSafeArea(edges: .top)
         .sheet(isPresented: $model.showPermissionsOnboarding) {
@@ -83,31 +84,6 @@ struct MainWindowView: View {
                 model.showPermissionsOnboarding = false
             }
             .interactiveDismissDisabled()
-        }
-        .sheet(isPresented: $model.showMeetings) {
-            MeetingsView(model: model.meetings, client: client) { sourceName in
-                model.historyQuery = sourceName
-                model.selectedSection = .history
-                Task { await model.refreshHistory(client: client) }
-            }
-        }
-        .background {
-            Button(t("Debug")) {
-                Task {
-                    await model.updateSettings(SettingsPatch(["debug_mode": .bool(!model.debugMode)]), client: client)
-                }
-            }
-            .keyboardShortcut("d", modifiers: [.command, .shift])
-            .opacity(0)
-            .accessibilityHidden(true)
-            .frame(width: 0, height: 0)
-            Button(t("Settings")) {
-                model.selectedSection = .general
-            }
-            .keyboardShortcut(",", modifiers: .command)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
         }
         .handyAppearance(model.appearance)
         .environment(\.roseSuspended, !model.windowVisible)
@@ -131,25 +107,12 @@ struct MainWindowView: View {
                                 .font(.caption2.weight(.semibold))
                                 .tracking(model.appearance.appLanguage == .ru ? 0.6 : 1.0)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.85)
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 10)
                                 .padding(.bottom, 3)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(group.sections(debugMode: model.debugMode)) { section in
                                 sidebarButton(section)
-                            }
-                            if group == .workspace {
-                                Button { model.showMeetings = true } label: {
-                                    Label(t("Meetings"), systemImage: "waveform.badge.mic")
-                                        .font(.system(size: 12))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 9)
-                                        .frame(height: 29)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!model.connected)
                             }
                         }
                     }
@@ -161,7 +124,7 @@ struct MainWindowView: View {
             ConnectionStatusFooter(model: model, client: client,
                                    active: model.hud.isRecordingLike || model.hud.snapshot.voiceSpeaking)
         }
-        .frame(width: 168)
+        .frame(width: 192)
         .background(palette.sidebarFill)
     }
 
@@ -176,10 +139,9 @@ struct MainWindowView: View {
                 Text(t(section.title))
                     .foregroundStyle(selected ? palette.label : Color.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .font(.callout.weight(selected ? .semibold : .regular))
             .padding(.horizontal, 9)
             .frame(height: 29)
             .background {
@@ -193,14 +155,8 @@ struct MainWindowView: View {
             }
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .focused($focusedSection, equals: section)
-        .overlay {
-            if focusedSection == section {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(palette.activeIcon, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-        }
+        .rosePlainButton()
+        .disabled((model.navigationLocked && !selected) || (section == .meetings && !model.connected))
         .help(t(section.title))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -210,10 +166,19 @@ struct MainWindowView: View {
             ZStack {
                 WindowDragArea()
                 HStack(spacing: 8) {
+                    Button {
+                        model.sidebarCollapsed.toggle()
+                    } label: {
+                        Label(t(model.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"), systemImage: "sidebar.left")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .rosePlainButton()
+                    .help(t(model.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"))
                     Text(t(model.selectedSection.title))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.headline)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
                         .accessibilityAddTraits(.isHeader)
                     if model.selectedSection == .voiceMode {
                         VoiceStudioToolbar(model: model.voice, client: client, connected: model.connected)
@@ -221,7 +186,8 @@ struct MainWindowView: View {
                         Spacer()
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.leading, model.sidebarCollapsed ? 82 : 10)
+                .padding(.trailing, 16)
             }
             .frame(height: 42)
             Rectangle().fill(palette.hairline).frame(height: 1)
@@ -250,6 +216,12 @@ struct MainWindowView: View {
         case .general, .history, .models:
             LibraryPages(model: model, client: client, section: model.selectedSection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .meetings:
+            MeetingsView(model: model.meetings, client: client) { sourceName in
+                model.historyFilter = .all
+                model.historyQuery = sourceName
+                model.selectedSection = .history
+            }
         case .postProcessing:
             PostProcessingView(model: model, client: client, state: model.postProcessing, dictationSettings: dictationSettings)
                 .rememberScroll(model.scrollOffsets, for: .postProcessing)
@@ -292,7 +264,7 @@ struct MainWindowView: View {
             Button(t("Dismiss")) {
                 model.lastError = nil
             }
-            .buttonStyle(.plain)
+            .rosePlainButton()
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -373,7 +345,7 @@ struct ConnectionStatusFooter: View {
                 .contentShape(shape)
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .rosePlainButton()
             .menuIndicator(.hidden)
             .labelStyle(.titleAndIcon)
             .accessibilityLabel(t("Select Model"))

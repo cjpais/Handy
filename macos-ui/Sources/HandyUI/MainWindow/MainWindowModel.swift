@@ -9,6 +9,7 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case general
     case history
     case models
+    case meetings
     case postProcessing
     case automation
     case voiceMode
@@ -23,6 +24,7 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .general: return "General"
         case .history: return "History"
         case .models: return "Models"
+        case .meetings: return "Meetings"
         case .postProcessing: return "Post-Processing"
         case .automation: return "Automation"
         case .voiceMode: return "Voice Studio"
@@ -37,6 +39,7 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .general: return "gearshape"
         case .history: return "clock.arrow.circlepath"
         case .models: return "cpu"
+        case .meetings: return "waveform.badge.mic"
         case .postProcessing: return "wand.and.stars"
         case .automation: return "bolt"
         case .voiceMode: return "waveform.circle"
@@ -51,6 +54,8 @@ enum MainWindowSection: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch normalized {
         case "history":
             return .history
+        case "meetings":
+            return .meetings
         case "models":
             return .models
         case "post-processing", "post_processing", "postprocessing":
@@ -82,9 +87,30 @@ enum SidebarGroup: String, CaseIterable, Identifiable {
 
     func sections(debugMode: Bool) -> [MainWindowSection] {
         switch self {
-        case .workspace: [.voiceMode, .history, .models]
+        case .workspace: [.voiceMode, .history, .models, .meetings]
         case .intelligence: [.postProcessing, .automation]
         case .preferences: debugMode ? [.general, .advanced, .debug, .about] : [.general, .advanced, .about]
+        }
+    }
+}
+
+enum HistoryCommand: Equatable {
+    case importFiles
+    case export(HistoryExportFormat)
+}
+
+enum HistoryFilter: String, CaseIterable {
+    case all = "All"
+    case saved = "Saved"
+    case failed = "Failed"
+    case meetings = "Meetings"
+
+    func includes(_ entry: HistoryEntry, meetingIDs: Set<Int64>) -> Bool {
+        switch self {
+        case .all: true
+        case .saved: entry.saved
+        case .failed: entry.jobOutcome?.state == "failed"
+        case .meetings: meetingIDs.contains(entry.id)
         }
     }
 }
@@ -144,7 +170,9 @@ final class MainWindowModel {
     let hud: HudState
     let voice: VoiceModeModel
     let meetings = MeetingsModel()
-    var showMeetings = false
+    var sidebarCollapsed = false
+    var historyCommand: HistoryCommand?
+    var navigationLocked: Bool { meetings.isBusy }
     var appearance: AppAppearance { hud.appearance }
     var debugMode: Bool { settings?.debugMode == true }
     var status: StatusResponse?
@@ -192,7 +220,7 @@ final class MainWindowModel {
         get { requestedSection == .debug && !debugMode ? .general : requestedSection }
         set {
             let target = newValue == .debug && settings != nil && !debugMode ? .general : newValue
-            guard requestedSection != target else { return }
+            guard !navigationLocked, requestedSection != target else { return }
             if windowVisible { navigation.begin() }
             requestedSection = target
         }
@@ -293,7 +321,19 @@ final class MainWindowModel {
     var historySearchPending: Bool { trimmedHistoryQuery != loadedHistoryQuery }
     var historyNeedsRefresh: Bool { historyStale || historySearchPending }
     private var localResults: [HistoryEntry]?
-    var filteredHistory: [HistoryEntry] { localResults ?? history }
+    var historyFilter: HistoryFilter = .all {
+        didSet { if historyFilter != oldValue { historyScrollID = nil } }
+    }
+    private(set) var historyRevision = 0
+    var historyMeetingIDs: Set<Int64>?
+    var hasMoreFilteredHistory: Bool {
+        historyHasMore && (historyFilter != .meetings || historyMeetingIDs?.isEmpty == false)
+    }
+    var filteredHistory: [HistoryEntry] {
+        let results = localResults ?? history
+        guard historyFilter != .all else { return results }
+        return results.filter { historyFilter.includes($0, meetingIDs: historyMeetingIDs ?? []) }
+    }
 
     private func updateLocalResults() {
         let query = trimmedHistoryQuery
@@ -392,7 +432,7 @@ final class MainWindowModel {
             if historyNeedsRefresh { await refreshHistory(client: client) }
         case .models:
             await refreshModels(client: client, force: false)
-        case .postProcessing, .automation, .voiceMode, .advanced, .debug, .about:
+        case .meetings, .postProcessing, .automation, .voiceMode, .advanced, .debug, .about:
             break
         }
     }
@@ -421,6 +461,7 @@ final class MainWindowModel {
     func invalidateHistory() {
         historyRequest += 1
         historyStale = true
+        historyMeetingIDs = nil
         loadingHistory = false
         loadingMoreHistory = false
         unfilteredPage = nil
@@ -453,6 +494,9 @@ final class MainWindowModel {
             if let playingHistoryId, ids.contains(playingHistoryId) { stopPlayback() }
         }
         if loadingHistory || loadingMoreHistory { pendingChanges.append(change) }
+        if case .upsert(let entry) = change, entry.id > 0, entry.id > (history.first?.id ?? 0) {
+            historyRevision &+= 1
+        }
         historyPage.apply(change, query: loadedHistoryQuery)
         unfilteredPage?.apply(change, query: "")
         if historySearchPending { updateLocalResults() }
@@ -486,6 +530,7 @@ final class MainWindowModel {
     }
 
     func refreshHistory(client: ControlApiClient) async {
+        historyRevision &+= 1
         await fetchHistory(client: client, cursor: nil)
     }
 

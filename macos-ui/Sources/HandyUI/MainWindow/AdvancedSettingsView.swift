@@ -323,7 +323,7 @@ struct AdvancedSettingsView: View {
             Button(t("Dismiss")) {
                 state.lastError = nil
             }
-            .buttonStyle(.plain)
+            .rosePlainButton()
             .font(.caption)
             .foregroundStyle(.secondary)
         }

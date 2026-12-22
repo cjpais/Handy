@@ -229,7 +229,7 @@ struct NotchHudView: View {
                         Text("\(state.snapshot.hermesPendingCount)")
                         Image(systemName: "bolt.fill")
                     }
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
@@ -262,7 +262,7 @@ struct NotchHudView: View {
             ) {
                 Task { _ = try? await client.stopConversation() }
             }
-            .opacity(controlsVisible ? 1 : 0.28)
+            .opacity(controlsVisible ? 1 : HudGlass.idleControlOpacity)
             .animation(motion.snappy, value: controlsVisible)
         }
         .padding(.horizontal, 10)
@@ -311,9 +311,8 @@ struct NotchHudView: View {
             RosePillChip(text: label).frame(maxWidth: 96)
         } else {
             Text(label)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
                 .foregroundStyle(muted)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
@@ -330,7 +329,7 @@ struct NotchHudView: View {
         ) {
             Task { _ = try? await client.cancel() }
         }
-        .opacity(controlsVisible ? 1 : 0.28)
+        .opacity(controlsVisible ? 1 : HudGlass.idleControlOpacity)
         .animation(motion.snappy, value: controlsVisible)
     }
 

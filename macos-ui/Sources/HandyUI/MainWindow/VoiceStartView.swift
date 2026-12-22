@@ -40,7 +40,15 @@ struct VoiceStartView: View {
                                 .padding(.vertical, 6)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .rosePlainButton()
+                            .contextMenu {
+                                Button(t("Open Conversation")) { selected = session }
+                                Button(t("Copy Title")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(session.title.isEmpty ? t.mode(session.mode) : session.title,
+                                                                  forType: .string)
+                                }
+                            }
                         }
                     }
                 }

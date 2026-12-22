@@ -47,7 +47,7 @@ struct MeetingTimelineView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .rosePlainButton()
                         }
                     }
                 }

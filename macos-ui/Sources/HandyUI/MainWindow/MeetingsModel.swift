@@ -115,10 +115,6 @@ final class MeetingsModel {
         default: true
         }
     }
-    var blocksDismissal: Bool {
-        if case .saveUnconfirmed = captureState { return false }
-        return isBusy
-    }
 
     var items: [MeetingListItem] = []
     var selectedID: Int64?

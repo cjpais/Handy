@@ -33,7 +33,7 @@ struct LibrarySearchBar: View {
                     .help(t("Clear search"))
                 }
             }
-            .buttonStyle(.plain)
+            .rosePlainButton()
             .frame(minHeight: 22)
             .modifier(RoseTextFieldStyle())
             .overlay {

@@ -2,6 +2,31 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private extension ControlApiClient {
+    func meetingHistoryIDs() async throws -> Set<Int64> {
+        let items: [MeetingListItem] = try await get(meetingsPath)
+        return Set(items.map(\.id))
+    }
+}
+
+private struct HistoryFilterPicker: View {
+    @Environment(\.strings) private var t
+    @Bindable var model: MainWindowModel
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RoseSegmentedPill(title: t("Filter"), selection: $model.historyFilter,
+                              options: HistoryFilter.allCases) { t($0.rawValue) }
+                .fixedSize()
+            Picker(t("Filter"), selection: $model.historyFilter) {
+                ForEach(HistoryFilter.allCases, id: \.self) { Text(t($0.rawValue)) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+}
+
 struct HistoryView: View {
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
@@ -16,27 +41,40 @@ struct HistoryView: View {
     @ViewState private var exporting = false
     @ViewState private var importFailures: [HistoryBatchImport.Failure] = []
     @ViewState private var message: String?
+    @ViewState private var meetingError: String?
 
     private var ramOnly: Bool { model.settings?.privacyModeRamOnly == true }
+
+    private var meetingRevision: Int? {
+        model.visibleSection == .history && model.historyFilter == .meetings ? model.historyRevision : nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             let entries = model.filteredHistory
             LibrarySearchBar(title: t("Search history"), query: $model.historyQuery,
                              count: entries.count, loading: model.loadingHistory,
-                             hasError: model.lastError?.isEmpty == false,
+                             hasError: meetingError != nil || model.lastError?.isEmpty == false,
                              refreshTitle: t("Refresh history")) {
                 Task { await model.refreshHistory(client: client) }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.top, 10)
+            headerActions
+                .sheet(isPresented: $showLearningReview) {
+                    HistoryLearningReviewView(client: client)
+                }
             Divider()
-            if model.loadingHistory && model.history.isEmpty {
+            if model.historyFilter == .meetings, let meetingError {
+                ContentUnavailableView(t("Could not load meetings"), systemImage: "exclamationmark.triangle",
+                                       description: Text(meetingError))
+            } else if (model.historyFilter == .meetings && model.historyMeetingIDs == nil)
+                        || (model.loadingHistory && model.history.isEmpty) {
                 LibrarySkeleton()
-            } else if model.history.isEmpty && model.lastError?.isEmpty == false {
+            } else if entries.isEmpty && model.lastError?.isEmpty == false {
                 ContentUnavailableView(t("Could not load history"), systemImage: "clock.badge.exclamationmark",
                                        description: Text(t("Retry with ⌘R.")))
-            } else if entries.isEmpty && !model.historyHasMore {
+            } else if entries.isEmpty && !model.hasMoreFilteredHistory {
                 emptyState
             } else {
                 ScrollView {
@@ -46,7 +84,12 @@ struct HistoryView: View {
                                 Task { await export(entry, format: format) }
                             }
                         }
-                        if model.historyHasMore {
+                        if model.hasMoreFilteredHistory {
+                            if entries.isEmpty {
+                                Text(t("No matches in loaded history. Load more to check older entries."))
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
                             Button {
                                 Task { await model.loadMoreHistory(client: client) }
                             } label: {
@@ -79,10 +122,7 @@ struct HistoryView: View {
             if !importFailures.isEmpty {
                 importFailureList
             }
-            dropStrip
-                .sheet(isPresented: $showLearningReview) {
-                    HistoryLearningReviewView(client: client)
-                }
+            dropHint
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(of: [UTType.fileURL], isTargeted: $model.historyDropTargeted) { providers in
@@ -95,6 +135,25 @@ struct HistoryView: View {
             }
         }
         .animation(motion.reveal, value: model.historyDropTargeted)
+        .onChange(of: model.historyCommand, initial: true) {
+            guard model.selectedSection == .history, let command = model.historyCommand else { return }
+            model.historyCommand = nil
+            switch command {
+            case .importFiles: Task { await chooseImports() }
+            case .export(let format): Task { await export(nil, format: format) }
+            }
+        }
+        .task(id: meetingRevision) {
+            meetingError = nil
+            guard meetingRevision != nil else { return }
+            do {
+                let ids = try await client.meetingHistoryIDs()
+                guard !Task.isCancelled else { return }
+                model.historyMeetingIDs = ids
+            } catch {
+                if !Task.isCancelled { meetingError = MainWindowModel.errorMessage(error) }
+            }
+        }
         .task(id: model.visibleSection == .history) {
             guard model.visibleSection == .history else { return }
             while !Task.isCancelled {
@@ -115,22 +174,17 @@ struct HistoryView: View {
         }
     }
 
-    private var dropStrip: some View {
+    private var headerActions: some View {
         HStack(spacing: 8) {
+            HistoryFilterPicker(model: model)
+            Spacer(minLength: 0)
             if importing {
                 ProgressView().controlSize(.small)
             }
-            Label(ramOnly ? t("File import and watching are paused in RAM-only mode.") : t("Drop audio files or folders"),
-                  systemImage: "waveform.badge.plus")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
             Button(t("Import…")) {
                 Task { await chooseImports() }
             }
             .buttonStyle(RosePillButtonStyle(tone: .rose))
-            .keyboardShortcut("o")
             .disabled(importing || ramOnly)
 
             Button {
@@ -162,21 +216,29 @@ struct HistoryView: View {
                 Label(exportTitle, systemImage: "square.and.arrow.up")
                     .labelStyle(.iconOnly)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(RosePillButtonStyle())
+            .menuIndicator(.hidden)
             .fixedSize()
             .help(exportTitle)
-            .disabled(exporting || model.filteredHistory.isEmpty)
+            .disabled(exporting || (model.filteredHistory.isEmpty && !model.hasMoreFilteredHistory))
         }
-        .padding(8)
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
-            RoseGlass.deepRose.opacity(0.30), style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-        ))
         .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.vertical, 8)
+    }
+
+    private var dropHint: some View {
+        Label(ramOnly ? t("File import and watching are paused in RAM-only mode.") : t("Drop audio files or folders"),
+              systemImage: "waveform.badge.plus")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
     }
 
     private var exportTitle: String {
-        model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        model.trimmedHistoryQuery.isEmpty && model.historyFilter == .all
             ? t("Export History")
             : t("Export Search Results")
     }
@@ -249,6 +311,7 @@ struct HistoryView: View {
     }
 
     private func chooseImports() async {
+        guard !importing, !ramOnly else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .movie] + ["mkv", "webm", "ogg", "opus"]
             .compactMap { UTType(filenameExtension: $0) }
@@ -296,7 +359,8 @@ struct HistoryView: View {
         guard !exporting else { return }
         exporting = true
         defer { exporting = false }
-        let query = model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = model.trimmedHistoryQuery
+        let filter = model.historyFilter
         guard let destination = await selectHistoryExportDestination(
             entry: entry, format: format, prompt: entry == nil ? t("Choose Export Folder") : t("Export")
         ) else { return }
@@ -309,21 +373,23 @@ struct HistoryView: View {
                 try text.write(to: destination, atomically: true, encoding: .utf8)
                 message = t("Transcription exported.")
             } else {
-                try await exportSearch(query, to: destination, format: format)
+                try await exportSearch(query, filter: filter, to: destination, format: format)
             }
         } catch {
             message = MainWindowModel.errorMessage(error)
         }
     }
 
-    private func exportSearch(_ query: String, to destination: URL, format: HistoryExportFormat) async throws {
+    private func exportSearch(_ query: String, filter: HistoryFilter, to destination: URL,
+                              format: HistoryExportFormat) async throws {
+        let meetingIDs = filter == .meetings ? try await client.meetingHistoryIDs() : []
         var cursor: Int64?
         var exported = 0
         var skipped = 0
         var failed = 0
         repeat {
             let page = try await client.getHistory(limit: 100, cursor: cursor, query: query.isEmpty ? nil : query)
-            for entry in page.entries {
+            for entry in page.entries where filter.includes(entry, meetingIDs: meetingIDs) {
                 do {
                     guard let text = try await historyExportText(entry, format: format, client: client) else {
                         skipped += 1
@@ -343,7 +409,7 @@ struct HistoryView: View {
     }
 
     private var emptyState: some View {
-        let hasQuery = !model.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasQuery = !model.trimmedHistoryQuery.isEmpty || model.historyFilter != .all
         return VStack(spacing: 10) {
             Spacer()
             Image(systemName: hasQuery ? "magnifyingglass" : "waveform")
@@ -354,14 +420,17 @@ struct HistoryView: View {
                 .font(.headline)
             Text(
                 hasQuery
-                    ? t("Try a different search term.")
+                    ? t("Try another filter or search term.")
                     : t("Dictations and dragged audio files will appear here.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
             if hasQuery {
-                Button(t("Clear search")) { model.historyQuery = "" }
-                    .buttonStyle(RosePillButtonStyle(tone: .rose))
+                Button(t("Clear search")) {
+                    model.historyFilter = .all
+                    model.historyQuery = ""
+                }
+                .buttonStyle(RosePillButtonStyle(tone: .rose))
             }
             Spacer()
         }
@@ -426,9 +495,10 @@ struct HistoryView: View {
 private struct HistoryRow: View {
     @Environment(\.strings) private var t
     @Environment(\.roseMotion) private var motion
-    @ViewState private var retryCount = 0
     @ViewState private var tool: HistoryRowTool?
     @ViewState private var showingTiming = false
+    @ViewState private var showingTranscript = false
+    @ViewState private var deletionTarget: HistoryEntry?
     let entry: HistoryEntry
     let activeJob: HistoryJobStatus?
     @Bindable var model: MainWindowModel
@@ -438,13 +508,20 @@ private struct HistoryRow: View {
     private var playing: Bool { model.playingHistoryId == entry.id }
     private var copied: Bool { model.copiedHistoryId == entry.id }
 
+    private var isShowingDeleteConfirmation: Binding<Bool> {
+        Binding(
+            get: { deletionTarget != nil },
+            set: { if !$0 { deletionTarget = nil } }
+        )
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 Task { await model.togglePlayback(for: entry, client: client) }
             } label: {
                 Image(systemName: playing ? "stop.fill" : "play.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
                     .animation(motion.snappy, value: playing)
                     .frame(width: 32, height: 24)
@@ -481,11 +558,7 @@ private struct HistoryRow: View {
                         .fixedSize()
                 }
 
-                Text(entry.displayText.isEmpty ? t("No transcription") : entry.displayText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                transcript
 
                 jobState
                 if showingTiming && activeJob == nil {
@@ -508,10 +581,62 @@ private struct HistoryRow: View {
         .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: playing ? 0.13 : 0, highlighted: playing))
         .modifier(RoseHoverCard())
         .animation(motion.snappy, value: playing)
+        .contentShape(Rectangle())
+        .contextMenu { secondaryActions }
+        .confirmationDialog(t("Delete transcription?"), isPresented: isShowingDeleteConfirmation,
+                            titleVisibility: .visible, presenting: deletionTarget) { target in
+            Button(t("Delete"), role: .destructive) {
+                Task { await model.deleteHistoryEntry(target, client: client) }
+            }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: { target in
+            let title = target.title.isEmpty ? t("Untitled") : target.title
+            Text(title + "\n\n" + t("This also deletes any associated recording and meeting notes."))
+        }
         .sheet(item: $tool) { tool in
             switch tool {
             case .correction: HistoryCorrectionView(entry: entry, model: model, client: client)
             case .comparison: HistoryModelComparisonView(entry: entry, client: client)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var transcript: some View {
+        if entry.displayText.isEmpty {
+            Text(t("No transcription"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        } else {
+            Button {
+                showingTranscript.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: showingTranscript ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                    if showingTranscript {
+                        Text(t("Collapse transcription"))
+                    } else {
+                        Text(entry.displayText)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .rosePlainButton()
+            .accessibilityHint(showingTranscript ? "" : t("Expand transcription"))
+
+            if showingTranscript {
+                Text(entry.displayText)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -568,19 +693,17 @@ private struct HistoryRow: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 6) {
             Button {
                 model.copyHistoryEntry(entry)
             } label: {
-                HStack(spacing: 4) {
-                    actionLabel(copied ? "checkmark" : "doc.on.doc", title: t("Copy"))
-                        .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
-                        .symbolEffect(.bounce, value: motion.enabled && copied)
-                    if copied { Text(t("Copied")) }
-                }
-                .animation(motion.snappy, value: copied)
+                actionLabel(copied ? "checkmark" : "doc.on.doc", title: t("Copy"))
+                    .contentTransition(motion.enabled ? .symbolEffect(.replace) : .identity)
+                    .symbolEffect(.bounce, value: motion.enabled && copied)
+                    .foregroundStyle(copied ? RoseGlass.moss : Color.primary)
+                    .animation(motion.snappy, value: copied)
             }
-            .buttonStyle(RosePillButtonStyle(tone: copied ? .moss : .neutral))
+            .rosePlainButton()
             .help(t(copied ? "Copied" : "Copy text"))
             .accessibilityLabel(t(copied ? "Copied" : "Copy text"))
             .accessibilityHint(entry.title)
@@ -592,7 +715,7 @@ private struct HistoryRow: View {
                 actionLabel(entry.saved ? "star.fill" : "star", title: entry.saved ? t("Unsave") : t("Save"))
                     .symbolEffect(.bounce, value: motion.enabled && entry.saved)
             }
-            .buttonStyle(RosePillButtonStyle())
+            .rosePlainButton()
             .help(entry.saved ? t("Remove from saved") : t("Save transcription"))
             .accessibilityLabel(entry.saved ? t("Remove from saved") : t("Save transcription"))
             .accessibilityHint(entry.title)
@@ -601,77 +724,64 @@ private struct HistoryRow: View {
                 showingTiming.toggle()
             } label: {
                 actionLabel("clock", title: t("Timed Transcript"))
+                    .foregroundStyle(showingTiming ? RoseGlass.deepRose : Color.primary)
             }
-            .buttonStyle(RosePillButtonStyle(tone: showingTiming ? .rose : .neutral))
+            .rosePlainButton()
             .help(t("Timed Transcript"))
 
             Menu {
-                ForEach(HistoryExportFormat.allCases) { format in
-                    Button(format.title) { export(format) }
-                        .disabled(format.requiresTiming ? entry.hasTimedSegments != true : entry.displayText.isEmpty)
-                }
-                if entry.hasTimedSegments != true {
-                    Text(t("Segment timing is unavailable for this transcription."))
-                }
-            } label: {
-                actionLabel("square.and.arrow.up", title: t("Export"))
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(t("Export"))
-
-            if activeJob != nil {
-                Button {
-                    Task { await model.cancelHistoryRetry(entry, client: client) }
-                } label: {
-                    actionLabel("xmark", title: t("Cancel transcription"))
-                }
-                .buttonStyle(RosePillButtonStyle())
-                .help(t("Cancel transcription"))
-            } else {
-                Button {
-                    if motion.enabled { retryCount += 1 }
-                    Task { await model.retryHistoryEntry(entry, client: client) }
-                } label: {
-                    actionLabel("arrow.clockwise", title: t("Retry"))
-                        .symbolEffect(.bounce, value: retryCount)
-                }
-                .buttonStyle(RosePillButtonStyle())
-                .help(t("Retry transcription"))
-                .accessibilityHint(entry.title)
-                .disabled(entry.id < 0 || model.settings?.privacyModeRamOnly == true)
-            }
-
-            Menu {
-                Button(t("Correct Transcription"), systemImage: "pencil") { tool = .correction }
-                    .disabled(!entry.canLearnCorrection(ramOnly: model.settings?.privacyModeRamOnly == true))
-                Button(t("Compare Local Models"), systemImage: "waveform.path") { tool = .comparison }
+                secondaryActions
             } label: {
                 actionLabel("ellipsis", title: t("Transcription Tools"))
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .rosePlainButton()
             .menuIndicator(.hidden)
             .fixedSize()
             .help(t("Transcription Tools"))
             .accessibilityLabel(t("Transcription Tools"))
+        }
+    }
 
-            Button(role: .destructive) {
-                Task { await model.deleteHistoryEntry(entry, client: client) }
-            } label: {
-                actionLabel("trash", title: t("Delete"))
+    @ViewBuilder
+    private var secondaryActions: some View {
+        Menu(t("Export"), systemImage: "square.and.arrow.up") {
+            ForEach(HistoryExportFormat.allCases) { format in
+                Button(format.title) { export(format) }
+                    .disabled(format.requiresTiming ? entry.hasTimedSegments != true : entry.displayText.isEmpty)
             }
-            .buttonStyle(RosePillButtonStyle(tone: .destructive))
-            .help(t("Delete transcription"))
-            .accessibilityLabel(t("Delete transcription"))
-            .accessibilityHint(entry.title)
+            if entry.hasTimedSegments != true {
+                Text(t("Segment timing is unavailable for this transcription."))
+            }
+        }
+
+        if activeJob != nil {
+            Button(t("Cancel transcription"), systemImage: "xmark") {
+                Task { await model.cancelHistoryRetry(entry, client: client) }
+            }
+        } else {
+            Button(t("Retry transcription"), systemImage: "arrow.clockwise") {
+                Task { await model.retryHistoryEntry(entry, client: client) }
+            }
+            .disabled(entry.id < 0 || model.settings?.privacyModeRamOnly == true)
+        }
+
+        Button(t("Correct Transcription"), systemImage: "pencil") { tool = .correction }
+            .disabled(!entry.canLearnCorrection(ramOnly: model.settings?.privacyModeRamOnly == true))
+        Button(t("Compare Local Models"), systemImage: "waveform.path") { tool = .comparison }
+
+        Divider()
+        Button(t("Delete transcription"), systemImage: "trash", role: .destructive) {
+            deletionTarget = entry
         }
     }
 
     private func actionLabel(_ systemName: String, title: String) -> some View {
         Label(title, systemImage: systemName)
             .labelStyle(.iconOnly)
-            .font(.system(size: 12, weight: .medium))
-            .frame(width: 24, height: 22)
+            .font(.callout.weight(.medium))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
     }
 
     private func badge(_ text: String) -> some View {
@@ -731,7 +841,7 @@ private struct HistorySegmentList: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .rosePlainButton()
                         }
                     }
                 }

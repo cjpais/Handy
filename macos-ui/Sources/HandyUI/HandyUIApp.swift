@@ -47,6 +47,7 @@ final class AppRuntime {
     let windowModel: MainWindowModel
     let client: ControlApiClient
     let mainWindow: MainWindowController
+    let mainMenu: MainMenu
     let windowRouter: WindowRequestRouter
     var panel: NotchPanelController?
     private var statusItem: NSStatusItem?
@@ -65,6 +66,7 @@ final class AppRuntime {
         self.windowModel = windowModel
         self.client = client
         self.mainWindow = mainWindow
+        mainMenu = MainMenu(window: mainWindow)
         self.windowRouter = WindowRequestRouter(
             open: { [weak mainWindow] target in
                 mainWindow?.open(target: target)
@@ -150,7 +152,10 @@ final class AppRuntime {
             }
         )
         self.panel = panel
-        windowModel.onSettingsChanged = { [weak self] settings in self?.updateMenuBar(settings: settings) }
+        windowModel.onSettingsChanged = { [weak self] settings in
+            self?.mainMenu.install()
+            self?.updateMenuBar(settings: settings)
+        }
         installSignals()
 
         hud.onLayoutChange = { [weak panel, weak hud] in
@@ -329,39 +334,19 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installMenus()
+        runtime.mainMenu.install()
         runtime.start()
-    }
-
-    @objc private func openSettings() {
-        runtime.mainWindow.open(section: .general)
-    }
-
-    private func installMenus() {
-        let bar = NSMenu()
-        let app = NSMenu(title: "Handy")
-        let t = runtime.windowModel.appearance.strings
-        bar.addItem(withTitle: app.title, action: nil, keyEquivalent: "").submenu = app
-        app.addItem(withTitle: t("Settings") + "…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        app.addItem(withTitle: t("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        app.addItem(.separator())
-        app.addItem(withTitle: t("Quit Handy"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-
-        let edit = NSMenu(title: t("Edit"))
-        bar.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
-        edit.addItem(withTitle: t("Undo"), action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: t("Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: t("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: t("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: t("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: t("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        NSApp.mainMenu = bar
     }
 
     private func shutdown() {
         runtime.shutdown()
         if engine.isRunning { engine.terminate() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard runtime.windowModel.navigationLocked else { return .terminateNow }
+        runtime.mainWindow.explainPendingRecording()
+        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {

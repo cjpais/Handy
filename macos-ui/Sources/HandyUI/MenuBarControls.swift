@@ -4,10 +4,8 @@ struct MenuBarControls: View {
     let menu: MenuBarModel
     let client: ControlApiClient
     @Environment(\.strings) private var t
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.rosePalette) private var palette
 
-    private var palette: RosePalette { RosePalette(colorScheme: scheme, reduceTransparency: opaque) }
     private var busy: Bool { menu.pending != nil || menu.window.isUnloadingModel }
     private var recording: Bool { menu.window.hud.statusIsRecording || menu.window.hud.snapshot.voiceActive }
     private var loadStatus: ModelLoadStatus? { menu.window.modelLoadStatus ?? menu.status?.modelLoadStatus }

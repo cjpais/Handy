@@ -111,20 +111,43 @@ struct ModelsView: View {
                 Task { await model.refreshModels(client: client) }
             }
 
-            ViewThatFits(in: .horizontal) {
-                RoseSegmentedPill(title: t("Filter"), selection: $model.modelsFilter,
-                                  options: ModelsFilter.allCases) { t($0.title) }
-                    .fixedSize()
-                Picker(t("Filter"), selection: $model.modelsFilter) {
-                    ForEach(ModelsFilter.allCases) { filter in
-                        Text(t(filter.title)).tag(filter)
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    RoseSegmentedPill(title: t("Filter"), selection: $model.modelsFilter,
+                                      options: ModelsFilter.allCases) { t($0.title) }
+                        .fixedSize()
+                    Picker(t("Filter"), selection: $model.modelsFilter) {
+                        ForEach(ModelsFilter.allCases) { filter in
+                            Text(t(filter.title)).tag(filter)
+                        }
                     }
+                    .pickerStyle(.menu)
                 }
-                .pickerStyle(.menu)
+                Spacer(minLength: 0)
+                switchMenu
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var switchMenu: some View {
+        let alternatives = model.models.filter {
+            $0.isDownloaded && $0.id != model.selectedModelId
+                && !$0.isDownloading && model.downloadState(for: $0) == nil
+        }
+        if !alternatives.isEmpty {
+            Menu(t("Switch Model")) {
+                ForEach(alternatives) { entry in
+                    Button(entry.name) {
+                        Task { await model.selectModel(entry, client: client) }
+                    }
+                }
+            }
+            .controlSize(.small)
+            .fixedSize()
+        }
     }
 
     private var emptyState: some View {
@@ -165,6 +188,20 @@ private struct ModelRow: View {
     let entry: ModelInfo
     let client: ControlApiClient
     let isActive: Bool
+    @ViewState private var deletionTarget: ModelInfo?
+
+    private var isDownloading: Bool {
+        model.downloadState(for: entry) != nil || entry.isDownloading
+    }
+
+    private var canDelete: Bool { entry.isDownloaded && !isDownloading }
+
+    private var isShowingDeleteConfirmation: Binding<Bool> {
+        Binding(
+            get: { deletionTarget != nil },
+            set: { if !$0 { deletionTarget = nil } }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -179,7 +216,11 @@ private struct ModelRow: View {
                         .accessibilityLabel(t("Active model"))
                 }
                 Spacer(minLength: 4)
-                actions.fixedSize()
+                HStack(spacing: 6) {
+                    primaryAction
+                    if canDelete { deleteAction }
+                }
+                .fixedSize()
             }
 
             if !entry.description.isEmpty {
@@ -228,6 +269,26 @@ private struct ModelRow: View {
         .padding(12)
         .modifier(RoseGlassCard(tint: RoseGlass.rose, strength: isActive ? 0.10 : 0, highlighted: isActive))
         .modifier(RoseHoverCard())
+        .contentShape(Rectangle())
+        .contextMenu {
+            primaryAction
+            if canDelete {
+                if !isActive { Divider() }
+                deleteAction
+            }
+        }
+        .confirmationDialog(t("Delete model?"), isPresented: isShowingDeleteConfirmation,
+                            titleVisibility: .visible, presenting: deletionTarget) { target in
+            Button(t("Delete"), role: .destructive) {
+                guard canDelete else { return }
+                Task { await model.deleteModel(target, client: client) }
+            }
+            .disabled(!canDelete)
+            Button(t("Cancel"), role: .cancel) {}
+        } message: { target in
+            let size = target.sizeMb > 0 ? t.size(target.sizeMb) : t("Unknown size")
+            Text(verbatim: "\(target.name) · \(size)")
+        }
     }
 
     @ViewBuilder
@@ -267,35 +328,15 @@ private struct ModelRow: View {
     }
 
     @ViewBuilder
-    private var actions: some View {
-        let progress = model.downloadState(for: entry)
-        if progress != nil || entry.isDownloading {
+    private var primaryAction: some View {
+        if isDownloading {
             Button(t("Cancel Download")) {
                 Task { await model.cancelModelDownload(entry, client: client) }
             }
             .controlSize(.small)
             .help("\(t("Cancel Download")): \(entry.name)")
             .accessibilityHint(entry.name)
-        } else if entry.isDownloaded {
-            HStack(spacing: 6) {
-                if !isActive {
-                    Button(t("Use")) {
-                        Task { await model.selectModel(entry, client: client) }
-                    }
-                    .buttonStyle(RosePillButtonStyle(tone: .rose))
-                    .controlSize(.small)
-                    .help("\(t("Select Model")): \(entry.name)")
-                    .accessibilityHint(entry.name)
-                }
-                Button(t("Delete"), role: .destructive) {
-                    Task { await model.deleteModel(entry, client: client) }
-                }
-                .controlSize(.small)
-                .buttonStyle(RosePillButtonStyle(tone: .destructive))
-                .help("\(t("Delete")): \(entry.name)")
-                .accessibilityHint(entry.name)
-            }
-        } else {
+        } else if !entry.isDownloaded {
             Button(t("Download")) {
                 Task { await model.downloadModel(entry, client: client) }
             }
@@ -303,7 +344,25 @@ private struct ModelRow: View {
             .controlSize(.small)
             .help("\(t("Download")): \(entry.name)")
             .accessibilityHint(entry.name)
+        } else if !isActive {
+            Button(t("Use")) {
+                Task { await model.selectModel(entry, client: client) }
+            }
+            .buttonStyle(RosePillButtonStyle(tone: .rose))
+            .controlSize(.small)
+            .help("\(t("Select Model")): \(entry.name)")
+            .accessibilityHint(entry.name)
         }
+    }
+
+    private var deleteAction: some View {
+        Button(t("Delete"), role: .destructive) {
+            deletionTarget = entry
+        }
+        .controlSize(.small)
+        .buttonStyle(RosePillButtonStyle(tone: .destructive))
+        .help("\(t("Delete")): \(entry.name)")
+        .accessibilityHint(entry.name)
     }
 
     private var sizeText: String {

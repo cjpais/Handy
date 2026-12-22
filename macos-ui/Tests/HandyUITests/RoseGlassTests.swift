@@ -84,7 +84,7 @@ struct RoseGlassTests {
     }
 
     @MainActor @Test func groupedSidebarAndDebugFallback() {
-        #expect(SidebarGroup.workspace.sections(debugMode: false) == [.voiceMode, .history, .models])
+        #expect(SidebarGroup.workspace.sections(debugMode: false) == [.voiceMode, .history, .models, .meetings])
         #expect(SidebarGroup.intelligence.sections(debugMode: false) == [.postProcessing, .automation])
         #expect(SidebarGroup.preferences.sections(debugMode: false) == [.general, .advanced, .about])
         #expect(SidebarGroup.preferences.sections(debugMode: true) == [.general, .advanced, .debug, .about])
@@ -258,7 +258,7 @@ struct RoseGlassTests {
         #expect(light.rgb(.rose) == 0xC93B7D)
         #expect(dark.rgb(.rose) == 0xF28CBB)
         #expect(light.rgb(.roseDeep) == 0xB82E6F)
-        #expect(dark.rgb(.roseDeep) == 0xDA5893)
+        #expect(dark.rgb(.roseDeep) == 0xEA7CAE)
         let environment = EnvironmentValues()
         func luminance(_ color: Color) -> Float {
             let ink = color.resolve(in: environment)
@@ -268,9 +268,37 @@ struct RoseGlassTests {
         let darkRoseText = RosePalette.color(dark.rgb(.rose))
         #expect((luminance(light.backdropEnd) + 0.05) / (luminance(lightRoseText) + 0.05) >= 4.5)
         #expect((luminance(darkRoseText) + 0.05) / (luminance(dark.backdropEnd) + 0.05) >= 4.5)
+        let darkCard = RosePalette(colorScheme: .dark, reduceTransparency: true).cardFill
+        let timecode = RosePalette.color(dark.rgb(.roseDeep))
+        #expect((luminance(timecode) + 0.05) / (luminance(darkCard) + 0.05) >= 4.5)
+        let track = RosePalette.color(dark.rgb(.switchTrack))
+        #expect(1.05 / (luminance(track) + 0.05) >= 4.5)
+        let amber = RosePalette.color(light.rgb(.amber))
+        func blend(_ foreground: Color, over background: Color, opacity: Double) -> Color {
+            let fg = foreground.resolve(in: environment)
+            let bg = background.resolve(in: environment)
+            func channel(_ a: Float, _ b: Float) -> Double { Double(a) * opacity + Double(b) * (1 - opacity) }
+            return Color(red: channel(fg.red, bg.red), green: channel(fg.green, bg.green), blue: channel(fg.blue, bg.blue))
+        }
+        let banner = blend(amber, over: light.backdropStart, opacity: 0.10)
+        #expect((luminance(banner) + 0.05) / (luminance(amber) + 0.05) >= 4.5)
+        let hud = RosePalette.color(0x08070D)
+        let cancel = blend(.white, over: hud, opacity: HudGlass.symbolOpacity * HudGlass.idleControlOpacity)
+        #expect((luminance(cancel) + 0.05) / (luminance(hud) + 0.05) >= 4.5)
         let opaque = RosePalette(colorScheme: .light, reduceTransparency: true)
         #expect(opaque.cardFill.resolve(in: EnvironmentValues()).opacity == 1)
         #expect(light.cardFill.resolve(in: EnvironmentValues()).opacity < 1)
+    }
+
+    @Test func increasedContrastStrengthensSeparatorsAndCards() {
+        let env = EnvironmentValues()
+        for scheme in [ColorScheme.light, .dark] {
+            let base = RosePalette(colorScheme: scheme, reduceTransparency: false)
+            let high = RosePalette(colorScheme: scheme, reduceTransparency: false, increasedContrast: true)
+            #expect(high.cardFill.resolve(in: env).opacity == 1)
+            #expect(high.cardBorder.resolve(in: env).opacity > base.cardBorder.resolve(in: env).opacity)
+            #expect(high.hairline.resolve(in: env).opacity > base.hairline.resolve(in: env).opacity)
+        }
     }
 
     @MainActor @Test func paletteAdaptsToTheSurface() {

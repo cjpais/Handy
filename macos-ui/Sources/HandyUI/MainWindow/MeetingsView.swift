@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct MeetingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.strings) private var t
     @Bindable var model: MeetingsModel
 
@@ -17,25 +16,21 @@ struct MeetingsView: View {
                     Label(t(error), systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button(t("Dismiss")) { model.error = nil }.buttonStyle(.plain)
+                    Button(t("Dismiss")) { model.error = nil }.rosePlainButton()
                 }
                 .padding(12)
                 Divider()
             }
             HSplitView {
-                library.frame(minWidth: 190, idealWidth: 230, maxWidth: 310)
-                detail.frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                library.frame(minWidth: 160, idealWidth: 210, maxWidth: 280)
+                detail.frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 690, idealWidth: 790, minHeight: 510, idealHeight: 610)
-        .interactiveDismissDisabled(model.blocksDismissal)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await model.observe(client: client) }
         .task(id: model.query) { await model.refreshList(client: client) }
         .task(id: model.selectedID) { await model.refreshDetail(client: client) }
-        .onDisappear {
-            model.stopPlayback()
-            model.releaseCapture()
-        }
+        .onDisappear { model.stopPlayback() }
         .confirmationDialog(t("Save meeting recording?"), isPresented: $model.confirmSave, titleVisibility: .visible) {
             Button(t("Save and Transcribe")) {
                 Task { await model.save(client: client, defaultTitle: t("Meeting recording")) }
@@ -45,15 +40,13 @@ struct MeetingsView: View {
         }
     }
 
+    private var saveUnconfirmed: Bool {
+        if case .saveUnconfirmed = model.captureState { return true }
+        return false
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text(t("Meetings")).font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(t("Done")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.blocksDismissal)
-            }
             if model.configuration?.ramOnly == true {
                 Text(t("Meeting recording is unavailable in RAM-only mode."))
                     .font(.callout).foregroundStyle(.secondary)
@@ -98,20 +91,31 @@ struct MeetingsView: View {
                 case .saveUnconfirmed:
                     Button(t("Retry Saving Recording")) { model.confirmSave = true }
                         .buttonStyle(.borderedProminent)
+                    Button(t("Discard Local Copy")) { model.confirmDiscard = true }
                 }
             }
             if case .idle = model.captureState, model.configuration?.ramOnly == false {
                 Text(t("Records the microphone and system audio for up to one hour. The selected transcription model processes the recording."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if case .saveUnconfirmed = model.captureState {
+            if saveUnconfirmed {
                 Text(t("Handy could not confirm the save. If the save succeeded, the server may already have received the audio."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(14)
-        .confirmationDialog(t("Discard the recording?"), isPresented: $model.confirmDiscard) {
-            Button(t("Discard Recording"), role: .destructive) { model.discard() }
+        .confirmationDialog(t(saveUnconfirmed ? "Discard the local copy?" : "Discard the recording?"),
+                            isPresented: $model.confirmDiscard, titleVisibility: .visible) {
+            if saveUnconfirmed {
+                Button(t("Discard Local Copy"), role: .destructive) { model.releaseCapture() }
+            } else {
+                Button(t("Discard Recording"), role: .destructive) { model.discard() }
+            }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: {
+            if saveUnconfirmed {
+                Text(t("You will lose the option to retry. A copy may already have been saved."))
+            }
         }
     }
 
@@ -145,7 +149,6 @@ struct MeetingsView: View {
                         Menu {
                             Button(t("Open in History")) {
                                 openHistory(meeting.sourceName)
-                                dismiss()
                             }
                             .disabled(model.isBusy)
                             Button(t("Play Recording")) {
@@ -245,7 +248,7 @@ struct MeetingsView: View {
                                 Text(meeting.speakerNames[String(turn.speakerID)] ?? anonymousName(turn.speakerID))
                             }
                         }
-                        .buttonStyle(.plain)
+                        .rosePlainButton()
                     }
                 }
             } else if meeting.speakerRunning {

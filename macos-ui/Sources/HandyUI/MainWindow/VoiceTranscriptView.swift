@@ -80,11 +80,9 @@ private struct VoiceDraftBubble: View {
 private struct TranscriptBubble: View {
     let item: VoiceTranscriptItemDto
     @Environment(\.strings) private var t
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.rosePalette) private var palette
 
     var body: some View {
-        let palette = RosePalette(colorScheme: scheme, reduceTransparency: opaque)
         let shape = UnevenRoundedRectangle(topLeadingRadius: 11, bottomLeadingRadius: item.isUser ? 11 : 3,
                                            bottomTrailingRadius: item.isUser ? 3 : 11, topTrailingRadius: 11)
         HStack {
@@ -96,7 +94,7 @@ private struct TranscriptBubble: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background {
-                        if opaque && item.isUser { shape.fill(palette.cardFill) }
+                        if palette.opaque && item.isUser { shape.fill(palette.cardFill) }
                         shape.fill(item.isUser ? palette.activeFill : palette.cardFill)
                         shape.strokeBorder(item.isUser ? palette.activeBorder : palette.cardBorder)
                     }
