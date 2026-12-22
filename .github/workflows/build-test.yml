@@ -1,5 +1,6 @@
 name: "Build Test"
 
+# THROWAWAY BRANCH: Linux AppImage only, unsigned, plus an end-to-end update.
 on: workflow_dispatch
 
 jobs:
@@ -10,35 +11,75 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: "macos-26" # for Arm based macs (M1 and above). Uses macOS 26 for Apple Intelligence SDK.
-            args: "--target aarch64-apple-darwin"
-            target: "aarch64-apple-darwin"
-          - platform: "macos-latest" # for Intel based macs.
-            args: "--target x86_64-apple-darwin"
-            target: "x86_64-apple-darwin"
-          - platform: "ubuntu-22.04" # Build .deb on 22.04
-            args: "--bundles deb"
+          - platform: "ubuntu-24.04"
             target: "x86_64-unknown-linux-gnu"
-          - platform: "ubuntu-24.04" # Build AppImage and RPM on 24.04
-            args: "--bundles appimage,rpm"
-            target: "x86_64-unknown-linux-gnu"
-          - platform: "ubuntu-24.04-arm" # Build for ARM64 Linux
-            args: "--bundles appimage,deb,rpm"
+          - platform: "ubuntu-24.04-arm"
             target: "aarch64-unknown-linux-gnu"
-          - platform: "windows-latest"
-            args: ""
-            target: "x86_64-pc-windows-msvc"
-          - platform: "windows-11-arm" # for ARM64 Windows runner
-            args: "--target aarch64-pc-windows-msvc"
-            target: "aarch64-pc-windows-msvc"
-
     uses: ./.github/workflows/build.yml
     with:
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
-      build-args: ${{ matrix.args }}
-      sign-binaries: true
-      asset-prefix: "handy-test"
+      build-args: "--bundles appimage"
+      sign-binaries: false
+      asset-prefix: "handy-zsync"
       upload-artifacts: true
-      is-debug-build: ${{ contains(matrix.args, '--debug') }}
-    secrets: inherit
+
+  update-e2e:
+    needs: build-test
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "ubuntu-24.04"
+            target: "x86_64-unknown-linux-gnu"
+            arch: amd64
+            tool: x86_64
+          - platform: "ubuntu-24.04-arm"
+            target: "aarch64-unknown-linux-gnu"
+            arch: aarch64
+            tool: aarch64
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: handy-zsync-${{ matrix.platform }}-${{ matrix.target }}
+          path: new
+      - name: Update published v0.10.3 to this build with appimageupdatetool
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          sudo apt-get update && sudo apt-get install -y nginx binutils
+          find new -type f
+          mkdir srv old
+          find new -name '*.AppImage*' -exec cp {} srv/ \;
+          NEW="Handy_0.10.3_${{ matrix.arch }}.AppImage"
+          chmod +x "srv/$NEW"
+          "srv/$NEW" --appimage-updateinformation
+          head -c 400 "srv/$NEW.zsync" | strings | head -12
+          sudo cp srv/* /var/www/html/ && sudo chmod a+r /var/www/html/*
+          sudo systemctl restart nginx
+
+          # v0.10.3 has no update information: give it some, pointing at nginx.
+          gh release download v0.10.3 -R cjpais/Handy -p "$NEW" -D old
+          mv "old/$NEW" old/Handy.AppImage
+          chmod +x old/Handy.AppImage
+          read -r OFF SIZE < <(readelf -SW old/Handy.AppImage | sed -n 's/^ *\[ *[0-9]*\] *//p' | awk '$1==".upd_info"{print $4, $5}')
+          INFO="zsync|http://127.0.0.1/$NEW.zsync"
+          printf '%s' "$INFO" | dd of=old/Handy.AppImage bs=1 seek=$((16#$OFF)) conv=notrunc
+          test "$(old/Handy.AppImage --appimage-updateinformation)" = "$INFO"
+
+          gh release download continuous -R AppImageCommunity/AppImageUpdate -p 'appimageupdatetool-${{ matrix.tool }}.AppImage'
+          chmod +x appimageupdatetool-*.AppImage
+          rc=0; ./appimageupdatetool-*.AppImage --check-for-update old/Handy.AppImage || rc=$?
+          test "$rc" = 1  # 1 = update available
+          ./appimageupdatetool-*.AppImage old/Handy.AppImage
+          ls -l old
+          cmp "old/$NEW" "srv/$NEW"
+          echo "Downloaded bytes vs full size:"
+          sudo awk '{s+=$10} END {print s}' /var/log/nginx/access.log
+          stat -c %s "srv/$NEW"
