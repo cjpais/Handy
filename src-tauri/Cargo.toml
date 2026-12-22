@@ -175,6 +175,9 @@ objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 objc2-service-management = "0.3.2"
+# Posts paste keys to the session event tap when macOS lets Handy control only
+# chosen apps (see input.rs). Same version enigo uses.
+core-graphics = "0.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # PRIMARY selection access for Shift+Insert paste (already in the tree via the clipboard plugin).

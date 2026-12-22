@@ -832,6 +832,16 @@ fn paste_direct(
 }
 
 pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if input::needs_session_tap() {
+        let modifiers: &[u16] = match key_type {
+            AutoSubmitKey::Enter => &[],
+            AutoSubmitKey::CtrlEnter => &[input::KEY_CONTROL],
+            AutoSubmitKey::CmdEnter => &[input::KEY_COMMAND],
+        };
+        return input::send_chord_via_session(modifiers, input::KEY_RETURN, 0);
+    }
+
     match key_type {
         AutoSubmitKey::Enter => {
             enigo
