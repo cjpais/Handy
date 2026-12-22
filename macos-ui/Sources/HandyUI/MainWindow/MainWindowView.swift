@@ -59,6 +59,7 @@ struct MainWindowView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
 
+    @Namespace private var sidebarSelection
     @ViewState private var dictationSettings = DictationSettingsState()
     @Environment(\.roseMotion) private var motion
     @Environment(\.rosePalette) private var palette
@@ -117,6 +118,7 @@ struct MainWindowView: View {
                         }
                     }
                 }
+                .animation(motion.interaction, value: model.selectedSection)
                 .padding(.horizontal, 10)
                 .padding(.top, 38)
                 .padding(.bottom, 10)
@@ -148,7 +150,8 @@ struct MainWindowView: View {
                 if selected {
                     shape.fill(palette.activeFill)
                         .overlay(shape.strokeBorder(palette.activeBorder))
-                        .shadow(color: palette.activeIcon.opacity(0.10), radius: 4)
+                        .matchedGeometryEffect(id: "section", in: sidebarSelection)
+                        .transition(.identity)
                 } else {
                     HoverFillOverlay(kind: .roundedRect(8), color: NSColor.labelColor.withAlphaComponent(0.07))
                 }

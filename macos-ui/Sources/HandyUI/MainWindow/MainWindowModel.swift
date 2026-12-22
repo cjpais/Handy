@@ -320,7 +320,9 @@ final class MainWindowModel {
     var trimmedHistoryQuery: String { historyQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
     var historySearchPending: Bool { trimmedHistoryQuery != loadedHistoryQuery }
     var historyNeedsRefresh: Bool { historyStale || historySearchPending }
-    private var localResults: [HistoryEntry]?
+    private var localResults: HistoryPage?
+    @ObservationIgnored private var localSearchChanges: [HistoryChange] = []
+    @ObservationIgnored private var localSearch: Task<Void, Never>?
     var historyFilter: HistoryFilter = .all {
         didSet { if historyFilter != oldValue { historyScrollID = nil } }
     }
@@ -330,20 +332,61 @@ final class MainWindowModel {
         historyHasMore && (historyFilter != .meetings || historyMeetingIDs?.isEmpty == false)
     }
     var filteredHistory: [HistoryEntry] {
-        let results = localResults ?? history
+        let results = localResults?.entries ?? history
         guard historyFilter != .all else { return results }
         return results.filter { historyFilter.includes($0, meetingIDs: historyMeetingIDs ?? []) }
     }
 
     private func updateLocalResults() {
+        cancelLocalSearch()
         let query = trimmedHistoryQuery
         guard query != loadedHistoryQuery else {
             localResults = nil
             return
         }
         let source = !loadedHistoryQuery.isEmpty && query.localizedCaseInsensitiveContains(loadedHistoryQuery)
-            ? history : unfilteredPage?.entries ?? history
-        localResults = source.filter { $0.matchesHistoryQuery(query) }
+            ? historyPage : unfilteredPage ?? historyPage
+        guard !query.isEmpty else {
+            localResults = source
+            return
+        }
+
+        var remainingBytes = 32 * 1024
+        var scanned = 0
+        var matches: [HistoryEntry] = []
+        for entry in source.entries.prefix(Self.historyPageSize) {
+            remainingBytes -= entry.historySearchByteCount
+            guard remainingBytes >= 0 else { break }
+            if entry.matchesHistoryQuery(query) { matches.append(entry) }
+            scanned += 1
+        }
+        localResults = HistoryPage(entries: matches, hasMore: source.hasMore, nextCursor: source.nextCursor)
+        guard scanned < source.entries.count else { return }
+
+        let remaining = source.entries.dropFirst(scanned)
+        localSearch = Task.detached(priority: .userInitiated) { [weak self, matches] in
+            var results = matches
+            for entry in remaining {
+                guard !Task.isCancelled else { return }
+                if entry.matchesHistoryQuery(query) { results.append(entry) }
+            }
+            await self?.publishLocalSearch(results)
+        }
+    }
+
+    private func publishLocalSearch(_ results: [HistoryEntry]) {
+        guard !Task.isCancelled, var page = localResults else { return }
+        localSearch = nil
+        page.entries = results
+        for change in localSearchChanges { page.apply(change, query: trimmedHistoryQuery) }
+        localSearchChanges.removeAll()
+        localResults = page
+    }
+
+    private func cancelLocalSearch() {
+        localSearch?.cancel()
+        localSearch = nil
+        localSearchChanges.removeAll()
     }
 
     var filteredModels: [ModelInfo] {
@@ -465,6 +508,7 @@ final class MainWindowModel {
         loadingHistory = false
         loadingMoreHistory = false
         unfilteredPage = nil
+        cancelLocalSearch()
         pendingChanges.removeAll()
         for lookup in historyLookups.values { lookup.cancel() }
         historyLookups.removeAll()
@@ -499,7 +543,8 @@ final class MainWindowModel {
         }
         historyPage.apply(change, query: loadedHistoryQuery)
         unfilteredPage?.apply(change, query: "")
-        if historySearchPending { updateLocalResults() }
+        if localSearch != nil { localSearchChanges.append(change) }
+        localResults?.apply(change, query: trimmedHistoryQuery)
     }
 
     func historyChanged(id: Int64?, deleted: [Int64], client: ControlApiClient) {
@@ -524,6 +569,7 @@ final class MainWindowModel {
                 historyLookups[id] = nil
                 historyStale = true
                 unfilteredPage = nil
+                cancelLocalSearch()
                 if visibleSection == .history { await refreshHistory(client: client) }
             }
         }

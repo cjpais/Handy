@@ -45,18 +45,22 @@ struct VoiceTranscriptView: View {
             position.scrollTo(edge: .bottom)
         }
         .overlay(alignment: .bottom) {
-            if !following {
-                Button {
-                    following = true
-                    withAnimation(motion.snappy) { position.scrollTo(edge: .bottom) }
-                } label: {
-                    Label(t("Jump to latest"), systemImage: "arrow.down")
+            ZStack {
+                if !following {
+                    Button {
+                        following = true
+                        withAnimation(motion.snappy) { position.scrollTo(edge: .bottom) }
+                    } label: {
+                        Label(t("Jump to latest"), systemImage: "arrow.down")
+                    }
+                    .buttonStyle(RosePillButtonStyle(glass: true))
+                    .keyboardShortcut(.downArrow, modifiers: .command)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+                    .padding(.bottom, 6)
+                    .transition(motion.enabled ? .opacity.combined(with: .scale(scale: 0.96)) : .identity)
                 }
-                .buttonStyle(RosePillButtonStyle(glass: true))
-                .keyboardShortcut(.downArrow, modifiers: .command)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-                .padding(.bottom, 6)
             }
+            .animation(motion.feedback, value: following)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

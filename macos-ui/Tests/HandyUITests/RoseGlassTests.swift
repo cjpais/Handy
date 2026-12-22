@@ -8,6 +8,7 @@ struct RoseGlassTests {
     @Test func reduceMotionTogglesAnimations() {
         let reduced = RoseMotion(reduceMotion: true)
         #expect(!reduced.enabled)
+        #expect(reduced.feedback == nil)
         #expect(reduced.snappy == nil)
         #expect(reduced.glide == nil)
         #expect(reduced.reveal == nil)
@@ -17,6 +18,7 @@ struct RoseGlassTests {
 
         let normal = RoseMotion(reduceMotion: false)
         #expect(normal.enabled)
+        #expect(normal.feedback != nil)
         #expect(normal.snappy != nil)
         #expect(normal.glide != nil)
     }

@@ -7,6 +7,12 @@ enum HistoryChange {
 }
 
 extension HistoryEntry {
+    var historySearchByteCount: Int {
+        title.utf8.count + fileName.utf8.count + transcriptionText.utf8.count
+            + (postProcessedText?.utf8.count ?? 0) + (sourceName?.utf8.count ?? 0)
+            + (language?.utf8.count ?? 0)
+    }
+
     func matchesHistoryQuery(_ query: String) -> Bool {
         query.isEmpty || title.localizedCaseInsensitiveContains(query)
             || fileName.localizedCaseInsensitiveContains(query)

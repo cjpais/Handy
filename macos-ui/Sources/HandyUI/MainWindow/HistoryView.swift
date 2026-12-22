@@ -60,7 +60,7 @@ struct HistoryView: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
-            headerActions
+            headerActions(hasEntries: !entries.isEmpty)
                 .sheet(isPresented: $showLearningReview) {
                     HistoryLearningReviewView(client: client)
                 }
@@ -74,6 +74,8 @@ struct HistoryView: View {
             } else if entries.isEmpty && model.lastError?.isEmpty == false {
                 ContentUnavailableView(t("Could not load history"), systemImage: "clock.badge.exclamationmark",
                                        description: Text(t("Retry with ⌘R.")))
+            } else if entries.isEmpty && model.historySearchPending && model.visibleSection == .history {
+                LibrarySkeleton()
             } else if entries.isEmpty && !model.hasMoreFilteredHistory {
                 emptyState
             } else {
@@ -157,8 +159,9 @@ struct HistoryView: View {
         .task(id: model.visibleSection == .history) {
             guard model.visibleSection == .history else { return }
             while !Task.isCancelled {
-                if let active = try? await client.historyJobs() {
-                    jobs = Dictionary(uniqueKeysWithValues: active.map { ($0.entryId, $0.status) })
+                if let active = try? await client.historyJobs(), !Task.isCancelled {
+                    let updates = Dictionary(uniqueKeysWithValues: active.map { ($0.entryId, $0.status) })
+                    if updates != jobs { jobs = updates }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -174,7 +177,7 @@ struct HistoryView: View {
         }
     }
 
-    private var headerActions: some View {
+    private func headerActions(hasEntries: Bool) -> some View {
         HStack(spacing: 8) {
             HistoryFilterPicker(model: model)
             Spacer(minLength: 0)
@@ -221,7 +224,7 @@ struct HistoryView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help(exportTitle)
-            .disabled(exporting || (model.filteredHistory.isEmpty && !model.hasMoreFilteredHistory))
+            .disabled(exporting || (!hasEntries && !model.hasMoreFilteredHistory))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -563,6 +566,7 @@ private struct HistoryRow: View {
                 jobState
                 if showingTiming && activeJob == nil {
                     HistorySegmentList(entry: entry, model: model, client: client)
+                        .transition(.opacity)
                 }
 
                 HStack(spacing: 6) {
@@ -609,16 +613,18 @@ private struct HistoryRow: View {
                 .foregroundStyle(.secondary)
         } else {
             Button {
-                showingTranscript.toggle()
+                withAnimation(motion.interaction) { showingTranscript.toggle() }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: showingTranscript ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(showingTranscript ? 90 : 0))
                         .accessibilityHidden(true)
                     if showingTranscript {
-                        Text(t("Collapse transcription"))
+                        Text(t("Collapse transcription")).transition(.identity)
                     } else {
                         Text(entry.displayText)
+                            .transition(.identity)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -637,6 +643,7 @@ private struct HistoryRow: View {
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .transition(.opacity)
             }
         }
     }
@@ -721,7 +728,7 @@ private struct HistoryRow: View {
             .accessibilityHint(entry.title)
 
             Button {
-                showingTiming.toggle()
+                withAnimation(motion.interaction) { showingTiming.toggle() }
             } label: {
                 actionLabel("clock", title: t("Timed Transcript"))
                     .foregroundStyle(showingTiming ? RoseGlass.deepRose : Color.primary)
@@ -831,7 +838,8 @@ private struct HistorySegmentList: View {
             } else if let segments, !segments.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 5) {
-                        ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        ForEach(segments.indices, id: \.self) { index in
+                            let segment = segments[index]
                             Button {
                                 Task { await model.playHistoryEntry(entry, at: segment.startMs, client: client) }
                             } label: {

@@ -8,12 +8,21 @@ struct RoseMotion {
     let reduceMotion: Bool
 
     var enabled: Bool { !reduceMotion }
+    static let feedbackDuration: TimeInterval = 0.12
+    var feedback: Animation? { enabled ? .easeOut(duration: Self.feedbackDuration) : nil }
     var snappy: Animation? { enabled ? .snappy(duration: 0.22, extraBounce: 0.03) : nil }
-    var glide: Animation? { enabled ? .spring(duration: 0.34, bounce: 0.09) : nil }
+    var glide: Animation? { enabled ? .smooth(duration: 0.20) : nil }
     var reveal: Animation? { enabled ? .spring(duration: 0.30, bounce: 0.06) : nil }
     var gentle: Animation? { enabled ? .easeInOut(duration: 0.65) : nil }
     var progress: Animation? { enabled ? .smooth(duration: 0.25) : nil }
     var meter: Animation? { enabled ? .interpolatingSpring(stiffness: 260, damping: 22) : nil }
+
+    @MainActor var interaction: Animation? {
+        switch NSApp?.currentEvent?.type {
+        case .keyDown, .keyUp: nil
+        default: glide
+        }
+    }
 
     var cardTransition: AnyTransition {
         enabled ? .asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity) : .identity
@@ -82,6 +91,7 @@ struct MenuBarHoverButtonStyle: ButtonStyle {
 private struct MenuBarHoverButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let fillOpacity: CGFloat
+    @Environment(\.roseMotion) private var motion
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
@@ -101,6 +111,7 @@ private struct MenuBarHoverButtonBody: View {
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: HudGlass.menuButtonRadius, style: .continuous))
+            .animation(configuration.isPressed ? nil : motion.feedback, value: configuration.isPressed)
     }
 }
 
@@ -115,13 +126,12 @@ struct HoverFillOverlay: NSViewRepresentable {
     var color: NSColor
     var border: NSColor? = nil
     var activeAlways = false
+    @Environment(\.roseMotion) private var motion
 
     func makeNSView(context: Context) -> HoverFillView {
         let view = HoverFillView()
         view.activeAlways = activeAlways
-        view.kind = kind
-        view.fillColor = color
-        view.borderColor = border
+        view.alphaValue = 0
         return view
     }
 
@@ -129,7 +139,8 @@ struct HoverFillOverlay: NSViewRepresentable {
         nsView.kind = kind
         nsView.fillColor = color
         nsView.borderColor = border
-        nsView.needsDisplay = true
+        nsView.animatesHover = motion.enabled
+        if nsView.alphaValue > 0 { nsView.needsDisplay = true }
     }
 }
 
@@ -138,7 +149,7 @@ final class HoverFillView: NSView {
     var fillColor: NSColor = .clear
     var borderColor: NSColor?
     var activeAlways = false
-    private var hovering = false
+    var animatesHover = false
     private var tracking: NSTrackingArea?
 
     override var isOpaque: Bool { false }
@@ -146,7 +157,7 @@ final class HoverFillView: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
-        hovering = false
+        clearHover()
         if let newWindow, !activeAlways {
             NotificationCenter.default.addObserver(self, selector: #selector(clearHover),
                                                    name: NSWindow.didResignKeyNotification, object: newWindow)
@@ -154,15 +165,12 @@ final class HoverFillView: NSView {
     }
 
     @objc private func clearHover() {
-        hovering = false
-        needsDisplay = true
+        alphaValue = 0
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking {
-            removeTrackingArea(tracking)
-        }
+        guard tracking == nil else { return }
         let area = NSTrackingArea(
             rect: bounds,
             options: [.mouseEnteredAndExited, activeAlways ? .activeAlways : .activeInKeyWindow, .inVisibleRect],
@@ -174,12 +182,25 @@ final class HoverFillView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        hovering = true
         needsDisplay = true
+        showHover(true)
     }
 
     override func mouseExited(with event: NSEvent) {
-        clearHover()
+        showHover(false)
+    }
+
+    private func showHover(_ visible: Bool) {
+        let alpha: CGFloat = visible ? 1 : 0
+        guard animatesHover else {
+            alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = RoseMotion.feedbackDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = alpha
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -187,7 +208,6 @@ final class HoverFillView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard hovering else { return }
         fillColor.setFill()
         let path: NSBezierPath
         switch kind {
@@ -432,11 +452,13 @@ extension View {
 }
 
 private struct RosePlainButtonStyle: ButtonStyle {
+    @Environment(\.roseMotion) private var motion
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .animation(configuration.isPressed ? nil : motion.feedback, value: configuration.isPressed)
             .overlay { RoseFocusRing().padding(-2) }
     }
 }
@@ -448,7 +470,7 @@ struct RoseCardButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(.rect(cornerRadius: RoseGlass.inner))
             .scaleEffect(motion.enabled && configuration.isPressed ? 0.97 : 1)
-            .animation(motion.snappy, value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : motion.feedback, value: configuration.isPressed)
     }
 }
 
@@ -631,7 +653,7 @@ struct RosePillButtonStyle: ButtonStyle {
             .contentShape(shape)
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(motion.enabled && configuration.isPressed ? 0.965 : 1)
-            .animation(motion.snappy, value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : motion.feedback, value: configuration.isPressed)
     }
 
     @ViewBuilder
@@ -649,6 +671,7 @@ struct RosePillButtonStyle: ButtonStyle {
 }
 
 struct RoseSwitchStyle: ToggleStyle {
+    @Environment(\.roseMotion) private var motion
     var showsLabel = true
 
     func makeBody(configuration: Configuration) -> some View {
@@ -662,10 +685,12 @@ struct RoseSwitchStyle: ToggleStyle {
             } label: {
                 Capsule()
                     .fill(configuration.isOn ? RoseGlass.switchTrack : Color.primary.opacity(0.14))
-                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 12, height: 12).padding(2)
-                    }
                     .frame(width: 28, height: 16)
+                    .overlay {
+                        Circle().fill(.white).frame(width: 12, height: 12)
+                            .offset(x: configuration.isOn ? 6 : -6)
+                    }
+                    .animation(motion.glide, value: configuration.isOn)
                     .contentShape(Capsule())
             }
             .rosePlainButton()
