@@ -7,7 +7,7 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, Cursor, Read};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 use symphonia::core::audio::SampleBuffer;
@@ -65,14 +65,20 @@ fn open_audio_file(path: &Path, reject_symlinks: bool) -> Result<File> {
 /// The whole of `path`'s first audio track, downmixed to mono and resampled
 /// to 16 kHz.
 pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
-    decode_audio_file_until(path, || true)?.ok_or_else(|| anyhow!("Audio decode cancelled"))
+    let mut samples = Vec::new();
+    decode_audio_source_until(path, open_audio_file(path, false)?, || true, &mut |block| {
+        samples.extend_from_slice(block);
+        Ok(())
+    })?;
+    Ok(samples)
 }
 
 pub(crate) fn decode_audio_file_until(
     path: &Path,
     proceed: impl Fn() -> bool,
-) -> Result<Option<Vec<f32>>> {
-    decode_audio_source_until(path, open_audio_file(path, false)?, proceed)
+) -> Result<Option<super::Recording>> {
+    let file = open_audio_file(path, false)?;
+    super::Recording::decode(|emit| decode_audio_source_until(path, file, proceed, emit))
 }
 
 pub(crate) fn hash_watched_audio_file(
@@ -96,7 +102,7 @@ pub(crate) fn decode_watched_audio_file_until(
     expected_hash: &str,
     proceed: impl Fn() -> bool,
     validate: impl Fn(&Metadata) -> Result<()>,
-) -> Result<Option<Vec<f32>>> {
+) -> Result<Option<super::Recording>> {
     let file = open_audio_file(path, true)?;
     let metadata = file.metadata()?;
     validate(&metadata)?;
@@ -104,16 +110,30 @@ pub(crate) fn decode_watched_audio_file_until(
         return Ok(None);
     }
     // Decode the same bytes whose hash was verified, even if the source changes.
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    (&file)
-        .take(MAX_AUDIO_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    let mut snapshot = tempfile::tempfile()?;
+    let mut source = (&file).take(MAX_AUDIO_FILE_BYTES + 1);
+    let mut hash = Sha256::new();
+    let mut block = [0; 64 * 1024];
+    loop {
+        if !proceed() {
+            return Ok(None);
+        }
+        let n = source.read(&mut block)?;
+        if n == 0 {
+            break;
+        }
+        anyhow::ensure!(source.limit() > 0, "Audio input exceeds the 512 MiB limit");
+        hash.update(&block[..n]);
+        snapshot.write_all(&block[..n])?;
+    }
     anyhow::ensure!(
-        bytes.len() as u64 <= MAX_AUDIO_FILE_BYTES
-            && format!("{:x}", Sha256::digest(&bytes)) == expected_hash,
+        format!("{:x}", hash.finalize()) == expected_hash,
         "Watched import source changed"
     );
-    let samples = decode_audio_source_until(path, Cursor::new(bytes), proceed)?;
+    validate(&file.metadata()?)?;
+    snapshot.rewind()?;
+    let samples =
+        super::Recording::decode(|emit| decode_audio_source_until(path, snapshot, proceed, emit))?;
     validate(&file.metadata()?)?;
     Ok(samples)
 }
@@ -122,7 +142,8 @@ fn decode_audio_source_until(
     path: &Path,
     input: impl MediaSource + 'static,
     proceed: impl Fn() -> bool,
-) -> Result<Option<Vec<f32>>> {
+    emit: &mut dyn FnMut(&[f32]) -> Result<()>,
+) -> Result<Option<()>> {
     let source = MediaSourceStream::new(Box::new(input), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
@@ -150,6 +171,7 @@ fn decode_audio_source_until(
     // Built on the first packet, which gives the sample rate.
     let mut resampled: Option<Resampled> = None;
     let mut buffer: Option<SampleBuffer<f32>> = None;
+    let mut emitted = 0;
 
     loop {
         if !proceed() {
@@ -199,6 +221,9 @@ fn decode_audio_source_until(
                 .chunks_exact(channels)
                 .map(|frame| frame.iter().sum::<f32>() / channels as f32),
         )?;
+        emit(&resampled.output)?;
+        emitted += resampled.output.len();
+        resampled.output.clear();
     }
 
     let resampled = resampled.ok_or_else(|| anyhow!("The file has no audio"))?;
@@ -208,7 +233,8 @@ fn decode_audio_source_until(
         resampled.rate,
         path.display()
     );
-    resampled.finish().map(Some)
+    emit(&resampled.finish(emitted)?)?;
+    Ok(Some(()))
 }
 
 /// Mono audio at the file's rate in, 16 kHz out, one resampler step at a
@@ -287,8 +313,8 @@ impl Resampled {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Vec<f32>> {
-        let expected = self.expected_len(self.input_len);
+    fn finish(mut self, emitted: usize) -> Result<Vec<f32>> {
+        let expected = self.expected_len(self.input_len).saturating_sub(emitted);
         let Some(mut stage) = self.stage.take() else {
             return Ok(self.output);
         };
@@ -431,7 +457,7 @@ mod tests {
         for chunk in mono.chunks(packet) {
             resampled.push(chunk.iter().copied()).unwrap();
         }
-        resampled.finish().unwrap()
+        resampled.finish(0).unwrap()
     }
 
     fn tone(rate: u32, frames: usize) -> Vec<f32> {
@@ -460,6 +486,70 @@ mod tests {
                 assert!(max_error < 0.04, "{} Hz: error {}", rate, max_error);
             }
         }
+    }
+
+    #[test]
+    fn draining_resampler_packets_preserves_every_float_and_partial_tail() {
+        for rate in [8_000, 16_000, 22_050, 44_100, 48_000] {
+            for frames in [1, 1023, 1024, 1025, 16_387] {
+                let mono = tone(rate, frames);
+                let expected = resample_in_packets(&mono, rate, frames);
+                let mut resampled = Resampled::new(rate).unwrap();
+                let mut actual = Vec::new();
+                for packet in mono.chunks(333) {
+                    resampled.push(packet.iter().copied()).unwrap();
+                    actual.append(&mut resampled.output);
+                }
+                actual.extend(resampled.finish(actual.len()).unwrap());
+                assert!(
+                    actual
+                        .iter()
+                        .map(|s| s.to_bits())
+                        .eq(expected.iter().map(|s| s.to_bits())),
+                    "{rate} Hz, {frames} frames"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn watched_snapshot_cancels_mid_copy_and_decodes_only_verified_bytes() {
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("snapshot.wav");
+        crate::audio_toolkit::save_wav_file(&path, &tone(16_000, 90_123)).unwrap();
+        let hash = hash_watched_audio_file(&path, |_| Ok(())).unwrap();
+        let checks = Cell::new(0);
+        assert!(decode_watched_audio_file_until(
+            &path,
+            &hash,
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() < 3
+            },
+            |_| Ok(())
+        )
+        .unwrap()
+        .is_none());
+        let expected = decode_audio_file(&path).unwrap();
+        let validations = Cell::new(0);
+        let mut audio = decode_watched_audio_file_until(
+            &path,
+            &hash,
+            || true,
+            |_| {
+                validations.set(validations.get() + 1);
+                if validations.get() == 2 {
+                    std::fs::write(&path, b"substituted after hashing")?;
+                }
+                Ok(())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let mut actual = Vec::new();
+        audio.read(0, audio.len(), &mut actual).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -40,54 +40,68 @@ const SPEECH_PAD_SAMPLES: usize = 30 * RATE / 1000;
 /// `get_speech_timestamps` without a maximum speech length. `samples` is the
 /// length of the audio the probabilities score.
 fn speech_segments(probs: &[f32], frame_samples: usize, samples: usize) -> Vec<Range<usize>> {
-    let mut segments: Vec<Range<usize>> = Vec::new();
-    let mut triggered = false;
-    let mut start = 0;
-    let mut temp_end: Option<usize> = None;
-    for (i, &prob) in probs.iter().enumerate() {
-        let at = i * frame_samples;
-        if prob >= THRESHOLD {
-            temp_end = None;
-            if !triggered {
-                triggered = true;
-                start = at;
+    let mut speech = Speech::default();
+    speech.push(probs, frame_samples);
+    speech.into_padded(samples)
+}
+
+#[derive(Clone, Default)]
+struct Speech {
+    at: usize,
+    start: Option<usize>,
+    temp_end: Option<usize>,
+    closed: Vec<Range<usize>>,
+}
+
+impl Speech {
+    fn push(&mut self, probs: &[f32], frame: usize) {
+        for &prob in probs {
+            let at = self.at;
+            self.at += frame;
+            if prob >= THRESHOLD {
+                self.temp_end = None;
+                self.start.get_or_insert(at);
+            } else if prob < NEG_THRESHOLD {
+                let Some(start) = self.start else { continue };
+                let end = *self.temp_end.get_or_insert(at);
+                if at - end >= MIN_SILENCE_SAMPLES {
+                    if end - start > MIN_SPEECH_SAMPLES {
+                        self.closed.push(start..end);
+                    }
+                    self.start = None;
+                    self.temp_end = None;
+                }
             }
-            continue;
         }
-        if prob < NEG_THRESHOLD && triggered {
-            let end = *temp_end.get_or_insert(at);
-            if at - end < MIN_SILENCE_SAMPLES {
-                continue;
-            }
-            if end - start > MIN_SPEECH_SAMPLES {
-                segments.push(start..end);
-            }
-            triggered = false;
-            temp_end = None;
-        }
-    }
-    if triggered && samples.saturating_sub(start) > MIN_SPEECH_SAMPLES {
-        segments.push(start..samples);
     }
 
-    for i in 0..segments.len() {
-        if i == 0 {
-            segments[0].start = segments[0].start.saturating_sub(SPEECH_PAD_SAMPLES);
+    fn into_padded(self, samples: usize) -> Vec<Range<usize>> {
+        let mut segments = self.closed;
+        if let Some(start) = self
+            .start
+            .filter(|&start| samples.saturating_sub(start) > MIN_SPEECH_SAMPLES)
+        {
+            segments.push(start..samples);
         }
-        if i + 1 == segments.len() {
-            segments[i].end = (segments[i].end + SPEECH_PAD_SAMPLES).min(samples);
-            continue;
+        for i in 0..segments.len() {
+            if i == 0 {
+                segments[0].start = segments[0].start.saturating_sub(SPEECH_PAD_SAMPLES);
+            }
+            if i + 1 == segments.len() {
+                segments[i].end = (segments[i].end + SPEECH_PAD_SAMPLES).min(samples);
+                continue;
+            }
+            let silence = segments[i + 1].start - segments[i].end;
+            let pad = if silence < 2 * SPEECH_PAD_SAMPLES {
+                silence / 2
+            } else {
+                SPEECH_PAD_SAMPLES
+            };
+            segments[i].end = (segments[i].end + pad).min(samples);
+            segments[i + 1].start = segments[i + 1].start.saturating_sub(pad);
         }
-        let silence = segments[i + 1].start - segments[i].end;
-        let pad = if silence < 2 * SPEECH_PAD_SAMPLES {
-            silence / 2
-        } else {
-            SPEECH_PAD_SAMPLES
-        };
-        segments[i].end = (segments[i].end + pad).min(samples);
-        segments[i + 1].start = segments[i + 1].start.saturating_sub(pad);
+        segments
     }
-    segments
 }
 
 /// A place a chunk may end: the middle of a pause.
@@ -123,11 +137,21 @@ fn cut_candidates(segments: &[Range<usize>], samples: usize) -> Vec<CutCandidate
 /// or halfway when that would leave under 5 s. Audio of 40 s or less is never
 /// cut. `candidates` must be in order.
 fn plan_cuts(candidates: &[CutCandidate], samples: usize, from: usize) -> Vec<usize> {
-    let mut cuts = Vec::new();
+    cuts_from(candidates, samples, from).collect()
+}
+
+fn cuts_from(
+    candidates: &[CutCandidate],
+    samples: usize,
+    from: usize,
+) -> impl Iterator<Item = usize> + '_ {
     let mut start = from;
     // Each window starts after the last, so earlier candidates never return.
     let mut first = 0;
-    while samples - start > MAX_CHUNK_SAMPLES {
+    std::iter::from_fn(move || {
+        if samples - start <= MAX_CHUNK_SAMPLES {
+            return None;
+        }
         while first < candidates.len() && candidates[first].cut < start + MIN_CHUNK_SAMPLES {
             first += 1;
         }
@@ -160,9 +184,71 @@ fn plan_cuts(candidates: &[CutCandidate], samples: usize, from: usize) -> Vec<us
             start + MAX_CHUNK_SAMPLES
         };
         start = best.or(fallback).map_or(hard_cut, |(cut, _)| cut);
-        cuts.push(start);
+        Some(start)
+    })
+}
+
+/// The background job can reread PCM by offset. Keep only unresolved speech
+/// boundaries, even if a pause spans many feeds and its midpoint still moves.
+#[derive(Default)]
+pub(crate) struct RecordingCuts {
+    speech: Speech,
+    start: usize,
+}
+
+impl RecordingCuts {
+    pub(crate) fn scored(&self) -> usize {
+        self.speech.at
     }
-    cuts
+
+    pub(crate) fn needs_feed(samples: usize, committed: usize) -> bool {
+        samples - committed > MAX_CHUNK_SAMPLES + LOOKAHEAD_SAMPLES
+    }
+
+    pub(crate) fn can_commit(&self) -> bool {
+        self.speech
+            .start
+            .is_some_and(|start| self.scored() - start > MIN_SPEECH_SAMPLES)
+            || self
+                .speech
+                .closed
+                .last()
+                .is_some_and(|s| s.end + SPEECH_PAD_SAMPLES >= self.scored())
+    }
+
+    pub(crate) fn push(&mut self, probs: &[f32], frame: usize) {
+        self.speech.push(probs, frame);
+    }
+
+    pub(crate) fn ready(&mut self, samples: usize, last: bool) -> impl Iterator<Item = usize> + '_ {
+        let segments = self.speech.clone().into_padded(samples);
+        let candidates = cut_candidates(&segments, samples);
+        // Same provisional speech at a feed boundary as Chunker::push. In
+        // an open pause only commit windows behind the last closed speech:
+        // future audio cannot move any candidate in those windows.
+        let certain = if last || segments.last().is_some_and(|s| s.end == samples) {
+            samples
+        } else {
+            self.speech.closed.last().map_or(0, |s| s.end)
+        };
+        let mut first = 0;
+        std::iter::from_fn(move || {
+            if !last && certain <= self.start + MAX_CHUNK_SAMPLES + LOOKAHEAD_SAMPLES {
+                return None;
+            }
+            while first < candidates.len() && candidates[first].cut < self.start + MIN_CHUNK_SAMPLES
+            {
+                first += 1;
+            }
+            let cut = cuts_from(&candidates[first..], samples, self.start).next()?;
+            self.start = cut;
+            // Keep the segment before the window so its trailing pause is
+            // measured from its real end, not from the start of the file.
+            let past = self.speech.closed.partition_point(|s| s.end <= cut);
+            self.speech.closed.drain(..past.saturating_sub(1));
+            Some(cut)
+        })
+    }
 }
 
 /// Makes a fresh scorer for one clip.

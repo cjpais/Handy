@@ -39,14 +39,7 @@ pub(crate) fn write_wav(
     output: impl std::io::Write + std::io::Seek,
     samples: &[f32],
 ) -> Result<()> {
-    let spec = WavSpec {
-        channels: 1,
-        sample_rate: 16000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-
-    let mut writer = WavWriter::new(output, spec)?;
+    let mut writer = wav_writer(output)?;
 
     // Convert f32 samples to i16 for WAV
     for sample in samples {
@@ -56,4 +49,16 @@ pub(crate) fn write_wav(
 
     writer.finalize()?;
     Ok(())
+}
+
+pub(super) fn wav_writer<W: std::io::Write + std::io::Seek>(output: W) -> Result<WavWriter<W>> {
+    Ok(WavWriter::new(
+        output,
+        WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?)
 }

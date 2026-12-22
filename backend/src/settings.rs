@@ -288,20 +288,20 @@ pub enum SoundTheme {
 }
 
 impl SoundTheme {
-    fn as_str(&self) -> &'static str {
+    pub fn to_start_path(self) -> &'static str {
         match self {
-            SoundTheme::Marimba => "marimba",
-            SoundTheme::Pop => "pop",
-            SoundTheme::Custom => "custom",
+            Self::Marimba => "resources/marimba_start.flac",
+            Self::Pop => "resources/pop_start.flac",
+            Self::Custom => "custom_start.wav",
         }
     }
 
-    pub fn to_start_path(self) -> String {
-        format!("resources/{}_start.wav", self.as_str())
-    }
-
-    pub fn to_stop_path(self) -> String {
-        format!("resources/{}_stop.wav", self.as_str())
+    pub fn to_stop_path(self) -> &'static str {
+        match self {
+            Self::Marimba => "resources/marimba_stop.flac",
+            Self::Pop => "resources/pop_stop.flac",
+            Self::Custom => "custom_stop.wav",
+        }
     }
 }
 

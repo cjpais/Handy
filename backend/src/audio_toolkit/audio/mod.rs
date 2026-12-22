@@ -1,6 +1,8 @@
 // Re-export all audio components
 mod decode;
 mod device;
+mod recording;
+pub(crate) use recording::Recording;
 mod sink;
 mod utils;
 mod visualizer;

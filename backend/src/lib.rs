@@ -358,7 +358,7 @@ fn run_headless_transcription(app: &Backend, args: &CliArgs) -> i32 {
         }
     }
 
-    let samples = match crate::audio_toolkit::read_wav_samples(&wav) {
+    let mut samples = match crate::audio_toolkit::read_wav_samples(&wav) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: failed to read {}: {}", wav.display(), e);
@@ -421,7 +421,12 @@ fn run_headless_transcription(app: &Backend, args: &CliArgs) -> i32 {
             }
         }
         let t = Instant::now();
-        match tm.transcribe(samples.clone()) {
+        let audio = if i + 1 == runs {
+            std::mem::take(&mut samples)
+        } else {
+            samples.clone()
+        };
+        match tm.transcribe(audio) {
             Ok(out) => text = out,
             Err(e) => {
                 eprintln!("error: transcribe failed: {}", e);

@@ -15,6 +15,9 @@ source scripts/transcribe-cache.sh
 handy_configure_build_env "$cargo_target_dir"
 
 swift_build=(swift build --package-path macos-ui -c "$configuration" --product HandyUI)
+if [[ $configuration == release ]]; then
+  swift_build+=(-Xswiftc -g)
+fi
 if [[ -n ${HANDY_SWIFT_SCRATCH_PATH:-} ]]; then
   swift_build+=(--scratch-path "$HANDY_SWIFT_SCRATCH_PATH")
 fi
@@ -67,6 +70,10 @@ fi
 
 ui_dir=$("${swift_build[@]}" --show-bin-path)
 install -m 755 "$ui_dir/HandyUI" "$contents/MacOS/"
+if [[ $configuration == release ]]; then
+  xcrun dsymutil "$ui_dir/HandyUI" -o "$stage/HandyUI.dSYM"
+  xcrun strip -S -x "$contents/MacOS/HandyUI"
+fi
 install -m 644 backend/icons/icon.icns "$contents/Resources/"
 ditto backend/resources "$contents/Resources/resources"
 test -s "$contents/Resources/resources/models/silero-vad-v6.2-F32.gguf"
@@ -96,6 +103,10 @@ sign=(codesign --force --options runtime "$timestamp" --sign "$identity" --entit
 "${sign[@]}" "$contents/MacOS/handy-engine"
 "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
+if [[ $configuration == release ]]; then
+  rm -rf "$out/HandyUI.dSYM"
+  mv "$stage/HandyUI.dSYM" "$out/"
+fi
 rm -rf "$out/Handy.app"
 mv "$app" "$out/Handy.app"
 echo "Built $out/Handy.app (signed with: $identity)"

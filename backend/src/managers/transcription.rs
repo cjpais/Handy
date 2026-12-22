@@ -1460,7 +1460,7 @@ impl TranscriptionManager {
         // included) stops every run of this transcription.
         let mark = self.engine.cancel_mark();
         self.touch_activity();
-        let batch = self.batch_context(&audio, settings)?;
+        let batch = self.batch_context(settings, || Ok(self.detection_speech(settings, &audio)))?;
         let rx = matches!(batch.backend, BatchBackend::Http(_))
             .then(|| self.begin_http_cancel(http_cancel_mark));
         let result = self.transcribe_with_backend(mark, batch, audio, rx);
@@ -1495,7 +1495,11 @@ impl TranscriptionManager {
 
     /// Select the backend once per clip or file. Only local runs wait for
     /// model loading and resolve language against the loaded model.
-    fn batch_context(&self, audio: &[f32], settings: &AppSettings) -> Result<BatchContext> {
+    fn batch_context(
+        &self,
+        settings: &AppSettings,
+        speech: impl FnOnce() -> Result<Vec<f32>>,
+    ) -> Result<BatchContext> {
         if settings.uses_http_stt() {
             let client = crate::stt_http::Client::new(&settings.stt_http_endpoint)?;
             return Ok(BatchContext {
@@ -1518,7 +1522,14 @@ impl TranscriptionManager {
             .get_current_model()
             .unwrap_or_else(|| settings.selected_model.clone());
         let plan = self.language_plan(settings, &active_model, &info);
-        let setup = self.setup_for(&info, settings, &plan, audio);
+        let speech = if !plan.detects() {
+            Some(Vec::new())
+        } else if self.model_manager.language_detector_path().is_some() {
+            Some(speech()?)
+        } else {
+            None
+        };
+        let setup = self.setup_for_speech(&info, settings, &plan, speech.as_deref());
         Ok(BatchContext {
             backend: BatchBackend::Local(ModelTraits::of(&info)),
             settings: settings.clone(),
@@ -2211,26 +2222,43 @@ fn should_skip_audio(samples: &[f32], settings: &AppSettings) -> bool {
 /// Detect effectively silent 16 kHz mono PCM while preserving short sounds in
 /// otherwise quiet recordings. Non-finite samples bypass the gate.
 pub fn is_effectively_silent(samples: &[f32]) -> bool {
-    const WINDOW: usize = WHISPER_SAMPLE_RATE as usize * 30 / 1000;
-    const RMS_FLOOR: f64 = 0.002;
-    const WINDOW_RMS_FLOOR: f64 = 0.008;
-    const PEAK_FLOOR: f32 = 0.012;
+    let mut gate = SilenceGate::default();
+    gate.push(samples) && gate.silent(samples.len())
+}
 
-    let mut total_energy = 0.0;
-    for window in samples.chunks(WINDOW) {
-        let mut energy = 0.0;
-        for &sample in window {
-            if !sample.is_finite() || sample.abs() >= PEAK_FLOOR {
+const SILENCE_WINDOW: usize = WHISPER_SAMPLE_RATE as usize * 30 / 1000;
+
+#[derive(Default)]
+struct SilenceGate {
+    total_energy: f64,
+}
+
+impl SilenceGate {
+    // Blocks except the final one must end on a 30 ms window boundary.
+    fn push(&mut self, samples: &[f32]) -> bool {
+        const WINDOW_RMS_FLOOR: f64 = 0.008;
+        const PEAK_FLOOR: f32 = 0.012;
+
+        for window in samples.chunks(SILENCE_WINDOW) {
+            let mut energy = 0.0;
+            for &sample in window {
+                if !sample.is_finite() || sample.abs() >= PEAK_FLOOR {
+                    return false;
+                }
+                energy += f64::from(sample).powi(2);
+            }
+            if energy >= WINDOW_RMS_FLOOR.powi(2) * window.len() as f64 {
                 return false;
             }
-            energy += f64::from(sample).powi(2);
+            self.total_energy += energy;
         }
-        if energy >= WINDOW_RMS_FLOOR.powi(2) * window.len() as f64 {
-            return false;
-        }
-        total_energy += energy;
+        true
     }
-    samples.is_empty() || total_energy < RMS_FLOOR.powi(2) * samples.len() as f64
+
+    fn silent(&self, len: usize) -> bool {
+        const RMS_FLOOR: f64 = 0.002;
+        len == 0 || self.total_energy < RMS_FLOOR.powi(2) * len as f64
+    }
 }
 
 #[cfg(test)]
