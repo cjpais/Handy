@@ -197,8 +197,11 @@ transcribe-cpp = { version = "0.6.0", default-features = false, features = [
 # tao #1231 (removed window subclassing), which left the thread event target's
 # WNDPROC falling through to DefSubclassProc. On a no-longer-subclassed window
 # that returns 0, so WM_QUERYENDSESSION answered FALSE and vetoed Windows
-# shutdown (Handy #1710). `handy` = 07f3742b + a cherry-pick of tao #1274
-# (DefSubclassProc → DefWindowProcW). Repoint at upstream once #1274 merges.
+# shutdown (Handy #1710). `handy` = 07f3742b + cherry-picks of:
+# - tao #1274 (DefSubclassProc → DefWindowProcW)
+# - tao #1264 and #1302 (don't hold the window state lock across the Explorer
+#   call on TaskbarCreated, which froze the UI thread at login, Handy #2673)
+# All are in tao 0.37, so the patch can go once we move to tauri 2.12.
 #
 # tao-macros must be patched to the SAME rev even though nothing here depends on
 # it directly: wry pulls tao-macros 0.1.3 from crates.io, so without this the
@@ -206,8 +209,8 @@ transcribe-cpp = { version = "0.6.0", default-features = false, features = [
 # that, but Nix's importCargoLock vendors both to the same `tao-macros-0.1.3`
 # dir and fails with a symlink collision. Unifying the source removes the dup.
 [patch.crates-io]
-tao = { git = "https://github.com/cjpais/tao", rev = "c3bee28c1d446d95f08c95c3b6f8d4bde052b876" }
-tao-macros = { git = "https://github.com/cjpais/tao", rev = "c3bee28c1d446d95f08c95c3b6f8d4bde052b876" }
+tao = { git = "https://github.com/cjpais/tao", rev = "0d64c7bd716b7b24e092353c7839a728118927cc" }
+tao-macros = { git = "https://github.com/cjpais/tao", rev = "0d64c7bd716b7b24e092353c7839a728118927cc" }
 
 [dev-dependencies]
 tempfile = "3"
