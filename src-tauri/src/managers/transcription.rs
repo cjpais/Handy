@@ -1260,6 +1260,96 @@ struct RunOutcome {
 
 /// One transcription's final text: its output language resolved, then
 /// post-processed.
+pub(crate) fn apply_spoken_commands(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut output = Vec::with_capacity(words.len());
+    let mut index = 0;
+
+    while index < words.len() {
+        let current = words[index].trim_matches(|character: char| {
+            character.is_ascii_punctuation()
+        });
+        let next = words
+            .get(index + 1)
+            .map(|word| {
+                word.trim_matches(|character: char| character.is_ascii_punctuation())
+                    .to_ascii_lowercase()
+            });
+        let command = match (current.to_ascii_lowercase().as_str(), next.as_deref()) {
+            ("klammer", Some("auf")) | ("open", Some("parenthesis")) => {
+                index += 2;
+                Some("(")
+            }
+            ("klammer", Some("zu")) | ("close", Some("parenthesis")) => {
+                index += 2;
+                Some(")")
+            }
+            ("neue", Some("zeile")) | ("new", Some("line")) => {
+                index += 2;
+                Some("\n")
+            }
+            ("neuer", Some("absatz")) | ("new", Some("paragraph")) => {
+                index += 2;
+                Some("\n\n")
+            }
+            ("punkt", _) | ("period", _) | ("fullstop", _) => {
+                index += 1;
+                Some(".")
+            }
+            ("komma", _) | ("comma", _) => {
+                index += 1;
+                Some(",")
+            }
+            ("fragezeichen", _) | ("question", Some("mark")) => {
+                index += if next.as_deref() == Some("mark") { 2 } else { 1 };
+                Some("?")
+            }
+            ("ausrufezeichen", _) | ("exclamation", Some("mark")) => {
+                index += if next.as_deref() == Some("mark") { 2 } else { 1 };
+                Some("!")
+            }
+            ("doppelpunkt", _) | ("colon", _) => {
+                index += 1;
+                Some(":")
+            }
+            ("semikolon", _) | ("semicolon", _) => {
+                index += 1;
+                Some(";")
+            }
+            ("anführungszeichen", _) | ("quotation", Some("mark")) => {
+                index += if next.as_deref() == Some("mark") { 2 } else { 1 };
+                Some("\"")
+            }
+            _ => {
+                output.push(words[index]);
+                index += 1;
+                None
+            }
+        };
+
+        if let Some(command) = command {
+            output.push(command);
+        }
+    }
+
+    let mut result = output.join(" ");
+    for (before, after) in [
+        (" ,", ","),
+        (" .", "."),
+        (" ?", "?"),
+        (" !", "!"),
+        (" :", ":"),
+        (" ;", ";"),
+        ("( ", "("),
+        (" )", ")"),
+        ("\n ", "\n"),
+        (" \n", "\n"),
+    ] {
+        result = result.replace(before, after);
+    }
+    result
+}
+
 fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
     let RunOutcome {
         setup,
@@ -1269,13 +1359,13 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
     let output_language = setup.output_language(settings, model_detected_language);
     debug!("Output language evidence: {:?}", output_language);
     // Skip fuzzy correction if the model already got the custom words.
-    post_process_transcription_text(
+    apply_spoken_commands(&post_process_transcription_text(
         text,
         settings,
         setup.custom_words_prompted(),
         &output_language,
         &setup.languages,
-    )
+    ))
 }
 
 /// How every run of one transcription (each chunk, or a whole clip) is
@@ -2439,6 +2529,28 @@ mod tests {
             &supported,
         );
         assert_eq!(corrected, "i use Handy every day");
+    }
+
+    #[test]
+    fn spoken_commands_are_converted_deterministically() {
+        assert_eq!(
+            apply_spoken_commands(
+                "Hallo Klammer auf Handy Klammer zu neue Zeile weiter Komma richtig"
+            ),
+            "Hallo (Handy)\nweiter, richtig"
+        );
+        assert_eq!(
+            apply_spoken_commands("open parenthesis test close parenthesis new paragraph next"),
+            "(test)\n\nnext"
+        );
+    }
+
+    #[test]
+    fn spoken_commands_keep_regular_words() {
+        assert_eq!(
+            apply_spoken_commands("Der Punktestand ist wichtig"),
+            "Der Punktestand ist wichtig"
+        );
     }
 
     #[test]

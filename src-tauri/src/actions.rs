@@ -7,7 +7,9 @@ use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
 use crate::managers::transcription::policy::{live_decode, LiveDecode, ModelTraits};
 use crate::managers::transcription::StreamWorkKind;
-use crate::managers::transcription::{Transcription, TranscriptionManager};
+use crate::managers::transcription::{
+    apply_spoken_commands, Transcription, TranscriptionManager,
+};
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::settings::{get_settings, AppSettings, OverlayStyle, APPLE_INTELLIGENCE_PROVIDER_ID};
 use crate::shortcut;
@@ -490,7 +492,7 @@ pub(crate) async fn process_transcription_output(
             PostProcessOutcome::Failed => post_process_failed = true,
             PostProcessOutcome::Done(processed_text) => {
                 post_processed_text = Some(processed_text.clone());
-                final_text = processed_text;
+                final_text = apply_spoken_commands(&processed_text);
 
                 if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
                     if let Some(prompt) = settings
