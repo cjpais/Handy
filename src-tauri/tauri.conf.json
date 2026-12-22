@@ -46,12 +46,14 @@
     "linux": {
       "deb": {
         "depends": ["libgtk-layer-shell0", "libssl3t64 | libssl3"],
+        "recommends": ["ydotool"],
         "files": {
           "/usr/lib/Handy": "transcribe-libs"
         }
       },
       "rpm": {
         "depends": ["libgtk-layer-shell.so.0()(64bit)"],
+        "recommends": ["ydotool"],
         "compression": {
           "type": "none"
         },
