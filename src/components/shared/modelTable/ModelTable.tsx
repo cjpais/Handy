@@ -30,10 +30,13 @@ export const useModelFilters = () => {
   const { t, i18n } = useTranslation();
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const q = filters.query.trim().toLowerCase();
+  // Match IDs by prefix so "Cohere Transcribe 2" won't match the 2 in a date.
+  const idPrefix = q.replace(/\s+/g, "-");
   const matches = (e: TableModel) => {
     const has = (c: Capability) => e[CAPABILITIES[c].flag];
     if (CAPABILITY_KEYS.some((c) => filters[c] && !has(c))) return false;
     if (!q) return true;
+    if (e.model?.id.toLowerCase().startsWith(idPrefix)) return true;
     const hay = [
       e.name,
       e.description,
