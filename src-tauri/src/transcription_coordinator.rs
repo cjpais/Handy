@@ -646,8 +646,11 @@ impl TranscriptionCoordinator {
                 }
                 debug!("Transcription coordinator exited");
             }));
-            if let Err(e) = result {
-                error!("Transcription coordinator panicked: {e:?}");
+            if let Err(payload) = result {
+                error!(
+                    "Transcription coordinator panicked: {}",
+                    panic_message(payload.as_ref())
+                );
             }
         });
 
@@ -732,6 +735,16 @@ impl TranscriptionCoordinator {
     }
 }
 
+/// A caught panic's text. `{payload:?}` only prints `Any { .. }`, which hid
+/// the cause of the coordinator dying (#2408).
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
 fn run_effect(app: &AppHandle, state: &mut CoordinatorState, effect: Effect) {
     match effect {
         Effect::Start {
@@ -781,6 +794,20 @@ fn stop(app: &AppHandle, binding_id: &str, hotkey_string: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::panic_message;
+
+    #[test]
+    fn panic_message_reads_str_and_string_payloads() {
+        let from_str = std::panic::catch_unwind(|| panic!("static message")).unwrap_err();
+        assert_eq!(panic_message(from_str.as_ref()), "static message");
+
+        let detail = 42;
+        let from_string = std::panic::catch_unwind(|| panic!("formatted {detail}")).unwrap_err();
+        assert_eq!(panic_message(from_string.as_ref()), "formatted 42");
+
+        let other = std::panic::catch_unwind(|| std::panic::panic_any(7_u8)).unwrap_err();
+        assert_eq!(panic_message(other.as_ref()), "non-string panic payload");
+    }
     use super::*;
 
     #[test]
