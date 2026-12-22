@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} सेटिङहरू"
+      "title": "{{model}} सेटिङहरू",
+      "cleanTranscript": {
+        "label": "सफा ट्रान्सक्रिप्ट",
+        "description": "ट्रान्सक्रिप्सनका क्रममा फिलर शब्दहरू, दोहोरिएका शब्दहरू र अधुरा सुरुआतहरू हटाउँछ।"
+      }
     },
     "general": {
       "title": "सामान्य",

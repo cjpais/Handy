@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Nastavení {{model}}"
+      "title": "Nastavení {{model}}",
+      "cleanTranscript": {
+        "label": "Čistý přepis",
+        "description": "Při přepisu odstraňuje výplňová slova, opakovaná slova a nedokončené začátky vět."
+      }
     },
     "general": {
       "title": "Obecné",

@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Pengaturan {{model}}"
+      "title": "Pengaturan {{model}}",
+      "cleanTranscript": {
+        "label": "Transkrip Bersih",
+        "description": "Menghapus kata pengisi, kata yang diulang, dan awal kalimat yang terputus selama transkripsi."
+      }
     },
     "general": {
       "title": "Umum",

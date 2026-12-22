@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Instellingen voor {{model}}"
+      "title": "Instellingen voor {{model}}",
+      "cleanTranscript": {
+        "label": "Opgeschoond transcript",
+        "description": "Verwijdert tijdens het transcriberen opvulwoorden, herhaalde woorden en valse starts."
+      }
     },
     "general": {
       "title": "Algemeen",

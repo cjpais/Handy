@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "การตั้งค่า {{model}}"
+      "title": "การตั้งค่า {{model}}",
+      "cleanTranscript": {
+        "label": "ข้อความถอดเสียงแบบสะอาด",
+        "description": "ลบคำติดปาก คำซ้ำ และการเริ่มพูดที่ผิดพลาดระหว่างการถอดเสียง"
+      }
     },
     "general": {
       "title": "ทั่วไป",

@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "إعدادات {{model}}"
+      "title": "إعدادات {{model}}",
+      "cleanTranscript": {
+        "label": "نص منقّح",
+        "description": "يزيل كلمات الحشو والكلمات المكررة والبدايات المتعثرة أثناء النسخ."
+      }
     },
     "general": {
       "title": "عام",

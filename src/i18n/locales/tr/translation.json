@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} Ayarları"
+      "title": "{{model}} Ayarları",
+      "cleanTranscript": {
+        "label": "Temiz Transkript",
+        "description": "Transkripsiyon sırasında dolgu sözcüklerini, tekrarlanan sözcükleri ve yarım kalan başlangıçları kaldırır."
+      }
     },
     "general": {
       "title": "Genel",

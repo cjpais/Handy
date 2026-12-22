@@ -1,5 +1,5 @@
 use super::model_capabilities::{
-    CapabilityProbe, CapabilityProber, Compatibility, GgufHeaderProber,
+    supports_transcript_style, CapabilityProbe, CapabilityProber, Compatibility, GgufHeaderProber,
 };
 use crate::settings::{get_settings, write_settings};
 use anyhow::Result;
@@ -61,6 +61,7 @@ pub struct ModelInfo {
     pub is_custom: bool,            // Whether this is a user-provided custom model
     pub supports_streaming: bool, // Whether this model supports live streaming preview (transcribe-cpp)
     pub supports_language_detection: bool, // Whether the model can auto-detect language (gates the "Auto" option)
+    pub supports_transcript_style: bool, // Whether the model can return a clean transcript (fillers, repetitions and false starts removed)
 }
 
 const CHINESE_LANGUAGE_CODE: &str = "zh";
@@ -230,6 +231,7 @@ impl ModelDescriptor {
             is_custom: false,
             supports_streaming: self.caps.supports_streaming.unwrap_or(false),
             supports_language_detection: self.caps.supports_language_detect.unwrap_or(false),
+            supports_transcript_style: supports_transcript_style(self.caps.architecture.as_deref()),
         }
     }
 }
@@ -509,6 +511,7 @@ struct LocalCaps {
     supports_translation: bool,
     supports_language_selection: bool,
     supports_language_detection: bool,
+    supports_transcript_style: bool,
     supported_languages: Vec<String>,
 }
 
@@ -520,6 +523,7 @@ fn local_caps(probe: &CapabilityProbe) -> LocalCaps {
         // Only offer a language picker when there's more than one to choose.
         supports_language_selection: languages.len() > 1,
         supports_language_detection: probe.supports_language_detect.unwrap_or(false),
+        supports_transcript_style: supports_transcript_style(probe.architecture.as_deref()),
         supported_languages: languages,
     }
 }
@@ -932,6 +936,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
@@ -963,6 +968,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
@@ -993,6 +999,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
@@ -1023,6 +1030,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
@@ -1054,6 +1062,7 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
@@ -1213,8 +1222,8 @@ impl ModelManager {
     /// attempted — see `actions.rs`) and for **language detection** / the
     /// **supported-language set**, which feed [`effective_language`]; a mislabeled
     /// header would otherwise coerce an "auto" intent to a forced language for good.
-    /// Translate is reconciled too for badge accuracy, though run paths re-read it
-    /// live regardless.
+    /// Translate and transcript style are reconciled too, so the settings card
+    /// matches the model, though run paths re-read them live regardless.
     pub fn set_runtime_capabilities(
         &self,
         model_id: &str,
@@ -1222,6 +1231,7 @@ impl ModelManager {
         supports_translation: bool,
         supports_language_detection: bool,
         supported_languages: Vec<String>,
+        supports_transcript_style: bool,
     ) {
         let supported_languages = canonicalize_supported_languages(supported_languages);
         let mut models = self.available_models.lock().unwrap();
@@ -1229,6 +1239,7 @@ impl ModelManager {
             model.supports_streaming = supports_streaming;
             model.supports_translation = supports_translation;
             model.supports_language_detection = supports_language_detection;
+            model.supports_transcript_style = supports_transcript_style;
             // An empty set means the model is language-agnostic — but it is also
             // what a failed capability read leaves behind, so keep the probed /
             // catalog list rather than blanking a known one to nothing.
@@ -1661,6 +1672,7 @@ impl ModelManager {
                     is_custom: true,
                     supports_streaming: caps.supports_streaming,
                     supports_language_detection: caps.supports_language_detection,
+                    supports_transcript_style: caps.supports_transcript_style,
                 },
             );
         }
@@ -1802,6 +1814,7 @@ impl ModelManager {
                             is_custom: false,
                             supports_streaming: caps.supports_streaming,
                             supports_language_detection: caps.supports_language_detection,
+                            supports_transcript_style: caps.supports_transcript_style,
                         },
                     );
                 }
@@ -2617,6 +2630,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cohere_v2_file_on_disk_offers_a_clean_transcript() {
+        let probe = |arch: &str| CapabilityProbe {
+            architecture: Some(arch.into()),
+            ..Default::default()
+        };
+        assert!(local_caps(&probe("cohere_v2")).supports_transcript_style);
+        assert!(!local_caps(&probe("cohere")).supports_transcript_style);
+    }
+
+    #[test]
     fn detector_then_model_report_as_one_bar() {
         // 45 MB detector, then a 700 MB model: one bar from 0 to 745 MB.
         let detector = ProgressTarget {
@@ -3083,6 +3106,7 @@ mod tests {
                 // Legacy entry: preserve the historical "Auto offered" behavior.
                 // (Catalog GGUFs and on-disk probes derive this from metadata.)
                 supports_language_detection: true,
+                supports_transcript_style: false,
             },
         );
 
