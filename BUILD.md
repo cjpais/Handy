@@ -8,9 +8,13 @@ Use macOS 15 or later, Xcode with Swift 6 and the macOS 15 SDK or newer, stable 
 open backend/target/debug/Handy.app
 ```
 
-For a release build, run `./scripts/build-macos.sh`. Open `backend/target/release/Handy.app` rather than running either executable in isolation. The SwiftPM `HandyUI` executable launches `handy-engine` beside it in `Contents/MacOS`. Sounds and the checked-in Silero VAD model live in `Contents/Resources/resources`.
+For a release build, run `./scripts/build-macos.sh`. Open `backend/target/release/Handy.app` rather than running either executable in isolation. The SwiftPM `HandyUI` executable launches `handy-engine` beside it in `Contents/MacOS`.
+
+The bundle includes Marimba and Pop feedback sounds (FLAC) and the checked-in Silero VAD model in `Contents/Resources/resources`. The Custom theme still reads `custom_start.wav` and `custom_stop.wav` from the app data directory.
 
 With [mise](https://mise.jdx.dev/), review `mise.toml`, then run `mise trust`, `mise install`, and `mise run setup`. Use `mise run dev` to build and open the debug app, `mise run test` for both test suites, `mise run check` for all checks, and `mise run build` for the release bundle.
+
+Release builds keep UI crash symbols in `backend/target/release/HandyUI.dSYM` outside the signed app. Archive it with the corresponding build for symbolication.
 
 ## Faster local builds
 

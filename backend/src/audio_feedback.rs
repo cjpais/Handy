@@ -20,19 +20,13 @@ fn resolve_sound_path(
     settings: &AppSettings,
     sound_type: SoundType,
 ) -> Option<PathBuf> {
-    let sound_file = get_sound_path(settings, sound_type);
+    let sound_file = match sound_type {
+        SoundType::Start => settings.sound_theme.to_start_path(),
+        SoundType::Stop => settings.sound_theme.to_stop_path(),
+    };
     match settings.sound_theme {
-        SoundTheme::Custom => crate::portable::resolve_app_data(app, &sound_file).ok(),
+        SoundTheme::Custom => crate::portable::resolve_app_data(app, sound_file).ok(),
         _ => Some(app.path().resource_dir().ok()?.join(sound_file)),
-    }
-}
-
-fn get_sound_path(settings: &AppSettings, sound_type: SoundType) -> String {
-    match (settings.sound_theme, sound_type) {
-        (SoundTheme::Custom, SoundType::Start) => "custom_start.wav".to_string(),
-        (SoundTheme::Custom, SoundType::Stop) => "custom_stop.wav".to_string(),
-        (_, SoundType::Start) => settings.sound_theme.to_start_path(),
-        (_, SoundType::Stop) => settings.sound_theme.to_stop_path(),
     }
 }
 

@@ -458,7 +458,7 @@ impl HistoryManager {
         &self,
         file_name: String,
         source_name: String,
-        samples: &[f32],
+        staged: tempfile::NamedTempFile,
     ) -> Result<HistoryEntry> {
         crate::settings::with_disk_job_settings(|| {
             self.ensure_disk_jobs_allowed()?;
@@ -466,7 +466,7 @@ impl HistoryManager {
                 &mut self.get_connection()?,
                 file_name,
                 source_name,
-                samples,
+                staged,
                 false,
                 |_, _| Ok(()),
             )?;
@@ -481,12 +481,12 @@ impl HistoryManager {
         conn: &mut Connection,
         file_name: String,
         source_name: String,
-        samples: &[f32],
+        staged: tempfile::NamedTempFile,
         saved: bool,
         insert_metadata: impl FnOnce(&rusqlite::Transaction<'_>, i64) -> Result<()>,
     ) -> Result<HistoryEntry> {
         let recording = self.get_audio_file_path(&file_name);
-        Self::write_file_audio(&recording, samples)?;
+        Self::publish_file_audio(&recording, staged)?;
         let entry = (|| {
             let tx = conn.transaction()?;
             let entry = self.insert_entry(
@@ -682,13 +682,17 @@ impl HistoryManager {
         Ok(())
     }
 
-    pub(super) fn attach_import_audio(&self, entry: &HistoryEntry, samples: &[f32]) -> Result<()> {
+    pub(super) fn attach_import_audio(
+        &self,
+        entry: &HistoryEntry,
+        staged: tempfile::NamedTempFile,
+    ) -> Result<()> {
         crate::settings::with_disk_job_settings(|| {
             self.ensure_disk_jobs_allowed()?;
             let conn = self.get_connection()?;
             Self::check_job_watch(&conn, entry.id)?;
             let recording = self.get_audio_file_path(&entry.file_name);
-            Self::write_file_audio(&recording, samples)?;
+            Self::publish_file_audio(&recording, staged)?;
             match conn.execute(
                 "UPDATE transcription_history SET import_path = NULL WHERE id = ?1",
                 [entry.id],
@@ -706,14 +710,10 @@ impl HistoryManager {
         Ok(())
     }
 
-    fn write_file_audio(recording: &Path, samples: &[f32]) -> Result<()> {
-        let partial = recording.with_extension("wav.partial");
-        if let Err(error) = crate::audio_toolkit::save_wav_file(&partial, samples)
-            .and_then(|()| fs::rename(&partial, recording).map_err(Into::into))
-        {
-            remove_failed_import(&partial);
-            return Err(error);
-        }
+    fn publish_file_audio(recording: &Path, staged: tempfile::NamedTempFile) -> Result<()> {
+        staged.persist(recording).map_err(|e| e.error)?;
+        // Clean up a partial left by a pre-streaming import interrupted at restart.
+        remove_failed_import(&recording.with_extension("wav.partial"));
         Ok(())
     }
 
@@ -1560,9 +1560,14 @@ mod tests {
         };
         let queued = queue(&enabled, "queued").unwrap();
         let interrupted = queue(&enabled, "interrupted").unwrap();
-        history.attach_import_audio(&interrupted, &[0.25]).unwrap();
+        let stage = || {
+            let staged = tempfile::NamedTempFile::new_in(history.recordings_dir()).unwrap();
+            crate::audio_toolkit::save_wav_file(staged.path(), &[0.25]).unwrap();
+            staged
+        };
+        history.attach_import_audio(&interrupted, stage()).unwrap();
         let completed = queue(&enabled, "completed").unwrap();
-        history.attach_import_audio(&completed, &[0.25]).unwrap();
+        history.attach_import_audio(&completed, stage()).unwrap();
         history
             .update_transcription(completed.id, "finished".into(), None, None, None, None)
             .unwrap();

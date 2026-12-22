@@ -7,12 +7,16 @@ use std::time::Instant;
 use transcribe_cpp::{TimestampKind, Transcript};
 
 use super::{
-    agreed_language, engine_error, post_process_transcription_text, real_time_factor,
-    should_skip_audio, BatchBackend, BatchContext, TimedSegment, Transcription,
-    TranscriptionManager,
+    agreed_language, create_smoothed_detector, engine_error, post_process_transcription_text,
+    real_time_factor, speech_head, BatchBackend, BatchContext, SilenceGate, TimedSegment,
+    Transcription, TranscriptionManager, SILENCE_WINDOW,
 };
-use crate::audio_toolkit::chunking::Chunker;
 use crate::audio_toolkit::text::{apply_replacement_rules, apply_voice_snippets};
+use crate::audio_toolkit::{
+    audio::Recording,
+    chunking::{MakeScorer, RecordingCuts, MAX_CHUNK_SAMPLES},
+    VoiceActivityDetector,
+};
 use crate::engine_supervisor::EngineError;
 use crate::managers::audio::create_detector;
 
@@ -37,18 +41,144 @@ pub trait ChunkControl {
     fn progress(&self, done: usize, total: usize);
 }
 
+fn silent_recording(audio: &mut Recording, control: &dyn ChunkControl) -> Result<bool> {
+    const BLOCK: usize = SILENCE_WINDOW * 128;
+    let mut gate = SilenceGate::default();
+    let mut block = Vec::new();
+    for start in (0..audio.len()).step_by(BLOCK) {
+        if !control.proceed() {
+            return Ok(false);
+        }
+        audio.read(start, BLOCK.min(audio.len() - start), &mut block)?;
+        if !gate.push(&block) {
+            return Ok(false);
+        }
+    }
+    Ok(gate.silent(audio.len()))
+}
+
+fn recording_speech(
+    audio: &mut Recording,
+    vad: &mut dyn VoiceActivityDetector,
+    limit: usize,
+    control: &dyn ChunkControl,
+) -> Result<Vec<f32>> {
+    let mut speech = Vec::new();
+    let mut block = Vec::new();
+    let size = vad.frame_samples() * 128;
+    for start in (0..audio.len()).step_by(size) {
+        if !control.proceed() {
+            return Ok(Vec::new());
+        }
+        audio.read(start, size.min(audio.len() - start), &mut block)?;
+        match speech_head(vad, &block, limit - speech.len()) {
+            Ok(head) => speech.extend(head),
+            Err(e) => {
+                warn!("Language detection: VAD failed: {e:#}");
+                return Ok(Vec::new());
+            }
+        }
+        if speech.len() == limit {
+            break;
+        }
+    }
+    Ok(speech)
+}
+
+fn recording_chunks(
+    audio: &mut Recording,
+    make: MakeScorer,
+    control: &dyn ChunkControl,
+    mut emit: impl FnMut(Vec<f32>) -> Result<bool>,
+) -> Result<bool> {
+    let total = audio.len();
+    let mut committed = 0;
+    let mut cuts = RecordingCuts::default();
+    let mut block = Vec::new();
+    // During an open pause, remember only offsets, not PCM. Even the largest
+    // history WAV fits fewer than 27k five-second cuts.
+    let mut pending = Vec::new();
+    let mut scorer: Option<Box<dyn crate::audio_toolkit::SpeechScorer>> = None;
+    let mut fed = 0;
+    while total - committed > MAX_CHUNK_SAMPLES {
+        if !control.proceed() {
+            return Ok(false);
+        }
+        let last = fed == total;
+        fed = (fed + FEED_SAMPLES).min(total);
+        if !last && !RecordingCuts::needs_feed(fed, committed) {
+            continue;
+        }
+        let vad = match &mut scorer {
+            Some(vad) => vad,
+            None => match make() {
+                Ok(vad) => scorer.insert(vad),
+                Err(e) => {
+                    warn!("Voice activity detection failed; decoding the rest in one piece: {e:#}");
+                    break;
+                }
+            },
+        };
+        let frame = vad.frame_samples();
+        let first = cuts.scored();
+        let whole = (fed - first) / frame * frame;
+        let tail = if last { fed - first - whole } else { 0 };
+        let mut failed = false;
+        for count in [whole, tail].into_iter().filter(|&n| n != 0) {
+            audio.read(cuts.scored(), count, &mut block)?;
+            block.resize(count.next_multiple_of(frame), 0.0);
+            match vad.score(&block) {
+                Ok(probs) => cuts.push(&probs, frame),
+                Err(e) => {
+                    warn!("Voice activity detection failed; decoding the rest in one piece: {e:#}");
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            break;
+        }
+        let scored = if last { total } else { cuts.scored() };
+        pending.extend(cuts.ready(scored, last));
+        if last || cuts.can_commit() {
+            for end in pending.drain(..) {
+                if !control.proceed() {
+                    return Ok(false);
+                }
+                let mut chunk = Vec::new();
+                audio.read(committed, end - committed, &mut chunk)?;
+                if !emit(chunk)? {
+                    return Ok(false);
+                }
+                committed = end;
+            }
+        }
+        if last {
+            break;
+        }
+    }
+    // As with Chunker, VAD failure leaves the entire uncommitted remainder
+    // as one chunk. Only that exceptional path can exceed 40 seconds of PCM.
+    if !control.proceed() {
+        return Ok(false);
+    }
+    audio.read(committed, total - committed, &mut block)?;
+    emit(block)
+}
+
 impl TranscriptionManager {
     /// Transcribe `audio` chunk by chunk with the selected model, one
     /// paragraph per chunk. `None` if `control` stopped it.
-    pub fn transcribe_in_chunks(
+    pub(crate) fn transcribe_in_chunks(
         &self,
-        audio: Vec<f32>,
+        mut audio: Recording,
         control: &dyn ChunkControl,
     ) -> Result<Option<Transcription>> {
         let started = Instant::now();
         let total = audio.len();
         let settings = crate::settings::get_settings(&self.app_handle);
-        if should_skip_audio(&audio, &settings) {
+        if settings.silence_gate_enabled && silent_recording(&mut audio, control)? {
             if total > 0 {
                 if !control.proceed() {
                     return Ok(None);
@@ -77,68 +207,72 @@ impl TranscriptionManager {
             active_model,
             setup,
             backend,
-        } = self.batch_context(&audio, &settings)?;
+        } = self.batch_context(&settings, || {
+            let mut vad = match create_smoothed_detector(settings.vad_backend, &self.app_handle) {
+                Ok(vad) => vad,
+                Err(e) => {
+                    warn!("Language detection: VAD failed: {e:#}");
+                    return Ok(Vec::new());
+                }
+            };
+            recording_speech(
+                &mut audio,
+                &mut vad,
+                settings.language_detection_window_samples(),
+                control,
+            )
+        })?;
 
         let vad_backend = settings.vad_backend;
         let app_handle = self.app_handle.clone();
-        let mut chunker = Chunker::new(Box::new(move || create_detector(vad_backend, &app_handle)));
-        let mut pieces = audio.chunks(FEED_SAMPLES);
+        let make: MakeScorer = Box::new(move || create_detector(vad_backend, &app_handle));
 
         let mut transcripts: Vec<Transcript> = Vec::new();
         let mut done = 0;
         let mut timed_segments = Some(Vec::new());
         control.progress(done, total);
-        loop {
-            // Scoring waits out dictation too, and stops on cancel.
-            if !control.proceed() {
-                return Ok(None);
-            }
-            let (chunks, last) = match pieces.next() {
-                Some(piece) => (chunker.push(piece), false),
-                None => (chunker.finish(), true),
+        let complete = recording_chunks(&mut audio, make, control, |chunk| {
+            let len = chunk.len();
+            let chunk = crate::engine_supervisor::Pcm::from(chunk);
+            let mut attempts = 0;
+            let transcript = loop {
+                if !control.proceed() {
+                    return Ok(false);
+                }
+                if let BatchBackend::Http(client) = &backend {
+                    break client.transcribe(
+                        &self.app_handle,
+                        chunk.samples(),
+                        &settings,
+                        setup.applied_language_hint.as_deref(),
+                        control.cancellation(),
+                    )?;
+                }
+                // A dictation profile can temporarily replace the job's model.
+                self.ensure_selected_model(&settings)?;
+                if !control.proceed() {
+                    return Ok(false);
+                }
+                attempts += 1;
+                // A fresh mark per chunk: a dictation's cancel stops only
+                // the chunk it caught, which is then tried again.
+                let mark = self.engine.cancel_mark();
+                match self.run_batch(mark, chunk.clone(), &setup.run_options, &active_model) {
+                    Ok(transcript) => break transcript,
+                    Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
+                        warn!("A background chunk was cancelled; trying it again");
+                    }
+                    Err(e) => return Err(engine_error(e)),
+                }
             };
-            for chunk in chunks {
-                let len = chunk.len();
-                let chunk = crate::engine_supervisor::Pcm::from(chunk);
-                let mut attempts = 0;
-                let transcript = loop {
-                    if !control.proceed() {
-                        return Ok(None);
-                    }
-                    if let BatchBackend::Http(client) = &backend {
-                        break client.transcribe(
-                            &self.app_handle,
-                            chunk.samples(),
-                            &settings,
-                            setup.applied_language_hint.as_deref(),
-                            control.cancellation(),
-                        )?;
-                    }
-                    // A dictation profile can temporarily replace the job's model.
-                    self.ensure_selected_model(&settings)?;
-                    if !control.proceed() {
-                        return Ok(None);
-                    }
-                    attempts += 1;
-                    // A fresh mark per chunk: a dictation's cancel stops only
-                    // the chunk it caught, which is then tried again.
-                    let mark = self.engine.cancel_mark();
-                    match self.run_batch(mark, chunk.clone(), &setup.run_options, &active_model) {
-                        Ok(transcript) => break transcript,
-                        Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
-                            warn!("A background chunk was cancelled; trying it again");
-                        }
-                        Err(e) => return Err(engine_error(e)),
-                    }
-                };
-                append_timed_segments(&mut timed_segments, &transcript, done, len);
-                transcripts.push(transcript);
-                done += len;
-                control.progress(done, total);
-            }
-            if last {
-                break;
-            }
+            append_timed_segments(&mut timed_segments, &transcript, done, len);
+            transcripts.push(transcript);
+            done += len;
+            control.progress(done, total);
+            Ok(true)
+        })?;
+        if !complete {
+            return Ok(None);
         }
 
         debug!("Transcribed {} chunks in the background", transcripts.len());
@@ -236,7 +370,118 @@ pub(super) fn append_timed_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio_toolkit::{chunking::Chunker, vad::VadFrame, SpeechScorer};
     use transcribe_cpp::Segment;
+
+    struct Continue;
+    impl ChunkControl for Continue {
+        fn proceed(&self) -> bool {
+            true
+        }
+        fn progress(&self, _: usize, _: usize) {}
+    }
+
+    struct Script {
+        fail_after: Option<usize>,
+    }
+
+    impl VoiceActivityDetector for Script {
+        fn frame_samples(&self) -> usize {
+            512
+        }
+        fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> Result<VadFrame<'a>> {
+            Ok(if frame[0] > 0.5 {
+                VadFrame::Speech(frame)
+            } else {
+                VadFrame::Noise
+            })
+        }
+    }
+
+    impl SpeechScorer for Script {
+        fn score(&mut self, frames: &[f32]) -> Result<Vec<f32>> {
+            if let Some(left) = &mut self.fail_after {
+                anyhow::ensure!(*left > 0, "VAD failed");
+                *left -= 1;
+            }
+            Ok(frames
+                .chunks_exact(self.frame_samples())
+                .map(|f| f[0])
+                .collect())
+        }
+    }
+
+    fn spool(samples: &[f32]) -> Recording {
+        Recording::decode(|emit| {
+            for block in samples.chunks(3333) {
+                emit(block)?;
+            }
+            Ok(Some(()))
+        })
+        .unwrap()
+        .unwrap()
+    }
+
+    #[test]
+    fn disk_chunks_match_live_feeds_with_open_pauses_partial_frames_and_vad_failures() {
+        for (len, fail_after) in [
+            (MAX_CHUNK_SAMPLES, Some(0)),
+            (MAX_CHUNK_SAMPLES + 1, None),
+            (FEED_SAMPLES * 4 + 313, None),
+            (FEED_SAMPLES * 3 + 317, Some(1)),
+            (FEED_SAMPLES * 4, Some(3)),
+        ] {
+            let pcm: Vec<_> = (0..len)
+                .map(|i| {
+                    let sec = i / 16_000;
+                    if (5..58).contains(&sec) && sec % 13 != 0 || (151..190).contains(&sec) {
+                        0.8754321
+                    } else {
+                        0.0000123
+                    }
+                })
+                .collect();
+            let make = || -> MakeScorer { Box::new(move || Ok(Box::new(Script { fail_after }))) };
+            let mut old = Chunker::new(make());
+            let mut expected = Vec::new();
+            for feed in pcm.chunks(FEED_SAMPLES) {
+                expected.extend(old.push(feed).into_iter().map(|chunk| chunk.len()));
+            }
+            expected.extend(old.finish().into_iter().map(|chunk| chunk.len()));
+            let mut actual = Vec::new();
+            let mut offset = 0;
+            assert!(
+                recording_chunks(&mut spool(&pcm), make(), &Continue, |chunk| {
+                    assert_eq!(chunk, pcm[offset..offset + chunk.len()]);
+                    actual.push(chunk.len());
+                    offset += chunk.len();
+                    Ok(true)
+                })
+                .unwrap()
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(offset, pcm.len());
+        }
+    }
+
+    #[test]
+    fn disk_gate_and_language_window_match_whole_clip_after_leading_silence() {
+        let mut pcm = vec![0.001; 160_123];
+        for level in [0.001, 0.003, 0.9, f32::NAN] {
+            pcm[131_072..].fill(level);
+            let mut audio = spool(&pcm);
+            assert_eq!(
+                silent_recording(&mut audio, &Continue).unwrap(),
+                super::super::is_effectively_silent(&pcm)
+            );
+            let mut vad = Script { fail_after: None };
+            let expected = speech_head(&mut vad, &pcm, 1001).unwrap();
+            assert_eq!(
+                recording_speech(&mut audio, &mut vad, 1001, &Continue).unwrap(),
+                expected
+            );
+        }
+    }
 
     fn timed_chunk(start: i64, end: i64) -> Transcript {
         Transcript {

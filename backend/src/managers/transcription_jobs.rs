@@ -17,9 +17,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::actions::process_transcription_output;
-use crate::audio_toolkit::{
-    audio::{decode_audio_file_until, decode_watched_audio_file_until},
-    read_wav_samples,
+use crate::audio_toolkit::audio::{
+    decode_audio_file_until, decode_watched_audio_file_until, Recording,
 };
 use crate::managers::history::{DiskJobsPaused, HistoryEntry, HistoryManager, WatchedImport};
 use crate::managers::transcription::{
@@ -191,9 +190,13 @@ impl TranscriptionJobManager {
     /// it. The recording exists first, so no entry is ever without audio.
     pub fn transcribe_file(&self, path: PathBuf) -> Result<HistoryEntry> {
         let hm = self.app.state::<Arc<HistoryManager>>();
+        let privacy = crate::settings::privacy_changes(&self.app);
+        let allowed = || !privacy.has_changed().unwrap_or(true);
         hm.ensure_disk_jobs_allowed()?;
-        let samples = decode_import(&path, None, || true)?
-            .ok_or_else(|| anyhow!("Audio decode cancelled"))?;
+        let mut samples = decode_import(&path, None, allowed)?.ok_or(DiskJobsPaused)?;
+        let staged = samples
+            .stage(hm.recordings_dir(), allowed)?
+            .ok_or(DiskJobsPaused)?;
 
         let file_name = format!(
             "handy-file-{}.wav",
@@ -203,7 +206,12 @@ impl TranscriptionJobManager {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let entry = hm.save_file_entry(file_name, source_name, &samples)?;
+        let entry = crate::settings::with_disk_job_settings(|| {
+            if !allowed() {
+                return Err(DiskJobsPaused.into());
+            }
+            hm.save_file_entry(file_name, source_name, staged)
+        })?;
         info!("Queued file transcription for history entry {}", entry.id);
         self.queue_saved_file(entry.id);
         Ok(entry)
@@ -473,7 +481,7 @@ impl TranscriptionJobManager {
         }
         let samples = if entry.audio_pending {
             let source = hm.import_source(entry.id)?;
-            let Some(samples) =
+            let Some(mut samples) =
                 decode_import(&source.path, source.watch_revision.as_deref(), || {
                     control.allowed()
                 })?
@@ -483,13 +491,22 @@ impl TranscriptionJobManager {
             if !control.proceed() {
                 return Ok(JobEnd::Cancelled);
             }
-            hm.attach_import_audio(&entry, &samples)?;
+            let Some(staged) = samples.stage(hm.recordings_dir(), || control.allowed())? else {
+                return Ok(JobEnd::Cancelled);
+            };
+            let _jobs = self.lock();
+            crate::settings::with_disk_job_settings(|| {
+                if !control.allowed() {
+                    return Err(DiskJobsPaused.into());
+                }
+                hm.attach_import_audio(&entry, staged)
+            })?;
             samples
         } else {
-            read_wav_samples(hm.get_audio_file_path(&entry.file_name))
+            Recording::open(hm.get_audio_file_path(&entry.file_name))
                 .map_err(|e| anyhow!("Failed to load audio: {}", e))?
         };
-        if samples.is_empty() {
+        if samples.len() == 0 {
             return Err(anyhow!("Recording has no audio samples"));
         }
         hm.ensure_job_watch_enabled(entry_id)?;
@@ -541,7 +558,7 @@ fn decode_import(
     path: &Path,
     watch_revision: Option<&str>,
     proceed: impl Fn() -> bool,
-) -> Result<Option<Vec<f32>>> {
+) -> Result<Option<Recording>> {
     // A malformed file may panic the decoder.
     let samples = catch_unwind(AssertUnwindSafe(|| match watch_revision {
         Some(expected) => {
@@ -560,7 +577,7 @@ fn decode_import(
             panic_payload_message(payload.as_ref())
         ))
     })?;
-    if samples.as_ref().is_some_and(Vec::is_empty) {
+    if samples.as_ref().is_some_and(|audio| audio.len() == 0) {
         return Err(anyhow!("The file has no audio"));
     }
     Ok(samples)

@@ -70,6 +70,12 @@ jobs:
           test -n "$identity"
           echo "HANDY_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - run: ./scripts/build-macos.sh
+      - name: Preserve UI crash symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: HandyUI-dSYM
+          path: backend/target/release/HandyUI.dSYM
+          if-no-files-found: error
       - name: Notarize and staple
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}

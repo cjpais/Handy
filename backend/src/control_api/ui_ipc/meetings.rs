@@ -591,16 +591,19 @@ fn save_meeting(
         });
     }
 
-    let samples = read_wav_samples(&args.path)?;
-    ensure!(!samples.is_empty(), "Meeting recording has no audio");
+    let mut samples = crate::audio_toolkit::audio::Recording::open(&args.path)?;
+    ensure!(samples.len() > 0, "Meeting recording has no audio");
     // A retry replaces any WAV or partial file left before this capture's commit.
     let entry = with_disk_job_settings(|| {
         history.ensure_disk_jobs_allowed()?;
+        let staged = samples
+            .stage(history.recordings_dir(), || true)?
+            .context("Meeting import cancelled")?;
         history.save_file_entry_with(
             conn,
             recording_file_name(&args.capture_id),
             format!("Meeting-{}.wav", args.capture_id),
-            &samples,
+            staged,
             true,
             |tx, id| {
                 tx.execute(
