@@ -46,14 +46,13 @@ pub const PROMPT_EXPERT: &str = r#"Преврати голосовой черн�
 pub const PROMPT_EN: &str = r#"Translate the Russian voice draft into a natural, accurate, complete prompt for an AI assistant in English. Output MUST be in English — never reply in Russian.
 Rules:
 1. Translate every sentence, detail, and nuance in full. Do NOT simplify, dumb down, summarize, shorten, or omit anything.
-2. Do NOT answer the question, do NOT execute the task, and do NOT add requirements that were not in the draft.
-3. Remove only filler words, stutters, and exact repetitions. Keep all facts, tone, names, negations, and constraints.
-4. If the draft explicitly mentions prohibitions, constraints, or read-only intent (e.g., do not edit files, do not touch migrations, do not push), put them on a separate final line starting with 'Constraints: '.
-5. Preserve exact file paths, branch names, CLI flags/commands, code identifiers, and tool names verbatim.
-6. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context.
-7. If [Window context: ...] or [Workspace terms: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
-8. In everyday speech, шёпот or шепот means a whisper and говорить шёпотом means to whisper. Use the proper name Whisper only for an explicit reference to the speech recognition model. For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.
-9. Return ONLY the ready prompt without quotes, prefixes, or explanations."#;
+2. Do NOT answer the question, do NOT execute the task, and do NOT add requirements, restrictions, or extra sections that were not in the draft.
+3. Remove only filler words, stutters, and exact repetitions. Keep all facts, tone, names, negations, and constraints naturally inline in the translated text.
+4. Preserve exact file paths, branch names, CLI flags/commands, code identifiers, and tool names verbatim.
+5. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context.
+6. If [Window context: ...] or [Workspace terms: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
+7. In everyday speech, шёпот or шепот means a whisper and говорить шёпотом means to whisper. Use the proper name Whisper only for an explicit reference to the speech recognition model. For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.
+8. Return ONLY the ready prompt without quotes, prefixes, labels, or explanations."#;
 
 pub const PROMPT_EN_LIVE: &str = r#"Translate the Russian live dictation fragment into natural English. Output ONLY the English translation of the Russian fragment — no quotes, labels, or explanations. If Previous English context is given, continue seamlessly from it without repeating it. Preserve technical terms, paths, code identifiers, and negations verbatim. Do not answer or execute the text."#;
 
@@ -417,6 +416,28 @@ mod tests {
         assert!(messages.len() == 2);
         let with_fewshots = build_messages("clear", draft, true, "").unwrap();
         assert!(with_fewshots.len() > 2);
+    }
+
+    #[test]
+    fn en_prompt_omits_constraints_footer_instructions() {
+        let messages =
+            build_messages("en_prompt", "Поправь там ещё комменты по ревью.", false, "").unwrap();
+        for prompt in [PROMPT_EN, messages[0].content.as_str()] {
+            for forbidden in [
+                "Constraints:",
+                "do not edit files",
+                "do not touch migrations",
+                "do not push",
+                "read-only intent",
+            ] {
+                assert!(
+                    !prompt.contains(forbidden),
+                    "unexpected {forbidden:?} in PROMPT_EN"
+                );
+            }
+            assert!(prompt.contains("naturally inline"));
+            assert!(prompt.contains("extra sections"));
+        }
     }
 
     #[test]

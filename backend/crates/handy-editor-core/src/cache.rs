@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub(crate) const EN_PROMPT_CACHE_MODE: &str = "en_prompt:v2";
+pub(crate) const EN_PROMPT_CACHE_MODE: &str = "en_prompt:v3";
 
 pub const EDIT_CACHE_MAX: usize = 256;
 pub const EDIT_CACHE_MAX_LEN: usize = 240;
@@ -60,7 +60,8 @@ static WHISPER_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\bш[её]пот").expect("whisper regex"));
 
 pub fn edit_cache_norm(mode: &str, text: &str) -> String {
-    // Older translations may include prior dictations that were added implicitly.
+    // Older en_prompt / en_prompt:v2 translations may include implicit prior dictations
+    // or hallucinated Constraints: footers.
     let mut normalized_mode = if mode == "en_prompt" {
         EN_PROMPT_CACHE_MODE
     } else {
@@ -611,7 +612,8 @@ mod tests {
             serde_json::json!({
                 "en_prompt\u{0}микрофон не слышит шепот": "The microphone cannot hear Whisper.",
                 "en_prompt\u{0}говорю шёпотом": "I speak with Whisper.",
-                "en_prompt:v2\u{0}модель whisper": "The Whisper model",
+                "en_prompt:v2\u{0}поправь там ещё комменты по ревью.": "Fix the review comments there as well.\n\nConstraints: Do not edit files, do not touch migrations, do not push.",
+                "en_prompt:v3\u{0}модель whisper": "The Whisper model",
                 "clear\u{0}проверить": "Проверь"
             })
             .to_string(),
@@ -620,6 +622,10 @@ mod tests {
         let cache = EditCache::new(Some(path), true);
         assert_eq!(cache.get("en_prompt", "Микрофон не слышит шепот"), None);
         assert_eq!(cache.get("en_prompt", "Говорю шёпотом"), None);
+        assert_eq!(
+            cache.get("en_prompt", "Поправь там ещё комменты по ревью."),
+            None
+        );
         assert_eq!(
             cache.get("en_prompt", "Модель Whisper").as_deref(),
             Some("The Whisper model")

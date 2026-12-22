@@ -22,6 +22,7 @@ for p in (str(LOCAL_EDITOR), str(HOOKS_DIR)):
 import evolve
 import guard
 import opencode_prompt as ocp
+import prompt_gen as pgen
 import server
 import voice_context as vc
 import voice_route as voice
@@ -161,6 +162,19 @@ class ServerAndLocalDefaultsTests(unittest.TestCase):
             self.assertIn("шёпот", prompt)
             self.assertIn("a whisper", prompt)
             self.assertIn("proper name Whisper", prompt)
+
+    def test_en_prompt_omits_constraints_footer_instructions(self) -> None:
+        prompt = pgen.PROMPTS["en_prompt"]
+        for forbidden in (
+            "Constraints:",
+            "do not edit files",
+            "do not touch migrations",
+            "do not push",
+            "read-only intent",
+        ):
+            self.assertNotIn(forbidden, prompt)
+        self.assertIn("naturally inline", prompt)
+        self.assertIn("extra sections", prompt)
 
     def test_split_handy_context_parser(self) -> None:
         raw = '<context>\n{"app":"Code","window":"server.py"}\n</context>\n\n<transcription>\nПривет, мир.\n</transcription>'
