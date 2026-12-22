@@ -20,6 +20,8 @@ mod memory;
 mod notices;
 mod overlay;
 mod paste_tx;
+#[cfg(target_os = "macos")]
+mod pasteboard_snapshot;
 pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;

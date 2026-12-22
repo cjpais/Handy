@@ -60,6 +60,50 @@ fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), Str
         .map_err(|e| format!("Failed to write to clipboard: {}", e))
 }
 
+/// Clipboard content saved before a paste when the clipboard held no text.
+pub(crate) enum SavedClipboard {
+    /// An image with every other representation on the pasteboard, byte for
+    /// byte (#2651).
+    #[cfg(target_os = "macos")]
+    Pasteboard(crate::pasteboard_snapshot::PasteboardSnapshot),
+    /// A decoded bitmap. Lossy: it is written back as a new image.
+    Image(tauri::image::Image<'static>),
+}
+
+/// Saves the clipboard's non-text content so it can be restored after a paste.
+/// Call only when there is no text to restore.
+pub(crate) fn save_non_text_clipboard(app_handle: &AppHandle) -> Option<SavedClipboard> {
+    #[cfg(target_os = "macos")]
+    match crate::pasteboard_snapshot::PasteboardSnapshot::capture(
+        &objc2_app_kit::NSPasteboard::generalPasteboard(),
+    ) {
+        Ok(snapshot) => return snapshot.map(SavedClipboard::Pasteboard),
+        Err(e) => log::warn!("Falling back to saving the clipboard as an image: {e}"),
+    }
+
+    app_handle
+        .clipboard()
+        .read_image()
+        .ok()
+        .map(|image| SavedClipboard::Image(image.to_owned()))
+}
+
+/// Puts content saved by [`save_non_text_clipboard`] back on the clipboard.
+pub(crate) fn restore_non_text_clipboard(app_handle: &AppHandle, saved: &SavedClipboard) {
+    match saved {
+        #[cfg(target_os = "macos")]
+        SavedClipboard::Pasteboard(snapshot) => {
+            if let Err(e) = snapshot.restore(&objc2_app_kit::NSPasteboard::generalPasteboard()) {
+                log::warn!("Failed to restore the clipboard: {e}");
+            }
+        }
+        SavedClipboard::Image(image) => {
+            info!("Restoring image to clipboard");
+            let _ = app_handle.clipboard().write_image(image);
+        }
+    }
+}
+
 fn finish_clipboard_paste(
     paste_result: Result<(), String>,
     paste_delay_after_ms: u64,
@@ -80,11 +124,11 @@ fn paste_via_clipboard(
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
-    // Only probe for an image when there is no text to restore. Text is by far the
-    // common case, and reading an image decodes the full bitmap, so this keeps the
-    // text path exactly as cheap as it was before.
-    let saved_image = if saved_text.is_none() {
-        clipboard.read_image().ok().map(|image| image.to_owned())
+    // Only save non-text content when there is no text to restore. Text is by far
+    // the common case, and saving an image copies the full bitmap, so this keeps
+    // the text path exactly as cheap as it was before.
+    let saved_non_text = if saved_text.is_none() {
+        save_non_text_clipboard(app_handle)
     } else {
         None
     };
@@ -147,12 +191,12 @@ fn paste_via_clipboard(
         // Restore original clipboard content even when key injection failed.
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
-        // the case that used to silently wipe screenshots.
+        // the case that used to silently wipe screenshots. On macOS the image comes
+        // back with its original bytes (#2651).
         if let Some(clipboard_content) = saved_text {
             let _ = write_text_to_clipboard(app_handle, &clipboard_content);
-        } else if let Some(image) = saved_image {
-            info!("Restoring image to clipboard");
-            let _ = clipboard.write_image(&image);
+        } else if let Some(saved) = &saved_non_text {
+            restore_non_text_clipboard(app_handle, saved);
         } else {
             // Nothing was there to begin with — don't leave the transcription behind.
             let _ = clipboard.clear();
