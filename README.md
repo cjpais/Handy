@@ -74,7 +74,7 @@ For detailed build instructions including platform-specific requirements, see [B
   </a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://com2.com.au/">
-    <img src="sponsor-images/com2.png" alt="Com2 Communications" width="120" height="120">
+    <img src="sponsor-images/com2-communications.png" alt="Com2 Communications" width="120" height="120">
   </a>
 </div>
 
