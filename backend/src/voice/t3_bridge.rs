@@ -207,6 +207,24 @@ pub struct T3Bridge {
     session_id: tokio::sync::Mutex<Option<String>>,
 }
 
+// Handy Direct talks to Hermes separately. T3 also receives spoken turns
+// when there is no voice model to apply the system prompt.
+fn spoken_t3_request(text: &str) -> Result<String, String> {
+    use super::hermes_bridge::{recall_policy, HermesMode};
+
+    let command = text.split_whitespace().next().unwrap_or_default();
+    if command
+        .trim_end_matches(['.', ',', ':', '?', '!'])
+        .eq_ignore_ascii_case("/recall")
+    {
+        return Err("Use Handy Direct for /recall.".to_owned());
+    }
+    Ok(format!(
+        "Handy spoken mode. {}\n\n{text}",
+        recall_policy(HermesMode::Hybrid)
+    ))
+}
+
 impl T3Bridge {
     pub fn new(config: T3ConnectionConfig) -> Result<Self, String> {
         let http = Client::builder()
@@ -301,7 +319,7 @@ impl T3Bridge {
                 "t3_thread_send",
                 json!({
                     "threadId": thread_id,
-                    "text": text,
+                    "text": spoken_t3_request(text)?,
                     "mode": mode,
                 }),
             )
@@ -329,7 +347,7 @@ impl T3Bridge {
         isolation: Option<&str>,
     ) -> Result<DelegatedTaskHandle, String> {
         let mut args = json!({
-            "task": task,
+            "task": spoken_t3_request(task)?,
         });
         if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
             args["title"] = json!(t);
@@ -628,6 +646,21 @@ fn cli_read_latest_assistant_message(thread_id: &str) -> Result<Option<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spoken_t3_requests_keep_the_recall_boundary_without_a_voice_model() {
+        for input in [
+            "/recall",
+            "  /RECALL yesterday",
+            "/recall: previous decisions",
+        ] {
+            assert!(spoken_t3_request(input).is_err());
+        }
+        let message = spoken_t3_request("Check the build").unwrap();
+        assert!(message.contains("Do not request /recall"));
+        assert!(message.ends_with("Check the build"));
+        assert!(spoken_t3_request("Read src/recall.rs").is_ok());
+    }
 
     #[test]
     fn remote_t3_url_requires_an_explicit_token() {

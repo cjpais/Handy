@@ -7,7 +7,8 @@ use super::{
     archive::{self, VoiceSessionRecordSummary, VoiceSessionSearchHit, VoiceSessionSnapshot},
     chunking::PlanTagFilter,
     hermes_bridge::{
-        resolve_hermes_connection, DelegatedApproval, HermesBridge, HermesMode, SPOKEN_PROMPT,
+        recall_policy, resolve_hermes_connection, DelegatedApproval, HermesBridge, HermesMode,
+        VOICE_STYLE,
     },
     plan::{default_plan_path, extract_plan_updates, LivingPlanDocument, PlanPatch},
     session::{StartSessionRequest, VoiceEventKind, VoiceSessionManager, VoiceSessionState},
@@ -529,7 +530,7 @@ impl VoiceConversationManager {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| {
                     if hermes_mode == HermesMode::Direct {
-                        SPOKEN_PROMPT
+                        VOICE_STYLE
                     } else {
                         mode.default_prompt()
                     }
@@ -1995,6 +1996,8 @@ fn run_turn_async(
         };
 
         let mut effective_system = system_prompt;
+        effective_system.push('\n');
+        effective_system.push_str(recall_policy(hermes_mode));
         if let Some((_, ref tid)) = t3_target {
             effective_system.push_str(&format!(
                 "\nYou are connected to active T3 Code thread '{tid}'. Use `read_t3_thread` to inspect the chat, `send_to_t3_thread` to send coding tasks/prompts asynchronously, and `delegate_t3_task` for background agents. Always summarize tool results in 1 to 3 short spoken sentences."
