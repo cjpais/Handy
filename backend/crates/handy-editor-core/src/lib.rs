@@ -16,7 +16,7 @@ use cache::{
 };
 use context::{
     elapsed_ms, expand_tilde, has_cyrillic, split_handy_context, AsrHints, ContextConfig,
-    ContextService, OriginalsStore, RecentTurns, StageStore, WorkspaceTerms,
+    ContextService, OriginalsStore, StageStore, WorkspaceTerms,
 };
 use handy_secrets::{SecretStore, EDITOR_BEARER_TOKEN, OPENCODE_API_KEY};
 use hook_pipeline::{
@@ -246,7 +246,6 @@ pub struct EditorService {
     pub context: ContextService,
     pub stages: StageStore,
     pub workspace: WorkspaceTerms,
-    pub recent_turns: RecentTurns,
     pub originals: OriginalsStore,
     pub asr_hints: AsrHints,
     pub handoff: RouteHandoff,
@@ -350,7 +349,6 @@ impl EditorService {
             context: ContextService::new(context_config),
             stages: StageStore::default(),
             workspace: WorkspaceTerms::new(),
-            recent_turns: RecentTurns::new(),
             originals,
             asr_hints: AsrHints::new(Some(asr_hints_path)),
             handoff,
@@ -875,25 +873,20 @@ impl EditorService {
             .cloned()
             .collect::<Vec<_>>()
             .join(", ");
-        let recent = self.recent_turns.context();
-        let ([text, ctx, terms, recent], placeholders) =
-            self.redact_remote_fields([text, ctx.unwrap_or(""), &terms, &recent]);
+        let ([text, ctx, terms], placeholders) =
+            self.redact_remote_fields([text, ctx.unwrap_or(""), &terms]);
         let draft_placeholders: Vec<_> = placeholders
             .iter()
             .filter(|(placeholder, _)| text.contains(placeholder))
             .cloned()
             .collect();
         let ctx: String = ctx.chars().take(300).collect();
-        let recent: String = recent.chars().take(400).collect();
         let mut lines = Vec::new();
         if !ctx.is_empty() {
             lines.push(format!("[Window context: {ctx}]"));
         }
         if !terms.is_empty() {
             lines.push(format!("[Workspace terms: {terms}]"));
-        }
-        if !recent.is_empty() {
-            lines.push(format!("[Recent dictations: {recent}]"));
         }
         let prompt = if lines.is_empty() {
             text
@@ -1013,7 +1006,10 @@ impl EditorService {
             };
         }
         let started = Instant::now();
-        let use_cache = !(pp_mode == "en_prompt" && s.split_whitespace().count() <= 2);
+        // The edit cache keys on the draft alone. A contextual translation can depend
+        // on caller-supplied history that may be absent from the next request.
+        let use_cache =
+            pp_mode != "en_prompt" || (ctx.is_none() && s.split_whitespace().count() > 2);
         if use_cache {
             if let Some(cached) = self.edit_cache.get(pp_mode, &s) {
                 let final_out = if !cmd_prefix.is_empty() && !cached.starts_with(&cmd_prefix) {
@@ -1024,7 +1020,6 @@ impl EditorService {
                 if pp_mode == "en_prompt" {
                     timings.insert("translationMs".into(), elapsed_ms(started));
                     self.originals.put(&final_out, &s);
-                    self.recent_turns.record(&s, &final_out);
                     self.notify_original_async(&s);
                 }
                 return final_out;
@@ -1071,7 +1066,6 @@ impl EditorService {
                         if pp_mode == "en_prompt" {
                             timings.insert("translationMs".into(), elapsed_ms(started));
                             self.originals.put(&final_out, &s);
-                            self.recent_turns.record(&s, &final_out);
                             self.notify_original_async(&s);
                         }
                         return final_out;
@@ -1751,4 +1745,93 @@ fn unix_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn english_prompt_uses_only_caller_supplied_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = EditorService::new(
+            EditorConfig::default(),
+            EditorPaths::from_app_data(dir.path()),
+            SecretStore::memory(),
+        );
+        let previous = "Проверь логи сервера";
+        service
+            .edit_cache
+            .put("en_prompt", previous, "Check the server logs");
+        assert_eq!(
+            service
+                .edit(previous, "en_prompt", &mut HashMap::new())
+                .await,
+            "Check the server logs"
+        );
+
+        let draft = "Открой настройки проекта";
+        service.workspace.set(&["Handy".into()]);
+        let window = r#"{"window_title":"Editor"}"#;
+        let (prompt, _, _) = service.build_en_prompt_input_with_secrets(draft, Some(window));
+        assert_eq!(
+            prompt,
+            format!("[Window context: {window}]\n[Workspace terms: Handy]\n{draft}")
+        );
+
+        let history = r#"{"window_title":"Editor","recent_transcripts":["Проверь логи сервера"]}"#;
+        let (prompt, _, _) = service.build_en_prompt_input_with_secrets(draft, Some(history));
+        assert_eq!(
+            prompt,
+            format!("[Window context: {history}]\n[Workspace terms: Handy]\n{draft}")
+        );
+    }
+
+    #[tokio::test]
+    async fn english_edit_cache_skips_legacy_entries_and_contextual_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let draft = "Открой настройки проекта.";
+        fs::write(
+            paths.base_dir.join("edit_cache.json"),
+            json!({(format!("en_prompt\0{}", draft.to_lowercase())): "Stale translation"})
+                .to_string(),
+        )
+        .unwrap();
+        let mut service = EditorService::new(
+            EditorConfig {
+                persist_cache: Some(true),
+                post_process_backend: Some("opencode".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = Arc::new(DegradedFallbackBackend::new());
+        service.edit_cache.set_persist(false);
+        service.originals.set_persist(false);
+
+        assert_eq!(
+            service.edit(draft, "en_prompt", &mut HashMap::new()).await,
+            draft
+        );
+        service
+            .edit_cache
+            .put("en_prompt", draft, "Open the project settings.");
+        let context = r#"{"recent_transcripts":["Проверь логи"]}"#;
+        let contextual = format!(
+            "<context>\n{context}\n</context>\n\n<transcription>\n{draft}\n</transcription>"
+        );
+        assert_eq!(
+            service
+                .edit(&contextual, "en_prompt", &mut HashMap::new())
+                .await,
+            format!("[Window context: {context}]\n{draft}")
+        );
+        assert_eq!(
+            service.edit(draft, "en_prompt", &mut HashMap::new()).await,
+            "Open the project settings."
+        );
+    }
 }

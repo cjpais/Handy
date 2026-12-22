@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub(crate) const EN_PROMPT_CACHE_MODE: &str = "en_prompt:v2";
+
 pub const EDIT_CACHE_MAX: usize = 256;
 pub const EDIT_CACHE_MAX_LEN: usize = 240;
 pub const PROMPT_CACHE_MAX: usize = 8;
@@ -58,7 +60,13 @@ static WHISPER_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\bш[её]пот").expect("whisper regex"));
 
 pub fn edit_cache_norm(mode: &str, text: &str) -> String {
-    let mut normalized_mode = mode.to_string();
+    // Older translations may include prior dictations that were added implicitly.
+    let mut normalized_mode = if mode == "en_prompt" {
+        EN_PROMPT_CACHE_MODE
+    } else {
+        mode
+    }
+    .to_string();
     if (mode == "en_prompt" || mode == "clear") && WHISPER_RE.is_match(text) {
         normalized_mode.push_str(":whisper-v2");
     }
@@ -603,7 +611,7 @@ mod tests {
             serde_json::json!({
                 "en_prompt\u{0}микрофон не слышит шепот": "The microphone cannot hear Whisper.",
                 "en_prompt\u{0}говорю шёпотом": "I speak with Whisper.",
-                "en_prompt\u{0}модель whisper": "The Whisper model",
+                "en_prompt:v2\u{0}модель whisper": "The Whisper model",
                 "clear\u{0}проверить": "Проверь"
             })
             .to_string(),

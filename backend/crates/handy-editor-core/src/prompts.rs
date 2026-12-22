@@ -51,7 +51,7 @@ Rules:
 4. If the draft explicitly mentions prohibitions, constraints, or read-only intent (e.g., do not edit files, do not touch migrations, do not push), put them on a separate final line starting with 'Constraints: '.
 5. Preserve exact file paths, branch names, CLI flags/commands, code identifiers, and tool names verbatim.
 6. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context.
-7. If [Window context: ...], [Workspace terms: ...], or [Recent dictations: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
+7. If [Window context: ...] or [Workspace terms: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
 8. In everyday speech, шёпот or шепот means a whisper and говорить шёпотом means to whisper. Use the proper name Whisper only for an explicit reference to the speech recognition model. For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.
 9. Return ONLY the ready prompt without quotes, prefixes, or explanations."#;
 

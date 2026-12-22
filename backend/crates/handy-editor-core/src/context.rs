@@ -17,8 +17,6 @@ use std::time::{Duration, Instant, SystemTime};
 pub const MAX_TERMS: usize = 160;
 pub const CONTEXT_TTL: Duration = Duration::from_secs(60);
 pub const WORKSPACE_TTL: Duration = Duration::from_secs(600);
-pub const RECENT_TURNS_TTL: Duration = Duration::from_secs(180);
-pub const RECENT_TURNS_MAX: usize = 3;
 pub const ORIGINALS_MAX: usize = 500;
 
 const SKIP_DIRS: &[&str] = &[
@@ -1207,65 +1205,6 @@ impl WorkspaceTerms {
     }
 }
 
-pub struct RecentTurns {
-    inner: Mutex<Vec<(Instant, String, String)>>,
-}
-
-impl Default for RecentTurns {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl RecentTurns {
-    pub fn new() -> Self {
-        Self {
-            inner: Mutex::new(Vec::new()),
-        }
-    }
-
-    pub fn record(&self, raw_ru: &str, out_en: &str) {
-        let raw: String = raw_ru.split_whitespace().collect::<Vec<_>>().join(" ");
-        let out: String = out_en.split_whitespace().collect::<Vec<_>>().join(" ");
-        if raw.is_empty() || out.is_empty() {
-            return;
-        }
-        if crate::glossary::matches_secret(&raw) || crate::glossary::matches_secret(&out) {
-            return;
-        }
-        let now = Instant::now();
-        let mut turns = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        turns.push((now, raw, out));
-        let cutoff = Duration::from_secs(180);
-        turns.retain(|(at, _, _)| at.elapsed() <= cutoff);
-        if turns.len() > RECENT_TURNS_MAX {
-            let excess = turns.len() - RECENT_TURNS_MAX;
-            turns.drain(0..excess);
-        }
-    }
-
-    pub fn context(&self) -> String {
-        let turns = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cutoff = Duration::from_secs(180);
-        let items: Vec<&(Instant, String, String)> = turns
-            .iter()
-            .filter(|(at, _, _)| at.elapsed() <= cutoff)
-            .collect();
-        let start = items.len().saturating_sub(2);
-        items[start..]
-            .iter()
-            .map(|(_, raw, out)| format!("{raw} => {out}"))
-            .collect::<Vec<_>>()
-            .join(" | ")
-    }
-}
-
 fn save_snapshot(path: &Path, value: &serde_json::Value) {
     let Some(parent) = path.parent() else {
         return;
@@ -1357,13 +1296,19 @@ impl OriginalsStore {
         }
     }
 
-    /// Seed from `en_prompt\0<ru>` edit-cache keys.
+    /// Seed from translation edit-cache keys.
     pub fn seed_from_edit_cache<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str)>) {
+        let mut translations: Vec<_> = entries
+            .filter_map(|(key, value)| match key.split_once('\0') {
+                Some((mode @ ("en_prompt" | crate::cache::EN_PROMPT_CACHE_MODE), raw_ru)) => {
+                    Some((mode, raw_ru, value))
+                }
+                _ => None,
+            })
+            .collect();
+        translations.sort_by_key(|(mode, _, _)| *mode != crate::cache::EN_PROMPT_CACHE_MODE);
         if let Ok(mut map) = self.map.lock() {
-            for (key, value) in entries {
-                let Some(raw_ru) = key.strip_prefix("en_prompt\0") else {
-                    continue;
-                };
+            for (_, raw_ru, value) in translations {
                 let raw_ru = raw_ru.trim();
                 if raw_ru.is_empty() || !has_cyrillic(raw_ru) || value.trim().is_empty() {
                     continue;
@@ -1954,6 +1899,25 @@ mod tests {
     }
 
     #[test]
+    fn originals_seed_prefers_current_translations_and_keeps_existing_originals() {
+        let store = OriginalsStore::new(None, false);
+        store.put("Existing translation", "Сохранённый оригинал");
+        store.seed_from_edit_cache(
+            [
+                ("en_prompt\0Старый текст", "Shared translation"),
+                ("en_prompt:v2\0Новый текст", "shared translation"),
+                ("en_prompt\0Запасной текст", "Legacy translation"),
+                ("en_prompt:v2\0Другой текст", "Existing translation"),
+            ]
+            .into_iter(),
+        );
+
+        assert_eq!(store.get("Shared translation"), "Новый текст");
+        assert_eq!(store.get("Legacy translation"), "Запасной текст");
+        assert_eq!(store.get("Existing translation"), "Сохранённый оригинал");
+    }
+
+    #[test]
     fn originals_match_exact_and_substrings_longest_first() {
         let store = OriginalsStore::new(None, false);
         store.put("Check the logs now", "Проверь логи сейчас");
@@ -1986,14 +1950,6 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].heard, "пиар");
         assert_eq!(matches[0].means, "PR");
-    }
-
-    #[test]
-    fn recent_turns_skip_secrets_and_cap_ttl() {
-        let turns = RecentTurns::new();
-        turns.record("привет", "hello");
-        turns.record("секрет bearer token", "secret");
-        assert_eq!(turns.context(), "привет => hello");
     }
 
     #[test]
