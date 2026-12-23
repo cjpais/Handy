@@ -803,7 +803,9 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         });
     }
 
-    // AWS Bedrock via Mantle (OpenAI-compatible endpoint)
+    // AWS Bedrock via Mantle. Models not served on this OpenAI-compatible
+    // base URL are reached through its sibling routes (see
+    // `llm_client::provider_route`).
     providers.push(PostProcessProvider {
         id: "bedrock_mantle".to_string(),
         label: "AWS Bedrock (Mantle)".to_string(),
