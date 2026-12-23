@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimerad för taiwanesisk mandarin. Stöd för kodväxling."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apples taligenkänning på enheten. macOS hämtar och hanterar filerna."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Anpassad",
+    "system": "System",
     "streaming": "Streaming",
     "active": "Aktiv",
     "noModelsAvailable": "Inga modeller tillgängliga",

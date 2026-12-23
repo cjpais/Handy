@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "מותאם למנדרינית טאיוואנית. תמיכה במעבר בין שפות."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "זיהוי הדיבור של Apple הפועל על המכשיר. macOS מוריד ומנהל את הקבצים שלו."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "מותאם אישית",
+    "system": "מערכת",
     "streaming": "סטרימינג",
     "active": "פעיל",
     "noModelsAvailable": "אין מודלים זמינים",

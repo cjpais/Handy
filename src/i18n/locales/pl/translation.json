@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Zoptymalizowany dla tajwańskiego mandaryńskiego. Obsługa przełączania języków."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Rozpoznawanie mowy firmy Apple działające na urządzeniu. Jego pliki pobiera i nimi zarządza macOS."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Własny",
+    "system": "Systemowy",
     "streaming": "Streaming",
     "active": "Aktywny",
     "noModelsAvailable": "Brak dostępnych modeli",

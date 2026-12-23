@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "محسّن للماندرين التايوانية. دعم التبديل بين اللغات."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "التعرف على الكلام من Apple على الجهاز. يتولى macOS تنزيل ملفاته وإدارتها."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "مخصص",
+    "system": "النظام",
     "streaming": "البث",
     "active": "نشط",
     "noModelsAvailable": "لا توجد نماذج متاحة",

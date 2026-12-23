@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Tajvani mandarinra optimalizálva. Támogatja a nyelvek közti váltást."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Az Apple eszközön futó beszédfelismerése. A fájljait a macOS tölti le és kezeli."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Egyéni",
+    "system": "Rendszer",
     "streaming": "Valós idejű",
     "active": "Aktív",
     "noModelsAvailable": "Nincs elérhető modell",

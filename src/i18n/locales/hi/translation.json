@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "ताइवानी मैंडरिन के लिए ऑप्टिमाइज़ किया गया. कोड-स्विचिंग की सुविधा."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "डिवाइस पर चलने वाली Apple की स्पीच रिकग्निशन. इसकी फ़ाइलें macOS डाउनलोड और मैनेज करता है."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "कस्टम",
+    "system": "सिस्टम",
     "streaming": "स्ट्रीमिंग",
     "active": "इस्तेमाल में",
     "noModelsAvailable": "कोई मॉडल उपलब्ध नहीं है",

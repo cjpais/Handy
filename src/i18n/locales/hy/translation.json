@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Օպտիմալացված է թայվանական մանդարինի համար։ Աջակցում է խոսքում լեզուների փոխարկմանը։"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple-ի խոսքի ճանաչում, որն աշխատում է սարքի վրա։ Դրա ֆայլերը ներբեռնում և կառավարում է macOS-ը։"
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Հատուկ",
+    "system": "Համակարգային",
     "streaming": "Հոսքային",
     "active": "Ակտիվ",
     "noModelsAvailable": "Հասանելի մոդելներ չկան",

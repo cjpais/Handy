@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Dioptimalkan untuk Mandarin Taiwan. Mendukung alih kode."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Pengenalan ucapan Apple di perangkat. macOS mengunduh dan mengelola filenya."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Kustom",
+    "system": "Sistem",
     "streaming": "Streaming",
     "active": "Aktif",
     "noModelsAvailable": "Tidak ada model yang tersedia",

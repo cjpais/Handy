@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Geoptimaliseerd voor Taiwanees-Mandarijn. Ondersteunt codewisseling."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apples spraakherkenning op het apparaat. macOS downloadt en beheert de bestanden."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Aangepast",
+    "system": "Systeem",
     "streaming": "Streaming",
     "active": "Actief",
     "noModelsAvailable": "Geen modellen beschikbaar",

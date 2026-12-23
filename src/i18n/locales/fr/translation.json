@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimisé pour le mandarin taïwanais. Prise en charge de l'alternance codique."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Reconnaissance vocale d'Apple sur l'appareil. macOS télécharge et gère ses fichiers."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Personnalisé",
+    "system": "Système",
     "streaming": "Streaming",
     "active": "Actif",
     "noModelsAvailable": "Aucun modèle disponible",

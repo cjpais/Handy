@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Tối ưu hóa cho tiếng Quan Thoại Đài Loan. Hỗ trợ chuyển đổi ngôn ngữ."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Nhận dạng giọng nói của Apple ngay trên thiết bị. macOS tải xuống và quản lý các tệp."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Tùy chỉnh",
+    "system": "Hệ thống",
     "streaming": "Truyền trực tiếp",
     "active": "Đang hoạt động",
     "noModelsAvailable": "Không có mô hình nào",

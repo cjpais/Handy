@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimitzat per al xinès mandarí de Taiwan. Admet l'alternança de llengües."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Reconeixement de veu d'Apple al dispositiu. El macOS en baixa i gestiona els fitxers."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Personalitzat",
+    "system": "Sistema",
     "streaming": "En temps real",
     "active": "Actiu",
     "noModelsAvailable": "No hi ha models disponibles",

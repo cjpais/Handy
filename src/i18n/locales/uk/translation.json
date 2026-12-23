@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Оптимізовано для тайванської мандаринської. Підтримка перемикання мов."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Розпізнавання мовлення від Apple, що працює на пристрої. macOS сама завантажує файли й керує ними."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Користувацька",
+    "system": "Системна",
     "streaming": "Потокове",
     "active": "Активна",
     "noModelsAvailable": "Немає доступних моделей",

@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "대만 만다린에 최적화. 코드 스위칭 지원."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple의 온디바이스 음성 인식. 파일은 macOS가 다운로드하고 관리합니다."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "사용자 정의",
+    "system": "시스템",
     "streaming": "스트리밍",
     "active": "활성",
     "noModelsAvailable": "사용 가능한 모델이 없습니다",

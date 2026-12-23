@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "针对台湾国语优化。支持语码转换。"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple 的设备端语音识别。文件由 macOS 下载和管理。"
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "自定义",
+    "system": "系统",
     "streaming": "流式",
     "active": "活跃",
     "noModelsAvailable": "没有可用的模型",

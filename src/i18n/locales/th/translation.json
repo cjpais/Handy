@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "ปรับแต่งเพื่อภาษาจีนกลางไต้หวัน รองรับการพูดสลับภาษา"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "ระบบรู้จำเสียงพูดของ Apple ที่ทำงานบนอุปกรณ์ โดย macOS จะดาวน์โหลดและจัดการไฟล์ให้"
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "กำหนดเอง",
+    "system": "ระบบ",
     "streaming": "สตรีมมิง",
     "active": "ใช้งานอยู่",
     "noModelsAvailable": "ไม่มีโมเดลที่พร้อมใช้งาน",

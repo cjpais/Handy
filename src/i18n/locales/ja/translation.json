@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "台湾華語に最適化。コードスイッチングに対応。"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "デバイス上で動作するAppleの音声認識。ファイルはmacOSがダウンロードして管理します。"
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "カスタム",
+    "system": "システム",
     "streaming": "ストリーミング",
     "active": "アクティブ",
     "noModelsAvailable": "利用可能なモデルがありません",
