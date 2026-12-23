@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimized for Taiwanese Mandarin. Code-switching support."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple's on-device speech recognition. macOS downloads and manages its files."
       }
     },
     "errors": {
@@ -307,6 +311,7 @@
   },
   "modelSelector": {
     "custom": "Custom",
+    "system": "System",
     "streaming": "Streaming",
     "active": "Active",
     "noModelsAvailable": "No models available",

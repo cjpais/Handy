@@ -12,6 +12,10 @@ import type { TableModel } from "./context";
 export const isLegacyModel = (model: ModelInfo): boolean =>
   typeof model.source === "object" && "Url" in model.source;
 
+// Provided and managed by the OS: nothing for Handy to download or delete.
+export const isSystemModel = (model: ModelInfo): boolean =>
+  model.source === "System";
+
 // Extract a GGUF quantization label from a filename, if present (e.g. "Q8_0").
 const quantOf = (filename: string): string | null => {
   const match = filename.match(
@@ -44,9 +48,11 @@ export const toTableModel = (info: ModelInfo, t: TFunction): TableModel => {
       ? "custom"
       : isLegacyModel(info)
         ? "legacy"
-        : model?.curated
-          ? "curated"
-          : "catalog",
+        : isSystemModel(info)
+          ? "system"
+          : model?.curated
+            ? "curated"
+            : "catalog",
     model,
   };
 };
