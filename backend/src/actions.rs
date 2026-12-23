@@ -334,7 +334,7 @@ fn build_contextual_user_message(
     build_contextual_message(transcription, app_ctx, recent_transcripts, false)
 }
 
-fn build_contextual_message(
+pub(crate) fn build_contextual_message(
     transcription: &str,
     app_ctx: Option<&ActiveAppContext>,
     recent_transcripts: &[String],
@@ -1272,6 +1272,14 @@ impl ShortcutAction for TranscribeAction {
         set_tray_state(app, TrayIconState::Recording);
         let tray_elapsed = tray_started.elapsed();
 
+        if post_process && settings.native_editor_enabled {
+            if let Some(runtime) = crate::editor::runtime::runtime_from_app(app) {
+                crate::runtime::spawn(async move {
+                    runtime.warm_connection().await;
+                });
+            }
+        }
+
         // Get the microphone mode to determine audio feedback timing
         let plan_started = Instant::now();
         let is_always_on = settings.always_on_microphone;
@@ -1302,6 +1310,16 @@ impl ShortcutAction for TranscribeAction {
             streaming: model_supports_streaming,
             long_form: false,
         };
+        let window_context = (edit_start.is_none()
+            && ((post_process && settings.context_aware_post_processing) || partial_send))
+            .then(|| {
+                let context = app_context.clone();
+                let (sender, receiver) = tokio::sync::watch::channel(context.clone());
+                crate::runtime::spawn_blocking(move || {
+                    sender.send_replace(context.with_window_title());
+                });
+                receiver
+            });
         let live_preview = settings.overlay_style == OverlayStyle::Live;
         if !http
             && !partial_send
@@ -1315,7 +1333,32 @@ impl ShortcutAction for TranscribeAction {
                 && post_process
                 && edit_start.is_none()
                 && !settings.voice_commands_enabled;
-            tm.start_stream(stream_settings);
+            let recent_history_changes_ctx =
+                settings.context_aware_post_processing && settings.include_recent_history_context;
+            let prompt_compatible = formatting_prompt(&settings)
+                .filter(|p| !p.trim().is_empty())
+                .is_some_and(|p| !p.contains("${output}"));
+            let editor_model_configured =
+                settings.active_post_process_provider().is_some_and(|p| {
+                    p.is_editor_target()
+                        && settings
+                            .post_process_models
+                            .get(&p.id)
+                            .is_some_and(|m| !m.trim().is_empty())
+                });
+            let speculative = (post_process
+                && edit_start.is_none()
+                && !settings.voice_commands_enabled
+                && settings.native_editor_enabled
+                && !recent_history_changes_ctx
+                && prompt_compatible
+                && editor_model_configured)
+                .then(|| crate::managers::transcription::SpeculativeContext {
+                    context_aware: settings.context_aware_post_processing,
+                    redact_secrets: settings.redact_secrets_before_llm,
+                    window_context: window_context.clone(),
+                });
+            tm.start_stream(stream_settings, speculative);
         }
         let plan_elapsed = plan_started.elapsed();
 
@@ -1416,17 +1459,6 @@ impl ShortcutAction for TranscribeAction {
         }
 
         if recording_error.is_none() {
-            // Pause-chunk delivery also verifies the original window before typing.
-            let window_context = (edit_start.is_none()
-                && ((post_process && settings.context_aware_post_processing) || partial_send))
-                .then(|| {
-                    let context = app_context.clone();
-                    let (sender, receiver) = tokio::sync::watch::channel(context.clone());
-                    crate::runtime::spawn_blocking(move || {
-                        sender.send_replace(context.with_window_title());
-                    });
-                    receiver
-                });
             let partial_worker = partial_rx.map(|rx| {
                 let app = app.clone();
                 let settings = settings.clone();

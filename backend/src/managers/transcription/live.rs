@@ -10,7 +10,7 @@ use log::{debug, error, info};
 use transcribe_cpp::StreamOptions;
 
 use super::chunked::{ChunkSetup, ChunkedDecode, DecodedChunks, PendingSetup};
-use super::live_translate::LiveTranslator;
+use super::live_translate::{LiveTranslator, SpeculativeContext, SpeculativeRewriter};
 use super::policy::LiveDecode;
 use super::{
     emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
@@ -62,6 +62,7 @@ impl<'a> LiveSession<'a> {
         info: &LoadedInfo,
         model_id: &str,
         settings: AppSettings,
+        speculative: Option<SpeculativeContext>,
     ) -> Option<Self> {
         if mode == LiveDecode::None {
             return None;
@@ -75,11 +76,13 @@ impl<'a> LiveSession<'a> {
                 // A stream's language is fixed before any audio, so it can't
                 // be detected; a detect plan falls back.
                 let setup = tm.setup_for(info, &settings, &plan, &[]);
-                let stream = StreamSession::begin(tm, info, &settings, &setup, model_id)?;
+                let stream =
+                    StreamSession::begin(tm, info, &settings, &setup, model_id, speculative)?;
                 LiveDecoder::Stream(stream, Box::new(setup))
             }
             LiveDecode::Preview => {
-                let preview = PreviewSession::begin(tm, info, settings, plan, model_id);
+                let preview =
+                    PreviewSession::begin(tm, info, settings, plan, model_id, speculative);
                 LiveDecoder::Preview(Box::new(preview))
             }
             LiveDecode::Chunked => {
@@ -249,6 +252,8 @@ struct StreamSession<'a> {
     feed: Arc<Mutex<EngineFeed>>,
     perf: Arc<Mutex<StreamPerf>>,
     translator: Option<Arc<LiveTranslator>>,
+    speculative: Option<Arc<SpeculativeRewriter>>,
+    finished: bool,
     /// In auto mode the model's own LID is the best remaining evidence; the
     /// snapshot is only materialized when it can change the outcome.
     want_language: bool,
@@ -261,6 +266,7 @@ impl<'a> StreamSession<'a> {
         settings: &AppSettings,
         setup: &RunSetup,
         model_id: &str,
+        speculative_ctx: Option<SpeculativeContext>,
     ) -> Option<Self> {
         let output_language = setup.output_language(settings, None);
 
@@ -270,11 +276,32 @@ impl<'a> StreamSession<'a> {
         let feed = Arc::new(Mutex::new(EngineFeed::default()));
         let translator =
             LiveTranslator::from_settings(tm.app_handle.clone(), settings).map(Arc::new);
+        let speculative = speculative_ctx.map(|ctx| {
+            let norm_settings = settings.clone();
+            let norm_lang = output_language.clone();
+            let supported_languages = info.capabilities.languages.clone();
+            let custom_words_prompted = setup.custom_words_prompted();
+            let normalize = Arc::new(move |raw: String| {
+                super::post_process_transcription_text(
+                    raw,
+                    &norm_settings,
+                    custom_words_prompted,
+                    &norm_lang,
+                    &supported_languages,
+                )
+            });
+            Arc::new(SpeculativeRewriter::start(
+                tm.app_handle.clone(),
+                ctx,
+                normalize,
+            ))
+        });
         let on_progress = {
             let feed = Arc::downgrade(&feed);
             let perf = Arc::clone(&perf);
             let app_handle = tm.app_handle.clone();
             let translator = translator.clone();
+            let speculative = speculative.clone();
             let preview_script = PreviewScript::new(settings.chinese_script, &output_language);
             move |progress: StreamProgress| {
                 if let Some(feed) = feed.upgrade() {
@@ -294,6 +321,9 @@ impl<'a> StreamSession<'a> {
                     emit_stream_text(&app_handle, &committed, &tentative);
                     if let Some(translator) = &translator {
                         translator.update(&committed, &tentative);
+                    }
+                    if let Some(speculative) = &speculative {
+                        speculative.update(&committed, &tentative);
                     }
                 }
                 perf.maybe_log();
@@ -330,6 +360,8 @@ impl<'a> StreamSession<'a> {
             feed,
             perf,
             translator,
+            speculative,
+            finished: false,
             want_language: matches!(output_language, OutputLanguageEvidence::Unknown),
         })
     }
@@ -341,12 +373,16 @@ impl<'a> StreamSession<'a> {
     }
 
     fn finish(
-        self,
+        mut self,
         captured_samples: usize,
         recorded_samples: usize,
     ) -> Result<Option<Decoded>, EngineError> {
+        self.finished = true;
         if let Some(translator) = &self.translator {
             translator.stop();
+        }
+        if let Some(speculative) = &self.speculative {
+            speculative.stop_scheduling();
         }
         let (stream, pending_samples, outstanding, peak_outstanding) = {
             let mut feed = self.feed.lock().unwrap_or_else(|e| e.into_inner());
@@ -425,6 +461,11 @@ impl Drop for StreamSession<'_> {
     fn drop(&mut self) {
         if let Some(translator) = &self.translator {
             translator.stop();
+        }
+        if !self.finished {
+            if let Some(speculative) = &self.speculative {
+                speculative.cancel();
+            }
         }
         // Close the handle even if a progress callback just upgraded its
         // weak reference. Dropping the handle skips queued engine feeds.
@@ -651,6 +692,8 @@ struct PreviewSession<'a> {
     stabilizer: PreviewStabilizer,
     last_emitted: (String, String),
     translator: Option<LiveTranslator>,
+    speculative: Option<SpeculativeRewriter>,
+    finished: bool,
     failed: bool,
 }
 
@@ -661,6 +704,7 @@ impl<'a> PreviewSession<'a> {
         settings: AppSettings,
         plan: Plan,
         model_id: &str,
+        speculative_ctx: Option<SpeculativeContext>,
     ) -> Self {
         tm.stream_active.store(true, Ordering::Release);
         info!(
@@ -668,6 +712,20 @@ impl<'a> PreviewSession<'a> {
             model_id, info.backend, info.on_gpu
         );
         let translator = LiveTranslator::from_settings(tm.app_handle.clone(), &settings);
+        let speculative = speculative_ctx.map(|ctx| {
+            let norm_settings = settings.clone();
+            let supported_languages = info.capabilities.languages.clone();
+            let normalize = Arc::new(move |raw: String| {
+                super::post_process_transcription_text(
+                    raw,
+                    &norm_settings,
+                    false,
+                    &OutputLanguageEvidence::Unknown,
+                    &supported_languages,
+                )
+            });
+            SpeculativeRewriter::start(tm.app_handle.clone(), ctx, normalize)
+        });
         Self {
             tm,
             mark: tm.engine.cancel_mark(),
@@ -683,6 +741,8 @@ impl<'a> PreviewSession<'a> {
             stabilizer: PreviewStabilizer::default(),
             last_emitted: (String::new(), String::new()),
             translator,
+            speculative,
+            finished: false,
             failed: false,
         }
     }
@@ -810,6 +870,9 @@ impl<'a> PreviewSession<'a> {
                     if let Some(translator) = &self.translator {
                         translator.update(&committed, &tentative);
                     }
+                    if let Some(speculative) = &self.speculative {
+                        speculative.update(&committed, &tentative);
+                    }
                     self.last_emitted = (committed, tentative);
                 }
             }
@@ -829,11 +892,25 @@ impl<'a> PreviewSession<'a> {
         }
     }
 
-    fn finish(self) -> StreamFinalizeReply {
+    fn finish(mut self) -> StreamFinalizeReply {
+        self.finished = true;
         if let Some(translator) = &self.translator {
             translator.stop();
         }
+        if let Some(speculative) = &self.speculative {
+            speculative.stop_scheduling();
+        }
         Ok(None)
+    }
+}
+
+impl Drop for PreviewSession<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            if let Some(speculative) = &self.speculative {
+                speculative.cancel();
+            }
+        }
     }
 }
 

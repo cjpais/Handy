@@ -229,6 +229,24 @@ impl EditorRuntime {
         };
         service.handle_live_preview(text, Some("")).await
     }
+
+    pub async fn warm_connection(&self) {
+        if let Some(service) = self.service().await {
+            service.warm_connection().await;
+        }
+    }
+
+    pub async fn speculative_rewrite(&self, content: &str) {
+        if let Some(service) = self.service().await {
+            service.speculative_rewrite(content).await;
+        }
+    }
+
+    pub async fn cancel_speculative(&self) {
+        if let Some(service) = self.service().await {
+            service.cancel_speculative();
+        }
+    }
 }
 
 async fn stop_locked(inner: &mut RuntimeInner) {

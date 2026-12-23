@@ -229,6 +229,43 @@ struct BgState {
     cancelled: bool,
 }
 
+const SPECULATIVE_TTL: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SpeculativeKey {
+    pp_mode: String,
+    cmd_prefix: String,
+    text: String,
+    ctx: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SpeculativeResult {
+    final_out: String,
+    raw_out: String,
+    cacheable: bool,
+}
+
+enum SpeculativeState {
+    InFlight {
+        id: u64,
+        key: SpeculativeKey,
+        cancel: CancellationToken,
+        rx: tokio::sync::watch::Receiver<Option<Option<SpeculativeResult>>>,
+    },
+    Ready {
+        key: SpeculativeKey,
+        result: SpeculativeResult,
+        created: Instant,
+    },
+}
+
+enum SpeculativeLookup {
+    Hit(SpeculativeResult),
+    InFlight(tokio::sync::watch::Receiver<Option<Option<SpeculativeResult>>>),
+    Miss,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PromptResponse {
     Text(String),
@@ -264,6 +301,8 @@ pub struct EditorService {
     redact_secrets: AtomicBool,
     translation_disabled: AtomicBool,
     bg: Mutex<BgState>,
+    speculative: Mutex<Option<SpeculativeState>>,
+    speculative_seq: AtomicU64,
     preroute_timer: AtomicU64,
 }
 
@@ -373,6 +412,8 @@ impl EditorService {
                 done: None,
                 cancelled: false,
             }),
+            speculative: Mutex::new(None),
+            speculative_seq: AtomicU64::new(0),
             preroute_timer: AtomicU64::new(0),
         };
         Ok(service)
@@ -1001,6 +1042,271 @@ impl EditorService {
                 .is_some_and(|ch| matches!(ch, '.' | '!' | '?'))
     }
 
+    fn take_or_subscribe_speculative(&self, key: &SpeculativeKey) -> SpeculativeLookup {
+        let mut guard = self
+            .speculative
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.take() {
+            Some(SpeculativeState::Ready {
+                key: cached_key,
+                result,
+                created,
+            }) if cached_key == *key && created.elapsed() < SPECULATIVE_TTL => {
+                SpeculativeLookup::Hit(result)
+            }
+            Some(SpeculativeState::InFlight {
+                key: inflight_key,
+                rx,
+                ..
+            }) if inflight_key == *key => SpeculativeLookup::InFlight(rx),
+            Some(SpeculativeState::InFlight { cancel, .. }) => {
+                cancel.cancel();
+                SpeculativeLookup::Miss
+            }
+            Some(SpeculativeState::Ready { .. }) | None => SpeculativeLookup::Miss,
+        }
+    }
+
+    pub fn cancel_speculative(&self) {
+        let mut guard = self
+            .speculative
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(SpeculativeState::InFlight { cancel, .. }) = guard.take() {
+            cancel.cancel();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn rewrite_uncached(
+        &self,
+        s: &str,
+        pp_mode: &str,
+        ctx: Option<&str>,
+        cmd_prefix: &str,
+        write_edit_cache: bool,
+        allow_fallback: bool,
+        cancel: Option<CancellationToken>,
+    ) -> Option<SpeculativeResult> {
+        let config = self.config();
+        if cancel.as_ref().is_some_and(CancellationToken::is_set) {
+            return None;
+        }
+        let opencode_active =
+            config.post_process_backend() == "opencode" && self.backend.is_enabled(pp_mode);
+        if opencode_active {
+            let (ocp_input, placeholders, draft_required) = if pp_mode == "en_prompt" {
+                self.build_en_prompt_input_with_secrets(s, ctx)
+            } else {
+                let ([remote_s, remote_ctx_owned], placeholders) =
+                    self.redact_remote_fields([s, ctx.unwrap_or("")]);
+                let draft_required = placeholders
+                    .iter()
+                    .filter(|(placeholder, _)| remote_s.contains(placeholder))
+                    .cloned()
+                    .collect();
+                let remote_ctx = ctx.map(|_| remote_ctx_owned);
+                let clipped_ctx = remote_ctx
+                    .as_deref()
+                    .map(|ctx| ctx.chars().take(300).collect::<String>());
+                let input = if let Some(ctx) = clipped_ctx.as_deref().filter(|ctx| !ctx.is_empty())
+                {
+                    format!("[Context: {ctx}]\n{remote_s}")
+                } else {
+                    remote_s
+                };
+                (input, placeholders, draft_required)
+            };
+            match self
+                .backend
+                .rewrite(&ocp_input, pp_mode, cancel.clone())
+                .await
+            {
+                Ok(out) if !out.is_empty() => {
+                    if cancel.as_ref().is_some_and(CancellationToken::is_set) {
+                        return None;
+                    }
+                    if let Some(out) =
+                        Self::restore_remote_output_for_draft(out, &placeholders, &draft_required)
+                    {
+                        let final_out = if !cmd_prefix.is_empty() && !out.starts_with(cmd_prefix) {
+                            format!("{cmd_prefix} {out}")
+                        } else {
+                            out.clone()
+                        };
+                        let cacheable =
+                            self.backend.last_finish_reason().as_deref() != Some("length");
+                        if write_edit_cache && cacheable {
+                            self.edit_cache.put(pp_mode, s, &out);
+                        }
+                        return Some(SpeculativeResult {
+                            final_out,
+                            raw_out: out,
+                            cacheable,
+                        });
+                    }
+                }
+                Ok(_) | Err(_) => {}
+            }
+            if !allow_fallback {
+                return None;
+            }
+        }
+        if cancel.as_ref().is_some_and(CancellationToken::is_set) {
+            return None;
+        }
+        if pp_mode != "en_prompt" && Self::already_clean(s) {
+            let final_out = if cmd_prefix.is_empty() {
+                s.to_string()
+            } else {
+                format!("{cmd_prefix} {s}")
+            };
+            return Some(SpeculativeResult {
+                final_out,
+                raw_out: s.to_string(),
+                cacheable: false,
+            });
+        }
+        let _permit = self.acquire_model_permit().await;
+        if cancel.as_ref().is_some_and(CancellationToken::is_set) {
+            return None;
+        }
+        let raw = match self.local_backend.rewrite(s, pp_mode, cancel).await {
+            Ok(raw) if !raw.is_empty() => raw,
+            _ => s.to_string(),
+        };
+        let res = if raw == s {
+            s.to_string()
+        } else {
+            glossary::checked(s, &raw)
+        };
+        let final_out = if cmd_prefix.is_empty() {
+            res.clone()
+        } else {
+            format!("{cmd_prefix} {res}")
+        };
+        Some(SpeculativeResult {
+            final_out,
+            raw_out: res,
+            cacheable: false,
+        })
+    }
+
+    /// Run a speculative final rewrite for a partial transcript paused mid-recording
+    /// and cache the result so `edit` can return immediately if the final transcript matches.
+    pub async fn speculative_rewrite(&self, raw: &str) {
+        let (ctx, s) = split_handy_context(raw);
+        if s.trim().is_empty() || s.chars().count() > 1800 || s.contains("<|") || s.contains("```")
+        {
+            return;
+        }
+        let pp_mode = self.resolve_post_process_mode();
+        let (mut s, _hits) = self.apply_personal(&s);
+        let config = self.config();
+        let mut cmd_prefix = String::new();
+        if pp_mode == "en_prompt" && config.direct_slash_commands() {
+            let (route, rest) = route::detect_direct_pstack(&s);
+            if !route.is_empty() {
+                cmd_prefix = format!("/{route}");
+                s = rest;
+                if s.trim().is_empty() {
+                    return;
+                }
+            }
+        }
+        static EN_FILLER: Lazy<Regex> =
+            Lazy::new(|| Regex::new(r"(?i)\b(?:uh+m*|um+|hmm+)\b").expect("en filler regex"));
+        if pp_mode == "en_prompt"
+            && !has_cyrillic(&s)
+            && !EN_FILLER.is_match(&s)
+            && s.split_whitespace().count() <= 12
+        {
+            return;
+        }
+        if pp_mode != "en_prompt" && Self::already_clean(&s) {
+            return;
+        }
+        let use_cache =
+            pp_mode != "en_prompt" || (ctx.is_none() && s.split_whitespace().count() > 2);
+        if use_cache && self.edit_cache.get(&pp_mode, &s).is_some() {
+            return;
+        }
+
+        let key = SpeculativeKey {
+            pp_mode: pp_mode.clone(),
+            cmd_prefix: cmd_prefix.clone(),
+            text: s.clone(),
+            ctx: ctx.clone(),
+        };
+        let id = self.speculative_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = CancellationToken::new();
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        {
+            let mut guard = self
+                .speculative
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match guard.as_ref() {
+                Some(SpeculativeState::Ready {
+                    key: cached_key,
+                    created,
+                    ..
+                }) if *cached_key == key && created.elapsed() < SPECULATIVE_TTL => {
+                    return;
+                }
+                Some(SpeculativeState::InFlight {
+                    key: inflight_key, ..
+                }) if *inflight_key == key => {
+                    return;
+                }
+                _ => {}
+            }
+            if let Some(SpeculativeState::InFlight { cancel: prev, .. }) = guard.take() {
+                prev.cancel();
+            }
+            *guard = Some(SpeculativeState::InFlight {
+                id,
+                key: key.clone(),
+                cancel: cancel.clone(),
+                rx,
+            });
+        }
+
+        let result = self
+            .rewrite_uncached(
+                &s,
+                &pp_mode,
+                ctx.as_deref(),
+                &cmd_prefix,
+                false,
+                false,
+                Some(cancel.clone()),
+            )
+            .await;
+
+        let cancelled = cancel.is_set();
+        let published = if cancelled { None } else { result };
+        {
+            let mut guard = self
+                .speculative
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let still_current = matches!(
+                guard.as_ref(),
+                Some(SpeculativeState::InFlight { id: cur, .. }) if *cur == id
+            );
+            if still_current {
+                *guard = published.clone().map(|result| SpeculativeState::Ready {
+                    key,
+                    result,
+                    created: Instant::now(),
+                });
+            }
+        }
+        let _ = tx.send(Some(published));
+    }
+
     async fn rewrite(
         &self,
         mut s: String,
@@ -1035,11 +1341,47 @@ impl EditorService {
                 format!("{cmd_prefix} {res}")
             };
         }
+        if pp_mode != "en_prompt" && Self::already_clean(&s) {
+            return if cmd_prefix.is_empty() {
+                s
+            } else {
+                format!("{cmd_prefix} {s}")
+            };
+        }
         let started = Instant::now();
         // The edit cache keys on the draft alone. A contextual translation can depend
         // on caller-supplied history that may be absent from the next request.
         let use_cache =
             pp_mode != "en_prompt" || (ctx.is_none() && s.split_whitespace().count() > 2);
+        let spec_key = SpeculativeKey {
+            pp_mode: pp_mode.to_string(),
+            cmd_prefix: cmd_prefix.clone(),
+            text: s.clone(),
+            ctx: ctx.clone(),
+        };
+        let speculative_hit = match self.take_or_subscribe_speculative(&spec_key) {
+            SpeculativeLookup::Hit(result) => Some(result),
+            SpeculativeLookup::InFlight(mut rx) => loop {
+                if let Some(outcome) = rx.borrow_and_update().clone() {
+                    break outcome;
+                }
+                if rx.changed().await.is_err() {
+                    break None;
+                }
+            },
+            SpeculativeLookup::Miss => None,
+        };
+        if let Some(spec) = speculative_hit {
+            if use_cache && spec.cacheable {
+                self.edit_cache.put(pp_mode, &s, &spec.raw_out);
+            }
+            if pp_mode == "en_prompt" {
+                timings.insert("translationMs".into(), elapsed_ms(started));
+                self.originals.put(&spec.final_out, &s);
+                self.notify_original_async(&s);
+            }
+            return spec.final_out;
+        }
         if use_cache {
             if let Some(cached) = self.edit_cache.get(pp_mode, &s) {
                 let final_out = if !cmd_prefix.is_empty() && !cached.starts_with(&cmd_prefix) {
@@ -1055,77 +1397,31 @@ impl EditorService {
                 return final_out;
             }
         }
-        if config.post_process_backend() == "opencode" && self.backend.is_enabled(pp_mode) {
-            let (ocp_input, placeholders, draft_required) = if pp_mode == "en_prompt" {
-                self.build_en_prompt_input_with_secrets(&s, ctx.as_deref())
-            } else {
-                let ([remote_s, remote_ctx_owned], placeholders) =
-                    self.redact_remote_fields([&s, ctx.as_deref().unwrap_or("")]);
-                let draft_required = placeholders
-                    .iter()
-                    .filter(|(placeholder, _)| remote_s.contains(placeholder))
-                    .cloned()
-                    .collect();
-                let remote_ctx = ctx.as_ref().map(|_| remote_ctx_owned);
-                let clipped_ctx = remote_ctx
-                    .as_deref()
-                    .map(|ctx| ctx.chars().take(300).collect::<String>());
-                let input = if let Some(ctx) = clipped_ctx.as_deref().filter(|ctx| !ctx.is_empty())
-                {
-                    format!("[Context: {ctx}]\n{remote_s}")
+        let final_out = self
+            .rewrite_uncached(
+                &s,
+                pp_mode,
+                ctx.as_deref(),
+                &cmd_prefix,
+                use_cache,
+                true,
+                None,
+            )
+            .await
+            .map(|res| res.final_out)
+            .unwrap_or_else(|| {
+                if cmd_prefix.is_empty() {
+                    s.clone()
                 } else {
-                    remote_s
-                };
-                (input, placeholders, draft_required)
-            };
-            match self.backend.rewrite(&ocp_input, pp_mode, None).await {
-                Ok(out) if !out.is_empty() => {
-                    if let Some(out) =
-                        Self::restore_remote_output_for_draft(out, &placeholders, &draft_required)
-                    {
-                        let final_out = if !cmd_prefix.is_empty() && !out.starts_with(&cmd_prefix) {
-                            format!("{cmd_prefix} {out}")
-                        } else {
-                            out.clone()
-                        };
-                        if use_cache
-                            && self.backend.last_finish_reason().as_deref() != Some("length")
-                        {
-                            self.edit_cache.put(pp_mode, &s, &out);
-                        }
-                        if pp_mode == "en_prompt" {
-                            timings.insert("translationMs".into(), elapsed_ms(started));
-                            self.originals.put(&final_out, &s);
-                            self.notify_original_async(&s);
-                        }
-                        return final_out;
-                    }
+                    format!("{cmd_prefix} {s}")
                 }
-                Ok(_) | Err(_) => {}
-            }
+            });
+        if pp_mode == "en_prompt" && final_out != s {
+            timings.insert("translationMs".into(), elapsed_ms(started));
+            self.originals.put(&final_out, &s);
+            self.notify_original_async(&s);
         }
-        if Self::already_clean(&s) {
-            return if cmd_prefix.is_empty() {
-                s
-            } else {
-                format!("{cmd_prefix} {s}")
-            };
-        }
-        let _permit = self.acquire_model_permit().await;
-        let raw = match self.local_backend.rewrite(&s, pp_mode, None).await {
-            Ok(raw) if !raw.is_empty() => raw,
-            _ => s.clone(),
-        };
-        let res = if raw == s {
-            s
-        } else {
-            glossary::checked(&s, &raw)
-        };
-        if cmd_prefix.is_empty() {
-            res
-        } else {
-            format!("{cmd_prefix} {res}")
-        }
+        final_out
     }
 
     pub async fn edit(
@@ -1764,6 +2060,12 @@ impl EditorService {
             .last_http_error()
             .unwrap_or_else(|| "upstream_unavailable".to_string())
     }
+
+    pub async fn warm_connection(&self) {
+        if self.config().post_process_backend() == "opencode" {
+            self.backend.warm_connection().await;
+        }
+    }
 }
 
 fn random_hex_32() -> Result<String, String> {
@@ -1899,5 +2201,437 @@ mod tests {
             service.apply_translation_toggle("en_prompt".into(), "expert"),
             "expert"
         );
+    }
+
+    struct CountingBackend {
+        calls: std::sync::atomic::AtomicUsize,
+        reply: String,
+    }
+
+    impl CountingBackend {
+        fn new(reply: &str) -> Self {
+            Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                reply: reply.to_string(),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl LlmBackend for CountingBackend {
+        fn is_enabled(&self, _mode: &str) -> bool {
+            true
+        }
+
+        fn is_translate_enabled(&self) -> bool {
+            true
+        }
+
+        fn last_http_error(&self) -> Option<String> {
+            None
+        }
+
+        fn last_finish_reason(&self) -> Option<String> {
+            Some("stop".into())
+        }
+
+        fn rewrite<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Result<String, opencode::BackendError>> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(self.reply.clone())
+            })
+        }
+
+        fn rewrite_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::StreamOutcome> {
+            Box::pin(async { opencode::StreamOutcome::default() })
+        }
+
+        fn translate_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::TranslateOutcome> {
+            Box::pin(async { opencode::TranslateOutcome::default() })
+        }
+
+        fn translate_preview<'a>(
+            &'a self,
+            _text: &'a str,
+            _context_en: Option<&'a str>,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, String> {
+            Box::pin(async { String::new() })
+        }
+
+        fn classify_route<'a>(
+            &'a self,
+            _text: &'a str,
+            _original: &'a str,
+            _is_follow_up: bool,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Option<RouteResult>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[tokio::test]
+    async fn already_clean_skips_cloud_in_cleanup_mode_but_not_translation() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(CountingBackend::new("Rewritten."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        // Short clean phrase in cleanup mode skips the cloud backend.
+        let out = service.edit("Привет.", "clear", &mut HashMap::new()).await;
+        assert_eq!(out, "Привет.");
+        assert_eq!(backend.calls(), 0);
+
+        // Filler in cleanup mode still calls the cloud backend.
+        let out = service
+            .edit("Ну привет.", "clear", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Rewritten.");
+        assert_eq!(backend.calls(), 1);
+
+        // Translation mode (en_prompt) never skips Russian text via already_clean.
+        let out = service
+            .edit("Привет.", "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Rewritten.");
+        assert_eq!(backend.calls(), 2);
+    }
+
+    struct DelayedBackend {
+        calls: std::sync::atomic::AtomicUsize,
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        reply: String,
+    }
+
+    impl DelayedBackend {
+        fn new(reply: &str) -> Self {
+            Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                started: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
+                reply: reply.to_string(),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl LlmBackend for DelayedBackend {
+        fn is_enabled(&self, _mode: &str) -> bool {
+            true
+        }
+
+        fn is_translate_enabled(&self) -> bool {
+            true
+        }
+
+        fn last_http_error(&self) -> Option<String> {
+            None
+        }
+
+        fn last_finish_reason(&self) -> Option<String> {
+            Some("stop".into())
+        }
+
+        fn rewrite<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Result<String, opencode::BackendError>> {
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    self.started.notify_one();
+                    self.release.notified().await;
+                }
+                if cancel.as_ref().is_some_and(CancellationToken::is_set) {
+                    return Err(opencode::BackendError::Cancelled);
+                }
+                Ok(self.reply.clone())
+            })
+        }
+
+        fn rewrite_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::StreamOutcome> {
+            Box::pin(async { opencode::StreamOutcome::default() })
+        }
+
+        fn translate_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::TranslateOutcome> {
+            Box::pin(async { opencode::TranslateOutcome::default() })
+        }
+
+        fn translate_preview<'a>(
+            &'a self,
+            _text: &'a str,
+            _context_en: Option<&'a str>,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, String> {
+            Box::pin(async { String::new() })
+        }
+
+        fn classify_route<'a>(
+            &'a self,
+            _text: &'a str,
+            _original: &'a str,
+            _is_follow_up: bool,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Option<RouteResult>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[tokio::test]
+    async fn speculative_rewrite_ready_hit_serves_contextual_edit_without_second_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(CountingBackend::new("Open the project settings."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("en_prompt".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        let contextual = "<context>\n{\"app_name\":\"T3 Code\"}\n</context>\n\n<transcription>\nОткрой настройки проекта\n</transcription>";
+        service.speculative_rewrite(contextual).await;
+        assert_eq!(backend.calls(), 1);
+
+        // Final edit with identical contextual input hits the speculative cache directly.
+        let out = service
+            .edit(contextual, "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Open the project settings.");
+        assert_eq!(backend.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn speculative_rewrite_coalesces_matching_inflight_and_cancels_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(DelayedBackend::new("Cleaned draft."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("clear".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+        let service = Arc::new(service);
+
+        let draft = "ну проверь пожалуйста логи сервера";
+        let svc_bg = Arc::clone(&service);
+        let spec_task = tokio::spawn(async move {
+            svc_bg.speculative_rewrite(draft).await;
+        });
+        backend.started.notified().await;
+
+        let svc_edit = Arc::clone(&service);
+        let edit_task =
+            tokio::spawn(async move { svc_edit.edit(draft, "clear", &mut HashMap::new()).await });
+        tokio::task::yield_now().await;
+        backend.release.notify_one();
+
+        let out = edit_task.await.unwrap();
+        spec_task.await.unwrap();
+        assert_eq!(out, "Cleaned draft.");
+        assert_eq!(
+            backend.calls(),
+            1,
+            "final edit should coalesce with the in-flight speculative request"
+        );
+
+        // Now verify mismatch cancels the old speculative request and issues a fresh one.
+        let out2 = service
+            .edit("ну проверь ещё и базу данных", "clear", &mut HashMap::new())
+            .await;
+        assert_eq!(out2, "Cleaned draft.");
+        assert_eq!(backend.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn speculative_rewrite_does_not_pollute_edit_cache_and_keys_on_cmd_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(CountingBackend::new("Check the server logs."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("en_prompt".into()),
+                direct_slash_commands: Some(true),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        // Speculative rewrite for a slash-prefixed draft must not populate edit_cache before release.
+        service
+            .speculative_rewrite("слеш ревью проверь логи сервера")
+            .await;
+        assert_eq!(backend.calls(), 1);
+        assert!(
+            service
+                .edit_cache
+                .get("en_prompt", "проверь логи сервера")
+                .is_none(),
+            "unreleased speculative draft must not enter edit_cache"
+        );
+
+        // Final edit without the slash prefix must NOT reuse the slash-prefixed speculative output.
+        let out = service
+            .edit("проверь логи сервера", "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Check the server logs.");
+        assert_eq!(backend.calls(), 2);
+    }
+
+    struct FailOnceBackend {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl LlmBackend for FailOnceBackend {
+        fn is_enabled(&self, _mode: &str) -> bool {
+            true
+        }
+        fn is_translate_enabled(&self) -> bool {
+            true
+        }
+        fn last_http_error(&self) -> Option<String> {
+            None
+        }
+        fn last_finish_reason(&self) -> Option<String> {
+            Some("stop".into())
+        }
+        fn rewrite<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Result<String, opencode::BackendError>> {
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    Err(opencode::BackendError::Http("transient_503".into()))
+                } else {
+                    Ok("Translated after recovery.".into())
+                }
+            })
+        }
+        fn rewrite_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _mode: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::StreamOutcome> {
+            Box::pin(async { opencode::StreamOutcome::default() })
+        }
+        fn translate_stream<'a>(
+            &'a self,
+            _text: &'a str,
+            _cancel: Option<CancellationToken>,
+            _on_delta: &'a mut (dyn FnMut(&str) -> bool + Send),
+        ) -> opencode::BoxFuture<'a, opencode::TranslateOutcome> {
+            Box::pin(async { opencode::TranslateOutcome::default() })
+        }
+        fn translate_preview<'a>(
+            &'a self,
+            _text: &'a str,
+            _context_en: Option<&'a str>,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, String> {
+            Box::pin(async { String::new() })
+        }
+        fn classify_route<'a>(
+            &'a self,
+            _text: &'a str,
+            _original: &'a str,
+            _is_follow_up: bool,
+            _cancel: Option<CancellationToken>,
+        ) -> opencode::BoxFuture<'a, Option<RouteResult>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[tokio::test]
+    async fn speculative_transient_opencode_failure_is_not_cached_as_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(FailOnceBackend {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("en_prompt".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        service.speculative_rewrite("Проверь логи сервера").await;
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+
+        let out = service
+            .edit("Проверь логи сервера", "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Translated after recovery.");
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
     }
 }

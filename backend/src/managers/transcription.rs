@@ -41,6 +41,7 @@ mod chunked;
 mod job;
 mod live;
 mod live_translate;
+pub use live_translate::SpeculativeContext;
 pub mod policy;
 
 pub use job::ChunkControl;
@@ -996,7 +997,7 @@ impl TranscriptionManager {
     /// worker idles until finalize/cancel and reports `None` so the caller
     /// falls back to batch transcription. Frames sent before the decode begins
     /// queue on the channel and are not lost.
-    pub fn start_stream(&self, settings: AppSettings) {
+    pub fn start_stream(&self, settings: AppSettings, speculative: Option<SpeculativeContext>) {
         if self.router.is_open() || self.active_stream_worker.load(Ordering::Acquire) != 0 {
             warn!("start_stream called while a stream worker is already active");
             return;
@@ -1015,7 +1016,7 @@ impl TranscriptionManager {
 
         let manager = self.clone();
         thread::spawn(move || {
-            manager.run_stream_worker(rx, cancelled, stopping, worker_id, settings)
+            manager.run_stream_worker(rx, cancelled, stopping, worker_id, settings, speculative)
         });
     }
 
@@ -1032,6 +1033,7 @@ impl TranscriptionManager {
         stopping: Arc<AtomicBool>,
         worker_id: u64,
         settings: AppSettings,
+        speculative: Option<SpeculativeContext>,
     ) {
         let mut awaiting_sound = settings.silence_gate_enabled;
         let _worker = StreamWorkerGuard {
@@ -1077,7 +1079,9 @@ impl TranscriptionManager {
             settings.long_form_chunking,
             live_preview,
         );
-        let Some(mut session) = LiveSession::begin(self, mode, &info, &model_id, settings) else {
+        let Some(mut session) =
+            LiveSession::begin(self, mode, &info, &model_id, settings, speculative)
+        else {
             // Nothing to decode live: the recording is transcribed in batch.
             self.router.clear();
             drain_until_finalize(rx);
@@ -2289,7 +2293,7 @@ mod silence_gate_tests {
     }
 }
 
-fn post_process_transcription_text(
+pub(super) fn post_process_transcription_text(
     raw: String,
     settings: &AppSettings,
     custom_words_already_prompted: bool,
