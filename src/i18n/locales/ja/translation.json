@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "アップデートを確認中…",
     "updateAvailableShort": "アップデートあり",
-    "updateFailed": "更新に失敗しました。手動でダウンロード",
     "upToDate": "最新です",
     "updateCheckingDisabled": "アップデート確認無効",
     "downloading": "ダウンロード中… {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "設定 > モデルでモデルをダウンロードまたは選択してください。",
     "noModelSelectedTitle": "モデルが選択されていません",
     "modelDownloadFailed": "ダウンロードに失敗しました",
+    "updateInstallFailed": "アップデートをインストールできませんでした",
+    "updateTranslocatedTitle": "この場所からはアップデートできません",
+    "updateTranslocated": "Handy を終了し、Finder で「アプリケーション」フォルダに移動してから、もう一度開いてください。",
+    "updateRelaunchFailed": "アップデートをインストールしました。完了するには Handy を終了して開き直してください。",
     "pasteFailedTitle": "テキストの貼り付けに失敗しました",
     "pasteFailed": "アクティブなアプリにテキストを貼り付けられませんでした。",
     "pasteBlockedElevatedTitle": "管理者アプリに貼り付けできません",

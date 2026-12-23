@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "檢查更新中...",
     "updateAvailableShort": "有可用更新",
-    "updateFailed": "更新失敗，請手動下載",
     "upToDate": "已是最新版本",
     "updateCheckingDisabled": "更新檢查已停用",
     "downloading": "下載中... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "請在 設定 > 模型 中下載或選擇模型。",
     "noModelSelectedTitle": "未選擇模型",
     "modelDownloadFailed": "下載失敗",
+    "updateInstallFailed": "安裝更新失敗",
+    "updateTranslocatedTitle": "無法從此位置更新",
+    "updateTranslocated": "結束 Handy，在 Finder 中將其移至「應用程式」檔案夾，然後重新開啟。",
+    "updateRelaunchFailed": "更新已安裝。請結束並重新開啟 Handy 以完成更新。",
     "pasteFailedTitle": "貼上文字失敗",
     "pasteFailed": "無法將文字貼上至目前作用中的應用程式。",
     "pasteBlockedElevatedTitle": "無法貼上到系統管理員應用程式",

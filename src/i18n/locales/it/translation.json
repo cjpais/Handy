@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Controllo aggiornamenti...",
     "updateAvailableShort": "Aggiornamento disponibile",
-    "updateFailed": "Aggiornamento non riuscito. Scarica manualmente",
     "upToDate": "Aggiornato",
     "updateCheckingDisabled": "Controllo Aggiornamenti Disabilitato",
     "downloading": "Download... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Scarica o scegli un modello in Impostazioni > Modelli.",
     "noModelSelectedTitle": "Nessun modello selezionato",
     "modelDownloadFailed": "Download non riuscito",
+    "updateInstallFailed": "Impossibile installare l'aggiornamento",
+    "updateTranslocatedTitle": "Impossibile aggiornare da questa posizione",
+    "updateTranslocated": "Chiudi Handy, spostalo nella cartella Applicazioni nel Finder, poi riaprilo.",
+    "updateRelaunchFailed": "Aggiornamento installato. Chiudi e riapri Handy per completare.",
     "pasteFailedTitle": "Impossibile incollare il testo",
     "pasteFailed": "Non è stato possibile incollare il testo nell'applicazione attiva.",
     "pasteBlockedElevatedTitle": "Impossibile incollare in app admin",

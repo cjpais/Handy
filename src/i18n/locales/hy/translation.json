@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Ստուգվում են թարմացումները…",
     "updateAvailableShort": "Հասանելի է թարմացում",
-    "updateFailed": "Թարմացումը ձախողվեց։ Ներբեռնեք ձեռքով",
     "upToDate": "Թարմացված է",
     "updateCheckingDisabled": "Թարմացումների ստուգումն անջատված է",
     "downloading": "Ներբեռնվում է… {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Ներբեռնեք կամ ընտրեք մոդել Կարգավորումներ > Մոդելներ բաժնում։",
     "noModelSelectedTitle": "Մոդել ընտրված չէ",
     "modelDownloadFailed": "Ներբեռնումը ձախողվեց",
+    "updateInstallFailed": "Չհաջողվեց տեղադրել թարմացումը",
+    "updateTranslocatedTitle": "Այս տեղից հնարավոր չէ թարմացնել",
+    "updateTranslocated": "Փակեք Handy-ն, Finder-ում տեղափոխեք այն Applications պանակ և նորից բացեք։",
+    "updateRelaunchFailed": "Թարմացումը տեղադրված է։ Ավարտելու համար փակեք և նորից բացեք Handy-ն։",
     "pasteFailedTitle": "Տեքստը չտեղադրվեց",
     "pasteFailed": "Տեքստը չհաջողվեց տեղադրել ակտիվ հավելվածում։",
     "pasteBlockedElevatedTitle": "Չի տեղադրվում ադմին հավելվածում",

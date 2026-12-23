@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Đang kiểm tra cập nhật...",
     "updateAvailableShort": "Có bản cập nhật",
-    "updateFailed": "Cập nhật thất bại. Tải xuống thủ công",
     "upToDate": "Đã cập nhật",
     "updateCheckingDisabled": "Đã tắt kiểm tra cập nhật",
     "downloading": "Đang tải... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Tải xuống hoặc chọn một mô hình trong Cài đặt > Mô hình.",
     "noModelSelectedTitle": "Chưa chọn mô hình",
     "modelDownloadFailed": "Tải xuống thất bại",
+    "updateInstallFailed": "Không thể cài đặt bản cập nhật",
+    "updateTranslocatedTitle": "Không thể cập nhật từ vị trí này",
+    "updateTranslocated": "Thoát Handy, chuyển ứng dụng vào thư mục Ứng dụng trong Finder rồi mở lại.",
+    "updateRelaunchFailed": "Đã cài đặt bản cập nhật. Thoát và mở lại Handy để hoàn tất.",
     "pasteFailedTitle": "Không thể dán văn bản",
     "pasteFailed": "Không thể dán văn bản vào ứng dụng đang hoạt động.",
     "pasteBlockedElevatedTitle": "Không thể dán vào ứng dụng admin",

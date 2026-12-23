@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "अपडेटहरू जाँच गरिँदैछ...",
     "updateAvailableShort": "अपडेट उपलब्ध छ",
-    "updateFailed": "अपडेट असफल भयो। म्यानुअल रूपमा डाउनलोड गर्नुहोस्",
     "upToDate": "अद्यावधिक छ",
     "updateCheckingDisabled": "अपडेट जाँच अफ छ",
     "downloading": "डाउनलोड गरिँदैछ... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "सेटिङहरू > मोडेलहरूमा गएर मोडेल डाउनलोड गर्नुहोस् वा छान्नुहोस्।",
     "noModelSelectedTitle": "कुनै मोडेल छानिएको छैन",
     "modelDownloadFailed": "डाउनलोड असफल भयो",
+    "updateInstallFailed": "अपडेट स्थापना गर्न सकिएन",
+    "updateTranslocatedTitle": "यस स्थानबाट अपडेट गर्न सकिँदैन",
+    "updateTranslocated": "Handy बन्द गर्नुहोस्, Finder मा Applications फोल्डरमा सार्नुहोस्, अनि फेरि खोल्नुहोस्।",
+    "updateRelaunchFailed": "अपडेट स्थापना भयो। पूरा गर्न Handy बन्द गरी फेरि खोल्नुहोस्।",
     "pasteFailedTitle": "टेक्स्ट पेस्ट गर्न सकिएन",
     "pasteFailed": "सक्रिय एपमा टेक्स्ट पेस्ट गर्न सकिएन।",
     "pasteBlockedElevatedTitle": "एडमिन एपमा पेस्ट गर्न सकिँदैन",

@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Güncellemeler kontrol ediliyor...",
     "updateAvailableShort": "Güncelleme mevcut",
-    "updateFailed": "Güncelleme başarısız. Elle indirin",
     "upToDate": "Güncel",
     "updateCheckingDisabled": "Güncelleme Kontrolü Devre Dışı",
     "downloading": "İndiriliyor... %{{progress}}",
@@ -951,6 +950,10 @@
     "noModelSelected": "Ayarlar > Modeller bölümünden bir model indirin veya seçin.",
     "noModelSelectedTitle": "Model seçilmedi",
     "modelDownloadFailed": "İndirme başarısız oldu",
+    "updateInstallFailed": "Güncelleme yüklenemedi",
+    "updateTranslocatedTitle": "Bu konumdan güncellenemiyor",
+    "updateTranslocated": "Handy'den çıkın, Finder'da Uygulamalar klasörüne taşıyın ve yeniden açın.",
+    "updateRelaunchFailed": "Güncelleme yüklendi. Tamamlamak için Handy'yi kapatıp yeniden açın.",
     "pasteFailedTitle": "Metin yapıştırılamadı",
     "pasteFailed": "Metin etkin uygulamaya yapıştırılamadı.",
     "pasteBlockedElevatedTitle": "Yapıştırma engellendi",

@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "업데이트 확인 중...",
     "updateAvailableShort": "업데이트 사용 가능",
-    "updateFailed": "업데이트 실패. 직접 다운로드",
     "upToDate": "최신 상태",
     "updateCheckingDisabled": "업데이트 확인 비활성화됨",
     "downloading": "다운로드 중... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "설정 > 모델에서 모델을 다운로드하거나 선택하세요.",
     "noModelSelectedTitle": "선택된 모델이 없습니다",
     "modelDownloadFailed": "다운로드 실패",
+    "updateInstallFailed": "업데이트를 설치하지 못했습니다",
+    "updateTranslocatedTitle": "이 위치에서는 업데이트할 수 없습니다",
+    "updateTranslocated": "Handy를 종료하고 Finder에서 응용 프로그램 폴더로 옮긴 다음 다시 여세요.",
+    "updateRelaunchFailed": "업데이트가 설치되었습니다. 완료하려면 Handy를 종료한 후 다시 여세요.",
     "pasteFailedTitle": "텍스트 붙여넣기 실패",
     "pasteFailed": "활성 애플리케이션에 텍스트를 붙여넣을 수 없습니다.",
     "pasteBlockedElevatedTitle": "관리자 앱에는 붙여넣을 수 없음",

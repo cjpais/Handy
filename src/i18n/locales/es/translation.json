@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Buscando actualizaciones...",
     "updateAvailableShort": "Actualización disponible",
-    "updateFailed": "La actualización falló. Descárgala manualmente",
     "upToDate": "Actualizado",
     "updateCheckingDisabled": "Búsqueda de actualizaciones deshabilitada",
     "downloading": "Descargando... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Descarga o elige un modelo en Configuración > Modelos.",
     "noModelSelectedTitle": "Ningún modelo seleccionado",
     "modelDownloadFailed": "Error en la descarga",
+    "updateInstallFailed": "No se pudo instalar la actualización",
+    "updateTranslocatedTitle": "No se puede actualizar desde esta ubicación",
+    "updateTranslocated": "Cierra Handy, muévelo a la carpeta Aplicaciones en el Finder y vuelve a abrirlo.",
+    "updateRelaunchFailed": "Actualización instalada. Cierra y vuelve a abrir Handy para terminar.",
     "pasteFailedTitle": "Error al pegar el texto",
     "pasteFailed": "No se pudo pegar el texto en la aplicación activa.",
     "pasteBlockedElevatedTitle": "No se puede pegar en apps admin",

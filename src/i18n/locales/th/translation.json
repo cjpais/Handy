@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "กำลังตรวจสอบอัปเดต...",
     "updateAvailableShort": "มีอัปเดตใหม่",
-    "updateFailed": "อัปเดตไม่สำเร็จ ดาวน์โหลดด้วยตนเอง",
     "upToDate": "เป็นเวอร์ชันล่าสุดแล้ว",
     "updateCheckingDisabled": "การตรวจสอบอัปเดตถูกปิดอยู่",
     "downloading": "กำลังดาวน์โหลด... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "ดาวน์โหลดหรือเลือกโมเดลใน การตั้งค่า > โมเดล",
     "noModelSelectedTitle": "ยังไม่ได้เลือกโมเดล",
     "modelDownloadFailed": "ดาวน์โหลดไม่สำเร็จ",
+    "updateInstallFailed": "ติดตั้งอัปเดตไม่สำเร็จ",
+    "updateTranslocatedTitle": "ไม่สามารถอัปเดตจากตำแหน่งนี้ได้",
+    "updateTranslocated": "ออกจาก Handy ย้ายไปยังโฟลเดอร์แอปพลิเคชันใน Finder แล้วเปิดอีกครั้ง",
+    "updateRelaunchFailed": "ติดตั้งอัปเดตแล้ว ออกจาก Handy แล้วเปิดใหม่เพื่อให้เสร็จสมบูรณ์",
     "pasteFailedTitle": "วางข้อความไม่สำเร็จ",
     "pasteFailed": "ไม่สามารถวางข้อความลงในแอปที่กำลังใช้งานอยู่ได้",
     "pasteBlockedElevatedTitle": "ไม่สามารถวางลงในแอปที่ใช้สิทธิ์ผู้ดูแลระบบ",

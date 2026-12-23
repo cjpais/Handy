@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Controleren op updates...",
     "updateAvailableShort": "Update beschikbaar",
-    "updateFailed": "Update mislukt. Handmatig downloaden",
     "upToDate": "Up-to-date",
     "updateCheckingDisabled": "Updatecontrole uitgeschakeld",
     "downloading": "Downloaden... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Download of kies een model via Instellingen > Modellen.",
     "noModelSelectedTitle": "Geen model geselecteerd",
     "modelDownloadFailed": "Downloaden mislukt",
+    "updateInstallFailed": "Update installeren mislukt",
+    "updateTranslocatedTitle": "Kan niet updaten vanaf deze locatie",
+    "updateTranslocated": "Sluit Handy af, verplaats het in Finder naar de map Apps en open het opnieuw.",
+    "updateRelaunchFailed": "Update geïnstalleerd. Sluit Handy af en open het opnieuw om te voltooien.",
     "pasteFailedTitle": "Tekst plakken mislukt",
     "pasteFailed": "Tekst kon niet worden geplakt in de actieve applicatie.",
     "pasteBlockedElevatedTitle": "Kan niet plakken in admin-apps",

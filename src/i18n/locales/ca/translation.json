@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "S'està comprovant si hi ha actualitzacions...",
     "updateAvailableShort": "Hi ha una actualització disponible",
-    "updateFailed": "L'actualització ha fallat. Baixeu-la manualment",
     "upToDate": "Actualitzat",
     "updateCheckingDisabled": "Comprovació d'actualitzacions desactivada",
     "downloading": "S'està baixant... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Baixa o tria un model a Configuració > Models.",
     "noModelSelectedTitle": "Cap model seleccionat",
     "modelDownloadFailed": "Ha fallat la baixada",
+    "updateInstallFailed": "No s'ha pogut instal·lar l'actualització",
+    "updateTranslocatedTitle": "No es pot actualitzar des d'aquesta ubicació",
+    "updateTranslocated": "Tanqueu Handy, moveu-lo a la carpeta Aplicacions amb el Finder i torneu-lo a obrir.",
+    "updateRelaunchFailed": "Actualització instal·lada. Tanqueu i torneu a obrir Handy per acabar.",
     "pasteFailedTitle": "No s'ha pogut enganxar el text",
     "pasteFailed": "No s'ha pogut enganxar el text a l'aplicació activa.",
     "pasteBlockedElevatedTitle": "No es pot enganxar en apps admin",

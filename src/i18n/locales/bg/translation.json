@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Проверка за актуализации...",
     "updateAvailableShort": "Налична актуализация",
-    "updateFailed": "Неуспешна актуализация. Изтеглете ръчно",
     "upToDate": "Актуална версия",
     "updateCheckingDisabled": "Проверката за актуализации е изключена",
     "downloading": "Изтегля се... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Изтеглете или изберете модел от Настройки > Модели.",
     "noModelSelectedTitle": "Няма избран модел",
     "modelDownloadFailed": "Изтеглянето е неуспешно",
+    "updateInstallFailed": "Неуспешно инсталиране на актуализацията",
+    "updateTranslocatedTitle": "Не може да се актуализира от това място",
+    "updateTranslocated": "Затворете Handy, преместете го в папката „Приложения“ чрез Finder и го отворете отново.",
+    "updateRelaunchFailed": "Актуализацията е инсталирана. Затворете и отворете Handy отново, за да завършите.",
     "pasteFailedTitle": "Неуспешно поставяне на текст",
     "pasteFailed": "Текстът не можа да бъде поставен в активното приложение.",
     "pasteBlockedElevatedTitle": "Поставянето е блокирано",

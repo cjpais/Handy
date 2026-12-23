@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Kontroluji aktualizace...",
     "updateAvailableShort": "Dostupná aktualizace",
-    "updateFailed": "Aktualizace selhala. Stáhněte ručně",
     "upToDate": "Vše aktuální",
     "updateCheckingDisabled": "Kontrola aktualizací vypnuta",
     "downloading": "Stahování... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Stáhněte nebo vyberte model v Nastavení > Modely.",
     "noModelSelectedTitle": "Není vybrán žádný model",
     "modelDownloadFailed": "Stahování selhalo",
+    "updateInstallFailed": "Aktualizaci se nepodařilo nainstalovat",
+    "updateTranslocatedTitle": "Z tohoto umístění nelze aktualizovat",
+    "updateTranslocated": "Ukončete Handy, přesuňte jej ve Finderu do složky Aplikace a znovu jej otevřete.",
+    "updateRelaunchFailed": "Aktualizace je nainstalována. Dokončete ji ukončením a opětovným otevřením Handy.",
     "pasteFailedTitle": "Vložení textu se nezdařilo",
     "pasteFailed": "Text nebylo možné vložit do aktivní aplikace.",
     "pasteBlockedElevatedTitle": "Nelze vložit do aplikace správce",

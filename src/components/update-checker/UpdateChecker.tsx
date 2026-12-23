@@ -3,15 +3,31 @@ import { useTranslation } from "react-i18next";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { listen } from "@tauri-apps/api/event";
+import { resourceDir } from "@tauri-apps/api/path";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { arch, platform } from "@tauri-apps/plugin-os";
 import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
 import { commands } from "../../bindings";
+import { notify, useNoticeStore } from "../../stores/noticeStore";
 import {
   resolvePortableInstallerUrl,
   PORTABLE_RELEASES_URL,
 } from "./portableInstaller";
+
+const INSTALL_NOTICE_KEY = "update-install";
+
+// macOS runs a quarantined app that was never moved in Finder from a random
+// read-only mount (App Translocation), where the updater can't replace it.
+const isTranslocated = async () => {
+  if (platform() !== "macos") return false;
+  try {
+    return (await resourceDir()).includes("/AppTranslocation/");
+  } catch (error) {
+    console.warn("Failed to check the app's location:", error);
+    return false;
+  }
+};
 
 interface UpdateCheckerProps {
   className?: string;
@@ -23,9 +39,6 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   const [isChecking, setIsChecking] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
-  // Set when downloadAndInstall/relaunch threw. Without it the footer silently
-  // falls back to "Update available" and clicking it just fails again.
-  const [installFailed, setInstallFailed] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [showUpToDate, setShowUpToDate] = useState(false);
   const [showPortableUpdateDialog, setShowPortableUpdateDialog] =
@@ -90,7 +103,6 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       if (update) {
         setUpdateAvailable(true);
         setShowUpToDate(false);
-        setInstallFailed(false);
         // Portable installs can't self-update in place — the manual dialog links
         // straight at the matching installer from this manifest instead.
         setPortableInstallerUrl(
@@ -98,7 +110,6 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
         );
       } else {
         setUpdateAvailable(false);
-        setInstallFailed(false);
 
         if (isManualCheckRef.current) {
           setShowUpToDate(true);
@@ -133,8 +144,20 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       return;
     }
 
+    useNoticeStore.getState().clearLocal(INSTALL_NOTICE_KEY);
+
+    // Say so before downloading an update that can't be installed.
+    if (await isTranslocated()) {
+      notify({
+        title: t("errors.updateTranslocatedTitle"),
+        detail: t("errors.updateTranslocated"),
+        key: INSTALL_NOTICE_KEY,
+      });
+      return;
+    }
+
+    let installed = false;
     try {
-      setInstallFailed(false);
       setIsInstalling(true);
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
@@ -166,13 +189,32 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
             break;
         }
       });
+      installed = true;
       await relaunch();
     } catch (error) {
-      console.error("Failed to install update:", error);
-      // Common cause on macOS: the app runs from a read-only location (App
-      // Translocation, a mounted DMG) so the bundle cannot be replaced. Point
-      // the user at a manual download instead of looping on "Update available".
-      setInstallFailed(true);
+      if (installed) {
+        console.error("Failed to relaunch after update:", error);
+        // Installing the same update again wouldn't help.
+        setUpdateAvailable(false);
+        notify({
+          title: t("errors.updateRelaunchFailed"),
+          detail: String(error),
+          level: "warning",
+          key: INSTALL_NOTICE_KEY,
+        });
+      } else {
+        console.error("Failed to install update:", error);
+        // "Update available" stays clickable: a failed download can be retried.
+        notify({
+          title: t("errors.updateInstallFailed"),
+          detail: String(error),
+          action: {
+            label: t("footer.portableUpdateBrowseButton"),
+            onClick: () => openUrl(PORTABLE_RELEASES_URL),
+          },
+          key: INSTALL_NOTICE_KEY,
+        });
+      }
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);
@@ -197,15 +239,12 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
     if (isChecking) return t("footer.checkingUpdates");
     if (showUpToDate) return t("footer.upToDate");
-    if (updateAvailable && installFailed) return t("footer.updateFailed");
     if (updateAvailable) return t("footer.updateAvailableShort");
     return t("footer.checkForUpdates");
   };
 
   const getUpdateStatusAction = () => {
     if (!updateChecksEnabled) return undefined;
-    if (updateAvailable && installFailed && !isInstalling)
-      return () => openUrl(PORTABLE_RELEASES_URL);
     if (updateAvailable && !isInstalling) return installUpdate;
     if (!isChecking && !isInstalling && !updateAvailable)
       return handleManualUpdateCheck;

@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Tjekker for opdateringer...",
     "updateAvailableShort": "Opdatering tilgængelig",
-    "updateFailed": "Opdatering mislykkedes. Download manuelt",
     "upToDate": "Opdateret",
     "updateCheckingDisabled": "Tjek for opdateringer deaktiveret",
     "downloading": "Downloader... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Download eller vælg en model under Indstillinger > Modeller.",
     "noModelSelectedTitle": "Ingen model valgt",
     "modelDownloadFailed": "Download mislykkedes",
+    "updateInstallFailed": "Opdateringen kunne ikke installeres",
+    "updateTranslocatedTitle": "Kan ikke opdatere fra denne placering",
+    "updateTranslocated": "Slut Handy, flyt den til mappen Programmer i Finder, og åbn den igen.",
+    "updateRelaunchFailed": "Opdateringen er installeret. Slut og genåbn Handy for at fuldføre.",
     "pasteFailedTitle": "Kunne ikke indsætte tekst",
     "pasteFailed": "Teksten kunne ikke indsættes i det aktive program.",
     "pasteBlockedElevatedTitle": "Kan ikke indsætte i admin-apps",

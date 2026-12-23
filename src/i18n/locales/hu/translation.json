@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Frissítések keresése...",
     "updateAvailableShort": "Frissítés elérhető",
-    "updateFailed": "A frissítés sikertelen. Töltse le kézzel",
     "upToDate": "Naprakész",
     "updateCheckingDisabled": "A frissítések keresése ki van kapcsolva",
     "downloading": "Letöltés... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Tölts le vagy válassz modellt a Beállítások > Modellek részben.",
     "noModelSelectedTitle": "Nincs kiválasztott modell",
     "modelDownloadFailed": "A letöltés sikertelen",
+    "updateInstallFailed": "Nem sikerült telepíteni a frissítést",
+    "updateTranslocatedTitle": "Erről a helyről nem lehet frissíteni",
+    "updateTranslocated": "Lépjen ki a Handyből, helyezze át a Finderben az Alkalmazások mappába, majd nyissa meg újra.",
+    "updateRelaunchFailed": "A frissítés telepítve. A befejezéshez lépjen ki a Handyből, és nyissa meg újra.",
     "pasteFailedTitle": "A szöveg beillesztése sikertelen",
     "pasteFailed": "A szöveget nem sikerült beilleszteni az aktív alkalmazásba.",
     "pasteBlockedElevatedTitle": "Rendszergazdai alkalmazásba nem lehet beilleszteni",

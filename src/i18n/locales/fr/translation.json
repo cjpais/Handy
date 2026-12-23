@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Recherche de mises à jour...",
     "updateAvailableShort": "Mise à jour disponible",
-    "updateFailed": "Échec de la mise à jour. Télécharger manuellement",
     "upToDate": "À jour",
     "updateCheckingDisabled": "Vérification des mises à jour désactivée",
     "downloading": "Téléchargement... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Téléchargez ou choisissez un modèle dans Paramètres > Modèles.",
     "noModelSelectedTitle": "Aucun modèle sélectionné",
     "modelDownloadFailed": "Échec du téléchargement",
+    "updateInstallFailed": "Échec de l'installation de la mise à jour",
+    "updateTranslocatedTitle": "Mise à jour impossible depuis cet emplacement",
+    "updateTranslocated": "Quittez Handy, déplacez-le dans le dossier Applications avec le Finder, puis rouvrez-le.",
+    "updateRelaunchFailed": "Mise à jour installée. Quittez et rouvrez Handy pour terminer.",
     "pasteFailedTitle": "Échec du collage du texte",
     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",
     "pasteBlockedElevatedTitle": "Collage bloqué par une app admin",

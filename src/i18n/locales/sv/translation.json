@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Söker efter uppdateringar...",
     "updateAvailableShort": "Uppdatering tillgänglig",
-    "updateFailed": "Uppdateringen misslyckades. Ladda ned manuellt",
     "upToDate": "Uppdaterad",
     "updateCheckingDisabled": "Uppdateringskontroll inaktiverad",
     "downloading": "Laddar ner... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Ladda ned eller välj en modell under Inställningar > Modeller.",
     "noModelSelectedTitle": "Ingen modell vald",
     "modelDownloadFailed": "Nedladdningen misslyckades",
+    "updateInstallFailed": "Det gick inte att installera uppdateringen",
+    "updateTranslocatedTitle": "Det går inte att uppdatera från den här platsen",
+    "updateTranslocated": "Avsluta Handy, flytta det till mappen Program i Finder och öppna det igen.",
+    "updateRelaunchFailed": "Uppdateringen är installerad. Avsluta och öppna Handy igen för att slutföra.",
     "pasteFailedTitle": "Det gick inte att klistra in texten",
     "pasteFailed": "Texten kunde inte klistras in i det aktiva programmet.",
     "pasteBlockedElevatedTitle": "Kan inte klistra in i admin-appar",

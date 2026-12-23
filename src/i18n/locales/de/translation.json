@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Suche nach Updates...",
     "updateAvailableShort": "Update verfügbar",
-    "updateFailed": "Update fehlgeschlagen. Manuell herunterladen",
     "upToDate": "Aktuell",
     "updateCheckingDisabled": "Update-Prüfung deaktiviert",
     "downloading": "Wird heruntergeladen... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "Lade ein Modell herunter oder wähle eines unter Einstellungen > Modelle.",
     "noModelSelectedTitle": "Kein Modell ausgewählt",
     "modelDownloadFailed": "Download fehlgeschlagen",
+    "updateInstallFailed": "Update konnte nicht installiert werden",
+    "updateTranslocatedTitle": "Update von diesem Speicherort nicht möglich",
+    "updateTranslocated": "Beende Handy, verschiebe es im Finder in den Ordner „Programme“ und öffne es erneut.",
+    "updateRelaunchFailed": "Update installiert. Beende Handy und öffne es erneut, um den Vorgang abzuschließen.",
     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",
     "pasteBlockedElevatedTitle": "Kein Einfügen in Admin-Apps",

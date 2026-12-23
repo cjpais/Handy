@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "בודק עדכונים...",
     "updateAvailableShort": "יש עדכון זמין",
-    "updateFailed": "העדכון נכשל. הורד ידנית",
     "upToDate": "מעודכן",
     "updateCheckingDisabled": "בדיקת העדכונים כבויה",
     "downloading": "מוריד... {{progress}}%",
@@ -951,6 +950,10 @@
     "noModelSelected": "הורידו או בחרו מודל בהגדרות > מודלים.",
     "noModelSelectedTitle": "לא נבחר מודל",
     "modelDownloadFailed": "ההורדה נכשלה",
+    "updateInstallFailed": "התקנת העדכון נכשלה",
+    "updateTranslocatedTitle": "לא ניתן לעדכן מהמיקום הזה",
+    "updateTranslocated": "צא מ-Handy, העבר אותו לתיקיית היישומים ב-Finder ופתח אותו שוב.",
+    "updateRelaunchFailed": "העדכון הותקן. צא מ-Handy ופתח אותו מחדש כדי לסיים.",
     "pasteFailedTitle": "ההדבקה נכשלה",
     "pasteFailed": "לא ניתן היה להדביק את הטקסט ביישום הפעיל.",
     "pasteBlockedElevatedTitle": "לא ניתן להדביק ביישומי מנהל",

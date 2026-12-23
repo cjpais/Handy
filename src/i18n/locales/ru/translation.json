@@ -905,7 +905,6 @@
   "footer": {
     "checkingUpdates": "Проверяем наличие обновлений...",
     "updateAvailableShort": "Доступно обновление",
-    "updateFailed": "Не удалось обновить. Скачайте вручную",
     "upToDate": "Не требует обновлений",
     "updateCheckingDisabled": "Проверка обновлений отключена",
     "downloading": "Загрузка... {{progress}} %",
@@ -951,6 +950,10 @@
     "noModelSelected": "Скачайте или выберите модель в разделе Настройки > Модели.",
     "noModelSelectedTitle": "Модель не выбрана",
     "modelDownloadFailed": "Ошибка загрузки",
+    "updateInstallFailed": "Не удалось установить обновление",
+    "updateTranslocatedTitle": "Невозможно обновить из этого расположения",
+    "updateTranslocated": "Закройте Handy, переместите его в папку «Программы» в Finder и откройте снова.",
+    "updateRelaunchFailed": "Обновление установлено. Закройте и снова откройте Handy, чтобы завершить.",
     "pasteFailedTitle": "Не удалось вставить текст",
     "pasteFailed": "Не удалось вставить текст в активное приложение.",
     "pasteBlockedElevatedTitle": "Вставка заблокирована",
