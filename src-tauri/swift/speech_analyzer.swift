@@ -144,10 +144,9 @@ private final class StreamingSession: @unchecked Sendable {
         let transcriber = SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
-            // Request revisable live text while retaining the full-context,
-            // highest-quality transcription path. Apple controls when these
-            // volatile revisions are delivered.
-            reportingOptions: [.volatileResults],
+            // Revisable live text, about once a second. Without fastResults
+            // the first of it can arrive only near the end of a short dictation.
+            reportingOptions: [.volatileResults, .fastResults],
             attributeOptions: []
         )
         let analyzer = SpeechAnalyzer(modules: [transcriber])
