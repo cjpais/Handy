@@ -18,6 +18,8 @@ export interface TableModel {
   kind: ModelKind;
   /** Its catalog entry, which grades it; none for custom and legacy. */
   model?: CatalogModel;
+  /** Whether the catalog's speed data applies to this row (not for MLX). */
+  speedMeasured?: boolean;
   /** MLX models: the family this quantization belongs to, and its label. */
   mlx?: { family: string; quant: string };
   /** MLX models: every quantization of the family, for the row's picker. */

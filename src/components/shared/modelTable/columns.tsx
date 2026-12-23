@@ -201,11 +201,14 @@ export const SpeedTip: React.FC<{
 export const Values: React.FC<{
   grading: Grading;
   model: CatalogModel | undefined;
+  /** The model the speed column reads; null leaves it unmeasured (MLX rows). */
+  speedMeasured?: boolean;
   streaming: boolean;
   sizeMb: number;
   vt?: VtName;
-}> = ({ grading, model, streaming, sizeMb, vt }) => {
+}> = ({ grading, model, speedMeasured = true, streaming, sizeMb, vt }) => {
   const { langs } = grading;
+  const speedModel = speedMeasured ? model : undefined;
   return (
     <span
       {...vt?.("g")}
@@ -237,10 +240,10 @@ export const Values: React.FC<{
           </span>
         </GradeTip>
       )}
-      <SpeedTip grading={grading} model={model} streaming={streaming}>
+      <SpeedTip grading={grading} model={speedModel} streaming={streaming}>
         <span className="inline-grid h-[22px] w-[36px] place-items-center">
           <SpeedBars
-            level={speedLevel(grading.wait(model))}
+            level={speedLevel(grading.wait(speedModel))}
             className="h-[12px]!"
           />
         </span>

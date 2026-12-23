@@ -288,6 +288,22 @@
               "size": 973563040
             }
           ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/whisper-large-v3-mlx-8bit",
+          "revision": "04ca5b03c22d72ddf4f4b2d808a28bf9902fb71a",
+          "sizeBytes": 1707566582,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 342
+            },
+            {
+              "path": "weights.npz",
+              "size": 1707566240
+            }
+          ]
         }
       ]
     },
@@ -431,6 +447,22 @@
             {
               "path": "weights.npz",
               "size": 512230640
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/whisper-medium-mlx-8bit",
+          "revision": "a6c1faae87aac3407e2bd14aeed9b9205d9fbef5",
+          "sizeBytes": 864552517,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 341
+            },
+            {
+              "path": "weights.npz",
+              "size": 864552176
             }
           ]
         }
@@ -578,6 +610,22 @@
               "size": 196537352
             }
           ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/whisper-small-mlx-8bit",
+          "revision": "91411a8d7af2228da0b1a8293ab1572750be25a3",
+          "sizeBytes": 295628123,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 339
+            },
+            {
+              "path": "weights.npz",
+              "size": 295627784
+            }
+          ]
         }
       ]
     },
@@ -723,6 +771,22 @@
               "size": 80473740
             }
           ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/whisper-base-mlx-8bit",
+          "revision": "1b3a702bfd12959fe696b339c4adb0f887575059",
+          "sizeBytes": 102494171,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 335
+            },
+            {
+              "path": "weights.npz",
+              "size": 102493836
+            }
+          ]
         }
       ]
     },
@@ -866,6 +930,22 @@
             {
               "path": "weights.npz",
               "size": 50716332
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/whisper-tiny-mlx-8bit",
+          "revision": "732a14da2406b0e712730c194a54e701a2e18e6a",
+          "sizeBytes": 58974203,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 335
+            },
+            {
+              "path": "weights.npz",
+              "size": 58973868
             }
           ]
         }
@@ -1646,6 +1726,94 @@
           ]
         },
         {
+          "quant": "5-bit",
+          "repository": "mlx-community/Qwen3-ASR-0.6B-5bit",
+          "revision": "782e765bd462bbe565586d6e55588a3bf0e3750a",
+          "sizeBytes": 787276896,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7187
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 782735089
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 71814
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "6-bit",
+          "repository": "mlx-community/Qwen3-ASR-0.6B-6bit",
+          "revision": "468b9b6d692d3397d5d17b84a1166876a00c9bfa",
+          "sizeBytes": 861775040,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7187
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 857233233
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 71814
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
           "quant": "8-bit",
           "repository": "mlx-community/Qwen3-ASR-0.6B-8bit",
           "revision": "89e96d92ba34aca20b3e29fb10cc284097d1219f",
@@ -1821,10 +1989,10 @@
           ]
         },
         {
-          "quant": "8-bit",
-          "repository": "mlx-community/Qwen3-ASR-1.7B-8bit",
-          "revision": "a8379a2e2f9e313c9292cdf1af4055ab56d50d55",
-          "sizeBytes": 2467856503,
+          "quant": "5-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-5bit",
+          "revision": "af6ce82200cac21fecc1b8f9e4e5184bde2e1fab",
+          "sizeBytes": 1822687089,
           "files": [
             {
               "path": "chat_template.json",
@@ -1844,7 +2012,7 @@
             },
             {
               "path": "model.safetensors",
-              "size": 2463307541
+              "size": 1818138127
             },
             {
               "path": "model.safetensors.index.json",
@@ -1909,10 +2077,10 @@
           ]
         },
         {
-          "quant": "5-bit",
-          "repository": "mlx-community/Qwen3-ASR-1.7B-5bit",
-          "revision": "af6ce82200cac21fecc1b8f9e4e5184bde2e1fab",
-          "sizeBytes": 1822687089,
+          "quant": "8-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-8bit",
+          "revision": "a8379a2e2f9e313c9292cdf1af4055ab56d50d55",
+          "sizeBytes": 2467856503,
           "files": [
             {
               "path": "chat_template.json",
@@ -1932,7 +2100,7 @@
             },
             {
               "path": "model.safetensors",
-              "size": 1818138127
+              "size": 2463307541
             },
             {
               "path": "model.safetensors.index.json",
@@ -2428,7 +2596,7 @@
       "languageDetection": true,
       "quants": [
         {
-          "quant": "FP16",
+          "quant": "FP32",
           "repository": "mlx-community/SenseVoiceSmall",
           "revision": "8ddd966bd96243cff196422f81f0c5d955814792",
           "sizeBytes": 936489185,
