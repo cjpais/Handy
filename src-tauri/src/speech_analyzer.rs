@@ -4,9 +4,15 @@
 
 use serde::Deserialize;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 pub const MODEL_ID: &str = "apple-speechanalyzer";
+
+/// How long startup waits for macOS to list its languages, which normally takes
+/// well under a second.
+pub const LOCALES_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ffi {
@@ -182,12 +188,34 @@ mod ffi {
     pub unsafe fn stream_free(_stream: *mut c_void) {}
 }
 
-pub fn is_available() -> bool {
-    ffi::available()
+/// The locales Apple Speech hears: none where it doesn't exist, and an error if
+/// macOS has it but didn't list them within `timeout`.
+pub fn supported_locales(timeout: Duration) -> Result<Vec<String>, String> {
+    answer_within(timeout, || {
+        if !ffi::available() {
+            return Ok(Vec::new());
+        }
+        let locales = ffi::supported_locales()?;
+        if locales.is_empty() {
+            return Err("macOS listed no languages".to_string());
+        }
+        Ok(locales)
+    })
 }
 
-pub fn supported_locales() -> Result<Vec<String>, String> {
-    ffi::supported_locales()
+/// Run `work` on its own thread and give up on it after `timeout`: calls into
+/// macOS have no timeout of their own and can't be interrupted.
+fn answer_within<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (reply, answer) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = reply.send(work());
+    });
+    answer
+        .recv_timeout(timeout)
+        .unwrap_or_else(|_| Err("macOS didn't answer".to_string()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,5 +352,23 @@ impl SpeechAnalyzerEngine {
             handle,
             finished: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unanswered_call_is_given_up_on() {
+        assert_eq!(answer_within(Duration::from_secs(60), || Ok(1)), Ok(1));
+
+        let (release, blocked) = mpsc::channel::<()>();
+        let answer = answer_within(Duration::from_millis(10), move || {
+            let _ = blocked.recv();
+            Ok(())
+        });
+        assert!(answer.is_err());
+        drop(release);
     }
 }
