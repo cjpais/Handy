@@ -28,7 +28,11 @@ mod ffi {
     extern "C" {
         fn is_speech_analyzer_available() -> c_int;
         fn speech_analyzer_supported_locales() -> *mut SpeechAnalyzerResponse;
-        fn speech_analyzer_prepare(locale_id: *const c_char) -> *mut SpeechAnalyzerResponse;
+        fn speech_analyzer_prepare(
+            locale_id: *const c_char,
+            on_progress: extern "C" fn(*mut c_void, f64),
+            context: *mut c_void,
+        ) -> *mut SpeechAnalyzerResponse;
         fn speech_analyzer_transcribe(
             samples: *const c_float,
             sample_count: c_int,
@@ -93,10 +97,17 @@ mod ffi {
     }
 
     /// On success the response text is an optional diagnostic notice from the
-    /// bridge (empty when there is nothing to report).
-    pub fn prepare(locale: &str) -> Result<String, String> {
+    /// bridge (empty when there is nothing to report). `on_progress` gets how
+    /// much of a download is done (0-1).
+    pub fn prepare(locale: &str, mut on_progress: &mut dyn FnMut(f64)) -> Result<String, String> {
+        extern "C" fn report(context: *mut c_void, fraction: f64) {
+            // Only called while `prepare` waits below, on its thread.
+            let on_progress = unsafe { &mut *context.cast::<&mut dyn FnMut(f64)>() };
+            on_progress(fraction);
+        }
         let locale_cstr = CString::new(locale).map_err(|e| e.to_string())?;
-        let ptr = unsafe { speech_analyzer_prepare(locale_cstr.as_ptr()) };
+        let context = std::ptr::from_mut(&mut on_progress).cast();
+        let ptr = unsafe { speech_analyzer_prepare(locale_cstr.as_ptr(), report, context) };
         consume_response(ptr)
     }
 
@@ -157,7 +168,7 @@ mod ffi {
         Err("SpeechAnalyzer is only available on Apple Silicon macOS".to_string())
     }
 
-    pub fn prepare(_locale: &str) -> Result<String, String> {
+    pub fn prepare(_locale: &str, _on_progress: &mut dyn FnMut(f64)) -> Result<String, String> {
         Err("SpeechAnalyzer is only available on Apple Silicon macOS".to_string())
     }
 
@@ -265,8 +276,8 @@ impl Drop for SpeechAnalyzerStream {
 /// returns — currently the analyzer preferring a different sample rate or
 /// channel count than Handy's 16 kHz mono feed, which the per-chunk conversion
 /// on the Swift side isn't built for and should never happen in practice.
-fn prepare_with_notice(locale: &str) -> Result<(), String> {
-    let notice = ffi::prepare(locale)?;
+fn prepare_with_notice(locale: &str, on_progress: &mut dyn FnMut(f64)) -> Result<(), String> {
+    let notice = ffi::prepare(locale, on_progress)?;
     if !notice.is_empty() {
         log::warn!("SpeechAnalyzer: {notice}");
     }
@@ -283,15 +294,16 @@ pub struct SpeechAnalyzerEngine {
 impl SpeechAnalyzerEngine {
     /// Verify availability and trigger the OS-managed asset download for the
     /// locale (blocking; the model card shows its loading state meanwhile) so
-    /// the first transcription doesn't stall on it.
-    pub fn load(locale: &str) -> Result<Self, String> {
+    /// the first transcription doesn't stall on it. `on_progress` gets how much
+    /// of the download is done (0-1).
+    pub fn load(locale: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Self, String> {
         if !ffi::available() {
             return Err(
                 "Apple speech recognition requires a compatible Apple Silicon Mac running macOS 26 or newer."
                     .to_string(),
             );
         }
-        prepare_with_notice(locale)?;
+        prepare_with_notice(locale, on_progress)?;
         Ok(Self {
             locale: Mutex::new(locale.to_string()),
         })
@@ -310,7 +322,7 @@ impl SpeechAnalyzerEngine {
         // AssetInventory may retire an unused asset between runs, and the user
         // may have changed languages since load. Rechecking is cheap when the
         // asset is installed and re-downloads it when the OS evicted it.
-        prepare_with_notice(locale)?;
+        prepare_with_notice(locale, &mut |_| {})?;
         *self
             .locale
             .lock()

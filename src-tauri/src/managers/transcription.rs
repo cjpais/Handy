@@ -721,9 +721,13 @@ impl TranscriptionManager {
             Plan::Detect { languages, .. } => languages[0].as_str(),
             Plan::Native => "en",
         };
-        let info = self
-            .engine
-            .load_apple_speech(language, model.supported_languages.clone())?;
+        let info = self.engine.load_apple_speech(
+            language,
+            model.supported_languages.clone(),
+            &mut |done| {
+                let _ = self.app_handle.emit("system-model-progress", done);
+            },
+        )?;
         info!("Loaded Apple Speech for language '{}'", language);
         Ok(info)
     }

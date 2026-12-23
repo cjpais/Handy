@@ -275,11 +275,13 @@ private final class StreamingSession: @unchecked Sendable {
 private let stuckAfter: TimeInterval = 60
 
 /// Run an async operation on the calling (FFI) thread, giving up on it after
-/// `limit`. Time only counts while `download`, if there is one, isn't moving.
+/// `limit`. Time only counts while `download`, if there is one, isn't moving;
+/// `onProgress` gets its fraction when it does.
 /// The operation can't be stopped, so it's left behind and its result dropped.
 private func runBlocking(
     limit: TimeInterval = stuckAfter,
     download: DownloadProgress? = nil,
+    onProgress: (Double) -> Void = { _ in },
     _ operation: @escaping @Sendable () async throws -> String
 ) -> ResponsePointer {
     let responsePtr = makeResponse()
@@ -301,6 +303,7 @@ private func runBlocking(
         if let download, download.fraction != fraction {
             fraction = download.fraction
             deadline = .now() + limit
+            onProgress(fraction)
         } else if .now() >= deadline {
             responsePtr.pointee.error_message = duplicateCString(
                 "macOS made no progress for \(Int(limit)) seconds.")
@@ -568,7 +571,9 @@ public func speechAnalyzerSupportedLocales() -> UnsafeMutablePointer<SpeechAnaly
 
 @_cdecl("speech_analyzer_prepare")
 public func speechAnalyzerPrepare(
-    _ localeId: UnsafePointer<CChar>
+    _ localeId: UnsafePointer<CChar>,
+    _ onProgress: SpeechAnalyzerProgress,
+    _ context: UnsafeMutableRawPointer?
 ) -> UnsafeMutablePointer<SpeechAnalyzerResponse> {
     let swiftLocaleId = String(cString: localeId)
     guard #available(macOS 26.0, *) else {
@@ -584,7 +589,7 @@ public func speechAnalyzerPrepare(
         return responsePtr
     }
     let download = DownloadProgress()
-    return runBlocking(download: download) {
+    return runBlocking(download: download, onProgress: { onProgress(context, $0) }) {
         let locale = try await resolveLocale(swiftLocaleId)
         let transcriber = SpeechTranscriber(
             locale: locale,

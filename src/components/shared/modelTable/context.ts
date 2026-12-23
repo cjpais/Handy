@@ -19,7 +19,7 @@ export interface TableModel {
   sizeMb: number;
   quant: string | null;
   kind: ModelKind;
-  /** Its catalog entry, which grades it; none for system, custom and legacy. */
+  /** Its catalog entry, which grades it; none for custom and legacy. */
   model?: CatalogModel;
 }
 

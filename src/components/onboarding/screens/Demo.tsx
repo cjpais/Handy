@@ -362,8 +362,8 @@ interface DemoProps {
   os: OSType;
   /** The model is ready, so Try it can start. */
   ready: boolean;
-  /** Its download stopped: the button retries it. */
-  downloadFailed: boolean;
+  /** What failed, for the button to retry. */
+  retry: "download" | "prepare" | null;
   /** The download's status, beside the button it's holding back. */
   download: React.ReactNode;
   onRetry: () => void;
@@ -376,7 +376,7 @@ export const Demo: React.FC<DemoProps> = ({
   progress,
   os,
   ready,
-  downloadFailed,
+  retry,
   download,
   onRetry,
   onBack,
@@ -509,9 +509,13 @@ export const Demo: React.FC<DemoProps> = ({
       onBack={onBack}
       hint={download}
       primary={
-        downloadFailed ? (
+        retry ? (
           <Button variant="primary" size="lg" onClick={onRetry}>
-            {t("onboarding.download.retryDownload")}
+            {t(
+              retry === "download"
+                ? "onboarding.download.retryDownload"
+                : "onboarding.migration.retry",
+            )}
           </Button>
         ) : (
           <Button

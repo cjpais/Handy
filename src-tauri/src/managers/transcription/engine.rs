@@ -54,15 +54,18 @@ impl Engine {
     }
 
     /// Load Apple Speech, replacing the current model. Blocks while macOS
-    /// downloads the files for `language`, if it doesn't have them yet.
+    /// downloads the files for `language`, if it doesn't have them yet;
+    /// `on_progress` gets how much of that is done (0-1).
     pub(super) fn load_apple_speech(
         &self,
         language: &str,
         languages: Vec<String>,
+        on_progress: &mut dyn FnMut(f64),
     ) -> Result<LoadedInfo, EngineError> {
         self.transcribe_cpp.unload().wait();
         let unloads = self.unload_apple();
-        let engine = SpeechAnalyzerEngine::load(language).map_err(EngineError::Failed)?;
+        let engine =
+            SpeechAnalyzerEngine::load(language, on_progress).map_err(EngineError::Failed)?;
         let info = apple_speech_info(languages);
         let mut apple = self.apple();
         if apple.unloads == unloads {

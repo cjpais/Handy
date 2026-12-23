@@ -24,7 +24,9 @@ public func speechAnalyzerSupportedLocales() -> UnsafeMutablePointer<SpeechAnaly
 
 @_cdecl("speech_analyzer_prepare")
 public func speechAnalyzerPrepare(
-    _ localeId: UnsafePointer<CChar>
+    _ localeId: UnsafePointer<CChar>,
+    _ onProgress: SpeechAnalyzerProgress,
+    _ context: UnsafeMutableRawPointer?
 ) -> UnsafeMutablePointer<SpeechAnalyzerResponse> {
     return failureResponse(
         "SpeechAnalyzer is not available in this build (SDK requirement not met).")
