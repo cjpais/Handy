@@ -545,17 +545,18 @@ public func speechAnalyzerPrepare(
         try await ensureAssets(for: transcriber, locale: locale)
 
         // Success text doubles as a diagnostic notice for the Rust side to
-        // log. Handy always feeds 16 kHz mono Float32; if the analyzer ever
-        // prefers a different format, the transcribe/stream paths convert
-        // per-chunk with independent converters, which is only safe while
-        // this never actually engages — so leave a trace when it does.
+        // log. Handy always feeds 16 kHz mono Float32, and the transcribe/stream
+        // paths convert each chunk with its own converter. That is safe for the
+        // Int16 samples the analyzer prefers, but resampling or mixing channels
+        // could break the audio where chunks meet — so leave a trace if it's needed.
         guard
             let inputFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1,
                 interleaved: false),
             let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
                 compatibleWith: [transcriber], considering: inputFormat),
-            analyzerFormat != inputFormat
+            analyzerFormat.sampleRate != inputFormat.sampleRate
+                || analyzerFormat.channelCount != inputFormat.channelCount
         else {
             return ""
         }

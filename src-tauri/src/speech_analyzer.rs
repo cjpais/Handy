@@ -250,9 +250,9 @@ impl Drop for SpeechAnalyzerStream {
 }
 
 /// Prepare assets for the locale and surface any diagnostic notice the bridge
-/// returns — currently the analyzer preferring a different audio format than
-/// Handy's 16 kHz mono Float32 feed, which engages per-chunk conversion on the
-/// Swift side and should never happen in practice.
+/// returns — currently the analyzer preferring a different sample rate or
+/// channel count than Handy's 16 kHz mono feed, which the per-chunk conversion
+/// on the Swift side isn't built for and should never happen in practice.
 fn prepare_with_notice(locale: &str) -> Result<(), String> {
     let notice = ffi::prepare(locale)?;
     if !notice.is_empty() {
