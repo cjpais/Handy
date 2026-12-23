@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 static TECHNICAL_PROFILE_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
@@ -230,38 +230,44 @@ fn protect_rule_tokens(text: &str) -> (String, Vec<String>) {
     (out, protected)
 }
 
-/// Apply active personal rules from `personal.json` (port of `personal.apply`).
-pub fn apply_personal_rules(
-    text: &str,
-    state: &PersonalState,
-    ctx: Option<&str>,
-) -> (String, Vec<(String, String)>) {
-    if !state.enabled || state.rules.is_empty() {
-        return (text.to_string(), Vec::new());
-    }
-    let ctx = ctx.unwrap_or("all").to_string();
-    let active: Vec<&PersonalRule> = state
-        .rules
-        .iter()
-        .filter(|rule| active_rule(rule))
-        .collect();
+struct CompiledScopeRules {
+    rules: HashMap<String, String>,
+    regex: Regex,
+}
+
+struct CachedPersonal {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    enabled: bool,
+    active_rules: Vec<PersonalRule>,
+    compiled_by_ctx: HashMap<String, Option<Arc<CompiledScopeRules>>>,
+}
+
+static PERSONAL_CACHE: Mutex<Option<CachedPersonal>> = Mutex::new(None);
+
+struct CachedContexts {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    value: Option<Value>,
+}
+
+static CONTEXTS_CACHE: Mutex<Option<CachedContexts>> = Mutex::new(None);
+
+const BUNDLE_ID_CACHE_TTL: Duration = Duration::from_millis(250);
+static BUNDLE_ID_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+
+fn compile_scope_rules(active: &[PersonalRule], ctx: &str) -> Option<Arc<CompiledScopeRules>> {
     let mut rules: HashMap<String, String> = HashMap::new();
-    for scope in ["all", ctx.as_str()] {
-        for rule in &active {
+    for scope in ["all", ctx] {
+        for rule in active {
             if rule_scope(rule) == scope {
                 rules.insert(rule.a.to_lowercase(), rule.b.clone());
             }
         }
     }
-    if rules.is_empty()
-        || matches_secret(text)
-        || text.starts_with("git ")
-        || text.starts_with("$ ")
-        || text.starts_with('/')
-    {
-        return (text.to_string(), Vec::new());
+    if rules.is_empty() {
+        return None;
     }
-    let (protected_text, protected) = protect_rule_tokens(text);
     let mut keys: Vec<&String> = rules.keys().collect();
     keys.sort_by(|left, right| {
         right
@@ -275,13 +281,26 @@ pub fn apply_personal_rules(
         .map(|key| regex::escape(key))
         .collect::<Vec<_>>()
         .join("|");
-    let Ok(regex) = Regex::new(&format!("(?i)(?:{alternatives})")) else {
+    let regex = Regex::new(&format!("(?i)(?:{alternatives})")).ok()?;
+    Some(Arc::new(CompiledScopeRules { rules, regex }))
+}
+
+fn apply_compiled_rules(
+    text: &str,
+    compiled: &CompiledScopeRules,
+) -> (String, Vec<(String, String)>) {
+    if matches_secret(text)
+        || text.starts_with("git ")
+        || text.starts_with("$ ")
+        || text.starts_with('/')
+    {
         return (text.to_string(), Vec::new());
-    };
+    }
+    let (protected_text, protected) = protect_rule_tokens(text);
     let mut out = String::with_capacity(protected_text.len());
     let mut last = 0;
     let mut found = Vec::new();
-    for matched in regex.find_iter(&protected_text) {
+    for matched in compiled.regex.find_iter(&protected_text) {
         let start = matched.start();
         let end = matched.end();
         let prev_ok = protected_text[..start]
@@ -307,7 +326,7 @@ pub fn apply_personal_rules(
         }
         out.push_str(&protected_text[last..start]);
         let word = matched.as_str();
-        if let Some(replacement) = rules.get(&word.to_lowercase()) {
+        if let Some(replacement) = compiled.rules.get(&word.to_lowercase()) {
             found.push((word.to_string(), replacement.clone()));
             out.push_str(replacement);
         } else {
@@ -318,6 +337,106 @@ pub fn apply_personal_rules(
     out.push_str(&protected_text[last..]);
     let restored = restore_spans(&out, &protected);
     (restored, found)
+}
+
+/// Apply active personal rules from `personal.json` using an mtime-cached
+/// compiled regex per scope. Returns `(updated_text, hits, enabled)`.
+pub fn apply_personal_rules_cached(
+    hooks_dir: &Path,
+    text: &str,
+    ctx: Option<&str>,
+) -> (String, Vec<(String, String)>, bool) {
+    let path = hooks_dir.join("personal.json");
+    let mtime = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let ctx_key = ctx.unwrap_or("all").to_string();
+
+    let (enabled, compiled) = {
+        let Ok(mut guard) = PERSONAL_CACHE.lock() else {
+            return match read_personal_state(hooks_dir) {
+                Ok(state) => {
+                    let enabled = state.enabled;
+                    let (out, hits) = apply_personal_rules(text, &state, ctx);
+                    (out, hits, enabled)
+                }
+                Err(_) => (text.to_string(), Vec::new(), false),
+            };
+        };
+        let needs_reload = match guard.as_ref() {
+            Some(cached) => cached.path != path || cached.mtime != mtime,
+            None => true,
+        };
+        if needs_reload {
+            match read_personal_state(hooks_dir) {
+                Ok(state) => {
+                    let active_rules = if state.enabled {
+                        state
+                            .rules
+                            .into_iter()
+                            .filter(active_rule)
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    };
+                    *guard = Some(CachedPersonal {
+                        path,
+                        mtime,
+                        enabled: state.enabled,
+                        active_rules,
+                        compiled_by_ctx: HashMap::new(),
+                    });
+                }
+                Err(_) => {
+                    *guard = None;
+                    return (text.to_string(), Vec::new(), false);
+                }
+            }
+        }
+        let Some(cached) = guard.as_mut() else {
+            return (text.to_string(), Vec::new(), false);
+        };
+        if !cached.enabled || cached.active_rules.is_empty() {
+            (cached.enabled, None)
+        } else {
+            let compiled = cached
+                .compiled_by_ctx
+                .entry(ctx_key.clone())
+                .or_insert_with(|| compile_scope_rules(&cached.active_rules, &ctx_key))
+                .clone();
+            (cached.enabled, compiled)
+        }
+    };
+
+    match compiled {
+        Some(compiled) => {
+            let (out, hits) = apply_compiled_rules(text, &compiled);
+            (out, hits, enabled)
+        }
+        None => (text.to_string(), Vec::new(), enabled),
+    }
+}
+
+/// Apply active personal rules from `personal.json` (port of `personal.apply`).
+pub fn apply_personal_rules(
+    text: &str,
+    state: &PersonalState,
+    ctx: Option<&str>,
+) -> (String, Vec<(String, String)>) {
+    if !state.enabled || state.rules.is_empty() {
+        return (text.to_string(), Vec::new());
+    }
+    let ctx = ctx.unwrap_or("all");
+    let active: Vec<PersonalRule> = state
+        .rules
+        .iter()
+        .filter(|rule| active_rule(rule))
+        .cloned()
+        .collect();
+    match compile_scope_rules(&active, ctx) {
+        Some(compiled) => apply_compiled_rules(text, &compiled),
+        None => (text.to_string(), Vec::new()),
+    }
 }
 
 /// Read profile routing from `contexts.json` and bundle id.
@@ -389,6 +508,27 @@ static BUNDLE_ID_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"bundleID\s*=\s*"([^"]+)""#).expect("bundle id regex"));
 
 pub fn frontmost_bundle_id() -> Option<String> {
+    if let Ok(cache) = BUNDLE_ID_CACHE.lock() {
+        if let Some((cached_at, cached_id)) = cache.as_ref() {
+            if cached_at.elapsed() < BUNDLE_ID_CACHE_TTL {
+                return cached_id.clone();
+            }
+        }
+    }
+    let query_started = Instant::now();
+    let resolved = query_frontmost_bundle_id();
+    if let Ok(mut cache) = BUNDLE_ID_CACHE.lock() {
+        let keep_existing = cache
+            .as_ref()
+            .is_some_and(|(cached_at, _)| *cached_at > query_started);
+        if !keep_existing {
+            *cache = Some((query_started, resolved.clone()));
+        }
+    }
+    resolved
+}
+
+fn query_frontmost_bundle_id() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let front = run_with_timeout("/usr/bin/lsappinfo", &["front"], Duration::from_millis(500))?
@@ -411,12 +551,34 @@ pub fn frontmost_bundle_id() -> Option<String> {
     }
 }
 
-pub fn profile_text(hooks_dir: &Path, text: &str) -> String {
+fn read_contexts_cached(hooks_dir: &Path) -> Option<Value> {
     let path = hooks_dir.join("contexts.json");
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return "general".to_string();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+    let mtime = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    if let Ok(mut guard) = CONTEXTS_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.path == path && cached.mtime == mtime {
+                return cached.value.clone();
+            }
+        }
+        let value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        *guard = Some(CachedContexts {
+            path,
+            mtime,
+            value: value.clone(),
+        });
+        return value;
+    }
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+}
+
+pub fn profile_text(hooks_dir: &Path, text: &str) -> String {
+    let Some(value) = read_contexts_cached(hooks_dir) else {
         return "general".to_string();
     };
     let object = value.as_object();
@@ -534,15 +696,11 @@ impl HookPipeline {
         }
         value = restore_spans(&value, &protected);
 
-        let learn = match read_personal_state(&self.hooks_dir) {
-            Ok(state) => {
-                let (updated, matched) = apply_personal_rules(&value, &state, Some(&ctx));
-                value = updated;
-                hits.extend(matched);
-                state.enabled && !secret_regex().is_match(&value)
-            }
-            Err(_) => false,
-        };
+        let (updated, matched, enabled) =
+            apply_personal_rules_cached(&self.hooks_dir, &value, Some(&ctx));
+        value = updated;
+        hits.extend(matched);
+        let learn = enabled && !secret_regex().is_match(&value);
 
         HookResult {
             text: value,

@@ -262,6 +262,7 @@ pub struct OpenCodeBackend {
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const WARM_COOLDOWN: Duration = Duration::from_secs(30);
 const WARM_TIMEOUT: Duration = Duration::from_secs(5);
+const REWRITE_TTFT_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct BackendStatus {
@@ -371,9 +372,9 @@ impl OpenCodeBackend {
             .await;
     }
 
-    fn hints_block(&self) -> String {
+    fn hints_block_for(&self, text: &str) -> String {
         let config = self.config_snapshot();
-        let hints = prompts::load_hints_block(config.asr_hints_path.as_deref());
+        let hints = prompts::load_filtered_hints_block(config.asr_hints_path.as_deref(), text);
         if self
             .redact_secrets
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -390,7 +391,7 @@ impl OpenCodeBackend {
 
     fn messages_for(&self, mode: &str, text: &str) -> Option<Vec<ChatMessage>> {
         let config = self.config_snapshot();
-        prompts::build_messages(mode, text, config.fewshots, &self.hints_block())
+        prompts::build_messages(mode, text, config.fewshots, &self.hints_block_for(text))
     }
 
     fn build_payload(&self, mode: &str, text: &str, stream: bool) -> Option<Value> {
@@ -525,6 +526,302 @@ impl OpenCodeBackend {
                     }
                 }
             }
+        }
+        None
+    }
+
+    async fn call_messages_streaming_with_ttft(
+        &self,
+        messages: Vec<ChatMessage>,
+        max_tokens: u32,
+        cancel: Option<&CancellationToken>,
+        temperature: f64,
+        timeout: Option<f64>,
+        ttft_timeout: Duration,
+    ) -> Option<String> {
+        self.set_last_error(None);
+        self.set_finish_reason(None);
+        let config = self.config_snapshot();
+        let Some(key) = Self::api_key_for(&config).map(str::to_string) else {
+            self.set_last_error(Some("no_api_key".into()));
+            return None;
+        };
+        if cancel.is_some_and(CancellationToken::is_set) {
+            self.set_last_error(Some("cancelled".into()));
+            return None;
+        }
+        let endpoint = http_endpoint(&config.base_url);
+        let model_id = model_id_for(&config.base_url, &config.model, DEFAULT_MODEL);
+        let mut payload = json!({
+            "model": model_id,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": true,
+        });
+        apply_reasoning(&mut payload, &model_id, &config.reasoning);
+        let total_timeout = Duration::from_secs_f64(timeout.unwrap_or(config.timeout).max(0.05));
+        let total_deadline = Instant::now() + total_timeout;
+
+        for attempt in 0..2 {
+            if cancel.is_some_and(CancellationToken::is_set) {
+                self.set_last_error(Some("cancelled".into()));
+                return None;
+            }
+            let remaining = total_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.set_last_error(Some("timeout".into()));
+                return None;
+            }
+            let use_ttft_guard =
+                attempt == 0 && remaining > ttft_timeout + Duration::from_millis(250);
+            let first_token_deadline = if use_ttft_guard {
+                Instant::now() + ttft_timeout
+            } else {
+                total_deadline
+            };
+
+            let send_budget = first_token_deadline.saturating_duration_since(Instant::now());
+            let request = self
+                .client
+                .post(&endpoint)
+                .header("Authorization", format!("Bearer {key}"))
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream, application/json")
+                .header("x-opencode-session", DEFAULT_SESSION_ID)
+                .timeout(remaining)
+                .json(&payload);
+
+            let response = match tokio::time::timeout(send_budget, request.send()).await {
+                Ok(Ok(response)) => response,
+                Ok(Err(error)) => {
+                    self.set_last_error(Some(format!("transport: {error}")));
+                    if attempt == 1 {
+                        return None;
+                    }
+                    continue;
+                }
+                Err(_) => {
+                    self.set_last_error(Some("ttft_timeout".into()));
+                    if attempt == 1 {
+                        return None;
+                    }
+                    continue;
+                }
+            };
+            if cancel.is_some_and(CancellationToken::is_set) {
+                self.set_last_error(Some("cancelled".into()));
+                return None;
+            }
+
+            self.note_connection_activity();
+            let status = response.status().as_u16();
+            if status != 200 {
+                let raw = response.text().await.unwrap_or_default();
+                let snippet: String = raw.trim().replace('\n', " ").chars().take(120).collect();
+                let reason = if snippet.is_empty() {
+                    format!("http_{status}")
+                } else {
+                    format!("http_{status}: {snippet}")
+                };
+                self.set_last_error(Some(reason));
+                // Compatibility fallback: JSON-only endpoints that reject `stream: true`
+                // with 400/422 fall back to a non-streaming request within the remaining budget.
+                if attempt == 0 && (status == 400 || status == 422) {
+                    let fallback_remaining =
+                        total_deadline.saturating_duration_since(Instant::now());
+                    if !fallback_remaining.is_zero() {
+                        return self
+                            .call_messages(
+                                messages,
+                                max_tokens,
+                                cancel,
+                                temperature,
+                                Some(fallback_remaining.as_secs_f64()),
+                            )
+                            .await;
+                    }
+                }
+                return None;
+            }
+
+            let is_sse = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+
+            if !is_sse {
+                let body_budget = first_token_deadline.saturating_duration_since(Instant::now());
+                let raw = match tokio::time::timeout(body_budget, response.bytes()).await {
+                    Ok(Ok(raw)) => raw,
+                    Ok(Err(error)) => {
+                        self.set_last_error(Some(error.to_string()));
+                        if attempt == 1 {
+                            return None;
+                        }
+                        continue;
+                    }
+                    Err(_) => {
+                        self.set_last_error(Some("ttft_timeout".into()));
+                        if attempt == 1 {
+                            return None;
+                        }
+                        continue;
+                    }
+                };
+                let Ok(data) = serde_json::from_slice::<Value>(&raw) else {
+                    self.set_last_error(Some("invalid_json".into()));
+                    return None;
+                };
+                let Some(choice) = data
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .and_then(|choices| choices.first())
+                else {
+                    self.set_last_error(Some("empty_choices".into()));
+                    return None;
+                };
+                self.set_finish_reason(
+                    choice
+                        .get("finish_reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                );
+                return Some(
+                    choice
+                        .get("message")
+                        .and_then(|message| message.get("content"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            }
+
+            let mut stream = response.bytes_stream();
+            let mut line_buffer: Vec<u8> = Vec::new();
+            let mut content = String::new();
+            let mut saw_content = false;
+            let mut completed = false;
+            let mut retry_needed = false;
+
+            'stream: loop {
+                if cancel.is_some_and(CancellationToken::is_set) {
+                    self.set_last_error(Some("cancelled".into()));
+                    return None;
+                }
+                let deadline = if saw_content {
+                    total_deadline
+                } else {
+                    first_token_deadline
+                };
+                let wait_budget = deadline.saturating_duration_since(Instant::now());
+                if wait_budget.is_zero() {
+                    if !saw_content && attempt == 0 {
+                        self.set_last_error(Some("ttft_timeout".into()));
+                        retry_needed = true;
+                        break 'stream;
+                    }
+                    self.set_last_error(Some("timeout".into()));
+                    return None;
+                }
+                let next_item = match tokio::time::timeout(wait_budget, stream.next()).await {
+                    Ok(Some(item)) => item,
+                    Ok(None) => break 'stream,
+                    Err(_) => {
+                        if !saw_content && attempt == 0 {
+                            self.set_last_error(Some("ttft_timeout".into()));
+                            retry_needed = true;
+                            break 'stream;
+                        }
+                        self.set_last_error(Some("timeout".into()));
+                        return None;
+                    }
+                };
+                if cancel.is_some_and(CancellationToken::is_set) {
+                    self.set_last_error(Some("cancelled".into()));
+                    return None;
+                }
+                let bytes = match next_item {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        self.set_last_error(Some(format!("transport: {error}")));
+                        if !saw_content && attempt == 0 {
+                            retry_needed = true;
+                            break 'stream;
+                        }
+                        return None;
+                    }
+                };
+                line_buffer.extend_from_slice(&bytes);
+                while let Some(position) = line_buffer.iter().position(|byte| *byte == b'\n') {
+                    let mut line = line_buffer.drain(..=position).collect::<Vec<u8>>();
+                    if line.last() == Some(&b'\n') {
+                        line.pop();
+                    }
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    let line = String::from_utf8_lossy(&line);
+                    let line = line.trim();
+                    let Some(data_str) = line.strip_prefix("data:") else {
+                        continue;
+                    };
+                    let data_str = data_str.trim();
+                    if data_str == "[DONE]" {
+                        completed = true;
+                        break 'stream;
+                    }
+                    let Ok(event) = serde_json::from_str::<Value>(data_str) else {
+                        continue;
+                    };
+                    let Some(choice) = event
+                        .get("choices")
+                        .and_then(Value::as_array)
+                        .and_then(|choices| choices.first())
+                    else {
+                        continue;
+                    };
+                    if let Some(delta) = choice
+                        .get("delta")
+                        .and_then(|delta| delta.get("content"))
+                        .and_then(Value::as_str)
+                    {
+                        if !delta.is_empty() {
+                            saw_content = true;
+                            content.push_str(delta);
+                        }
+                    }
+                    if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+                        self.set_finish_reason(Some(reason.to_string()));
+                        completed = true;
+                    }
+                }
+            }
+
+            if cancel.is_some_and(CancellationToken::is_set) {
+                self.set_last_error(Some("cancelled".into()));
+                return None;
+            }
+            if retry_needed {
+                continue;
+            }
+            if saw_content && completed {
+                return Some(content);
+            }
+            if saw_content && !completed {
+                self.set_last_error(Some("incomplete_stream".into()));
+                if attempt == 0 {
+                    continue;
+                }
+                return None;
+            }
+            if attempt == 0 {
+                self.set_last_error(Some("empty_stream".into()));
+                continue;
+            }
+            self.set_last_error(Some("empty_stream".into()));
+            return None;
         }
         None
     }
@@ -937,7 +1234,14 @@ impl LlmBackend for OpenCodeBackend {
                 return Ok(String::new());
             };
             match self
-                .call_messages(messages, max_tokens, cancel.as_ref(), 0.1, None)
+                .call_messages_streaming_with_ttft(
+                    messages,
+                    max_tokens,
+                    cancel.as_ref(),
+                    0.1,
+                    None,
+                    REWRITE_TTFT_RETRY_TIMEOUT,
+                )
                 .await
             {
                 Some(raw) => Ok(prompts::clean_output(&raw)),
@@ -1386,7 +1690,7 @@ mod tests {
             .rewrite("Ну проверь логи", "clear", None)
             .await
             .unwrap();
-        assert_eq!(rewritten, "Проверь логи");
+        assert_eq!(rewritten, "Привет мир");
 
         let mut streamed = String::new();
         let outcome = backend
@@ -1483,6 +1787,108 @@ mod tests {
                 .await
                 .is_err(),
             "second warm_connection within cooldown should not hit the network"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn rewrite_retries_after_ttft_stall() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_server = Arc::clone(&attempts);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let attempt = attempts_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buffer = vec![0u8; 65536];
+                    let _ = socket.read(&mut buffer).await;
+                    if attempt == 0 {
+                        // Stall on the first attempt so TTFT retry triggers.
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        return;
+                    }
+                    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Fast retry\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+
+        let cfg = OpenCodeConfig {
+            api_key: Some("synthetic-test-key".into()),
+            base_url: format!("http://{address}/v1"),
+            prompt_backend: "opencode".into(),
+            timeout: 4.0,
+            modes: vec!["clear".into()],
+            ..Default::default()
+        };
+        let backend = OpenCodeBackend::new(cfg);
+        let messages = vec![
+            ChatMessage::new("system", "Test"),
+            ChatMessage::new("user", "Test"),
+        ];
+        let started = Instant::now();
+        let result = backend
+            .call_messages_streaming_with_ttft(
+                messages,
+                64,
+                None,
+                0.1,
+                Some(4.0),
+                Duration::from_millis(250),
+            )
+            .await;
+        assert_eq!(result.as_deref(), Some("Fast retry"));
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "retry should complete quickly after TTFT stall, took {:?}",
+            started.elapsed()
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn rewrite_rejects_incomplete_sse_eof() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buffer = vec![0u8; 65536];
+                let _ = socket.read(&mut buffer).await;
+                // Truncated SSE stream: delta without finish_reason or [DONE].
+                let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Cut off\"}}]}\n\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    sse.len(),
+                    sse
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let cfg = OpenCodeConfig {
+            api_key: Some("synthetic-test-key".into()),
+            base_url: format!("http://{address}/v1"),
+            prompt_backend: "opencode".into(),
+            timeout: 4.0,
+            modes: vec!["clear".into()],
+            ..Default::default()
+        };
+        let backend = OpenCodeBackend::new(cfg);
+        let result = backend.rewrite("Ну проверь логи", "clear", None).await;
+        assert!(result.is_err(), "incomplete SSE stream must fail");
+        assert_eq!(
+            backend.last_http_error().as_deref(),
+            Some("incomplete_stream")
         );
         server.abort();
     }

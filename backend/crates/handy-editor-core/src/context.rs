@@ -1301,7 +1301,10 @@ impl OriginalsStore {
         let mut translations: Vec<_> = entries
             .filter_map(|(key, value)| match key.split_once('\0') {
                 Some((
-                    mode @ ("en_prompt" | "en_prompt:v2" | crate::cache::EN_PROMPT_CACHE_MODE),
+                    mode @ ("en_prompt"
+                    | "en_prompt:v2"
+                    | "en_prompt:v3"
+                    | crate::cache::EN_PROMPT_CACHE_MODE),
                     raw_ru,
                 )) => Some((mode, raw_ru, value)),
                 _ => None,
@@ -1309,8 +1312,9 @@ impl OriginalsStore {
             .collect();
         translations.sort_by_key(|(mode, _, _)| match *mode {
             crate::cache::EN_PROMPT_CACHE_MODE => 0,
-            "en_prompt:v2" => 1,
-            _ => 2,
+            "en_prompt:v3" => 1,
+            "en_prompt:v2" => 2,
+            _ => 3,
         });
         if let Ok(mut map) = self.map.lock() {
             for (_, raw_ru, value) in translations {

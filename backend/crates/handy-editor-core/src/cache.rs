@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub(crate) const EN_PROMPT_CACHE_MODE: &str = "en_prompt:v3";
+pub(crate) const EN_PROMPT_CACHE_MODE: &str = "en_prompt:v4";
 
 pub const EDIT_CACHE_MAX: usize = 256;
 pub const EDIT_CACHE_MAX_LEN: usize = 240;
@@ -613,7 +613,8 @@ mod tests {
                 "en_prompt\u{0}микрофон не слышит шепот": "The microphone cannot hear Whisper.",
                 "en_prompt\u{0}говорю шёпотом": "I speak with Whisper.",
                 "en_prompt:v2\u{0}поправь там ещё комменты по ревью.": "Fix the review comments there as well.\n\nConstraints: Do not edit files, do not touch migrations, do not push.",
-                "en_prompt:v3\u{0}модель whisper": "The Whisper model",
+                "en_prompt:v3\u{0}более корректный перевод текста": "more accurate text transcription",
+                "en_prompt:v4\u{0}модель whisper": "The Whisper model",
                 "clear\u{0}проверить": "Проверь"
             })
             .to_string(),
@@ -624,6 +625,10 @@ mod tests {
         assert_eq!(cache.get("en_prompt", "Говорю шёпотом"), None);
         assert_eq!(
             cache.get("en_prompt", "Поправь там ещё комменты по ревью."),
+            None
+        );
+        assert_eq!(
+            cache.get("en_prompt", "Более корректный перевод текста"),
             None
         );
         assert_eq!(

@@ -19,9 +19,7 @@ use context::{
     ContextService, OriginalsStore, StageStore, WorkspaceTerms,
 };
 use handy_secrets::{SecretStore, EDITOR_BEARER_TOKEN, OPENCODE_API_KEY};
-use hook_pipeline::{
-    apply_personal_rules, frontmost_bundle_id, profile_text, read_personal_state, HookPipeline,
-};
+use hook_pipeline::{frontmost_bundle_id, profile_text, HookPipeline};
 use opencode::{DegradedFallbackBackend, LlmBackend, OpenCodeBackend, OpenCodeConfig};
 use route::{Registration, RouteHandoff, RouteResult};
 use serde::{Deserialize, Serialize};
@@ -859,13 +857,10 @@ impl EditorService {
     }
 
     pub fn apply_personal(&self, text: &str) -> (String, Vec<(String, String)>) {
-        match read_personal_state(&self.paths.hooks_dir) {
-            Ok(state) => {
-                let ctx = profile_text(&self.paths.hooks_dir, text);
-                apply_personal_rules(text, &state, Some(&ctx))
-            }
-            Err(_) => (text.to_string(), Vec::new()),
-        }
+        let ctx = profile_text(&self.paths.hooks_dir, text);
+        let (updated, hits, _enabled) =
+            hook_pipeline::apply_personal_rules_cached(&self.paths.hooks_dir, text, Some(&ctx));
+        (updated, hits)
     }
 
     pub fn resolve_post_process_mode(&self) -> String {

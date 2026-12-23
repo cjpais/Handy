@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -47,9 +47,9 @@ pub const PROMPT_EN: &str = r#"Translate the Russian voice draft into a natural,
 Rules:
 1. Translate every sentence, detail, and nuance in full. Do NOT simplify, dumb down, summarize, shorten, or omit anything.
 2. Do NOT answer the question, do NOT execute the task, and do NOT add requirements, restrictions, or extra sections that were not in the draft.
-3. Remove only filler words, stutters, and exact repetitions. Keep all facts, tone, names, negations, and constraints naturally inline in the translated text.
+3. Remove filler words, stutters, repeated hedging (e.g. 'наверное ... наверное', 'ну', 'короче', 'вот это всё'), and exact repetitions. Keep all facts, tone, names, negations, and constraints naturally inline in the translated text.
 4. Preserve exact file paths, branch names, CLI flags/commands, code identifiers, and tool names verbatim.
-5. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context.
+5. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context. NEVER replace an ordinary, valid Russian word with a different domain term (for example, translate 'перевод' as 'translation', never 'transcription', and 'распознавание' as 'recognition') unless the Russian word is clearly garbled in context.
 6. If [Window context: ...] or [Workspace terms: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
 7. In everyday speech, шёпот or шепот means a whisper and говорить шёпотом means to whisper. Use the proper name Whisper only for an explicit reference to the speech recognition model. For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.
 8. Return ONLY the ready prompt without quotes, prefixes, labels, or explanations."#;
@@ -177,30 +177,47 @@ pub fn fewshots(mode: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-static HINTS_CACHE: Mutex<Option<(Option<SystemTime>, String)>> = Mutex::new(None);
+#[derive(Debug, Clone)]
+struct ParsedAsrHint {
+    formatted: String,
+    variants: Vec<String>,
+}
 
-/// Load the personal ASR hints block from `asr_hints.json`, cached by mtime.
-pub fn load_hints_block(path: Option<&Path>) -> String {
+struct CachedAsrHints {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    entries: Vec<ParsedAsrHint>,
+}
+
+const MAX_FILTERED_HINTS: usize = 12;
+
+static HINTS_CACHE: Mutex<Option<CachedAsrHints>> = Mutex::new(None);
+
+fn load_parsed_hints(path: Option<&Path>) -> Vec<ParsedAsrHint> {
     let Some(path) = path else {
-        return String::new();
+        return Vec::new();
     };
     let mtime = std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
         .ok();
     if let Ok(cache) = HINTS_CACHE.lock() {
-        if let Some((cached_mtime, cached_block)) = cache.as_ref() {
-            if *cached_mtime == mtime && mtime.is_some() {
-                return cached_block.clone();
+        if let Some(cached) = cache.as_ref() {
+            if cached.path == path && cached.mtime == mtime && mtime.is_some() {
+                return cached.entries.clone();
             }
         }
     }
     let Some(modified) = mtime else {
         if let Ok(mut cache) = HINTS_CACHE.lock() {
-            *cache = Some((None, String::new()));
+            *cache = Some(CachedAsrHints {
+                path: path.to_path_buf(),
+                mtime: None,
+                entries: Vec::new(),
+            });
         }
-        return String::new();
+        return Vec::new();
     };
-    let mut parts = Vec::new();
+    let mut entries = Vec::new();
     if let Ok(raw) = std::fs::read_to_string(path) {
         if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&raw) {
             if let Some(Value::Array(items)) = object.get("hints") {
@@ -226,27 +243,176 @@ pub fn load_hints_block(path: Option<&Path>) -> String {
                     if heard.is_empty() || means.is_empty() {
                         continue;
                     }
-                    let mut entry = format!("\"{heard}\" -> \"{means}\"");
+                    let mut formatted = format!("\"{heard}\" -> \"{means}\"");
                     if !when.is_empty() {
-                        entry.push_str(&format!(" ({when})"));
+                        formatted.push_str(&format!(" ({when})"));
                     }
-                    parts.push(entry);
+                    let variants = heard
+                        .split('/')
+                        .map(|part| part.trim().to_lowercase())
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>();
+                    entries.push(ParsedAsrHint {
+                        formatted,
+                        variants,
+                    });
                 }
             }
         }
     }
-    let block = if parts.is_empty() {
+    if let Ok(mut cache) = HINTS_CACHE.lock() {
+        *cache = Some(CachedAsrHints {
+            path: path.to_path_buf(),
+            mtime: Some(modified),
+            entries: entries.clone(),
+        });
+    }
+    entries
+}
+
+fn format_hints_entries(parts: &[&str]) -> String {
+    if parts.is_empty() {
         String::new()
     } else {
         format!(
             "\nPersonal ASR hints (apply only when context fits): {}",
             parts.join("; ")
         )
-    };
-    if let Ok(mut cache) = HINTS_CACHE.lock() {
-        *cache = Some((Some(modified), block.clone()));
     }
-    block
+}
+
+/// Load the full personal ASR hints block from `asr_hints.json`, cached by mtime.
+pub fn load_hints_block(path: Option<&Path>) -> String {
+    let entries = load_parsed_hints(path);
+    let parts: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry.formatted.as_str())
+        .collect();
+    format_hints_entries(&parts)
+}
+
+fn strip_context_headers(input: &str) -> String {
+    input
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.starts_with("[Window context:")
+                && !trimmed.starts_with("[Workspace terms:")
+                && !trimmed.starts_with("[Context:")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tokenize_words(text: &str) -> Vec<String> {
+    text.split(|ch: char| !ch.is_alphanumeric() && ch != '-')
+        .filter(|token| !token.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn bounded_levenshtein(a: &[char], b: &[char], max_dist: usize) -> bool {
+    if a.len().abs_diff(b.len()) > max_dist {
+        return false;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            row_min = row_min.min(curr[j + 1]);
+        }
+        if row_min > max_dist {
+            return false;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()] <= max_dist
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HintMatchKind {
+    None,
+    Fuzzy,
+    Exact,
+}
+
+fn hint_match_kind(
+    hint: &ParsedAsrHint,
+    lower_draft: &str,
+    tokens: &[String],
+    token_chars: &[Vec<char>],
+) -> HintMatchKind {
+    let mut best = HintMatchKind::None;
+    for variant in &hint.variants {
+        if variant.contains(' ') {
+            if lower_draft.contains(variant.as_str()) {
+                return HintMatchKind::Exact;
+            }
+            let phrase_words = tokenize_words(variant);
+            if phrase_words.len() >= 2
+                && phrase_words.iter().all(|pw| {
+                    let pw_chars: Vec<char> = pw.chars().collect();
+                    let pw_len = pw_chars.len();
+                    tokens.iter().zip(token_chars.iter()).any(|(tok, tchars)| {
+                        tok == pw || (pw_len >= 5 && bounded_levenshtein(&pw_chars, tchars, 1))
+                    })
+                })
+            {
+                best = HintMatchKind::Fuzzy;
+            }
+            continue;
+        }
+
+        let vchars: Vec<char> = variant.chars().collect();
+        let vlen = vchars.len();
+        if tokens.iter().any(|tok| tok == variant) {
+            return HintMatchKind::Exact;
+        }
+        if vlen >= 5 {
+            let max_dist = if vlen <= 6 { 1 } else { 2 };
+            if tokens.iter().zip(token_chars.iter()).any(|(tok, tchars)| {
+                tok.contains(variant.as_str()) || bounded_levenshtein(&vchars, tchars, max_dist)
+            }) {
+                best = HintMatchKind::Fuzzy;
+            }
+        }
+    }
+    best
+}
+
+/// Load only the personal ASR hints relevant to `utterance`, preferring exact
+/// matches over fuzzy matches so fuzzy hits cannot crowd out exact ones.
+pub fn load_filtered_hints_block(path: Option<&Path>, utterance: &str) -> String {
+    let entries = load_parsed_hints(path);
+    if entries.is_empty() {
+        return String::new();
+    }
+    let draft = strip_context_headers(utterance);
+    let lower_draft = draft.to_lowercase();
+    if lower_draft.trim().is_empty() {
+        return String::new();
+    }
+    let tokens = tokenize_words(&lower_draft);
+    if tokens.is_empty() {
+        return String::new();
+    }
+    let token_chars: Vec<Vec<char>> = tokens.iter().map(|tok| tok.chars().collect()).collect();
+    let mut exact = Vec::new();
+    let mut fuzzy = Vec::new();
+    for entry in &entries {
+        match hint_match_kind(entry, &lower_draft, &tokens, &token_chars) {
+            HintMatchKind::Exact => exact.push(entry.formatted.as_str()),
+            HintMatchKind::Fuzzy => fuzzy.push(entry.formatted.as_str()),
+            HintMatchKind::None => {}
+        }
+    }
+    exact.extend(fuzzy);
+    exact.truncate(MAX_FILTERED_HINTS);
+    format_hints_entries(&exact)
 }
 
 pub fn system_prompt(mode: &str, hints_block: &str) -> Option<String> {
@@ -450,5 +616,50 @@ mod tests {
         assert!(input.starts_with("Previous English: w6"));
         assert!(input.ends_with("Russian: проверь логи"));
         assert_eq!(format_live_input("привет", None), "Russian: привет");
+    }
+
+    #[test]
+    fn filtered_hints_include_only_relevant_entries_and_ignore_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asr_hints.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "hints": [
+                    {"heard": "пиар / пр / пэров", "means": "PR / PRs", "when": "git"},
+                    {"heard": "деф / дефо", "means": "dev branch", "when": "git"},
+                    {"heard": "лоджитег мастер", "means": "Logitech MX Master", "when": "mouse"},
+                    {"heard": "нано", "means": "Arduino Nano", "when": "hardware"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let utterance = "[Window context: Logitech MX Master]\n[Workspace terms: Nano, PR]\nПроверь просто код и открой пиар в деф";
+        let block = load_filtered_hints_block(Some(&path), utterance);
+        assert!(block.contains("PR / PRs"), "expected PR hint in {block}");
+        assert!(block.contains("dev branch"), "expected dev hint in {block}");
+        assert!(
+            !block.contains("Logitech MX Master"),
+            "window context header should not trigger unrelated hint: {block}"
+        );
+        assert!(
+            !block.contains("Arduino Nano"),
+            "workspace terms header should not trigger unrelated hint: {block}"
+        );
+
+        let unrelated = "Просто надо посмотреть на перевод текста";
+        let empty_block = load_filtered_hints_block(Some(&path), unrelated);
+        assert!(
+            empty_block.is_empty(),
+            "short variant 'пр' and 4-char 'нано' must not match 'просто'/'надо': {empty_block}"
+        );
+    }
+
+    #[test]
+    fn en_prompt_guards_against_over_correcting_valid_russian_words() {
+        assert!(PROMPT_EN.contains("translation"));
+        assert!(PROMPT_EN.contains("never 'transcription'"));
     }
 }
