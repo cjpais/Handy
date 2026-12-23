@@ -46,6 +46,8 @@ interface ModelTableRowProps {
   onDisk?: boolean;
   /** View-transition names for onboarding's animations. */
   vt?: VtName;
+  /** A control beside the name (the MLX quant picker). Clicks must not activate the row. */
+  extra?: React.ReactNode;
 }
 
 /** One model row, shared by onboarding and the Models page. */
@@ -63,6 +65,7 @@ export const ModelTableRow: React.FC<ModelTableRowProps> = ({
   inert = false,
   onDisk = false,
   vt,
+  extra,
 }) => {
   const { t } = useTranslation();
   const { grading, actions, highlighted } = useModelTable();
@@ -182,6 +185,7 @@ export const ModelTableRow: React.FC<ModelTableRowProps> = ({
               {capabilities.map(capability)}
             </span>
           )}
+          {extra}
           {debug && entry.quant && (
             <span className="shrink-0 text-tag font-semibold text-ink-3">
               {entry.quant}

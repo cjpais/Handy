@@ -52,6 +52,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub list_devices: bool,
 
+    /// Download a model by id and exit. Takes any id --list-models prints, or
+    /// a Hugging Face repo id (owner/name, owner/name/file.gguf, or
+    /// owner/name@revision) to add and download. For MLX models this also
+    /// installs the MLX engine when it is missing.
+    #[arg(long, value_name = "MODEL_ID")]
+    pub download_model: Option<String>,
+
     /// List the available models (with ids) and exit. Pass an id to --model.
     /// Honors --json for machine-readable output.
     #[arg(long)]

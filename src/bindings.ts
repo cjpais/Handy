@@ -706,6 +706,14 @@ async getModelInfo(modelId: string) : Promise<Result<ModelInfo | null, string>> 
     else return { status: "error", error: e  as any };
 }
 },
+async resolveHfRepo(repo: string) : Promise<Result<ModelInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_hf_repo", { repo }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async downloadModel(modelId: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("download_model", { modelId }) };
@@ -1308,7 +1316,18 @@ export type LanguageStatus =
  */
 { kind: "auto_unavailable"; language: string; reason: AutoUnavailableReason }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
-export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
+export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean; 
+/**
+ * MLX models: the family this quantization belongs to (`whisper-large-v3-turbo`
+ * etc.) — the Models page groups quants of one family into one row. `None`
+ * for every non-MLX model.
+ */
+mlx_family: string | null; 
+/**
+ * MLX models: this quantization's label (`FP16`, `4-bit`, …). `None` for
+ * every non-MLX model.
+ */
+mlx_quant: string | null }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 /**
  * Where a model comes from and how Handy obtains it — the routing discriminant
@@ -1329,6 +1348,13 @@ sha256: string | null } } |
  * [`ModelInfo::filename`].
  */
 { HuggingFace: { repo_id: string; revision: string } } | 
+/**
+ * A whole Hugging Face Hub repo snapshot (an MLX model: config + weights),
+ * fetched file by file into the shared HF cache. The snapshot directory is
+ * the model path; [`ModelInfo::filename`] is the catalog's snapshot name
+ * for it (the files come from the MLX catalog, not the filename).
+ */
+{ HuggingFaceSnapshot: { repo_id: string; revision: string } } | 
 /**
  * Already present on disk — a user-provided custom model, or one discovered
  * in a shared cache. Nothing to download.

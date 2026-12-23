@@ -36,6 +36,11 @@ pub enum ModelSource {
     /// HF cache (so other tools reuse it). The file within the repo is
     /// [`ModelInfo::filename`].
     HuggingFace { repo_id: String, revision: String },
+    /// A whole Hugging Face Hub repo snapshot (an MLX model: config + weights),
+    /// fetched file by file into the shared HF cache. The snapshot directory is
+    /// the model path; [`ModelInfo::filename`] is the catalog's snapshot name
+    /// for it (the files come from the MLX catalog, not the filename).
+    HuggingFaceSnapshot { repo_id: String, revision: String },
     /// Already present on disk — a user-provided custom model, or one discovered
     /// in a shared cache. Nothing to download.
     Local,
@@ -61,6 +66,13 @@ pub struct ModelInfo {
     pub is_custom: bool,            // Whether this is a user-provided custom model
     pub supports_streaming: bool, // Whether this model supports live streaming preview (transcribe-cpp)
     pub supports_language_detection: bool, // Whether the model can auto-detect language (gates the "Auto" option)
+    /// MLX models: the family this quantization belongs to (`whisper-large-v3-turbo`
+    /// etc.) — the Models page groups quants of one family into one row. `None`
+    /// for every non-MLX model.
+    pub mlx_family: Option<String>,
+    /// MLX models: this quantization's label (`FP16`, `4-bit`, …). `None` for
+    /// every non-MLX model.
+    pub mlx_quant: Option<String>,
 }
 
 const CHINESE_LANGUAGE_CODE: &str = "zh";
@@ -230,6 +242,8 @@ impl ModelDescriptor {
             is_custom: false,
             supports_streaming: self.caps.supports_streaming.unwrap_or(false),
             supports_language_detection: self.caps.supports_language_detect.unwrap_or(false),
+            mlx_family: None,
+            mlx_quant: None,
         }
     }
 }
@@ -329,6 +343,33 @@ fn hf_caches() -> Vec<Cache> {
     }
 
     caches
+}
+
+/// Sum of file sizes under `dir`, following symlinks (HF cache snapshots link
+/// to blobs). Hidden subdirectories (`.cache` and friends) are not models and
+/// are skipped; unreadable entries count as zero.
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => {
+                let hidden = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with('.'));
+                if !hidden {
+                    total += dir_size_bytes(&path);
+                }
+            }
+            Ok(meta) => total += meta.len(),
+            Err(_) => {}
+        }
+    }
+    total
 }
 
 fn hf_cached_path(repo_id: &str, revision: &str, filename: &str) -> Option<PathBuf> {
@@ -932,6 +973,8 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -963,6 +1006,8 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -993,6 +1038,8 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -1023,6 +1070,8 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -1054,6 +1103,8 @@ impl ModelManager {
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -1062,6 +1113,9 @@ impl ModelManager {
         // only insert ids not already present) instead of showing as a bare cache
         // find. Additive — see `seed_catalog_models`.
         Self::seed_catalog_models(&mut available_models);
+        // The MLX catalog lists what Apple Silicon can run through mlx-whisper;
+        // every (family, quant) pair is its own registry entry.
+        Self::seed_mlx_models(&mut available_models);
 
         // Auto-discover custom transcribe-cpp models (.bin / .gguf) in the models directory
         if let Err(e) = Self::discover_custom_transcribe_models(&models_dir, &mut available_models)
@@ -1071,6 +1125,10 @@ impl ModelManager {
 
         // Auto-discover transcribe-cpp GGUF models already in the shared HF cache.
         Self::discover_hf_cache_models(&mut available_models);
+
+        // MLX snapshots already in the shared HF cache (repos added by id, or
+        // downloaded by another tool). Catalog quants are seeded already.
+        Self::discover_mlx_cache_models(&mut available_models);
 
         let manager = Self {
             app_handle: app_handle.clone(),
@@ -1133,6 +1191,159 @@ impl ModelManager {
         info!("Seeded {} catalog model(s) into the registry", added);
     }
 
+    /// Seed every bundled MLX quantization (one entry per family + quant) into
+    /// the registry. Like catalog defaults they stay listed when not on disk so
+    /// the Models page can offer them for download; their `mlx_family` /
+    /// `mlx_quant` fields let the page group a family's quants into one row.
+    fn seed_mlx_models(available_models: &mut HashMap<String, ModelInfo>) {
+        use std::collections::hash_map::Entry;
+        let mut added = 0usize;
+        for (family, quant) in crate::mlx::variants() {
+            let id = crate::mlx::model_id_of(&quant.repository);
+            if let Entry::Vacant(slot) = available_models.entry(id.clone()) {
+                let is_default = family
+                    .quants
+                    .first()
+                    .is_some_and(|q| q.repository == quant.repository);
+                let name = if is_default {
+                    format!("{} (MLX)", family.name)
+                } else {
+                    format!("{} (MLX, {})", family.name, quant.quant)
+                };
+                slot.insert(ModelInfo {
+                    id,
+                    name,
+                    description: family.description.clone(),
+                    filename: crate::mlx::snapshot_dir_name(&quant.repository),
+                    source: ModelSource::HuggingFaceSnapshot {
+                        repo_id: quant.repository.clone(),
+                        revision: quant.revision.clone(),
+                    },
+                    size_mb: (quant.size_bytes / (1024 * 1024)).max(1),
+                    is_downloaded: false,
+                    is_downloading: false,
+                    partial_size: 0,
+                    accuracy_score: 0.0,
+                    speed_score: 0.0,
+                    supports_translation: family.translate,
+                    is_recommended: false,
+                    supported_languages: family.languages.clone(),
+                    supports_language_selection: family.languages.len() > 1,
+                    is_custom: false,
+                    supports_streaming: false,
+                    supports_language_detection: family.language_detection,
+                    mlx_family: Some(family.id.clone()),
+                    mlx_quant: Some(quant.quant.clone()),
+                });
+                added += 1;
+            }
+        }
+        info!("Seeded {} MLX model(s) into the registry", added);
+    }
+
+    /// The HF cache snapshot directory for `repo_id` at `revision` when it
+    /// holds a loadable MLX model (its `config.json` and weights), which is the
+    /// model path an MLX snapshot entry resolves to. Works for catalog repos
+    /// and for repos added by id.
+    fn mlx_snapshot_dir(repo_id: &str, revision: &str) -> Option<PathBuf> {
+        hf_snapshot_paths(&hf_caches(), repo_id, revision)
+            .into_iter()
+            .find(|dir| crate::mlx::is_mlx_model_dir(dir))
+    }
+
+    /// The registry entry for a user-added (not bundled-catalog) MLX repo. Its
+    /// `mlx_family` is unique to the repo so the Models page groups it as its
+    /// own one-variant row. `spec` is what its config.json says it can run
+    /// (Whisper or Cohere Transcribe 2, its languages, translation).
+    fn hf_mlx_model_info(
+        repo_id: String,
+        revision: String,
+        size_bytes: u64,
+        spec: &crate::mlx::MlxSpec,
+    ) -> ModelInfo {
+        ModelInfo {
+            id: crate::mlx::model_id_of(&repo_id),
+            name: repo_id.clone(),
+            description: format!("MLX {} model from Hugging Face: {}", spec.arch, repo_id),
+            filename: crate::mlx::snapshot_dir_name(&repo_id),
+            source: ModelSource::HuggingFaceSnapshot {
+                repo_id: repo_id.clone(),
+                revision,
+            },
+            size_mb: (size_bytes / (1024 * 1024)).max(1),
+            is_downloaded: false,
+            is_downloading: false,
+            partial_size: 0,
+            accuracy_score: 0.0,
+            speed_score: 0.0,
+            supports_translation: spec.supports_translate,
+            is_recommended: false,
+            supports_language_selection: spec.languages.len() > 1,
+            supported_languages: spec.languages.clone(),
+            is_custom: false,
+            supports_streaming: false,
+            supports_language_detection: spec.supports_language_detect,
+            mlx_family: Some(format!("hf:{}", repo_id)),
+            mlx_quant: Some(crate::mlx::quant_label_from_repo(&repo_id)),
+        }
+    }
+
+    /// The registry entry for a single GGUF file in a Hugging Face repo the
+    /// bundled catalog doesn't list. Display capabilities are permissive
+    /// defaults; the loaded model's own GGUF metadata corrects them at load.
+    fn hf_gguf_model_info(
+        repo_id: String,
+        revision: String,
+        file: &crate::huggingface::RepoFile,
+    ) -> ModelInfo {
+        let stem = file.path.trim_end_matches(".gguf");
+        ModelInfo {
+            id: format!("{}/{}", repo_id, file.path),
+            name: stem.to_string(),
+            description: format!("GGUF model from Hugging Face: {}/{}", repo_id, file.path),
+            filename: file.path.clone(),
+            source: ModelSource::HuggingFace { repo_id, revision },
+            size_mb: (file.size / (1024 * 1024)).max(1),
+            is_downloaded: false,
+            is_downloading: false,
+            partial_size: 0,
+            accuracy_score: 0.0,
+            speed_score: 0.0,
+            supports_translation: true,
+            is_recommended: false,
+            supported_languages: crate::mlx::whisper_languages(),
+            supports_language_selection: true,
+            is_custom: false,
+            supports_streaming: false,
+            supports_language_detection: true,
+            mlx_family: None,
+            mlx_quant: None,
+        }
+    }
+
+    /// The snapshot files an MLX download fetches: everything except the files
+    /// nothing reads, and not a bare `model.safetensors` that merely duplicates
+    /// canonical weights (mlx-whisper loads `weights.safetensors`, else
+    /// `weights.npz`, else `model.safetensors`).
+    fn snapshot_files(files: &[crate::huggingface::RepoFile]) -> Vec<(String, u64)> {
+        let has_canonical = files
+            .iter()
+            .any(|f| f.path == "weights.safetensors" || f.path == "weights.npz");
+        files
+            .iter()
+            .filter(|f| {
+                if matches!(f.path.as_str(), ".gitattributes" | "README.md") {
+                    return false;
+                }
+                if has_canonical && f.path == "model.safetensors" {
+                    return false;
+                }
+                true
+            })
+            .map(|f| (f.path.clone(), f.size))
+            .collect()
+    }
+
     /// Claim the single rescan slot. Returns a guard that releases it on drop,
     /// or `None` if a rescan is already running (callers should just skip).
     fn try_start_rescan(&self) -> Option<RescanGuard> {
@@ -1174,6 +1385,7 @@ impl ModelManager {
             warn!("Rescan: failed to discover custom models: {}", e);
         }
         Self::discover_hf_cache_models(&mut snapshot);
+        Self::discover_mlx_cache_models(&mut snapshot);
 
         // Merge only the genuinely-new ids back into the live registry. `or_insert`
         // leaves every existing entry exactly as it was.
@@ -1320,6 +1532,14 @@ impl ModelManager {
         let mut vanished_models: Vec<String> = Vec::new();
 
         for model in models.values_mut() {
+            if let ModelSource::HuggingFaceSnapshot { repo_id, revision } = &model.source {
+                // An MLX quantization is on disk once its snapshot dir holds
+                // the model; the snapshot dir itself is the model path.
+                model.is_downloaded = Self::mlx_snapshot_dir(repo_id, revision).is_some();
+                model.is_downloading = false;
+                model.partial_size = 0;
+                continue;
+            }
             if let ModelSource::HuggingFace { repo_id, revision } = &model.source {
                 // A models-dir copy counts too: mirror-fallback downloads land
                 // there, and it makes manual drop-ins of catalog files work.
@@ -1389,6 +1609,9 @@ impl ModelManager {
                 ModelSource::HuggingFace { repo_id, .. } => {
                     Self::is_catalog_alternate_quant(repo_id, &model.filename)
                 }
+                // MLX entries are seeded from the bundled catalog and stay
+                // listed so they can be downloaded again.
+                ModelSource::HuggingFaceSnapshot { .. } => false,
                 _ => false,
             }
     }
@@ -1661,11 +1884,66 @@ impl ModelManager {
                     is_custom: true,
                     supports_streaming: caps.supports_streaming,
                     supports_language_detection: caps.supports_language_detection,
+                    mlx_family: None,
+                    mlx_quant: None,
                 },
             );
         }
 
         Ok(())
+    }
+
+    /// Scan the HF caches for MLX model snapshots (a Whisper `config.json` with
+    /// weights), so a repo added by id — or one downloaded by another tool — is
+    /// listed after a restart. Catalog quants are already seeded, so they are
+    /// skipped.
+    fn discover_mlx_cache_models(available_models: &mut HashMap<String, ModelInfo>) {
+        for cache in hf_caches() {
+            Self::discover_mlx_cache_models_in(cache.path(), available_models);
+        }
+    }
+
+    /// [`Self::discover_mlx_cache_models`] against one cache root, so it can be
+    /// tested on a synthetic directory.
+    fn discover_mlx_cache_models_in(
+        cache_root: &Path,
+        available_models: &mut HashMap<String, ModelInfo>,
+    ) {
+        if !cache_root.is_dir() {
+            return;
+        }
+        let entries = match fs::read_dir(cache_root) {
+            Ok(entries) => entries,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let folder = entry.file_name();
+            let folder = folder.to_string_lossy();
+            let Some(rest) = folder.strip_prefix("models--") else {
+                continue;
+            };
+            // Reverse hf-hub's `org/name` -> `models--org--name` folder naming.
+            let repo_id = rest.replace("--", "/");
+            let id = crate::mlx::model_id_of(&repo_id);
+            if available_models.contains_key(&id) {
+                continue;
+            }
+            let caches = [Cache::new(cache_root.to_path_buf())];
+            for snapshot in hf_snapshot_paths(&caches, &repo_id, "main") {
+                let Some(spec) = crate::mlx::spec_for_dir(&snapshot) else {
+                    continue;
+                };
+                let Some(revision) = snapshot.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                let size = dir_size_bytes(&snapshot);
+                let info =
+                    Self::hf_mlx_model_info(repo_id.clone(), revision.to_string(), size, &spec);
+                info!("Discovered MLX model in HF cache: {} ({})", id, repo_id);
+                available_models.insert(id.clone(), info);
+                break;
+            }
+        }
     }
 
     /// Discover transcribe-cpp-compatible GGUF models already present in the
@@ -1802,6 +2080,8 @@ impl ModelManager {
                             is_custom: false,
                             supports_streaming: caps.supports_streaming,
                             supports_language_detection: caps.supports_language_detection,
+                            mlx_family: None,
+                            mlx_quant: None,
                         },
                     );
                 }
@@ -1912,6 +2192,343 @@ impl ModelManager {
         self.cancel_flags.lock().unwrap().remove(&model_id);
         let _ = self.app_handle.emit("model-download-complete", &model_id);
         info!("HF model {} downloaded", model_id);
+        Ok(())
+    }
+
+    /// Register a model from a Hugging Face repo id the user typed (or return
+    /// the registry entry it names). Does not download: the returned model's id
+    /// goes to [`Self::download_model`] like any other model.
+    ///
+    /// A repo with a Whisper `config.json` and weights becomes an MLX model; a
+    /// repo with GGUF files becomes a GGUF model (the repo's only `.gguf`, or
+    /// the one named in `owner/name/file.gguf`).
+    pub async fn resolve_hf_repo(&self, input: &str) -> Result<ModelInfo> {
+        let reference =
+            crate::huggingface::parse_repo_ref(input).map_err(|e| anyhow::anyhow!(e))?;
+
+        // Already known to the registry (bundled catalog, or added earlier)?
+        // Then downloading it is the ordinary path; an explicit @revision only
+        // applies to repos the registry doesn't pin.
+        if reference.revision.is_none() {
+            if let Some(existing) = self.known_model_for_repo(&reference) {
+                return Ok(existing);
+            }
+        }
+
+        let repo = crate::huggingface::repo_info(&reference)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let revision = repo.sha;
+        let has = |p: &str| repo.files.iter().any(|f| f.path == p);
+
+        // An MLX model (Whisper or Cohere Transcribe 2): config.json names the
+        // architecture; the MLX sidecar decides the engine from the same file.
+        let config = if has("config.json") {
+            Some(
+                crate::huggingface::fetch_file_text(&reference.repo_id, &revision, "config.json")
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e))?,
+            )
+        } else {
+            None
+        };
+        if let Some(spec) = config.as_deref().and_then(crate::mlx::spec_from_config) {
+            let has_weights = match spec.engine {
+                crate::mlx::MlxEngine::Whisper => has("weights.safetensors") || has("weights.npz"),
+                // mlx-audio loads model.safetensors (single file or shards).
+                crate::mlx::MlxEngine::MlxAudio => repo.files.iter().any(|f| {
+                    !f.path.contains('/')
+                        && f.path.starts_with("model")
+                        && f.path.ends_with(".safetensors")
+                }),
+            };
+            if !has_weights {
+                return Err(anyhow::anyhow!(
+                    "{} is an MLX model but its weights are missing (expected {})",
+                    reference.repo_id,
+                    match spec.engine {
+                        crate::mlx::MlxEngine::Whisper => "weights.safetensors or weights.npz",
+                        crate::mlx::MlxEngine::MlxAudio =>
+                            "model.safetensors or model-*.safetensors shards",
+                    }
+                ));
+            }
+            let size: u64 = Self::snapshot_files(&repo.files)
+                .iter()
+                .map(|(_, size)| *size)
+                .sum();
+            let info = Self::hf_mlx_model_info(reference.repo_id.clone(), revision, size, &spec);
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(existing) = models.get(&info.id) {
+                return Ok(existing.clone());
+            }
+            models.insert(info.id.clone(), info.clone());
+            return Ok(info);
+        }
+
+        // GGUF: the file named in the input, the repo's only file, or an error
+        // listing the repo's files to choose from.
+        let ggufs: Vec<&crate::huggingface::RepoFile> = repo
+            .files
+            .iter()
+            .filter(|f| !f.path.contains('/') && f.path.ends_with(".gguf"))
+            .collect();
+        let chosen: &crate::huggingface::RepoFile = match &reference.file {
+            Some(file) => ggufs
+                .iter()
+                .copied()
+                .find(|f| &f.path == file)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = ggufs.iter().take(8).map(|f| f.path.as_str()).collect();
+                    anyhow::anyhow!(
+                        "{} has no GGUF file {} (it has: {})",
+                        reference.repo_id,
+                        file,
+                        if names.is_empty() {
+                            "none".to_string()
+                        } else {
+                            names.join(", ")
+                        }
+                    )
+                })?,
+            None => match ggufs.as_slice() {
+                [one] => one,
+                [] => {
+                    return Err(anyhow::anyhow!(
+                        "{} has no model Handy can run: no MLX Whisper (weights.safetensors/weights.npz) or Cohere Transcribe (mlx-audio) checkpoint, and no .gguf file",
+                        reference.repo_id
+                    ));
+                }
+                many => {
+                    let names: Vec<&str> = many.iter().take(8).map(|f| f.path.as_str()).collect();
+                    return Err(anyhow::anyhow!(
+                        "{} contains {} GGUF files ({}); enter the id as {}/<file> to pick one",
+                        reference.repo_id,
+                        many.len(),
+                        names.join(", "),
+                        reference.repo_id
+                    ));
+                }
+            },
+        };
+        let info = Self::hf_gguf_model_info(reference.repo_id.clone(), revision, chosen);
+        let mut models = self.available_models.lock().unwrap();
+        if let Some(existing) = models.get(&info.id) {
+            return Ok(existing.clone());
+        }
+        models.insert(info.id.clone(), info.clone());
+        Ok(info)
+    }
+
+    /// The registry entry an un-revisioned repo reference names, if Handy
+    /// already knows that repo: a bundled MLX quant (`mlx:{repo}`), the
+    /// catalog's default GGUF for the repo, an explicit `repo/file.gguf` entry,
+    /// or a model discovered in the cache or added earlier.
+    fn known_model_for_repo(&self, reference: &crate::huggingface::RepoRef) -> Option<ModelInfo> {
+        let models = self.available_models.lock().unwrap();
+        if let Some(file) = &reference.file {
+            return models
+                .get(&format!("{}/{}", reference.repo_id, file))
+                .cloned();
+        }
+        if let Some(mlx) = models.get(&crate::mlx::model_id_of(&reference.repo_id)) {
+            return Some(mlx.clone());
+        }
+        // The catalog's default quant for a GGUF repo.
+        if let Some(desc) = crate::catalog::CATALOG.iter().find(|d| {
+            matches!(&d.source, ModelSource::HuggingFace { repo_id, .. } if *repo_id == reference.repo_id)
+        }) {
+            if let Some(info) = models.get(&desc.id) {
+                return Some(info.clone());
+            }
+        }
+        // A GGUF repo already in the registry (discovered in the cache, or
+        // added earlier this run): one file is unambiguous; several prefer one
+        // already downloaded.
+        let matches: Vec<&ModelInfo> = models
+            .values()
+            .filter(|m| {
+                matches!(&m.source, ModelSource::HuggingFace { repo_id, .. } if *repo_id == reference.repo_id)
+            })
+            .collect();
+        match matches.as_slice() {
+            [] => None,
+            [only] => Some((*only).clone()),
+            many => many
+                .iter()
+                .find(|m| m.is_downloaded)
+                .or_else(|| many.first())
+                .map(|m| (*m).clone()),
+        }
+    }
+
+    /// Download an MLX model: every file of the pinned HF snapshot into the
+    /// shared cache, then make sure the Python MLX engine is installed. Works
+    /// for bundled-catalog quants (file list and sizes known offline) and for
+    /// repos added by id (the file list is asked of the Hub). Progress counts
+    /// bytes across files on one bar.
+    async fn download_hf_snapshot(
+        &self,
+        model_info: &ModelInfo,
+        repo_id: String,
+        revision: String,
+    ) -> Result<()> {
+        let model_id = model_info.id.clone();
+        if Self::mlx_snapshot_dir(&repo_id, &revision).is_some() {
+            self.update_download_status()?;
+            let _ = self.app_handle.emit("model-download-complete", &model_id);
+            return Ok(());
+        }
+
+        // What to fetch: the catalog's pinned list when this repo@revision is a
+        // catalog quant, otherwise the Hub's listing (sizes may be partial, so
+        // an unknown total lets each file report its own size).
+        let catalog_quant = crate::mlx::lookup(&model_id)
+            .map(|(_, q)| q)
+            .filter(|q| q.repository == repo_id && q.revision == revision);
+        let (files, total): (Vec<(String, u64)>, Option<u64>) = match catalog_quant {
+            Some(quant) => (
+                quant
+                    .files
+                    .iter()
+                    .map(|f| (f.path.clone(), f.size))
+                    .collect(),
+                Some(quant.size_bytes),
+            ),
+            None => {
+                let reference = crate::huggingface::RepoRef {
+                    repo_id: repo_id.clone(),
+                    revision: Some(revision.clone()),
+                    file: None,
+                };
+                let repo_files = crate::huggingface::repo_info(&reference)
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e))?
+                    .files;
+                let files = Self::snapshot_files(&repo_files);
+                if files.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "No model files found in {}@{}",
+                        repo_id,
+                        revision
+                    ));
+                }
+                let known_total: u64 = files.iter().map(|(_, size)| *size).sum();
+                (files, (known_total > 0).then_some(known_total))
+            }
+        };
+
+        {
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(model) = models.get_mut(&model_id) {
+                model.is_downloading = true;
+            }
+        }
+        let cancel_token = CancellationToken::new();
+        {
+            let mut flags = self.cancel_flags.lock().unwrap();
+            flags.insert(model_id.clone(), cancel_token.clone());
+        }
+        let mut cleanup = DownloadCleanup {
+            available_models: &self.available_models,
+            cancel_flags: &self.cancel_flags,
+            model_id: model_id.clone(),
+            disarmed: false,
+        };
+
+        info!(
+            "Downloading MLX model {} ({} files from {}@{})",
+            model_id,
+            files.len(),
+            repo_id,
+            revision
+        );
+
+        // One connection at a time: an MLX quant is usually a single weights
+        // file plus config, so there is nothing to parallelize.
+        let api = ApiBuilder::from_env()
+            .with_token(None)
+            .with_progress(false)
+            .with_max_files(1)
+            .build()
+            .map_err(|e| anyhow::anyhow!("Failed to init Hugging Face API: {}", e))?;
+        let repo = api.repo(Repo::with_revision(
+            repo_id.clone(),
+            RepoType::Model,
+            revision.clone(),
+        ));
+
+        let mut offset = 0u64;
+        for (path, size) in &files {
+            let target = ProgressTarget {
+                model_id: model_id.clone(),
+                offset,
+                total,
+            };
+            let progress = HfDownloadProgress::new(self.app_handle.clone(), target);
+            let mut attempt = 0usize;
+            loop {
+                attempt += 1;
+                let result = tokio::select! {
+                    r = repo.download_with_progress_cancellable(path, progress.clone(), cancel_token.clone()) => r,
+                    _ = cancel_token.cancelled() => return Ok(()),
+                };
+                match result {
+                    Ok(_) => break,
+                    Err(hf_hub::api::tokio::ApiError::Cancelled) if cancel_token.is_cancelled() => {
+                        info!("HF download cancelled for: {}", model_id);
+                        return Ok(());
+                    }
+                    Err(e) if attempt < 4 => {
+                        warn!(
+                            "MLX snapshot file {} attempt {}/4 failed for {}: {:?}; retrying",
+                            path, attempt, model_id, e
+                        );
+                        let delay = Duration::from_secs(1_u64 << attempt);
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            _ = cancel_token.cancelled() => return Ok(()),
+                        }
+                    }
+                    Err(e) => {
+                        return Err(anyhow::anyhow!(
+                            "Downloading {} from {}@{} failed: {:?}",
+                            path,
+                            repo_id,
+                            revision,
+                            e
+                        ));
+                    }
+                }
+            }
+            offset += size;
+        }
+
+        // The snapshot is complete; now make sure something can run it. The
+        // engine is not bundled: a private venv under Handy's app data dir is
+        // created and mlx-whisper installed into it on first use.
+        let install = tokio::task::spawn_blocking(crate::mlx::ensure_engine).await;
+        let engine_error = match install {
+            Ok(Ok(_python)) => None,
+            Ok(Err(e)) => Some(e),
+            Err(e) => Some(format!("MLX engine install task failed: {e}")),
+        };
+
+        cleanup.disarmed = true;
+        self.update_download_status()?;
+        self.cancel_flags.lock().unwrap().remove(&model_id);
+        if let Some(e) = engine_error {
+            error!(
+                "MLX model {} downloaded, but the MLX engine install failed: {}",
+                model_id, e
+            );
+            return Err(anyhow::anyhow!(
+                "Model downloaded, but the MLX engine could not be installed: {}",
+                e
+            ));
+        }
+        let _ = self.app_handle.emit("model-download-complete", &model_id);
+        info!("MLX model {} downloaded", model_id);
         Ok(())
     }
 
@@ -2277,6 +2894,11 @@ impl ModelManager {
                     .download_hf_model(&model_info, repo_id.clone(), revision.clone())
                     .await;
             }
+            ModelSource::HuggingFaceSnapshot { repo_id, revision } => {
+                return self
+                    .download_hf_snapshot(&model_info, repo_id.clone(), revision.clone())
+                    .await;
+            }
             ModelSource::Local => {
                 return Err(anyhow::anyhow!("No download source for model"));
             }
@@ -2380,6 +3002,42 @@ impl ModelManager {
             model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
         debug!("ModelManager: Found model info: {:?}", model_info);
+
+        if let ModelSource::HuggingFaceSnapshot { repo_id, revision } = &model_info.source {
+            // Every file of the snapshot(s), and only those files: the catalog's
+            // list when this is a catalog quant, plus whatever the cached
+            // snapshot directories hold (a repo added by id has no catalog
+            // entry). The entry stays in the registry so the page keeps
+            // offering it for download.
+            let mut files: Vec<String> = crate::mlx::lookup(model_id)
+                .map(|(_, quant)| quant.files.iter().map(|f| f.path.clone()).collect())
+                .unwrap_or_default();
+            for snapshot in hf_snapshot_paths(&hf_caches(), repo_id, revision) {
+                if let Ok(entries) = fs::read_dir(&snapshot) {
+                    for entry in entries.flatten() {
+                        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                        if !is_dir {
+                            files.push(entry.file_name().to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+            files.sort();
+            files.dedup();
+            let mut deleted = false;
+            for file in &files {
+                deleted |= Self::delete_hf_cache_file(repo_id, revision, file)?;
+            }
+            if !deleted {
+                debug!(
+                    "ModelManager: no HF cache files found on disk for {}; clearing stale entry",
+                    model_id
+                );
+            }
+            self.update_download_status()?;
+            let _ = self.app_handle.emit("model-deleted", model_id);
+            return Ok(());
+        }
 
         if let ModelSource::HuggingFace { repo_id, revision } = &model_info.source {
             // Only this entry's own file, every cached copy of it. Other
@@ -2520,6 +3178,17 @@ impl ModelManager {
         if model_info.is_downloading {
             return Err(anyhow::anyhow!(
                 "Model is currently downloading: {}",
+                model_id
+            ));
+        }
+
+        if let ModelSource::HuggingFaceSnapshot { repo_id, revision } = &model_info.source {
+            if let Some(dir) = Self::mlx_snapshot_dir(repo_id, revision) {
+                return Ok(dir);
+            }
+            self.mark_model_unavailable(model_id);
+            return Err(anyhow::anyhow!(
+                "Complete MLX model files not found in HF cache: {}",
                 model_id
             ));
         }
@@ -3083,6 +3752,8 @@ mod tests {
                 // Legacy entry: preserve the historical "Auto offered" behavior.
                 // (Catalog GGUFs and on-disk probes derive this from metadata.)
                 supports_language_detection: true,
+                mlx_family: None,
+                mlx_quant: None,
             },
         );
 
@@ -3382,6 +4053,158 @@ mod tests {
         assert!(
             !models.contains_key("someone/llama-7b/llama-q8.gguf"),
             "non-ASR gguf must be ignored"
+        );
+    }
+
+    /// The MLX snapshot download path: the same hf-hub calls
+    /// `download_hf_snapshot` makes, checked against `mlx_snapshot_dir`.
+    /// Ignored by default because it fetches ~50 MB from Hugging Face.
+    #[tokio::test]
+    #[ignore = "downloads an MLX model from Hugging Face (network)"]
+    async fn mlx_snapshot_downloads_into_hf_cache() {
+        let quant = crate::mlx::lookup("mlx:mlx-community/whisper-tiny-mlx-q4")
+            .map(|(_, q)| q)
+            .expect("the bundled MLX catalog has whisper-tiny-mlx-q4");
+
+        let api = ApiBuilder::from_env()
+            .with_token(None)
+            .with_progress(false)
+            .build()
+            .expect("HF API");
+        let repo = api.repo(Repo::with_revision(
+            quant.repository.clone(),
+            RepoType::Model,
+            quant.revision.clone(),
+        ));
+        for file in &quant.files {
+            repo.get(&file.path)
+                .await
+                .unwrap_or_else(|e| panic!("download {}: {}", file.path, e));
+        }
+
+        let dir = ModelManager::mlx_snapshot_dir(&quant.repository, &quant.revision)
+            .expect("the downloaded snapshot holds every catalog file");
+        assert!(dir.join("config.json").is_file());
+        let config = fs::read_to_string(dir.join("config.json")).unwrap();
+        assert!(config.contains("\"n_mels\"") || config.contains("n_mels"));
+    }
+
+    #[test]
+    fn snapshot_files_skip_docs_and_duplicate_weights() {
+        let file = |path: &str, size: u64| crate::huggingface::RepoFile {
+            path: path.to_string(),
+            size,
+            sha256: None,
+        };
+        let files = vec![
+            file(".gitattributes", 10),
+            file("README.md", 10),
+            file("config.json", 100),
+            file("weights.safetensors", 1000),
+            file("model.safetensors", 900),
+        ];
+        let fetched: Vec<String> = ModelManager::snapshot_files(&files)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(fetched, vec!["config.json", "weights.safetensors"]);
+
+        // With no canonical weights, a repo whose weights are only
+        // model.safetensors keeps them.
+        let only_model = vec![file("config.json", 100), file("model.safetensors", 900)];
+        let fetched: Vec<String> = ModelManager::snapshot_files(&only_model)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(fetched, vec!["config.json", "model.safetensors"]);
+    }
+
+    #[test]
+    fn discover_mlx_cache_models_finds_added_repo_snapshots() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+
+        // A repo added by id: its snapshot has the Whisper config and weights.
+        let snapshot = root
+            .join("models--someone--my-whisper-q4")
+            .join("snapshots")
+            .join("abc123");
+        fs::create_dir_all(&snapshot).unwrap();
+        fs::write(snapshot.join("config.json"), "{\"n_mels\": 80}").unwrap();
+        fs::write(snapshot.join("weights.npz"), vec![0u8; 2048]).unwrap();
+
+        // A snapshot with no weights is not a model.
+        let broken = root
+            .join("models--someone--not-a-model")
+            .join("snapshots")
+            .join("def456");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("config.json"), "{}").unwrap();
+
+        // A bundled-catalog route already seeded keeps its seeded entry.
+        let catalog_snapshot = root
+            .join("models--mlx-community--whisper-tiny-mlx-q4")
+            .join("snapshots")
+            .join("feed00");
+        fs::create_dir_all(&catalog_snapshot).unwrap();
+        fs::write(catalog_snapshot.join("config.json"), "{\"n_mels\": 80}").unwrap();
+        fs::write(catalog_snapshot.join("weights.npz"), vec![0u8; 2048]).unwrap();
+
+        let mut models = HashMap::new();
+        let mut seeded = ModelManager::hf_mlx_model_info(
+            "mlx-community/whisper-tiny-mlx-q4".into(),
+            "30413c5203ecd518ead8551e938e6c4964c60025".into(),
+            1,
+            &crate::mlx::spec_from_config("{\"n_mels\": 80}").unwrap(),
+        );
+        seeded.name = "Seeded sentinel".into();
+        models.insert(seeded.id.clone(), seeded);
+
+        // A Cohere Transcribe 2 mlx-audio snapshot (model.safetensors, config
+        // model_type cohere_asr_v2) is discovered too, with its own languages.
+        let cohere_snapshot = root
+            .join("models--mlx-community--cohere-transcribe-2.0-bf16")
+            .join("snapshots")
+            .join("cohere01");
+        fs::create_dir_all(&cohere_snapshot).unwrap();
+        fs::write(
+            cohere_snapshot.join("config.json"),
+            r#"{"model_type": "cohere_asr_v2", "architectures": ["CohereAsrV2ForConditionalGeneration"]}"#,
+        )
+        .unwrap();
+        fs::write(cohere_snapshot.join("model.safetensors"), vec![0u8; 2048]).unwrap();
+
+        ModelManager::discover_mlx_cache_models_in(root, &mut models);
+
+        let cohere = models
+            .get("mlx:mlx-community/cohere-transcribe-2.0-bf16")
+            .expect("the Cohere Transcribe snapshot is discovered");
+        assert_eq!(cohere.mlx_quant.as_deref(), Some("BF16"));
+        assert!(!cohere.supports_translation);
+        assert_eq!(cohere.supported_languages.len(), 14);
+        assert!(cohere.supported_languages.contains(&"pl".to_string()));
+
+        let id = "mlx:someone/my-whisper-q4";
+        let found = models.get(id).expect("the added repo is discovered");
+        assert!(matches!(
+            &found.source,
+            ModelSource::HuggingFaceSnapshot { repo_id, revision }
+                if repo_id == "someone/my-whisper-q4" && revision == "abc123"
+        ));
+        assert_eq!(
+            found.mlx_family.as_deref(),
+            Some("hf:someone/my-whisper-q4")
+        );
+        assert_eq!(found.mlx_quant.as_deref(), Some("4-bit"));
+        assert!(!found.is_custom);
+        assert!(!models.contains_key("mlx:someone/not-a-model"));
+        // Seeded catalog entry untouched (discovery never overwrites).
+        assert_eq!(
+            models
+                .get("mlx:mlx-community/whisper-tiny-mlx-q4")
+                .unwrap()
+                .name,
+            "Seeded sentinel"
         );
     }
 }

@@ -27,6 +27,8 @@ export type Facts = Grading & {
 export interface Lists {
   /** On disk: the one in use first, then best fit; custom and old last. */
   yours: Entry[];
+  /** MLX (Apple Silicon) models: one row per family, with its quant picker. */
+  mlx: Entry[];
   /** Curated, not on disk, hearing all your languages: the picks first. */
   fits: Entry[];
   /** Curated, not on disk, missing one of your languages. */
@@ -37,6 +39,17 @@ export interface Lists {
 
 const KIND_ORDER = { curated: 0, catalog: 0, custom: 1, legacy: 2 } as const;
 
+/** Which MLX quantization the user picked per family (Models page rows). */
+const useMlxChoice = create<{ choices: Record<string, string> }>(() => ({
+  choices: {},
+}));
+
+/** Show `variantId` as the quant of `family`'s row. */
+export const chooseMlxQuant = (family: string, variantId: string) =>
+  useMlxChoice.setState((s) => ({
+    choices: { ...s.choices, [family]: variantId },
+  }));
+
 /** Every model on the page, graded for `spoken_languages`, in sections. */
 export const useModelEntries = () => {
   const { t } = useTranslation();
@@ -46,6 +59,8 @@ export const useModelEntries = () => {
   const { groups, grading } = useModelCatalog(langs);
   const infos = useModelStore((s) => s.models);
   const current = useModelStore((s) => s.currentModel);
+  const downloading = useModelStore((s) => s.downloadingModels);
+  const mlxChoices = useMlxChoice((s) => s.choices);
 
   const entries = useMemo(
     () =>
@@ -84,22 +99,57 @@ export const useModelEntries = () => {
     const onDisk = (e: Entry) => !!infoById.get(e.id)?.is_downloaded;
     const byFit = (a: Entry, b: Entry) => facts.rankOf(a) - facts.rankOf(b);
     const yours = entries
-      .filter(onDisk)
+      // A model being downloaded stays in "On this computer" even before its
+      // files land, so a model added by Hugging Face id (which starts its
+      // download right away) is on screen while it downloads.
+      .filter((e) => !e.mlx && (onDisk(e) || e.id in downloading))
       .sort(
         (a, b) =>
           Number(b.id === current) - Number(a.id === current) ||
           KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
           byFit(a, b),
       );
-    const rest = entries.filter((e) => !onDisk(e));
+    const rest = entries.filter((e) => !e.mlx && !onDisk(e));
     const curated = rest.filter((e) => e.kind === "curated").sort(byFit);
+
+    // MLX: one row per family. The row shows the variant in use, else the
+    // quant the user picked, else one that's on disk, else the first (FP16).
+    const families = new Map<string, Entry[]>();
+    for (const e of entries) {
+      if (!e.mlx) continue;
+      const list = families.get(e.mlx.family) ?? [];
+      list.push(e);
+      families.set(e.mlx.family, list);
+    }
+    const mlx = [...families.entries()]
+      .sort(([, a], [, b]) => a[0].name.localeCompare(b[0].name))
+      .map(([family, variants]) => {
+        const ids = new Set(variants.map((v) => v.id));
+        const picked = mlxChoices[family];
+        const chosenId =
+          variants.find((v) => v.id === current)?.id ??
+          (picked && ids.has(picked) ? picked : undefined) ??
+          variants.find((v) => onDisk(v))?.id ??
+          variants[0].id;
+        const chosen = variants.find((v) => v.id === chosenId) ?? variants[0];
+        return {
+          ...chosen,
+          mlxVariants: variants.map((v) => ({
+            id: v.id,
+            quant: v.mlx!.quant,
+            onDisk: onDisk(v),
+          })),
+        };
+      });
+
     return {
       yours,
+      mlx,
       fits: curated.filter((e) => !facts.missing(e.model).length),
       partial: curated.filter((e) => facts.missing(e.model).length > 0),
       untested: rest.filter((e) => e.kind !== "curated").sort(byFit),
     };
-  }, [entries, infos, current, facts]);
+  }, [entries, infos, current, facts, mlxChoices, downloading]);
 
   return { facts, lists };
 };

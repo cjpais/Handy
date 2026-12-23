@@ -28,7 +28,83 @@ The process is entirely local:
 - Transcription uses your choice of models:
   - **Whisper models** (Small/Medium/Turbo/Large) with GPU acceleration when available
   - **Parakeet V3** - CPU-optimized model with excellent performance and automatic language detection
+  - **MLX Whisper models** (Apple Silicon) - Whisper on Apple's [MLX](https://github.com/ml-explore/mlx) runtime, in FP16 or 4-bit
 - Works on Windows, macOS, and Linux
+
+## MLX backend (Apple Silicon)
+
+On Apple Silicon, Handy can run speech models through Apple's MLX runtime
+instead of transcribe.cpp (ggml). Two MLX engines are included:
+
+- **Whisper** (Whisper Tiny → Large v3 Turbo), through `mlx-whisper`;
+- **every other speech family mlx-audio runs**, through `mlx-audio`: Cohere
+  Transcribe 2 (full and Nano, BF16/8-bit/6-bit), Parakeet TDT 0.6B v3 (25
+  European languages) and v2 (English), Nemotron 3.5 ASR Streaming and
+  Nemotron Labs Unified ASR, Qwen3-ASR 0.6B/1.7B, Granite Speech 4.0 1B and
+  4.1 2B NAR, SenseVoice Small — plus Canary, Moonshine, Voxtral and other
+  mlx-audio families when added by Hugging Face id.
+
+Bundled MLX models are listed under **Models → MLX models**, mirroring the
+GGUF/transcribe.cpp catalog: each family has a quantization picker in its row
+(for example **FP16**/**4-bit** for Whisper, **8-bit**/**6-bit**/**BF16** for
+Cohere, **4-bit**…**BF16** for Qwen3-ASR) — smaller quants download and use
+less memory. Pick the quant, then click the row to download and use it; the
+selected quant is what the app runs. Languages, translation support and
+language detection match the same family in the GGUF catalog: Whisper
+translates to English, Canary translates, the others transcribe only; a model
+that detects its language (Parakeet v3, Nemotron, Cohere, Qwen3-ASR, …) or has
+a language you set in Settings gets that language passed through.
+
+The MLX runtime is a small Python sidecar (`scripts/mlx/mlx_engine.py`, compiled
+into the app) that Handy starts as a child of its transcription worker, one
+process per loaded model; it picks the engine from the model's `config.json`.
+The Python environment is not bundled: the first time you download an MLX
+model, Handy creates a private virtual environment at
+`~/Library/Application Support/com.pais.handy/mlx-venv` and installs
+`mlx-whisper` and `mlx-audio` into it (using `uv` when available, otherwise
+`python3 -m venv` + `pip`). If that step can't run, install them by hand:
+
+```bash
+scripts/mlx/setup.sh
+```
+
+Set `HANDY_MLX_PYTHON` to point Handy at an interpreter that already has both
+`mlx-whisper` and `mlx-audio` installed instead. The bundled model files come
+from the `mlx-community` repos on Hugging Face, pinned to a revision in
+`src-tauri/src/mlx/catalog.json` (regenerate it with
+`scripts/mlx/generate_catalog.py`).
+
+MLX models do not do live streaming preview (the overlay shows the transcript
+when you stop recording); long recordings are transcribed in one pass, with the
+language detected by the model itself or set in Settings as usual.
+
+## Adding a model from Hugging Face
+
+The box above the model list on the Models page takes a Hugging Face repo id
+and downloads it:
+
+- a Whisper MLX repo (`config.json` with `n_mels` and `weights.safetensors` or
+  `weights.npz`), such as `mlx-community/whisper-large-v3-turbo-q4`, or any
+  other MLX speech model mlx-audio runs (Cohere Transcribe 2, Parakeet,
+  Nemotron, Qwen3-ASR, Granite Speech, SenseVoice, Canary, Moonshine, Voxtral,
+  …: `model*.safetensors` and a `config.json` whose `model_type` names the
+  family; Parakeet's NeMo config is recognised too), such as
+  `mlx-community/cohere-transcribe-2.0-bf16`, is added under **MLX models**;
+- a repo with a `.gguf` file joins the GGUF models: give `owner/name` when the
+  repo publishes one GGUF, or pick a file when it publishes several:
+  `owner/name/file.gguf`;
+- append `@revision` to pin a branch, tag or commit
+  (`owner/name@main`; repos in Handy's bundled catalog stay pinned to the
+  catalog's revision), and a pasted `https://huggingface.co/…` link works too.
+
+The download is pinned to the repo's current commit and uses the same progress
+bar, cancel and delete as any other model. Private and gated repos are refused
+because Handy downloads anonymously. From a terminal:
+
+```bash
+handy --download-model mlx-community/whisper-large-v3-turbo-q4
+handy --download-model handy-computer/whisper-tiny-gguf/whisper-tiny-Q4_K_M.gguf
+```
 
 ## Quick Start
 

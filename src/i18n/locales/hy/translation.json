@@ -396,10 +396,19 @@
       "changeLanguages": "Փոխել լեզուները",
       "sections": {
         "yours": "Այս համակարգչում",
+        "mlx": "MLX models",
         "fits": "Ձեր լեզուների համար",
         "untested": "Չփորձարկված"
       },
       "untestedNote": "Handy-ի հետ չեն փորձարկվել։ Կարող են ավելի դանդաղ լինել կամ ավելի շատ սխալներ թույլ տալ։",
+      "mlxNote": "Runs on Apple’s MLX engine on Apple Silicon. Pick a quantization: smaller quants use less memory.",
+      "mlxQuant": "Use {{quant}}",
+      "hf": {
+        "label": "Hugging Face model id",
+        "placeholder": "mlx-community/whisper-large-v3-turbo-q4",
+        "download": "Download",
+        "hint": "Paste a Hugging Face repo id: an MLX Whisper model, or a repo with a .gguf file (owner/name or owner/name/file.gguf)."
+      },
       "untestedHidden_one": "Եվս {{count}} մոդել հարմարեցված չէ թելադրման համար։ Որոնեք՝ այն գտնելու համար։",
       "untestedHidden_other": "Եվս {{count}} մոդել հարմարեցված չէ թելադրման համար։ Որոնեք՝ դրանցից մեկը գտնելու համար։",
       "emptyYours": "Մոդելներ դեռ չկան։ Ստորև ընտրեք մեկը՝ կներբեռնվի, և Handy-ն կօգտագործի այն։",

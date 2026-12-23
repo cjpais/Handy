@@ -11,12 +11,14 @@ mod clipboard;
 mod commands;
 pub mod engine_supervisor;
 mod helpers;
+pub mod huggingface;
 mod input;
 mod language_detection;
 mod languages;
 mod llm_client;
 mod managers;
 mod memory;
+pub mod mlx;
 mod notices;
 mod overlay;
 mod paste_tx;
@@ -493,6 +495,35 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         }
     }
 
+    // --download-model: fetch a model (the same path the Models page uses) and
+    // exit. Takes a registry id, or a Hugging Face repo id to add first. For an
+    // MLX model that includes installing the MLX engine if needed.
+    if let Some(model_id) = &args.download_model {
+        let model_manager = app.state::<Arc<ModelManager>>();
+        let model_id = if model_manager.get_model_info(model_id).is_some() {
+            model_id.clone()
+        } else {
+            match tauri::async_runtime::block_on(model_manager.resolve_hf_repo(model_id)) {
+                Ok(info) => info.id,
+                Err(e) => {
+                    eprintln!("error: {}: {}", model_id, e);
+                    return 1;
+                }
+            }
+        };
+        let result = tauri::async_runtime::block_on(model_manager.download_model(&model_id));
+        match result {
+            Ok(()) => println!("Downloaded {}", model_id),
+            Err(e) => {
+                eprintln!("error: download failed for {}: {}", model_id, e);
+                return 1;
+            }
+        }
+        if args.transcribe_file.is_none() {
+            return 0;
+        }
+    }
+
     // --list-models: print the model registry (catalog + on-disk + custom) with
     // their ids — the same ids `--model` accepts — then exit. `--json` emits the
     // full ModelInfo array for scripting.
@@ -777,6 +808,7 @@ pub fn run(cli_args: CliArgs) {
             commands::complete_onboarding,
             commands::models::get_available_models,
             commands::models::get_model_info,
+            commands::models::resolve_hf_repo,
             commands::models::download_model,
             commands::models::download_language_detector,
             commands::models::is_language_detector_downloaded,
@@ -847,8 +879,10 @@ pub fn run(cli_args: CliArgs) {
 
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
-    let headless_mode =
-        cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
+    let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.list_devices
+        || cli_args.list_models
+        || cli_args.download_model.is_some();
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()

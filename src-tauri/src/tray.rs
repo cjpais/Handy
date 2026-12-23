@@ -968,6 +968,8 @@ mod tests {
             is_custom: false,
             supports_streaming: false,
             supports_language_detection: detects,
+            mlx_family: None,
+            mlx_quant: None,
         }
     }
 

@@ -39,6 +39,21 @@ pub async fn rescan_local_models(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn resolve_hf_repo(
+    app_handle: AppHandle,
+    model_manager: State<'_, Arc<ModelManager>>,
+    repo: String,
+) -> Result<ModelInfo, String> {
+    let mm = model_manager.inner().clone();
+    let info = mm.resolve_hf_repo(&repo).await.map_err(|e| e.to_string())?;
+    // The registry gained an entry (or matched an existing one); let the UI
+    // reload its list before the caller starts the download.
+    let _ = app_handle.emit("models-updated", ());
+    Ok(info)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn download_model(
     app_handle: AppHandle,
     model_manager: State<'_, Arc<ModelManager>>,

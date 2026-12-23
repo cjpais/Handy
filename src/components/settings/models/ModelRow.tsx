@@ -10,6 +10,7 @@ import { useModelStore } from "@/stores/modelStore";
 import { useModelsLocked } from "@/stores/transcriptionJobsStore";
 import {
   cancelDownload,
+  chooseMlxQuant,
   pickModel,
   useIsTarget,
   usePlace,
@@ -102,6 +103,40 @@ export const ModelRow: React.FC<{ entry: Entry }> = ({ entry }) => {
 
   const slotClass =
     "grid size-[24px] cursor-pointer place-items-center rounded-[7px] text-ink-3 hover:bg-line hover:text-text focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary";
+
+  // MLX models: pick the quantization from the row; the clicked variant then
+  // downloads (or switches to) as usual.
+  const quantPicker =
+    entry.mlx && entry.mlxVariants && entry.mlxVariants.length > 1 ? (
+      <span
+        className="inline-flex shrink-0 items-center gap-[2px] rounded-[6px] bg-wash p-[1px]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {entry.mlxVariants.map((v) => {
+          const active = v.id === entry.id;
+          return (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={active}
+              title={t("settings.models.mlxQuant", { quant: v.quant })}
+              onClick={(e) => {
+                e.stopPropagation();
+                chooseMlxQuant(entry.mlx!.family, v.id);
+              }}
+              className={`cursor-pointer rounded-[5px] px-[6px] py-[1px] text-tag font-semibold transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary ${
+                active
+                  ? "bg-line text-text"
+                  : "text-ink-3 hover:text-text hover:bg-line/60"
+              }`}
+            >
+              {v.quant}
+            </button>
+          );
+        })}
+      </span>
+    ) : undefined;
+
   const slot = (() => {
     if (download) {
       const label = t("settings.models.cancelDownload", { name: entry.name });
@@ -183,6 +218,7 @@ export const ModelRow: React.FC<{ entry: Entry }> = ({ entry }) => {
       tail={ask || undefined}
       inert={inert}
       onDisk={onDisk}
+      extra={quantPicker}
       onActivate={act}
       onKeyDown={(e) => {
         // Escape closes the delete question from its buttons too.

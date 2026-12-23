@@ -10,6 +10,7 @@ import {
   type TableSection,
 } from "@/components/shared/modelTable/ModelTable";
 import RetiredModelsNotice from "./RetiredModelsNotice";
+import { HfRepoDownload } from "./HfRepoDownload";
 import { ModelRow } from "./ModelRow";
 import { Legend } from "./Legend";
 import { useModelEntries } from "./modelEntries";
@@ -91,6 +92,12 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           rows: keep(lists.yours),
         },
         {
+          key: "mlx",
+          label: t("settings.models.sections.mlx"),
+          rows: keep(lists.mlx),
+          note: t("settings.models.mlxNote"),
+        },
+        {
           key: "fits",
           label: t("settings.models.sections.fits"),
           rows: keep(lists.fits),
@@ -124,6 +131,12 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           ),
         },
         {
+          key: "mlx",
+          label: t("settings.models.sections.mlx"),
+          rows: lists.mlx,
+          note: t("settings.models.mlxNote"),
+        },
+        {
           key: "fits",
           label: t("settings.models.sections.fits"),
           rows: lists.fits,
@@ -150,6 +163,9 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
             {t("settings.models.changeLanguages")}
           </button>
         )}
+      </div>
+      <div className="mx-[12px] mb-[16px] flex-none">
+        <HfRepoDownload />
       </div>
       <div className="mx-[12px] mb-[16px] flex-none empty:hidden">
         <RetiredModelsNotice />

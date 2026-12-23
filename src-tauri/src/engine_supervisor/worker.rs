@@ -16,12 +16,37 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
 use transcribe_cpp::{
-    Backend, BackendMask, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
+    Backend, BackendMask, Capabilities, DeviceType, ErrorKind, Feature, Model, ModelOptions,
+    Session, Stream, TimestampKind,
 };
+
+use crate::mlx::engine::{MlxLoaded, MlxSession};
 
 /// Prefix on worker log lines so the parent can tell them apart from raw
 /// native output (e.g. a `GGML_ASSERT` message right before an abort).
 pub(super) const LOG_LINE_PREFIX: &str = "\u{1}";
+
+/// A model loaded in this worker: either a transcribe.cpp session or the MLX
+/// sidecar (Apple Silicon). The two share the request loop; only streaming is
+/// transcribe.cpp-only.
+enum LoadedEngine {
+    Cpp {
+        session: Session,
+        info: LoadedInfo,
+    },
+    Mlx {
+        session: MlxSession,
+        info: LoadedInfo,
+    },
+}
+
+impl LoadedEngine {
+    fn info(&self) -> &LoadedInfo {
+        match self {
+            LoadedEngine::Cpp { info, .. } | LoadedEngine::Mlx { info, .. } => info,
+        }
+    }
+}
 
 /// A request as handed from the stdin reader to the main loop.
 struct Incoming {
@@ -79,7 +104,7 @@ pub fn run() -> i32 {
     );
 
     let mut output = protocol_out;
-    let mut session: Option<(Session, LoadedInfo)> = None;
+    let mut session: Option<LoadedEngine> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let finished_run = matches!(request, Request::Run { .. });
@@ -105,7 +130,7 @@ pub fn run() -> i32 {
                 session = None;
                 match load(&path, backend, device) {
                     Ok(loaded) => {
-                        let info = loaded.1.clone();
+                        let info = loaded.info().clone();
                         session = Some(loaded);
                         Response::Loaded(info)
                     }
@@ -113,20 +138,35 @@ pub fn run() -> i32 {
                 }
             }
             Request::Run { options } => match session.as_mut() {
-                Some((session, info)) => {
-                    if inject_fault("run", info.on_gpu) {
+                Some(loaded) => {
+                    let on_gpu = loaded.info().on_gpu;
+                    if inject_fault("run", on_gpu) {
                         injected_backend_error()
                     } else {
-                        match session.run(&pcm, &options) {
-                            Ok(transcript) => Response::Transcript(transcript),
-                            Err(e) => run_error(e),
+                        match loaded {
+                            LoadedEngine::Cpp { session, .. } => {
+                                match session.run(&pcm, &options) {
+                                    Ok(transcript) => Response::Transcript(transcript),
+                                    Err(e) => run_error(e),
+                                }
+                            }
+                            // MLX failures are reported, never retried as a
+                            // backend error: the GPU-recovery path restarts a
+                            // CPU-only transcribe.cpp worker, which cannot run
+                            // an MLX model any better than this one.
+                            LoadedEngine::Mlx { session, .. } => {
+                                match session.transcribe(&pcm, &options) {
+                                    Ok(transcript) => Response::Transcript(transcript),
+                                    Err(e) => Response::Error(e),
+                                }
+                            }
                         }
                     }
                 }
                 None => not_loaded(),
             },
             Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some((session, info)) => match session.stream(&run, &stream) {
+                Some(LoadedEngine::Cpp { session, info }) => match session.stream(&run, &stream) {
                     Ok(stream) => {
                         if write_message(&mut output, &Response::Ok, None).is_err() {
                             return 1;
@@ -141,6 +181,12 @@ pub fn run() -> i32 {
                     }
                     Err(e) => run_error(e),
                 },
+                // The parent only streams models that advertise streaming in
+                // their capabilities; MLX Whisper does not, so this is a
+                // protocol error rather than something to emulate.
+                Some(LoadedEngine::Mlx { .. }) => {
+                    Response::Error("MLX models do not support streaming".to_string())
+                }
                 None => not_loaded(),
             },
             Request::Feed | Request::Finalize { .. } | Request::StreamReset => {
@@ -277,7 +323,105 @@ fn injected_backend_error() -> Response {
     Response::BackendError("injected backend error".to_string())
 }
 
-fn load(
+/// Load whatever `path` holds: an MLX model directory goes to the Python MLX
+/// sidecar, anything else to transcribe.cpp.
+fn load(path: &Path, backend: Backend, selector: DeviceSelector) -> Result<LoadedEngine, String> {
+    if crate::mlx::is_mlx_model_dir(path) {
+        return load_mlx(path);
+    }
+    let (session, info) = load_cpp(path, backend, selector)?;
+    Ok(LoadedEngine::Cpp { session, info })
+}
+
+/// Hand an MLX model directory to the sidecar. MLX always runs on the Apple
+/// GPU, so the requested transcribe.cpp backend/device don't apply. The
+/// sidecar picks its engine from the model's config.json and reports what the
+/// loaded model can do.
+fn load_mlx(path: &Path) -> Result<LoadedEngine, String> {
+    let (session, loaded): (MlxSession, MlxLoaded) = MlxSession::load(path)?;
+    let engine = if loaded.engine.is_empty() {
+        "whisper".to_string()
+    } else {
+        loaded.engine.clone()
+    };
+    // The model's config.json (plus its repo name in the HF cache) is the
+    // single source for what the family can do; the sidecar's ready frame is a
+    // fallback for anything the table doesn't know.
+    let spec = crate::mlx::spec_for_dir(path);
+    let arch = spec
+        .as_ref()
+        .map(|s| s.arch.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if loaded.arch.is_empty() {
+                engine.clone()
+            } else {
+                loaded.arch.clone()
+            }
+        });
+    let languages = spec
+        .as_ref()
+        .map(|s| s.languages.clone())
+        .unwrap_or_else(|| loaded.languages.clone());
+    let supports_translate = spec
+        .as_ref()
+        .map(|s| s.supports_translate)
+        .unwrap_or(loaded.supports_translate);
+    let supports_language_detect = spec
+        .as_ref()
+        .map(|s| s.supports_language_detect)
+        .unwrap_or(loaded.supports_language_detect);
+    let supports_vocabulary = spec
+        .as_ref()
+        .map(|s| s.supports_vocabulary)
+        .unwrap_or(loaded.supports_vocabulary);
+    let supports_initial_prompt = spec
+        .as_ref()
+        .map(|s| s.supports_initial_prompt)
+        .unwrap_or(loaded.supports_initial_prompt);
+    let supports_long_form = spec
+        .as_ref()
+        .map(|s| s.supports_long_form)
+        .unwrap_or(loaded.supports_long_form);
+
+    let info = LoadedInfo {
+        arch,
+        variant: engine.clone(),
+        backend: if engine == "whisper" {
+            "mlx".to_string()
+        } else {
+            // `mlx_audio` → `mlx-audio` (the file backend's label)
+            engine.replace('_', "-")
+        },
+        device: "Apple GPU (MLX)".to_string(),
+        device_uuid: None,
+        on_gpu: true,
+        capabilities: Capabilities {
+            native_sample_rate: 16_000,
+            languages,
+            translate_target_languages: if supports_translate {
+                vec!["en".to_string()]
+            } else {
+                Vec::new()
+            },
+            max_timestamp_kind: TimestampKind::Segment,
+            supports_language_detect,
+            supports_translate,
+            // No MLX engine here decodes incrementally; Handy treats them like
+            // any other non-streaming model and they handle long audio
+            // themselves.
+            supports_streaming: false,
+            supports_spec_decode: false,
+            max_audio_ms: 0,
+        },
+        supports_initial_prompt,
+        supports_long_form,
+        supports_vocabulary,
+    };
+    Ok(LoadedEngine::Mlx { session, info })
+}
+
+fn load_cpp(
     path: &Path,
     backend: Backend,
     selector: DeviceSelector,

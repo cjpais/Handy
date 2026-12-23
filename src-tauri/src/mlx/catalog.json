@@ -1,0 +1,2457 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper Large v3 Turbo",
+      "description": "Whisper large on Apple's MLX runtime. Fast and accurate on Apple Silicon",
+      "parameters": "809M",
+      "recommended": true,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-large-v3-turbo",
+          "revision": "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb",
+          "sizeBytes": 1613977880,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 268
+            },
+            {
+              "path": "weights.safetensors",
+              "size": 1613977612
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-large-v3-turbo-q4",
+          "revision": "660c343bbf4e52ac257f0b7d952e5388e6f93bef",
+          "sizeBytes": 463665005,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 341
+            },
+            {
+              "path": "weights.npz",
+              "size": 463664664
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whisper-large-v3",
+      "name": "Whisper Large v3",
+      "description": "The most accurate Whisper, on Apple's MLX runtime",
+      "parameters": "1.55B",
+      "recommended": false,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-large-v3-mlx",
+          "revision": "49e6aa286ad60c14352c404340ded53710378a11",
+          "sizeBytes": 3083520685,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 269
+            },
+            {
+              "path": "weights.npz",
+              "size": 3083520416
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-large-v3-mlx-4bit",
+          "revision": "d12b5d0043a6fe0c59af321617fba041d4e8e0c8",
+          "sizeBytes": 973563382,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 342
+            },
+            {
+              "path": "weights.npz",
+              "size": 973563040
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whisper-medium",
+      "name": "Whisper Medium",
+      "description": "Whisper medium on Apple's MLX runtime",
+      "parameters": "769M",
+      "recommended": false,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-medium-mlx",
+          "revision": "7fc08c4eac4c316526498f147dfdee6f6303f975",
+          "sizeBytes": 1524925180,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 268
+            },
+            {
+              "path": "weights.npz",
+              "size": 1524924912
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-medium-mlx-q4",
+          "revision": "1b8a6ee7f882cb5ec97d7e93fee4b7f22405bf87",
+          "sizeBytes": 512230981,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 341
+            },
+            {
+              "path": "weights.npz",
+              "size": 512230640
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whisper-small",
+      "name": "Whisper Small",
+      "description": "Whisper small on Apple's MLX runtime. Light on memory",
+      "parameters": "244M",
+      "recommended": false,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-small-mlx",
+          "revision": "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e",
+          "sizeBytes": 481307858,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 266
+            },
+            {
+              "path": "weights.npz",
+              "size": 481307592
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-small-mlx-q4",
+          "revision": "cd85bf0648ec125b9cae1eb6b617a41e58721704",
+          "sizeBytes": 196537691,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 339
+            },
+            {
+              "path": "weights.npz",
+              "size": 196537352
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper Base",
+      "description": "Whisper base on Apple's MLX runtime. Very small",
+      "parameters": "74M",
+      "recommended": false,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-base-mlx",
+          "revision": "1e3e249fb8d01c655324bd6841b1deadffd6d04c",
+          "sizeBytes": 143724466,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 262
+            },
+            {
+              "path": "weights.npz",
+              "size": 143724204
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-base-mlx-q4",
+          "revision": "780e14bdcd73371c3bb45f86aa038325aa42beb0",
+          "sizeBytes": 80474075,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 335
+            },
+            {
+              "path": "weights.npz",
+              "size": 80473740
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whisper-tiny",
+      "name": "Whisper Tiny",
+      "description": "Whisper tiny on Apple's MLX runtime. The smallest model",
+      "parameters": "39M",
+      "recommended": false,
+      "languages": [
+        "en",
+        "zh",
+        "de",
+        "es",
+        "ru",
+        "ko",
+        "fr",
+        "ja",
+        "pt",
+        "tr",
+        "pl",
+        "ca",
+        "nl",
+        "ar",
+        "sv",
+        "it",
+        "id",
+        "hi",
+        "fi",
+        "vi",
+        "he",
+        "uk",
+        "el",
+        "ms",
+        "cs",
+        "ro",
+        "da",
+        "hu",
+        "ta",
+        "no",
+        "th",
+        "ur",
+        "hr",
+        "bg",
+        "lt",
+        "la",
+        "mi",
+        "ml",
+        "cy",
+        "sk",
+        "te",
+        "fa",
+        "lv",
+        "bn",
+        "sr",
+        "az",
+        "sl",
+        "kn",
+        "et",
+        "mk",
+        "br",
+        "eu",
+        "is",
+        "hy",
+        "ne",
+        "mn",
+        "bs",
+        "kk",
+        "sq",
+        "sw",
+        "gl",
+        "mr",
+        "pa",
+        "si",
+        "km",
+        "sn",
+        "yo",
+        "so",
+        "af",
+        "oc",
+        "ka",
+        "be",
+        "tg",
+        "sd",
+        "gu",
+        "am",
+        "yi",
+        "lo",
+        "uz",
+        "fo",
+        "ht",
+        "ps",
+        "tk",
+        "nn",
+        "mt",
+        "sa",
+        "lb",
+        "my",
+        "bo",
+        "tl",
+        "mg",
+        "as",
+        "tt",
+        "haw",
+        "ln",
+        "ha",
+        "ba",
+        "jw",
+        "su",
+        "yue"
+      ],
+      "translate": true,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/whisper-tiny-mlx",
+          "revision": "6caf9c55601caafbe6508a8b0d216bdf4783c4e8",
+          "sizeBytes": 74418802,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 262
+            },
+            {
+              "path": "weights.npz",
+              "size": 74418540
+            }
+          ]
+        },
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/whisper-tiny-mlx-q4",
+          "revision": "30413c5203ecd518ead8551e938e6c4964c60025",
+          "sizeBytes": 50716667,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 335
+            },
+            {
+              "path": "weights.npz",
+              "size": 50716332
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cohere-transcribe-2.0",
+      "name": "Cohere Transcribe 2",
+      "description": "Most accurate multilingual model in 14 languages, on Apple's MLX runtime",
+      "parameters": "2.1B",
+      "recommended": false,
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/cohere-transcribe-2.0-8bit",
+          "revision": "062c60e1cbad7fdb2591235b569fb8ba6b709f8b",
+          "sizeBytes": 2571374304,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2424
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2567665059
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 238569
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        },
+        {
+          "quant": "6-bit",
+          "repository": "mlx-community/cohere-transcribe-2.0-6bit",
+          "revision": "5084d9c8cb806833dbd92568fb333dfb12a4c49a",
+          "sizeBytes": 2099448933,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2424
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2095739688
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 238569
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/cohere-transcribe-2.0-bf16",
+          "revision": "238024eb52ebbcdda2d2aa90dc5c6bc8f178106b",
+          "sizeBytes": 4340855388,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2219
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4337240906
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 144011
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cohere-transcribe-2.0-nano",
+      "name": "Cohere Transcribe 2 Nano",
+      "description": "The smaller Cohere Transcribe 2, on Apple's MLX runtime",
+      "parameters": "456M",
+      "recommended": false,
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "pt",
+        "el",
+        "nl",
+        "pl",
+        "zh",
+        "ja",
+        "ko",
+        "vi",
+        "ar"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/cohere-transcribe-2.0-nano-8bit",
+          "revision": "a672c2ff33b580749bd81473b4526a1a0b021e9f",
+          "sizeBytes": 568348043,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2422
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 564756357
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 121012
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        },
+        {
+          "quant": "6-bit",
+          "repository": "mlx-community/cohere-transcribe-2.0-nano-6bit",
+          "revision": "bcfe9cf6e6e81ee292267957db51aca8709ed5f6",
+          "sizeBytes": 468536616,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2422
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 464944930
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 121012
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/cohere-transcribe-2.0-nano-bf16",
+          "revision": "c1deba980735741aa1bbfc82dd915a97aeb04154",
+          "sizeBytes": 942522306,
+          "files": [
+            {
+              "path": "alignment_tokenizer/tokenizer.json",
+              "size": 1639617
+            },
+            {
+              "path": "alignment_tokenizer/tokenizer_config.json",
+              "size": 269
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 1921
+            },
+            {
+              "path": "config.json",
+              "size": 2217
+            },
+            {
+              "path": "generation_config.json",
+              "size": 250
+            },
+            {
+              "path": "model.safetensors",
+              "size": 938978199
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 73638
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1187
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 4086
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1816684
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 4238
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "name": "Parakeet TDT 0.6B v3",
+      "description": "Fast and accurate, great overall multilingual pick, on Apple's MLX runtime",
+      "parameters": "627M",
+      "recommended": false,
+      "languages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "uk"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "sizeBytes": 2509041541,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 244093
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2508288736
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 360916
+            },
+            {
+              "path": "tokenizer.vocab",
+              "size": 101024
+            },
+            {
+              "path": "vocab.txt",
+              "size": 46772
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v2",
+      "name": "Parakeet TDT 0.6B v2",
+      "description": "Excellent English-only model, on Apple's MLX runtime",
+      "parameters": "618M",
+      "recommended": false,
+      "languages": [
+        "en"
+      ],
+      "translate": false,
+      "languageDetection": false,
+      "quants": [
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v2",
+          "revision": "8ae155301e23d820d82aa60d24817c900e69e487",
+          "sizeBytes": 2471862935,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 36176
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2471559904
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 251396
+            },
+            {
+              "path": "tokenizer.vocab",
+              "size": 10393
+            },
+            {
+              "path": "vocab.txt",
+              "size": 5066
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nemotron-3.5-asr-streaming-0.6b",
+      "name": "Nemotron 3.5 ASR Streaming 0.6B",
+      "description": "Fast and accurate transcription in 32 languages, on Apple's MLX runtime",
+      "parameters": "638M",
+      "recommended": false,
+      "languages": [
+        "en-US",
+        "en-GB",
+        "es-US",
+        "es-ES",
+        "fr-FR",
+        "fr-CA",
+        "it-IT",
+        "pt-BR",
+        "pt-PT",
+        "nl-NL",
+        "de-DE",
+        "tr-TR",
+        "ru-RU",
+        "ar-AR",
+        "hi-IN",
+        "ja-JP",
+        "ko-KR",
+        "vi-VN",
+        "uk-UA",
+        "pl-PL",
+        "sv-SE",
+        "cs-CZ",
+        "nb-NO",
+        "da-DK",
+        "bg-BG",
+        "fi-FI",
+        "hr-HR",
+        "sk-SK",
+        "zh-CN",
+        "hu-HU",
+        "ro-RO",
+        "et-EE"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
+          "revision": "7279359e4481b5e9e185a318bd618e429c6d86cd",
+          "sizeBytes": 756243376,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 159605
+            },
+            {
+              "path": "model.safetensors",
+              "size": 755598923
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 406554
+            },
+            {
+              "path": "vocab.txt",
+              "size": 78294
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/nemotron-3.5-asr-streaming-0.6b",
+          "revision": "e550040c0478027ed679b2b6b0d055502c103663",
+          "sizeBytes": 1276703116,
+          "files": [
+            {
+              "path": "config.json",
+              "size": 159432
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1276058836
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 406554
+            },
+            {
+              "path": "vocab.txt",
+              "size": 78294
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nemotron-labs-unified-asr-0.6b",
+      "name": "Nemotron Labs Unified ASR 0.6B",
+      "description": "Nemotron's unified speech model in 25 European languages, on Apple's MLX runtime",
+      "parameters": "627M",
+      "recommended": false,
+      "languages": [
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "en",
+        "et",
+        "fi",
+        "fr",
+        "de",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "es",
+        "sv",
+        "uk"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/nemotron-labs-unified-asr-0.6b-4bit",
+          "revision": "f6336812435e810b0f3d4a979686d6c5fa400570",
+          "sizeBytes": 472748896,
+          "files": [
+            {
+              "path": "LICENSE.md",
+              "size": 2845
+            },
+            {
+              "path": "config.json",
+              "size": 56103
+            },
+            {
+              "path": "model.safetensors",
+              "size": 472371262
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 296524
+            },
+            {
+              "path": "vocab.txt",
+              "size": 22162
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+          "revision": "b7108f135cd732fbdf86af5fa7bc8a30f38cb069",
+          "sizeBytes": 744469622,
+          "files": [
+            {
+              "path": "LICENSE.md",
+              "size": 2845
+            },
+            {
+              "path": "config.json",
+              "size": 56103
+            },
+            {
+              "path": "model.safetensors",
+              "size": 744091988
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 296524
+            },
+            {
+              "path": "vocab.txt",
+              "size": 22162
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/nemotron-labs-unified-asr-0.6b-bf16",
+          "revision": "bd8075b880acf9884ea05570be5152dc81fd6833",
+          "sizeBytes": 1253893416,
+          "files": [
+            {
+              "path": "LICENSE.md",
+              "size": 2845
+            },
+            {
+              "path": "config.json",
+              "size": 55930
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1253515955
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 296524
+            },
+            {
+              "path": "vocab.txt",
+              "size": 22162
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3-asr-0.6b",
+      "name": "Qwen3-ASR 0.6B",
+      "description": "Best for Chinese, Cantonese and Asian languages with English, on Apple's MLX runtime",
+      "parameters": "782M",
+      "recommended": false,
+      "languages": [
+        "zh",
+        "en",
+        "yue",
+        "ar",
+        "de",
+        "fr",
+        "es",
+        "pt",
+        "id",
+        "it",
+        "ko",
+        "ru",
+        "th",
+        "vi",
+        "ja",
+        "tr",
+        "hi",
+        "ms",
+        "nl",
+        "sv",
+        "da",
+        "fi",
+        "pl",
+        "cs",
+        "fil",
+        "fa",
+        "el",
+        "ro",
+        "hu",
+        "mk"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/Qwen3-ASR-0.6B-4bit",
+          "revision": "313d850181767edf09f00a9c289becca70e58cd0",
+          "sizeBytes": 712778752,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7187
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 708236945
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 71814
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/Qwen3-ASR-0.6B-8bit",
+          "revision": "89e96d92ba34aca20b3e29fb10cc284097d1219f",
+          "sizeBytes": 1010771234,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7187
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1006229426
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 71815
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/Qwen3-ASR-0.6B-bf16",
+          "revision": "eae2b51f96265328f1e7beced788adb0e4536f92",
+          "sizeBytes": 1569435907,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 6982
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1564921888
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 44231
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3-asr-1.7b",
+      "name": "Qwen3-ASR 1.7B",
+      "description": "Top accuracy across 30 languages, on Apple's MLX runtime",
+      "parameters": "2.0B",
+      "recommended": false,
+      "languages": [
+        "zh",
+        "en",
+        "yue",
+        "ar",
+        "de",
+        "fr",
+        "es",
+        "pt",
+        "id",
+        "it",
+        "ko",
+        "ru",
+        "th",
+        "vi",
+        "ja",
+        "tr",
+        "hi",
+        "ms",
+        "nl",
+        "sv",
+        "da",
+        "fi",
+        "pl",
+        "cs",
+        "fil",
+        "fa",
+        "el",
+        "ro",
+        "hu",
+        "mk"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-4bit",
+          "revision": "78a389c776a5483b2d0d4ea5494e11012e0d6159",
+          "sizeBytes": 1607630579,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7188
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1603081617
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 78968
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-8bit",
+          "revision": "a8379a2e2f9e313c9292cdf1af4055ab56d50d55",
+          "sizeBytes": 2467856503,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7188
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2463307541
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 78968
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "6-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-6bit",
+          "revision": "edd077a475c4da058e25b6e6ec1199115ca1be2b",
+          "sizeBytes": 2037743519,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7188
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2033194557
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 78968
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "5-bit",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-5bit",
+          "revision": "af6ce82200cac21fecc1b8f9e4e5184bde2e1fab",
+          "sizeBytes": 1822687089,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 7188
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1818138127
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 78968
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/Qwen3-ASR-1.7B-bf16",
+          "revision": "e1f6c266914abc5a46e8756e02580f834a6cf8a7",
+          "sizeBytes": 4080707826,
+          "files": [
+            {
+              "path": "chat_template.json",
+              "size": 1161
+            },
+            {
+              "path": "config.json",
+              "size": 6983
+            },
+            {
+              "path": "generation_config.json",
+              "size": 142
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671853
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4076186653
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 51384
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 330
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 12487
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "granite-4.0-1b-speech",
+      "name": "Granite Speech 4.0 1B",
+      "description": "IBM's Granite Speech in 6 languages, on Apple's MLX runtime",
+      "parameters": "2.3B",
+      "recommended": false,
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt",
+        "ja"
+      ],
+      "translate": false,
+      "languageDetection": false,
+      "quants": [
+        {
+          "quant": "4-bit",
+          "repository": "mlx-community/granite-4.0-1b-speech-4bit",
+          "revision": "7e42cf86c0f595f0c38327eae7a90a8c11a17281",
+          "sizeBytes": 1997175132,
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 26
+            },
+            {
+              "path": "config.json",
+              "size": 2854
+            },
+            {
+              "path": "merges.txt",
+              "size": 916646
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1985753620
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 120558
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 336
+            },
+            {
+              "path": "processor_config.json",
+              "size": 80
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153607
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 17882
+            },
+            {
+              "path": "vocab.json",
+              "size": 1612704
+            }
+          ]
+        },
+        {
+          "quant": "5-bit",
+          "repository": "mlx-community/granite-4.0-1b-speech-5bit",
+          "revision": "371e6922faffba916e983e9c083049ad44536e94",
+          "sizeBytes": 2226814002,
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 26
+            },
+            {
+              "path": "config.json",
+              "size": 2854
+            },
+            {
+              "path": "merges.txt",
+              "size": 916646
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2215392490
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 120558
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 336
+            },
+            {
+              "path": "processor_config.json",
+              "size": 80
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153607
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 17882
+            },
+            {
+              "path": "vocab.json",
+              "size": 1612704
+            }
+          ]
+        },
+        {
+          "quant": "6-bit",
+          "repository": "mlx-community/granite-4.0-1b-speech-6bit",
+          "revision": "4fa90f725925f22b23b58e393a0bb6fd50fe9295",
+          "sizeBytes": 2456452742,
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 26
+            },
+            {
+              "path": "config.json",
+              "size": 2854
+            },
+            {
+              "path": "merges.txt",
+              "size": 916646
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2445031230
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 120558
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 336
+            },
+            {
+              "path": "processor_config.json",
+              "size": 80
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153607
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 17882
+            },
+            {
+              "path": "vocab.json",
+              "size": 1612704
+            }
+          ]
+        },
+        {
+          "quant": "8-bit",
+          "repository": "mlx-community/granite-4.0-1b-speech-8bit",
+          "revision": "5ed3098fb331d0131cb2aeafdbacc19841359736",
+          "sizeBytes": 2915730350,
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 26
+            },
+            {
+              "path": "config.json",
+              "size": 2854
+            },
+            {
+              "path": "merges.txt",
+              "size": 916646
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2904308838
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 120558
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 336
+            },
+            {
+              "path": "processor_config.json",
+              "size": 80
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153607
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 17882
+            },
+            {
+              "path": "vocab.json",
+              "size": 1612704
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/granite-4.0-1b-speech-bf16",
+          "revision": "f2ae347d2862d2d51ef666863d846679203570b7",
+          "sizeBytes": 4637900771,
+          "files": [
+            {
+              "path": "added_tokens.json",
+              "size": 26
+            },
+            {
+              "path": "config.json",
+              "size": 2649
+            },
+            {
+              "path": "merges.txt",
+              "size": 916646
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4626527434
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 72588
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 336
+            },
+            {
+              "path": "processor_config.json",
+              "size": 80
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153607
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 17882
+            },
+            {
+              "path": "vocab.json",
+              "size": 1612704
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "granite-speech-4.1-2b-nar",
+      "name": "Granite Speech 4.1 2B NAR",
+      "description": "IBM's Granite Speech 4.1 NAR in 5 European languages, on Apple's MLX runtime",
+      "parameters": "2.3B",
+      "recommended": false,
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt"
+      ],
+      "translate": false,
+      "languageDetection": false,
+      "quants": [
+        {
+          "quant": "5-bit",
+          "repository": "mlx-community/granite-speech-4.1-2b-nar-mlx-5bit",
+          "revision": "22be7373b8b9b4cb3bd81a35ea3e8418244648b3",
+          "sizeBytes": 2376744948,
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 6418
+            },
+            {
+              "path": "config.json",
+              "size": 2704
+            },
+            {
+              "path": "generation_config.json",
+              "size": 38
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2367984327
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 289
+            },
+            {
+              "path": "processor_config.json",
+              "size": 153
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153802
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 398
+            }
+          ]
+        },
+        {
+          "quant": "BF16",
+          "repository": "mlx-community/granite-speech-4.1-2b-nar-mlx",
+          "revision": "6acb7892068dd30227f20aba6eb7c4b0ae5c7e7c",
+          "sizeBytes": 4518136510,
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 6418
+            },
+            {
+              "path": "config.json",
+              "size": 2553
+            },
+            {
+              "path": "generation_config.json",
+              "size": 38
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4509376040
+            },
+            {
+              "path": "multilingual_sample.wav",
+              "size": 1596240
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 289
+            },
+            {
+              "path": "processor_config.json",
+              "size": 153
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 579
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 7153802
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 398
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sensevoice-small",
+      "name": "SenseVoice Small",
+      "description": "Instant Mandarin, Japanese, Korean and English, on Apple's MLX runtime",
+      "parameters": "234M",
+      "recommended": false,
+      "languages": [
+        "zh",
+        "yue",
+        "en",
+        "ja",
+        "ko"
+      ],
+      "translate": false,
+      "languageDetection": true,
+      "quants": [
+        {
+          "quant": "FP16",
+          "repository": "mlx-community/SenseVoiceSmall",
+          "revision": "8ddd966bd96243cff196422f81f0c5d955814792",
+          "sizeBytes": 936489185,
+          "files": [
+            {
+              "path": "am.mvn",
+              "size": 11203
+            },
+            {
+              "path": "chn_jpn_yue_eng_ko_spectok.bpe.model",
+              "size": 377341
+            },
+            {
+              "path": "config.json",
+              "size": 517
+            },
+            {
+              "path": "model.safetensors",
+              "size": 936100124
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -396,10 +396,19 @@
       "changeLanguages": "Cambiar idiomas",
       "sections": {
         "yours": "En este equipo",
+        "mlx": "MLX models",
         "fits": "Para tus idiomas",
         "untested": "Sin probar"
       },
       "untestedNote": "No probados con Handy. Pueden ser más lentos o cometer más errores.",
+      "mlxNote": "Runs on Apple’s MLX engine on Apple Silicon. Pick a quantization: smaller quants use less memory.",
+      "mlxQuant": "Use {{quant}}",
+      "hf": {
+        "label": "Hugging Face model id",
+        "placeholder": "mlx-community/whisper-large-v3-turbo-q4",
+        "download": "Download",
+        "hint": "Paste a Hugging Face repo id: an MLX Whisper model, or a repo with a .gguf file (owner/name or owner/name/file.gguf)."
+      },
       "untestedHidden_one": "{{count}} modelo más no está optimizado para dictado. Búscalo para encontrarlo.",
       "untestedHidden_other": "{{count}} modelos más no están optimizados para dictado. Busca para encontrar uno.",
       "emptyYours": "Aún no hay modelos. Elige uno abajo: se descarga y Handy lo usa.",
