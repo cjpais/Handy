@@ -804,6 +804,42 @@ async rescanLocalModels() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Per-model speed totals and latest benchmarks on this machine.
+ */
+async getModelPerformance() : Promise<Result<ModelPerf[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_model_performance") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Benchmark a model on this machine: load it (timing a cold load) and
+ * transcribe the fixed built-in speech clip `runs` times (plus one uncounted
+ * warm-up pass), then restore whatever model was loaded before. The result is
+ * saved as the model's latest benchmark.
+ */
+async benchmarkModel(modelId: string, runs: number | null) : Promise<Result<BenchmarkResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("benchmark_model", { modelId, runs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forget every recorded speed total and benchmark.
+ */
+async clearModelPerformance() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_model_performance") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateMicrophoneMode(alwaysOn: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_microphone_mode", { alwaysOn }) };
@@ -1193,6 +1229,44 @@ export type AutoUnavailableReason =
  */
 { kind: "no_match" }
 export type AvailableAccelerators = { transcribe: string[]; gpu_devices: GpuDeviceOption[] }
+/**
+ * The outcome of benchmarking one model on this machine (see
+ * [`TranscriptionManager::benchmark_model`]).
+ */
+export type BenchmarkResult = { model_id: string; 
+/**
+ * Length of the built-in benchmark clip, in seconds.
+ */
+audio_secs: number; 
+/**
+ * Measured runs (the warm-up pass is not counted).
+ */
+runs: number; 
+/**
+ * Each measured run, in milliseconds, in order.
+ */
+times_ms: number[]; 
+/**
+ * Fastest measured run, in milliseconds.
+ */
+best_ms: number; 
+/**
+ * Mean of the measured runs, in milliseconds.
+ */
+avg_ms: number; 
+/**
+ * Cold load time when the model had to be loaded for the benchmark,
+ * in milliseconds; `None` when it was already loaded.
+ */
+load_ms: number | null; 
+/**
+ * The engine that ran it (`mlx`, `mlx-audio`, a transcribe.cpp backend…).
+ */
+backend: string | null; 
+/**
+ * The device it ran on.
+ */
+device: string | null }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 /**
  * Script applied to Mandarin and Cantonese output. Traditional carries its region
@@ -1308,8 +1382,66 @@ export type LanguageStatus =
  */
 { kind: "auto_unavailable"; language: string; reason: AutoUnavailableReason }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
+/**
+ * The latest explicit benchmark of one model on this machine.
+ */
+export type ModelBenchmark = { model_id: string; 
+/**
+ * Length of the benchmark clip, in seconds.
+ */
+audio_secs: number; 
+/**
+ * Fastest measured run (the warm-up run is not counted), in ms.
+ */
+best_ms: number; 
+/**
+ * Mean of the measured runs, in ms.
+ */
+avg_ms: number; 
+/**
+ * How long loading the model from cold took, in ms. `None` when it was
+ * already loaded (nothing was loaded for the benchmark).
+ */
+load_ms: number | null; 
+/**
+ * How many runs were measured.
+ */
+runs: number; 
+/**
+ * The engine that ran it (`mlx`, `mlx-audio`, `Metal`, …).
+ */
+backend: string | null; 
+/**
+ * The device it ran on.
+ */
+device: string | null; 
+/**
+ * When the benchmark ran (unix milliseconds).
+ */
+at: number }
 export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
+/**
+ * A model's measured speed on this machine: transcription totals plus its
+ * latest benchmark, if it has one.
+ */
+export type ModelPerf = { model_id: string; 
+/**
+ * How many batch transcriptions contributed to the totals.
+ */
+run_count: number; 
+/**
+ * Total seconds of audio transcribed.
+ */
+audio_secs: number; 
+/**
+ * Total seconds the model spent producing those transcripts.
+ */
+compute_secs: number; 
+/**
+ * When the totals were last updated (unix milliseconds).
+ */
+updated_at: number; benchmark: ModelBenchmark | null }
 /**
  * Where a model comes from and how Handy obtains it — the routing discriminant
  * for downloading and on-disk resolution.

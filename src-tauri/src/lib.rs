@@ -4,6 +4,7 @@ mod apple_intelligence;
 mod audio_feedback;
 pub mod audio_toolkit;
 mod autostart;
+pub mod benchmark;
 mod catalog;
 mod chinese_script;
 pub mod cli;
@@ -49,6 +50,7 @@ use env_filter::Builder as EnvFilterBuilder;
 use managers::audio::AudioRecordingManager;
 use managers::history::HistoryManager;
 use managers::model::ModelManager;
+use managers::performance::PerformanceManager;
 use managers::transcription::TranscriptionManager;
 use managers::transcription_jobs::TranscriptionJobManager;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -213,12 +215,16 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     );
     let history_manager =
         Arc::new(HistoryManager::new(app_handle).expect("Failed to initialize history manager"));
+    let performance_manager = Arc::new(
+        PerformanceManager::new(app_handle).expect("Failed to initialize performance manager"),
+    );
 
     // Add managers to Tauri's managed state
     app_handle.manage(recording_manager.clone());
     app_handle.manage(model_manager.clone());
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
+    app_handle.manage(performance_manager.clone());
     app_handle.manage(tray::TrayState::new());
     app_handle.manage(TranscriptionJobManager::new(app_handle));
 
@@ -534,6 +540,51 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         }
     }
 
+    // --benchmark-model: time a model on the built-in speech clip and exit.
+    // Same measurement as the Performance page's Benchmark button (which also
+    // restores the previously loaded model; headless has no model loaded).
+    if let Some(model_id) = &args.benchmark_model {
+        let tm = app.state::<Arc<TranscriptionManager>>();
+        let runs = args.repeat.unwrap_or(3).clamp(1, 10) as u32;
+        match tm.benchmark_model(model_id, runs) {
+            Ok(result) => {
+                if args.json {
+                    match serde_json::to_string_pretty(&result) {
+                        Ok(s) => println!("{}", s),
+                        Err(e) => {
+                            eprintln!("error: failed to serialize result: {}", e);
+                            return 1;
+                        }
+                    }
+                } else {
+                    let speedup = if result.avg_ms > 0 {
+                        result.audio_secs / (result.avg_ms as f64 / 1000.0)
+                    } else {
+                        0.0
+                    };
+                    println!(
+                        "Benchmark of {}: best {:.2}s, average {:.2}s for {:.2}s of speech ({:.1}x real-time), {} run(s){}",
+                        result.model_id,
+                        result.best_ms as f64 / 1000.0,
+                        result.avg_ms as f64 / 1000.0,
+                        result.audio_secs,
+                        speedup,
+                        result.runs,
+                        result
+                            .load_ms
+                            .map(|ms| format!(", cold load {:.2}s", ms as f64 / 1000.0))
+                            .unwrap_or_default(),
+                    );
+                }
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("error: benchmark failed for {}: {}", model_id, e);
+                return 1;
+            }
+        }
+    }
+
     let Some(wav) = args.transcribe_file.clone() else {
         return 0;
     };
@@ -789,6 +840,9 @@ pub fn run(cli_args: CliArgs) {
             commands::models::get_transcription_model_status,
             commands::models::is_model_loading,
             commands::models::rescan_local_models,
+            commands::performance::get_model_performance,
+            commands::performance::benchmark_model,
+            commands::performance::clear_model_performance,
             commands::audio::update_microphone_mode,
             commands::audio::get_microphone_mode,
             commands::audio::get_windows_microphone_permission_status,
@@ -847,8 +901,10 @@ pub fn run(cli_args: CliArgs) {
 
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
-    let headless_mode =
-        cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
+    let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.list_devices
+        || cli_args.list_models
+        || cli_args.benchmark_model.is_some();
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -992,9 +1048,14 @@ pub fn run(cli_args: CliArgs) {
                     TranscriptionManager::new(&app_handle, model_manager.clone())
                         .expect("Failed to initialize transcription manager"),
                 );
+                let performance_manager = Arc::new(
+                    PerformanceManager::new(&app_handle)
+                        .expect("Failed to initialize performance manager"),
+                );
                 managers::transcription::report_compute_devices(&transcription_manager);
                 app_handle.manage(model_manager);
                 app_handle.manage(transcription_manager);
+                app_handle.manage(performance_manager);
 
                 let handle = app_handle.clone();
                 let args = cli_args.clone();

@@ -14,6 +14,7 @@ use crate::language_detection::{
 };
 use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
 use crate::managers::model::ModelManager;
+use crate::managers::performance::PerformanceManager;
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
@@ -982,6 +983,128 @@ impl TranscriptionManager {
         Ok(self.complete(Instant::now(), audio, None)?.text)
     }
 
+    /// Add one batch transcription's timing to the model's running totals on
+    /// this machine (shown on the Performance page). Best-effort: a failure to
+    /// record never affects the transcription.
+    fn record_model_speed(&self, audio_secs: f64, compute_secs: f64) {
+        if audio_secs < MIN_STATS_AUDIO_SECS || compute_secs <= 0.0 {
+            return;
+        }
+        let Some(model_id) = self.get_current_model() else {
+            return;
+        };
+        let Some(performance) = self.app_handle.try_state::<Arc<PerformanceManager>>() else {
+            return;
+        };
+        if let Err(e) = performance.record_usage(&model_id, audio_secs, compute_secs) {
+            warn!("Could not record speed stats for '{}': {}", model_id, e);
+        }
+    }
+
+    /// Benchmark a model on this machine: load it (timing a cold load when it
+    /// is not already loaded), decode the fixed built-in speech clip `runs`
+    /// times after one uncounted warm-up pass, and restore the model that was
+    /// loaded before. Does not touch settings, history or the clipboard.
+    pub fn benchmark_model(&self, model_id: &str, runs: u32) -> Result<BenchmarkResult> {
+        let runs = runs.clamp(1, MAX_BENCHMARK_RUNS);
+        if self.job_active() || self.stream_active.load(Ordering::Acquire) {
+            return Err(anyhow::anyhow!(
+                "Finish or cancel the current transcription before benchmarking"
+            ));
+        }
+        self.ensure_model_unlocked()
+            .map_err(|e| anyhow::anyhow!(e))?;
+
+        let previous = self.get_current_model();
+        let already_loaded = previous.as_deref() == Some(model_id) && self.is_model_loaded();
+
+        let load_started = Instant::now();
+        if !already_loaded {
+            self.load_model(model_id)?;
+        }
+        let load_ms = (!already_loaded).then(|| load_started.elapsed().as_millis() as u64);
+
+        let clip = crate::benchmark::clip_samples();
+        let audio_secs = clip.len() as f64 / 16_000.0;
+        let loaded = self.engine.loaded();
+
+        // One uncounted warm-up run (Metal kernels compile / caches fill),
+        // then the measured runs.
+        let mut times_ms = Vec::with_capacity(runs as usize);
+        let measured = (|| -> Result<()> {
+            for run in 0..=runs {
+                let started = Instant::now();
+                self.decode_batch(clip.clone())?;
+                let ms = started.elapsed().as_millis() as u64;
+                if run > 0 {
+                    times_ms.push(ms);
+                }
+            }
+            Ok(())
+        })();
+
+        // Put state back the way the user had it: reload the model that was
+        // loaded before, or unload the benchmark model if nothing was loaded.
+        if !already_loaded {
+            match previous {
+                Some(ref prev) if prev != model_id => {
+                    if let Err(e) = self.load_model(prev) {
+                        warn!("Could not reload '{}' after benchmarking: {}", prev, e);
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    if let Err(e) = self.unload_model() {
+                        debug!("Could not unload benchmark model: {}", e);
+                    }
+                }
+            }
+        }
+        measured?;
+
+        let best_ms = *times_ms.iter().min().unwrap_or(&0);
+        let avg_ms =
+            (times_ms.iter().sum::<u64>() as f64 / times_ms.len().max(1) as f64).round() as u64;
+        let result = BenchmarkResult {
+            model_id: model_id.to_string(),
+            audio_secs,
+            runs,
+            times_ms,
+            best_ms,
+            avg_ms,
+            load_ms,
+            backend: loaded.as_ref().map(|info| info.backend.clone()),
+            device: loaded.as_ref().map(|info| info.device.clone()),
+        };
+        if let Some(performance) = self.app_handle.try_state::<Arc<PerformanceManager>>() {
+            let benchmark = crate::managers::performance::ModelBenchmark {
+                model_id: result.model_id.clone(),
+                audio_secs: result.audio_secs,
+                best_ms: result.best_ms as i64,
+                avg_ms: result.avg_ms as i64,
+                load_ms: result.load_ms.map(|ms| ms as i64),
+                runs: result.runs as i64,
+                backend: result.backend.clone(),
+                device: result.device.clone(),
+                at: chrono::Utc::now().timestamp_millis(),
+            };
+            if let Err(e) = performance.record_benchmark(&benchmark) {
+                warn!("Could not save benchmark for '{}': {}", result.model_id, e);
+            }
+        }
+        info!(
+            "Benchmark of '{}': best {} ms, avg {} ms for {:.2}s of audio ({:.2}x real-time), load {:?} ms, backend {:?}",
+            result.model_id,
+            result.best_ms,
+            result.avg_ms,
+            result.audio_secs,
+            real_time_factor(result.audio_secs, result.avg_ms as f64 / 1000.0),
+            result.load_ms,
+            result.backend,
+        );
+        Ok(result)
+    }
+
     /// Transcribe a finished recording: what its live decode produced, or a
     /// batch run of the whole recording when there is no live result.
     pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
@@ -1016,6 +1139,7 @@ impl TranscriptionManager {
             });
         }
 
+        let was_live = live.is_some();
         let outcome = match live {
             Some(outcome) => outcome,
             None => self.decode_batch(audio)?,
@@ -1041,6 +1165,12 @@ impl TranscriptionManager {
             "Transcription completed in {:.2}s for {:.2}s of audio ({:.2}x real-time){}",
             elapsed_secs, audio_secs, speedup, translation_note
         );
+        // Remember how fast the model ran on this machine. A live-preview
+        // result decoded while recording, so its post-stop time is not the
+        // model's compute time; only batch completions feed the averages.
+        if !was_live {
+            self.record_model_speed(audio_secs, elapsed_secs);
+        }
 
         if final_result.is_empty() {
             info!("Transcription result is empty");
@@ -1247,6 +1377,38 @@ pub struct Transcription {
     /// The language it ran in and how that was chosen; `None` when there was
     /// no audio to run.
     pub language: Option<LanguageDecision>,
+}
+
+/// Clips shorter than this don't feed the per-model speed averages: at a
+/// fraction of a second the fixed per-call overhead dominates and would make
+/// the average meaningless.
+const MIN_STATS_AUDIO_SECS: f64 = 0.25;
+
+/// Upper bound on measured benchmark passes, whatever the UI asks for.
+const MAX_BENCHMARK_RUNS: u32 = 10;
+
+/// The outcome of benchmarking one model on this machine (see
+/// [`TranscriptionManager::benchmark_model`]).
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct BenchmarkResult {
+    pub model_id: String,
+    /// Length of the built-in benchmark clip, in seconds.
+    pub audio_secs: f64,
+    /// Measured runs (the warm-up pass is not counted).
+    pub runs: u32,
+    /// Each measured run, in milliseconds, in order.
+    pub times_ms: Vec<u64>,
+    /// Fastest measured run, in milliseconds.
+    pub best_ms: u64,
+    /// Mean of the measured runs, in milliseconds.
+    pub avg_ms: u64,
+    /// Cold load time when the model had to be loaded for the benchmark,
+    /// in milliseconds; `None` when it was already loaded.
+    pub load_ms: Option<u64>,
+    /// The engine that ran it (`mlx`, `mlx-audio`, a transcribe.cpp backend…).
+    pub backend: Option<String>,
+    /// The device it ran on.
+    pub device: Option<String>,
 }
 
 /// What one transcription decoded (live or in batch), with how its runs were

@@ -52,6 +52,34 @@ The process is entirely local:
 
 For detailed build instructions including platform-specific requirements, see [BUILD.md](BUILD.md).
 
+## Performance
+
+**Settings → Performance** shows how fast each downloaded model runs on this
+computer. Speed is in × real-time: 5× means five seconds of audio are
+transcribed in one second.
+
+- Every batch transcription is timed automatically and folded into an all-time
+  average per model (clip length, total audio, count). A live-preview result
+  decoded while you were still recording is not counted, because its post-stop
+  time is not the model's compute time.
+- **Benchmark** loads the model cold (timing the load) and transcribes a fixed
+  built-in 6.8 s speech clip 3 times, after one uncounted warm-up pass, then
+  restores whatever model was loaded before. The model must already be on
+  disk; nothing is typed into your apps. The result (best/average run, cold
+  load, backend and device) is saved as that model's latest benchmark. The
+  same measurement is available from a terminal:
+
+  ```bash
+  handy --benchmark-model mlx:mlx-community/whisper-tiny-mlx-q4 --json
+  ```
+
+  `--repeat N` sets the number of measured runs (default 3).
+- **Reset statistics** forgets all totals and benchmarks.
+
+Measured on an M1 Pro, 6.84 s clip: Whisper Tiny (MLX, 4-bit) about 0.20 s
+(~34× real-time, cold load ~2.1 s); Cohere Transcribe 2 (MLX, bf16) about
+0.46 s (~15× real-time, cold load ~1.8 s).
+
 ## Sponsors
 
 <div align="center">
