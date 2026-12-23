@@ -109,6 +109,10 @@ pub trait LlmBackend: Send + Sync {
     ) -> BoxFuture<'a, Option<RouteResult>>;
 
     fn update_config(&self, _config: OpenCodeConfig) {}
+
+    fn warm_connection(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -255,15 +259,21 @@ pub struct OpenCodeBackend {
     redact_secrets: std::sync::atomic::AtomicBool,
 }
 
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const WARM_COOLDOWN: Duration = Duration::from_secs(30);
+const WARM_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 struct BackendStatus {
     last_error: Option<String>,
     last_finish_reason: Option<String>,
+    last_warm_at: Option<Instant>,
 }
 
 impl OpenCodeBackend {
     pub fn new(config: OpenCodeConfig) -> Self {
         let client = reqwest::Client::builder()
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .tcp_keepalive(Duration::from_secs(15))
             .http2_keep_alive_interval(Duration::from_secs(20))
             .http2_keep_alive_timeout(Duration::from_secs(10))
@@ -319,6 +329,46 @@ impl OpenCodeBackend {
         if let Ok(mut status) = self.status.lock() {
             status.last_finish_reason = reason;
         }
+    }
+
+    fn note_connection_activity(&self) {
+        if let Ok(mut status) = self.status.lock() {
+            status.last_warm_at = Some(Instant::now());
+        }
+    }
+
+    fn should_warm(&self) -> bool {
+        let Ok(mut status) = self.status.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if status
+            .last_warm_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < WARM_COOLDOWN)
+        {
+            return false;
+        }
+        status.last_warm_at = Some(now);
+        true
+    }
+
+    pub async fn warm_connection_impl(&self) {
+        let config = self.config_snapshot();
+        if (config.prompt_backend != "opencode" && config.prompt_backend != "hybrid")
+            || Self::api_key_for(&config).is_none()
+        {
+            return;
+        }
+        if !self.should_warm() {
+            return;
+        }
+        let endpoint = http_endpoint(&config.base_url);
+        let _ = self
+            .client
+            .head(&endpoint)
+            .timeout(WARM_TIMEOUT)
+            .send()
+            .await;
     }
 
     fn hints_block(&self) -> String {
@@ -417,6 +467,7 @@ impl OpenCodeBackend {
                 .json(&payload);
             match request.send().await {
                 Ok(response) => {
+                    self.note_connection_activity();
                     let status = response.status().as_u16();
                     if status != 200 {
                         let raw = response.text().await.unwrap_or_default();
@@ -1020,6 +1071,12 @@ impl LlmBackend for OpenCodeBackend {
     fn update_config(&self, config: OpenCodeConfig) {
         OpenCodeBackend::update_config(self, config);
     }
+
+    fn warm_connection(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.warm_connection_impl().await;
+        })
+    }
 }
 
 static DRAFT_FILLER: Lazy<Regex> = Lazy::new(|| {
@@ -1379,5 +1436,54 @@ mod tests {
         assert_eq!(clean_draft_text("Ну, проверь логи"), "Проверь логи");
         assert_eq!(clean_draft_text("как бы ты это сделал"), "ты это сделал");
         assert_eq!(clean_draft_text("я я хочу"), "я хочу");
+    }
+
+    #[tokio::test]
+    async fn warm_connection_sends_head_once_within_cooldown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 1024];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(line);
+                let _ = socket
+                    .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let cfg = OpenCodeConfig {
+            api_key: Some("synthetic-test-key".into()),
+            base_url: format!("http://{address}/v1"),
+            prompt_backend: "opencode".into(),
+            ..Default::default()
+        };
+        let backend = OpenCodeBackend::new(cfg);
+        backend.warm_connection().await;
+        backend.warm_connection().await;
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first.starts_with("HEAD "), "expected HEAD, got: {first}");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "second warm_connection within cooldown should not hit the network"
+        );
+        server.abort();
     }
 }

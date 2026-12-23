@@ -474,6 +474,206 @@ impl Drop for LiveTranslator {
     }
 }
 
+/// Pause duration after the last ASR update before dispatching a speculative
+/// final rewrite to the native editor.
+pub const SPECULATIVE_PAUSE_DELAY: Duration = Duration::from_millis(400);
+
+/// Context needed to format a speculative final rewrite so its input matches
+/// `post_process_transcription` on release.
+#[derive(Clone)]
+pub struct SpeculativeContext {
+    pub context_aware: bool,
+    pub redact_secrets: bool,
+    pub window_context: Option<watch::Receiver<crate::app_context::ActiveAppContext>>,
+}
+
+/// Dispatches speculative final rewrites to the in-process native editor after
+/// a ~400 ms mid-recording pause so the result is cached by the time the user
+/// releases the shortcut.
+pub(super) struct SpeculativeRewriter {
+    snapshots: watch::Sender<String>,
+    stopped: Arc<AtomicBool>,
+    app_handle: EngineContext,
+    worker: tokio::task::JoinHandle<()>,
+}
+
+impl SpeculativeRewriter {
+    pub(super) fn start(
+        app_handle: EngineContext,
+        mut context: SpeculativeContext,
+        normalize: Arc<dyn Fn(String) -> String + Send + Sync>,
+    ) -> Self {
+        let (snapshots, mut rx) = watch::channel(String::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let worker_stopped = Arc::clone(&stopped);
+        let worker_app = app_handle.clone();
+        let worker = crate::runtime::spawn(async move {
+            let mut last_sent = String::new();
+            let mut pending: Option<String> = None;
+            let mut context_waited = false;
+            while let Some(trimmed) = next_paused_transcript(
+                &mut rx,
+                &worker_stopped,
+                &last_sent,
+                pending.take(),
+                SPECULATIVE_PAUSE_DELAY,
+            )
+            .await
+            {
+                if !context_waited && context.context_aware {
+                    context_waited = true;
+                    if let Some(ctx_rx) = context.window_context.as_mut() {
+                        if ctx_rx.borrow().window_title.is_none() {
+                            let _ =
+                                tokio::time::timeout(Duration::from_millis(50), ctx_rx.changed())
+                                    .await;
+                        }
+                    }
+                }
+                let normalized = normalize(trimmed.clone());
+                let normalized = normalized.trim().to_string();
+                if normalized.is_empty() || normalized == last_sent {
+                    continue;
+                }
+                last_sent = normalized.clone();
+                let user_message = build_speculative_message(&normalized, &context);
+                let Some(runtime) = crate::editor::runtime::runtime_from_app(&worker_app) else {
+                    continue;
+                };
+                let rewrite_fut = runtime.speculative_rewrite(&user_message);
+                tokio::pin!(rewrite_fut);
+                loop {
+                    tokio::select! {
+                        _ = &mut rewrite_fut => break,
+                        changed = rx.changed() => {
+                            match changed {
+                                Ok(()) => {
+                                    if worker_stopped.load(Ordering::Acquire) {
+                                        rewrite_fut.await;
+                                        return;
+                                    }
+                                    let next_text = rx.borrow_and_update().clone();
+                                    let next_norm = normalize(next_text.clone()).trim().to_string();
+                                    if next_norm != last_sent {
+                                        runtime.cancel_speculative().await;
+                                        pending = Some(next_text);
+                                        break;
+                                    }
+                                }
+                                Err(_) => {
+                                    if worker_stopped.load(Ordering::Acquire) {
+                                        rewrite_fut.await;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            snapshots,
+            stopped,
+            app_handle,
+            worker,
+        }
+    }
+
+    pub(super) fn update(&self, committed: &str, tentative: &str) {
+        if !self.stopped.load(Ordering::Acquire) {
+            let full = format!("{} {}", committed.trim(), tentative.trim())
+                .trim()
+                .to_owned();
+            let _ = self.snapshots.send(full);
+        }
+    }
+
+    /// Stop scheduling new speculative rewrites on normal release, while
+    /// allowing an already-in-flight rewrite to finish so `edit()` can coalesce.
+    pub(super) fn stop_scheduling(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let _ = self.snapshots.send_modify(|_| {});
+    }
+
+    /// Abort the worker and cancel any in-flight speculative rewrite (used on cancel/drop).
+    pub(super) fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.worker.abort();
+        let app_handle = self.app_handle.clone();
+        crate::runtime::spawn(async move {
+            if let Some(runtime) = crate::editor::runtime::runtime_from_app(&app_handle) {
+                runtime.cancel_speculative().await;
+            }
+        });
+    }
+}
+
+fn build_speculative_message(text: &str, context: &SpeculativeContext) -> String {
+    let redacted = if context.redact_secrets {
+        let ([redacted], _) = redact_secret_fields([text]);
+        redacted
+    } else {
+        text.to_owned()
+    };
+    if !context.context_aware {
+        return redacted;
+    }
+    let app_ctx = context
+        .window_context
+        .as_ref()
+        .map(|rx| rx.borrow().clone());
+    crate::actions::build_contextual_message(
+        &redacted,
+        app_ctx.as_ref(),
+        &[],
+        context.redact_secrets,
+    )
+}
+
+async fn next_paused_transcript(
+    rx: &mut watch::Receiver<String>,
+    stopped: &AtomicBool,
+    last_sent: &str,
+    mut initial: Option<String>,
+    pause_delay: Duration,
+) -> Option<String> {
+    loop {
+        if stopped.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut latest = match initial.take() {
+            Some(text) => text,
+            None => {
+                rx.changed().await.ok()?;
+                if stopped.load(Ordering::Acquire) {
+                    return None;
+                }
+                rx.borrow_and_update().clone()
+            }
+        };
+        loop {
+            match tokio::time::timeout(pause_delay, rx.changed()).await {
+                Ok(Ok(())) => {
+                    if stopped.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    latest = rx.borrow_and_update().clone();
+                }
+                Ok(Err(_)) => return None,
+                Err(_) => break,
+            }
+        }
+        if stopped.load(Ordering::Acquire) {
+            return None;
+        }
+        let trimmed = latest.trim().to_string();
+        if !trimmed.is_empty() && trimmed != last_sent {
+            return Some(trimmed);
+        }
+    }
+}
+
 /// Derives `.../v1/live/translate-preview` from a loopback provider `base_url`.
 pub fn preview_endpoint_url(base_url: &str) -> Option<String> {
     let trimmed = base_url.trim().trim_end_matches('/');
@@ -505,6 +705,48 @@ fn longest_agreed_prefix(prev: &[String], curr: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn paused_transcript_waits_for_quiet_period_and_skips_duplicates() {
+        let (tx, mut rx) = watch::channel(String::new());
+        let stopped = AtomicBool::new(false);
+        let delay = Duration::from_millis(40);
+
+        let sender = tokio::spawn(async move {
+            tx.send("открой".into()).unwrap();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            tx.send("открой настройки".into()).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            tx.send("открой настройки".into()).unwrap();
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            tx.send("открой настройки проекта".into()).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        });
+
+        let first = next_paused_transcript(&mut rx, &stopped, "", None, delay)
+            .await
+            .unwrap();
+        assert_eq!(first, "открой настройки");
+
+        let second = next_paused_transcript(&mut rx, &stopped, &first, None, delay)
+            .await
+            .unwrap();
+        assert_eq!(second, "открой настройки проекта");
+
+        // Resuming speech passes a pending snapshot directly without needing another rx.changed().
+        let resumed = next_paused_transcript(
+            &mut rx,
+            &stopped,
+            &second,
+            Some("открой настройки проекта сейчас".into()),
+            delay,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resumed, "открой настройки проекта сейчас");
+
+        sender.await.unwrap();
+    }
 
     #[tokio::test]
     async fn slow_translation_keeps_only_the_latest_pending_snapshot() {
