@@ -294,9 +294,31 @@ private func runBlocking(_ operation: @escaping @Sendable () async throws -> Str
     return responsePtr
 }
 
+/// The supported locale for a language given without a region: the region the
+/// user's own language settings name, else the language's most common one.
+/// `supportedLocale(equivalentTo:)` can pick a different region on every launch.
+@available(macOS 26.0, *)
+private func regionalLocale(for language: Locale.Language) async -> Locale? {
+    let supported = await SpeechTranscriber.supportedLocales
+    let preferred = Locale.preferredLanguages.map { Locale.Language(identifier: $0) }
+        .filter { $0.languageCode == language.languageCode }
+    let likely = Locale.Language(identifier: language.maximalIdentifier)
+    for candidate in preferred + [likely] {
+        if let match = supported.first(where: {
+            $0.language.languageCode == candidate.languageCode && $0.region == candidate.region
+        }) {
+            return match
+        }
+    }
+    return nil
+}
+
 @available(macOS 26.0, *)
 private func resolveLocale(_ identifier: String) async throws -> Locale {
     let requested = Locale(identifier: identifier)
+    if requested.region == nil, let match = await regionalLocale(for: requested.language) {
+        return match
+    }
     if let match = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
         return match
     }
