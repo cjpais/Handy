@@ -55,18 +55,10 @@ private final class StreamBox: @unchecked Sendable {
     var session: StreamingSession?
 }
 
-private struct StreamResultEvent: Codable {
-    let revision: UInt64
-    let elapsedMs: UInt64
-    let isFinal: Bool
-    let text: String
-}
-
 private struct StreamSnapshot: Codable {
     let revision: UInt64
     let committed: String
     let tentative: String
-    let events: [StreamResultEvent]
 }
 
 /// Result state shared between SpeechTranscriber's AsyncSequence consumer and
@@ -74,10 +66,8 @@ private struct StreamSnapshot: Codable {
 private final class StreamingResultState: @unchecked Sendable {
     private let lock = NSLock()
     private var revision: UInt64 = 0
-    private let startedAt = ProcessInfo.processInfo.systemUptime
     private var committed = ""
     private var tentative = ""
-    private var pendingEvents: [StreamResultEvent] = []
     private var error: String?
 
     func apply(text: String, isFinal: Bool) {
@@ -93,14 +83,6 @@ private final class StreamingResultState: @unchecked Sendable {
             tentative = text
         }
         revision &+= 1
-        pendingEvents.append(
-            StreamResultEvent(
-                revision: revision,
-                elapsedMs: UInt64(
-                    max(0, (ProcessInfo.processInfo.systemUptime - startedAt) * 1000)),
-                isFinal: isFinal,
-                text: text
-            ))
     }
 
     func record(error: Error) {
@@ -117,13 +99,10 @@ private final class StreamingResultState: @unchecked Sendable {
                 domain: "SpeechAnalyzerBridge", code: 10,
                 userInfo: [NSLocalizedDescriptionKey: error])
         }
-        let events = pendingEvents
-        pendingEvents.removeAll(keepingCapacity: true)
         return StreamSnapshot(
             revision: revision,
             committed: committed,
-            tentative: tentative,
-            events: events
+            tentative: tentative
         )
     }
 }
@@ -141,6 +120,7 @@ private final class StreamingSession: @unchecked Sendable {
     private let inputFormat: AVAudioFormat
     private let analyzerFormat: AVAudioFormat?
     private var isFinished = false
+    private var hasAudio = false
 
     private init(
         analyzer: SpeechAnalyzer,
@@ -241,6 +221,7 @@ private final class StreamingSession: @unchecked Sendable {
                 domain: "SpeechAnalyzerBridge", code: 12,
                 userInfo: [NSLocalizedDescriptionKey: "SpeechAnalyzer input stream terminated."])
         }
+        hasAudio = true
     }
 
     func snapshotJSON() throws -> String {
@@ -258,6 +239,11 @@ private final class StreamingSession: @unchecked Sendable {
             throw NSError(
                 domain: "SpeechAnalyzerBridge", code: 14,
                 userInfo: [NSLocalizedDescriptionKey: "SpeechAnalyzer stream is already finished."])
+        }
+        // Finalizing an analyzer that never got audio waits forever.
+        guard hasAudio else {
+            await cancel()
+            return ""
         }
         isFinished = true
         continuation.finish()
@@ -440,7 +426,9 @@ private func makeAudioBuffer(_ samples: [Float], format: AVAudioFormat) throws -
 }
 
 @available(macOS 26.0, *)
-private func transcribeSamples(_ samples: [Float], localeId: String) async throws -> String {
+private func transcribeSamples(
+    _ samples: [Float], localeId: String
+) async throws -> String {
     guard !samples.isEmpty else { return "" }
 
     let locale = try await resolveLocale(localeId)

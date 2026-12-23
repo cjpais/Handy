@@ -7,18 +7,24 @@
 
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use transcribe_cpp::{Capabilities, RunOptions, StreamOptions, TimestampKind, Transcript};
+use log::warn;
+use transcribe_cpp::{
+    Capabilities, RunOptions, StreamOptions, StreamText, StreamUpdate, TimestampKind, Transcript,
+};
 
 use crate::engine_supervisor::{
-    CancelMark, DeviceInfo, EngineError, EngineSupervisor, LoadSpec, LoadedInfo, StreamHandle,
-    StreamProgress, Unloading,
+    CancelMark, DeviceInfo, EngineError, EngineSupervisor, Finalized, LoadSpec, LoadedInfo,
+    StreamHandle, StreamProgress, Unloading,
 };
-use crate::speech_analyzer::SpeechAnalyzerEngine;
+use crate::speech_analyzer::{SpeechAnalyzerEngine, SpeechAnalyzerStream};
 
 /// How often a wait on Apple Speech checks for a cancel.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
+/// How often a live stream checks Apple Speech for new text, which arrives on
+/// its own time rather than in answer to a feed.
+const TEXT_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub(super) struct Engine {
@@ -115,13 +121,15 @@ impl Engine {
         run: RunOptions,
         stream: StreamOptions,
         on_progress: impl FnMut(StreamProgress) + Send + 'static,
-    ) -> Result<StreamHandle, EngineError> {
-        if self.apple_engine().is_some() {
-            return Err(EngineError::Failed(
-                "Apple Speech has no live transcription yet".to_string(),
-            ));
+    ) -> Result<LiveStream, EngineError> {
+        match self.apple_engine() {
+            Some(engine) => AppleStream::start(self.clone(), engine, run, on_progress)
+                .map(LiveStream::AppleSpeech),
+            None => self
+                .transcribe_cpp
+                .start_stream(run, stream, on_progress)
+                .map(LiveStream::TranscribeCpp),
         }
-        self.transcribe_cpp.start_stream(run, stream, on_progress)
     }
 
     /// See [`EngineSupervisor::retry_gpu`].
@@ -151,6 +159,164 @@ impl Engine {
         apple.loaded = None;
         apple.unloads += 1;
         apple.unloads
+    }
+}
+
+/// A live stream on the loaded model; see [`StreamHandle`].
+pub(super) enum LiveStream {
+    TranscribeCpp(StreamHandle),
+    AppleSpeech(AppleStream),
+}
+
+impl LiveStream {
+    /// Whether the text is only a preview, to replace with a batch run of the
+    /// recording. Apple Speech gives up accuracy to show live text early, and
+    /// its batch runs are fast.
+    pub(super) fn is_preview(&self) -> bool {
+        matches!(self, Self::AppleSpeech(_))
+    }
+
+    pub(super) fn feed(&self, pcm: Vec<f32>) {
+        match self {
+            Self::TranscribeCpp(stream) => stream.feed(pcm),
+            Self::AppleSpeech(stream) => stream.feed(pcm),
+        }
+    }
+
+    pub(super) fn finalize(self, want_language: bool) -> Result<Option<Finalized>, EngineError> {
+        match self {
+            Self::TranscribeCpp(stream) => stream.finalize(want_language),
+            Self::AppleSpeech(stream) => stream.finalize(),
+        }
+    }
+}
+
+enum AppleCommand {
+    Feed(Vec<f32>),
+    Finalize(mpsc::Sender<Result<Finalized, String>>),
+}
+
+/// An Apple Speech stream, run by its own thread. Dropping it ends the stream.
+pub(super) struct AppleStream {
+    engine: Engine,
+    /// When the stream started; a later cancel stops it.
+    mark: CancelMark,
+    commands: mpsc::Sender<AppleCommand>,
+}
+
+impl AppleStream {
+    fn start(
+        engine: Engine,
+        apple: Arc<SpeechAnalyzerEngine>,
+        run: RunOptions,
+        on_progress: impl FnMut(StreamProgress) + Send + 'static,
+    ) -> Result<Self, EngineError> {
+        let mark = engine.cancel_mark();
+        let (commands, queue) = mpsc::channel();
+        let (reply, started) = mpsc::channel();
+        thread::spawn(move || match apple.start_stream(run.language.as_deref()) {
+            Ok(stream) => {
+                let _ = reply.send(Ok(()));
+                if let Err(e) = run_apple_stream(stream, queue, on_progress) {
+                    warn!("Apple Speech live transcription failed: {}", e);
+                }
+            }
+            Err(e) => {
+                let _ = reply.send(Err(e));
+            }
+        });
+        wait_unless(|| engine.cancel_mark() != mark, &started)?;
+        Ok(Self {
+            engine,
+            mark,
+            commands,
+        })
+    }
+
+    fn feed(&self, pcm: Vec<f32>) {
+        let _ = self.commands.send(AppleCommand::Feed(pcm));
+    }
+
+    /// `Ok(None)` if the stream failed; fall back to batch transcription then.
+    fn finalize(self) -> Result<Option<Finalized>, EngineError> {
+        let (reply, answer) = mpsc::channel();
+        let _ = self.commands.send(AppleCommand::Finalize(reply));
+        match wait_unless(|| self.engine.cancel_mark() != self.mark, &answer) {
+            Ok(finalized) => Ok(Some(finalized)),
+            Err(EngineError::Cancelled) => Err(EngineError::Cancelled),
+            Err(EngineError::Failed(e)) => {
+                warn!("Apple Speech stream finalize failed: {}", e);
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Feed `stream` and report its text until it is finalized, or dropped by
+/// its owner.
+fn run_apple_stream(
+    mut stream: SpeechAnalyzerStream,
+    queue: mpsc::Receiver<AppleCommand>,
+    mut on_progress: impl FnMut(StreamProgress),
+) -> Result<(), String> {
+    let mut samples = 0;
+    let mut revision = 0;
+    let mut feeding = Duration::ZERO;
+    let mut last_poll = Instant::now();
+    loop {
+        match queue.recv_timeout(TEXT_POLL) {
+            Ok(AppleCommand::Feed(pcm)) => {
+                let started = Instant::now();
+                stream.feed(&pcm)?;
+                samples += pcm.len();
+                feeding += started.elapsed();
+            }
+            Ok(AppleCommand::Finalize(reply)) => {
+                let started = Instant::now();
+                let _ = reply.send(stream.finish().map(|text| Finalized {
+                    update: StreamUpdate {
+                        is_final: true,
+                        ..stream_update(samples, revision)
+                    },
+                    text: StreamText {
+                        full: text.clone(),
+                        committed: text,
+                        tentative: String::new(),
+                    },
+                    language: None,
+                    elapsed: started.elapsed(),
+                }));
+                return Ok(());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+        if last_poll.elapsed() < TEXT_POLL {
+            continue;
+        }
+        last_poll = Instant::now();
+        let snapshot = stream.snapshot()?;
+        if snapshot.revision != revision {
+            revision = snapshot.revision;
+            on_progress(StreamProgress {
+                update: stream_update(samples, revision),
+                text: Some(StreamText {
+                    full: format!("{}{}", snapshot.committed, snapshot.tentative),
+                    committed: snapshot.committed,
+                    tentative: snapshot.tentative,
+                }),
+                elapsed: std::mem::take(&mut feeding),
+            });
+        }
+    }
+}
+
+fn stream_update(samples: usize, revision: u64) -> StreamUpdate {
+    StreamUpdate {
+        result_changed: true,
+        revision: revision as i32,
+        input_received_ms: (samples / 16) as i64,
+        ..StreamUpdate::default()
     }
 }
 
@@ -195,6 +361,14 @@ fn run_cancellable<T: Send + 'static>(
     thread::spawn(move || {
         let _ = reply.send(work());
     });
+    wait_unless(cancelled, &answer)
+}
+
+/// Wait for `answer`, giving up on it once `cancelled`.
+fn wait_unless<T>(
+    cancelled: impl Fn() -> bool,
+    answer: &mpsc::Receiver<Result<T, String>>,
+) -> Result<T, EngineError> {
     loop {
         let result = answer.recv_timeout(CANCEL_POLL);
         if cancelled() {

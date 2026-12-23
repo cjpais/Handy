@@ -1014,15 +1014,46 @@ impl TranscriptionManager {
     /// Transcribe a whole clip in batch: a re-transcribed history entry, or
     /// a file from the CLI.
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
-        Ok(self.complete(Instant::now(), audio, None)?.text)
+        let mark = self.engine.cancel_mark();
+        Ok(self.complete(Instant::now(), mark, audio, None)?.text)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
-    /// batch run of the whole recording when there is no live result.
+    /// batch run of the whole recording when there is no live result or the
+    /// live text was only a preview.
     pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
         let started = Instant::now();
-        let live = self.finalize_live(samples.len())?;
-        self.complete(started, samples, live)
+        // Covers the live decode too: one cancelled while it was starting has no
+        // result, which must not start a batch run.
+        let mark = self.engine.cancel_mark();
+        let live = match self.finalize_live(samples.len())? {
+            Some(preview) if preview.is_preview => {
+                Some(self.replace_preview(mark, preview, samples.clone())?)
+            }
+            live => live,
+        };
+        self.complete(started, mark, samples, live)
+    }
+
+    /// Replaces a live preview with a batch run of the whole recording. If the
+    /// run fails, the preview stands, unless it was in another language: it
+    /// began before there was any audio to detect the language from.
+    fn replace_preview(
+        &self,
+        mark: CancelMark,
+        preview: RunOutcome,
+        audio: Vec<f32>,
+    ) -> Result<RunOutcome> {
+        self.touch_activity();
+        let batch = match self.batch_context(&audio) {
+            Ok(batch) if batch.active_model == crate::speech_analyzer::MODEL_ID => batch,
+            // They switched models while recording: the new one may not hear
+            // this language, or may not have loaded.
+            _ => return Ok(preview),
+        };
+        let preview =
+            (preview.setup.language.language == batch.setup.language.language).then_some(preview);
+        batch_or_preview(self.transcribe_cpp(mark, batch, audio), preview)
     }
 
     /// The final text of one transcription, from its live result or else a
@@ -1030,6 +1061,7 @@ impl TranscriptionManager {
     fn complete(
         &self,
         started: Instant,
+        mark: CancelMark,
         audio: Vec<f32>,
         live: Option<RunOutcome>,
     ) -> Result<Transcription> {
@@ -1053,7 +1085,7 @@ impl TranscriptionManager {
 
         let outcome = match live {
             Some(outcome) => outcome,
-            None => self.decode_batch(audio)?,
+            None => self.decode_batch(mark, audio)?,
         };
         let settings = get_settings(&self.app_handle);
         let language = outcome
@@ -1095,11 +1127,9 @@ impl TranscriptionManager {
     }
 
     /// Decode a whole clip with the loaded model, loading it first if a load
-    /// is under way.
-    fn decode_batch(&self, audio: Vec<f32>) -> Result<RunOutcome> {
-        // A cancel from here on (during the model-load wait or chunk planning
-        // included) stops every run of this transcription.
-        let mark = self.engine.cancel_mark();
+    /// is under way. A cancel since `mark` (during the model-load wait or chunk
+    /// planning included) stops every run of this transcription.
+    fn decode_batch(&self, mark: CancelMark, audio: Vec<f32>) -> Result<RunOutcome> {
         self.touch_activity();
         let batch = self.batch_context(&audio)?;
         self.transcribe_cpp(mark, batch, audio)
@@ -1237,6 +1267,7 @@ impl TranscriptionManager {
             setup,
             text,
             model_detected_language,
+            is_preview: false,
         })
     }
 
@@ -1291,6 +1322,8 @@ struct RunOutcome {
     text: String,
     /// The language the model itself detected, if it reported one.
     model_detected_language: Option<String>,
+    /// See `LiveStream::is_preview`.
+    is_preview: bool,
 }
 
 /// One transcription's final text: its output language resolved, then
@@ -1300,6 +1333,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
         setup,
         text,
         model_detected_language,
+        is_preview: _,
     } = outcome;
     let output_language = setup.output_language(settings, model_detected_language);
     debug!("Output language evidence: {:?}", output_language);
@@ -1430,6 +1464,19 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         languages,
         applied_language_hint,
         output_was_translated,
+    }
+}
+
+/// The batch result, or the live preview if the batch run failed. A cancel
+/// stays a cancel, and a run that heard no words stays empty: text that only the
+/// preview has is mostly a stray word made out of a scrap of sound.
+fn batch_or_preview<T>(batch: Result<T>, preview: Option<T>) -> Result<T> {
+    match (batch, preview) {
+        (Err(e), Some(preview)) if !matches!(e.downcast_ref(), Some(EngineError::Cancelled)) => {
+            warn!("Batch run failed ({e:#}); using the live text");
+            Ok(preview)
+        }
+        (batch, _) => batch,
     }
 }
 
@@ -2474,6 +2521,18 @@ mod tests {
             &supported,
         );
         assert_eq!(corrected, "i use Handy every day");
+    }
+
+    #[test]
+    fn a_failed_batch_run_keeps_the_preview_but_a_cancel_does_not() {
+        let live = Some("live");
+        assert_eq!(batch_or_preview(Ok("batch"), live).unwrap(), "batch");
+        assert_eq!(batch_or_preview(Ok(""), live).unwrap(), "");
+        let failed = || engine_error(EngineError::Failed("no".to_string()));
+        assert_eq!(batch_or_preview(Err(failed()), live).unwrap(), "live");
+        assert!(batch_or_preview::<&str>(Err(failed()), None).is_err());
+        let cancelled = engine_error(EngineError::Cancelled);
+        assert!(batch_or_preview(Err(cancelled), live).is_err());
     }
 
     #[test]

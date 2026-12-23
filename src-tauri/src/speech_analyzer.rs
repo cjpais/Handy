@@ -219,20 +219,10 @@ fn answer_within<T: Send + 'static>(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeechAnalyzerStreamResultEvent {
-    pub revision: u64,
-    pub elapsed_ms: u64,
-    pub is_final: bool,
-    pub text: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct SpeechAnalyzerStreamSnapshot {
     pub revision: u64,
     pub committed: String,
     pub tentative: String,
-    pub events: Vec<SpeechAnalyzerStreamResultEvent>,
 }
 
 pub struct SpeechAnalyzerStream {
@@ -253,12 +243,6 @@ impl SpeechAnalyzerStream {
 
     pub fn finish(&mut self) -> Result<String, String> {
         let result = ffi::stream_finish(self.handle);
-        self.finished = true;
-        result
-    }
-
-    pub fn cancel(&mut self) -> Result<(), String> {
-        let result = ffi::stream_cancel(self.handle);
         self.finished = true;
         result
     }

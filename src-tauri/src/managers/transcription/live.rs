@@ -8,13 +8,14 @@ use log::{debug, error, info};
 use transcribe_cpp::StreamOptions;
 
 use super::chunked::{ChunkSetup, ChunkedDecode, PendingSetup};
+use super::engine::LiveStream;
 use super::policy::LiveDecode;
 use super::{
     emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
     StreamFinalizeReply, StreamPerf, TranscriptionManager,
 };
 use crate::audio_toolkit::OutputLanguageEvidence;
-use crate::engine_supervisor::{EngineError, LoadedInfo, StreamHandle, StreamProgress};
+use crate::engine_supervisor::{EngineError, LoadedInfo, StreamProgress};
 use crate::settings::{get_settings, AppSettings};
 
 /// One recording's live decode.
@@ -89,12 +90,14 @@ impl<'a> LiveSession<'a> {
     pub(super) fn finish(self, recorded_samples: usize) -> StreamFinalizeReply {
         match self.decoder {
             LiveDecoder::Stream(stream, setup) => {
+                let is_preview = stream.stream.is_preview();
                 Ok(stream
                     .finish()?
                     .map(|(text, model_detected_language)| RunOutcome {
                         setup: *setup,
                         text,
                         model_detected_language,
+                        is_preview,
                     }))
             }
             LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples),
@@ -130,6 +133,7 @@ fn finish_chunks(
                 setup,
                 text,
                 model_detected_language,
+                is_preview: false,
             }))
         }
         Err(EngineError::Cancelled) => Err(EngineError::Cancelled),
@@ -145,7 +149,7 @@ fn finish_chunks(
 struct StreamSession<'a> {
     tm: &'a TranscriptionManager,
     model_id: String,
-    stream: StreamHandle,
+    stream: LiveStream,
     perf: Arc<Mutex<StreamPerf>>,
     /// In auto mode the model's own LID is the best remaining evidence; the
     /// snapshot is only materialized when it can change the outcome.
@@ -183,9 +187,9 @@ impl<'a> StreamSession<'a> {
             }
         };
 
-        // Run the stream in the engine's worker process. Feeds are queued
-        // without waiting; a crashed or hung worker makes finalize report no
-        // result, and the caller falls back to batch transcription.
+        // Run the stream in the engine. Feeds are queued without waiting; a
+        // stream that fails makes finalize report no result, and the caller
+        // falls back to batch transcription.
         // StreamOptions::default() uses CommitPolicy::Auto and lets the
         // family pick its own streaming strategy (no family-specific ext).
         let stream = match tm.engine.start_stream(
