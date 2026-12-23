@@ -28,10 +28,12 @@ export const OnboardingShell: React.FC<OnboardingShellProps> = ({
   primary,
 }) => {
   const { t } = useTranslation();
+  // Scroll instead of clipping if the viewport is smaller than the fixed
+  // 720×600 layout (for example, at a large Windows text scale).
   return (
     <div
       data-onboarding=""
-      className="h-screen w-full flex overflow-hidden bg-background select-none cursor-default"
+      className="h-screen w-full flex overflow-auto bg-background select-none cursor-default"
     >
       {/* Disabled buttons go neutral so the only pink one is the next step.
           The column is capped so a long row truncates instead of widening. */}

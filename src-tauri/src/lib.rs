@@ -1018,11 +1018,12 @@ pub fn run(cli_args: CliArgs) {
 
             // Create main window programmatically so we can set data_directory
             // for portable mode (redirects WebView2 cache to portable Data dir)
+            let (main_width, main_height) = utils::main_window_size();
             let mut win_builder =
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
                     .title("Handy")
-                    .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
-                    .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
+                    .inner_size(main_width, main_height)
+                    .min_inner_size(main_width, main_height)
                     .resizable(true)
                     .maximizable(true)
                     .visible(false);
@@ -1038,6 +1039,11 @@ pub fn run(cli_args: CliArgs) {
                 allow(unused_variables)
             )]
             let main_window = win_builder.build()?;
+
+            // Large Windows text scales can make the scaled window bigger than
+            // the monitor; keep it and its minimum within the work area.
+            #[cfg(target_os = "windows")]
+            utils::fit_main_window_to_work_area(&main_window, (main_width, main_height));
 
             // macOS draws the title bar inside the inner size; grow the window to fit it.
             #[cfg(target_os = "macos")]
