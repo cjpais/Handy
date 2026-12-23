@@ -2021,7 +2021,7 @@ impl ModelManager {
 
     /// The language detector, when `model` needs it for Auto and it isn't on
     /// disk.
-    fn missing_detector_for(
+    pub fn missing_detector_for(
         &self,
         model: &ModelInfo,
     ) -> Option<&'static crate::catalog::LanguageDetectorFile> {
