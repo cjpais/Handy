@@ -427,3 +427,137 @@ mod tests {
         assert!(engine.cancel_mark() != mark);
     }
 }
+
+/// End-to-end checks against the real Apple Speech, so they need macOS 26 on
+/// Apple Silicon. macOS downloads the language first if it isn't installed.
+/// Run with:
+/// `HANDY_TEST_WAV=<16 kHz mono wav of speech> HANDY_TEST_LANGUAGE=<its language>
+///  cargo test --lib apple_speech_tests -- --ignored --nocapture --test-threads=1`
+#[cfg(test)]
+mod apple_speech_tests {
+    use super::*;
+
+    fn env(name: &str) -> String {
+        std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
+    }
+
+    fn test_pcm() -> Vec<f32> {
+        crate::audio_toolkit::read_wav_samples(env("HANDY_TEST_WAV")).expect("read wav")
+    }
+
+    fn loaded_engine() -> Engine {
+        let engine = Engine::new(false);
+        let language = env("HANDY_TEST_LANGUAGE");
+        engine
+            .load_apple_speech(&language, vec![language.clone()], &mut |_| {})
+            .unwrap();
+        engine
+    }
+
+    fn transcribe(engine: &Engine, pcm: Vec<f32>) -> Result<Transcript, EngineError> {
+        engine.transcribe_since(engine.cancel_mark(), pcm, RunOptions::default())
+    }
+
+    fn start_stream(
+        engine: &Engine,
+        on_progress: impl FnMut(StreamProgress) + Send + 'static,
+    ) -> LiveStream {
+        engine
+            .start_stream(RunOptions::default(), StreamOptions::default(), on_progress)
+            .unwrap()
+    }
+
+    /// Finalize on another thread, so a call that never returns fails the test
+    /// instead of hanging it.
+    fn finalize(stream: LiveStream) -> Result<Option<Finalized>, EngineError> {
+        let (reply, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = reply.send(stream.finalize(false));
+        });
+        answer
+            .recv_timeout(Duration::from_secs(30))
+            .expect("finalize never returned")
+    }
+
+    #[test]
+    #[ignore]
+    fn a_recording_is_transcribed() {
+        let engine = loaded_engine();
+        let text = transcribe(&engine, test_pcm()).unwrap().text;
+        println!("batch: {text}");
+        assert!(!text.trim().is_empty());
+
+        engine.unload().wait();
+        assert!(engine.loaded().is_none());
+    }
+
+    /// Text shows up while audio is still arriving at the speed of speech.
+    #[test]
+    #[ignore]
+    fn live_text_arrives_before_the_end() {
+        let engine = loaded_engine();
+        let (progress, updates) = mpsc::channel();
+        let stream = start_stream(&engine, move |update| {
+            let _ = progress.send(update);
+        });
+        for frame in test_pcm().chunks(480) {
+            stream.feed(frame.to_vec());
+            thread::sleep(Duration::from_millis(30));
+        }
+        let live: Vec<String> = updates
+            .try_iter()
+            .filter_map(|update| update.text)
+            .map(|text| text.full)
+            .collect();
+        println!("live: {live:#?}");
+        assert!(live.iter().any(|text| !text.trim().is_empty()));
+
+        assert!(stream.is_preview());
+        let last = finalize(stream).unwrap().expect("the stream failed");
+        println!("final: {}", last.text.full);
+        assert!(last.update.is_final);
+        assert!(!last.text.full.trim().is_empty());
+        assert!(last.text.tentative.is_empty());
+    }
+
+    /// Apple's own finish never returns for a stream that got no audio.
+    #[test]
+    #[ignore]
+    fn a_stream_without_audio_ends() {
+        let engine = loaded_engine();
+        let last = finalize(start_stream(&engine, |_| {})).unwrap();
+        assert_eq!(last.expect("the stream failed").text.full, "");
+        transcribe(&engine, test_pcm()).unwrap();
+    }
+
+    /// Apple Speech can't be interrupted, but a cancel stops the wait for it at
+    /// once, and the next use works.
+    #[test]
+    #[ignore]
+    fn a_cancel_returns_at_once() {
+        let engine = loaded_engine();
+        let pcm = test_pcm();
+
+        // Long enough that the cancel lands while Apple Speech is working.
+        let ten_minutes = pcm.repeat((600 * 16_000usize).div_ceil(pcm.len()));
+        let canceller = engine.clone();
+        let cancel = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            canceller.cancel();
+            Instant::now()
+        });
+        let result = transcribe(&engine, ten_minutes);
+        let waited = cancel.join().unwrap().elapsed();
+        println!("batch returned {waited:?} after cancel()");
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert!(waited < Duration::from_secs(1));
+
+        let stream = start_stream(&engine, |_| {});
+        stream.feed(pcm.clone());
+        engine.cancel();
+        assert!(matches!(finalize(stream), Err(EngineError::Cancelled)));
+
+        let text = transcribe(&engine, pcm).unwrap().text;
+        assert!(!text.trim().is_empty());
+    }
+}
