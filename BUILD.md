@@ -73,6 +73,8 @@ The editor and transcription hook come from [handy-ru-mlx at 89e52cf](https://gi
 
 The macOS check workflow compiles the update UI without signing credentials. The manual release workflow requires a base64 Developer ID Application PKCS#12 certificate (`APPLE_CERTIFICATE`), `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_ID`, an app-specific `APPLE_ID_PASSWORD`, and `APPLE_TEAM_ID`. It signs the engine before the app, notarizes and staples the bundle, then creates a draft GitHub release using the version in `backend/Cargo.toml`.
 
+The **macOS release** workflow defaults to the standard macOS 15 arm64 runner. If GitHub cannot assign it, wait until the run ends, check for an existing release draft, then use **Run workflow** with the macOS 26 option. Both runners target macOS 15 and use the same Apple and Sparkle signing steps. Both depend on GitHub arm64 capacity.
+
 ### Sparkle updates (Apple Silicon)
 
 1. Once per product, on a trusted Mac, run `HANDY_ENABLE_UPDATES=1 swift package --package-path macos-ui resolve`, then `macos-ui/.build/artifacts/sparkle/Sparkle/bin/generate_keys`. Keep the private key in Keychain and back it up securely. Set the GitHub Actions variable `SPARKLE_PUBLIC_KEY` to the printed public key, and the secret `SPARKLE_PRIVATE_KEY` to the exported private key (see [Sparkle signing](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures)). Never commit the export. Reuse this pair across releases.

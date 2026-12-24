@@ -1,13 +1,20 @@
 name: macOS release
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      use_macos_26:
+        description: Use the standard macOS 26 arm64 runner instead of macOS 15
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: ${{ inputs.use_macos_26 && 'macos-26' || 'macos-15' }}
     env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
       HANDY_ENABLE_UPDATES: "1"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -35,7 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend
-          shared-key: release
+          shared-key: release-${{ inputs.use_macos_26 && '26' || '15' }}
           cache-on-failure: true
       - id: transcribe-cache
         uses: actions/cache@v4
@@ -45,9 +52,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: macos-ui/.build
-          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-${{ hashFiles('macos-ui/Package.swift') }}
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ inputs.use_macos_26 && '26' || '15' }}-${{ steps.cache-keys.outputs.swift }}-${{ hashFiles('macos-ui/Package.swift') }}
           restore-keys: |
-            swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.swift }}-
+            swift-${{ runner.os }}-${{ runner.arch }}-${{ inputs.use_macos_26 && '26' || '15' }}-${{ steps.cache-keys.outputs.swift }}-
       - name: Ensure Ninja is installed
         if: steps.transcribe-cache.outputs.cache-hit != 'true'
         run: command -v ninja >/dev/null || brew install ninja
@@ -73,6 +80,17 @@ jobs:
       - run: ./scripts/build-macos.sh
         env:
           HANDY_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+      - name: Verify arm64 and macOS 15 compatibility
+        shell: bash
+        run: |
+          for binary in backend/target/release/Handy.app/Contents/MacOS/{HandyUI,handy-engine}; do
+            xcrun lipo "$binary" -verify_arch arm64
+            minimum=$(xcrun vtool -arch arm64 -show-build "$binary" | awk '$1 == "minos" {print $2}')
+            echo "$binary requires macOS $minimum"
+            [[ $minimum =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+            target="$MACOSX_DEPLOYMENT_TARGET.0"
+            [[ $(printf '%s\n' "$minimum" "$target" | sort -V | tail -1) == "$target" ]]
+          done
       - name: Preserve UI crash symbols
         uses: actions/upload-artifact@v4
         with:
