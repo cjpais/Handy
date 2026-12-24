@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimitzat per al xinès mandarí de Taiwan. Admet l'alternança de llengües."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Reconeixement de veu d'Apple al dispositiu. El macOS en baixa i gestiona els fitxers."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} de {{total}}, queden {{time}}",
       "checkingName": "S'està comprovant {{name}}",
       "checkingDetail": "Ens assegurem que la baixada estigui completa",
+      "preparing": "S'està preparant {{name}}",
+      "preparingDetail": "Pot ser que macOS hagi de baixar fitxers per al vostre idioma",
+      "preparingProgress": "macOS està baixant els fitxers del vostre idioma, {{percent}}%",
+      "prepareFailed": "No s'ha pogut preparar {{name}}",
+      "prepareFailedDetail": "Torneu-ho a provar o torneu enrere i trieu un altre model",
       "stopped": "{{name}} ha deixat de baixar-se",
       "retryDetail": "En tornar-ho a provar, continua on s'havia aturat",
       "retryDownload": "Torna a provar la baixada",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Personalitzat",
+    "system": "Sistema",
     "streaming": "En temps real",
     "active": "Actiu",
     "noModelsAvailable": "No hi ha models disponibles",

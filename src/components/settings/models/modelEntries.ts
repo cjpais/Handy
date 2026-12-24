@@ -25,7 +25,7 @@ export type Facts = Grading & {
 };
 
 export interface Lists {
-  /** On disk: the one in use first, then best fit; custom and old last. */
+  /** On disk: the one in use first, then best fit; system, custom and old last. */
   yours: Entry[];
   /** Curated, not on disk, hearing all your languages: the picks first. */
   fits: Entry[];
@@ -35,7 +35,13 @@ export interface Lists {
   untested: Entry[];
 }
 
-const KIND_ORDER = { curated: 0, catalog: 0, custom: 1, legacy: 2 } as const;
+const KIND_ORDER = {
+  curated: 0,
+  catalog: 0,
+  system: 1,
+  custom: 2,
+  legacy: 3,
+} as const;
 
 /** Every model on the page, graded for `spoken_languages`, in sections. */
 export const useModelEntries = () => {

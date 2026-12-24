@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Tayvan Mandarin Çincesi için optimize edilmiş. Dil değiştirme desteği."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple'ın cihaz üzerinde çalışan konuşma tanıma özelliği. Dosyalarını macOS indirir ve yönetir."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} / {{total}}, {{time}} kaldı",
       "checkingName": "{{name}} denetleniyor",
       "checkingDetail": "İndirmenin eksiksiz olduğundan emin olunuyor",
+      "preparing": "{{name}} hazırlanıyor",
+      "preparingDetail": "macOS'in diliniz için dosya indirmesi gerekebilir",
+      "preparingProgress": "macOS diliniz için dosyaları indiriyor, %{{percent}}",
+      "prepareFailed": "{{name}} hazırlanamadı",
+      "prepareFailedDetail": "Tekrar deneyin veya geri dönüp başka bir model seçin",
       "stopped": "{{name}} indirmesi durdu",
       "retryDetail": "Yeniden deneme kaldığı yerden devam eder",
       "retryDownload": "İndirmeyi yeniden dene",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Özel",
+    "system": "Sistem",
     "streaming": "Akış",
     "active": "Aktif",
     "noModelsAvailable": "Kullanılabilir model yok",

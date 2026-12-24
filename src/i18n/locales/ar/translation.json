@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "محسّن للماندرين التايوانية. دعم التبديل بين اللغات."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "التعرف على الكلام من Apple على الجهاز. يتولى macOS تنزيل ملفاته وإدارتها."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} من {{total}}، متبقي {{time}}",
       "checkingName": "جارٍ فحص {{name}}",
       "checkingDetail": "نتأكد من اكتمال التنزيل",
+      "preparing": "جارٍ تجهيز {{name}}",
+      "preparingDetail": "قد يحتاج macOS إلى تنزيل ملفات للغتك",
+      "preparingProgress": "يُنزّل macOS ملفات لغتك، {{percent}}%",
+      "prepareFailed": "تعذّر تجهيز {{name}}",
+      "prepareFailedDetail": "حاول مرة أخرى، أو ارجع واختر نموذجًا آخر",
       "stopped": "توقف تنزيل {{name}}",
       "retryDetail": "تستأنف إعادة المحاولة من حيث توقف",
       "retryDownload": "إعادة محاولة التنزيل",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "مخصص",
+    "system": "النظام",
     "streaming": "البث",
     "active": "نشط",
     "noModelsAvailable": "لا توجد نماذج متاحة",

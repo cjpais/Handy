@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Օպտիմալացված է թայվանական մանդարինի համար։ Աջակցում է խոսքում լեզուների փոխարկմանը։"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple-ի խոսքի ճանաչում, որն աշխատում է սարքի վրա։ Դրա ֆայլերը ներբեռնում և կառավարում է macOS-ը։"
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}}՝ {{total}}-ից, մնաց {{time}}",
       "checkingName": "Ստուգվում է {{name}}-ը",
       "checkingDetail": "Համոզվում ենք, որ ներբեռնումն ավարտված է",
+      "preparing": "Պատրաստվում է {{name}}-ը",
+      "preparingDetail": "macOS-ին կարող է անհրաժեշտ լինել ներբեռնել ձեր լեզվի ֆայլերը",
+      "preparingProgress": "macOS-ը ներբեռնում է ձեր լեզվի ֆայլերը, {{percent}}%",
+      "prepareFailed": "Չհաջողվեց պատրաստել {{name}}-ը",
+      "prepareFailedDetail": "Կրկին փորձեք կամ հետ գնացեք և ընտրեք այլ մոդել",
       "stopped": "{{name}}-ի ներբեռնումը կանգ առավ",
       "retryDetail": "Կրկին փորձելիս ներբեռնումը կշարունակվի կանգ առած տեղից",
       "retryDownload": "Կրկնել ներբեռնումը",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Հատուկ",
+    "system": "Համակարգային",
     "streaming": "Հոսքային",
     "active": "Ակտիվ",
     "noModelsAvailable": "Հասանելի մոդելներ չկան",

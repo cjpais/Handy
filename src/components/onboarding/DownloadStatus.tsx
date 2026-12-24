@@ -16,7 +16,8 @@ export const useDownloadWords = () => {
   const bytes = (n: number) => formatModelSize(Math.max(n, 1) / BYTES_PER_MB);
   return {
     /** Never 100 before it's done. */
-    percent: (d: Downloading) => Math.min(99, Math.floor(d.progress * 100)),
+    percent: (d: { progress: number }) =>
+      Math.min(99, Math.floor(d.progress * 100)),
     /** Falls back to the catalog size until the download knows the total. */
     sizes: (d: Downloading, sizeMb: number | undefined) => ({
       done: bytes(d.downloaded),
@@ -57,7 +58,11 @@ export const DownloadStatus: React.FC<{
 
   // Set during render so "ready" appears in the same render the download ends.
   const loaded = useRef(false);
-  if (d.state === "downloading" || d.state === "checking")
+  if (
+    d.state === "downloading" ||
+    d.state === "checking" ||
+    d.state === "preparing"
+  )
     loaded.current = true;
 
   if (!model || d.state === "none" || (d.state === "ready" && !loaded.current))
@@ -84,7 +89,24 @@ export const DownloadStatus: React.FC<{
       one = t("onboarding.download.checkingName", { name });
       two = t("onboarding.download.checkingDetail");
       break;
+    case "preparing":
+      icon = (
+        <span
+          className={`shrink-0 ${d.progress == null ? "animate-pulse motion-reduce:animate-none" : ""}`}
+        >
+          <ProgressRing value={d.progress ?? 1} size={20} />
+        </span>
+      );
+      one = t("onboarding.download.preparing", { name });
+      two =
+        d.progress == null
+          ? t("onboarding.download.preparingDetail")
+          : t("onboarding.download.preparingProgress", {
+              percent: words.percent({ progress: d.progress }),
+            });
+      break;
     case "failed":
+    case "prepareFailed":
       icon = (
         <span
           aria-hidden="true"
@@ -93,8 +115,13 @@ export const DownloadStatus: React.FC<{
           !
         </span>
       );
-      one = t("onboarding.download.stopped", { name });
-      two = t("onboarding.download.retryDetail");
+      if (d.state === "failed") {
+        one = t("onboarding.download.stopped", { name });
+        two = t("onboarding.download.retryDetail");
+      } else {
+        one = t("onboarding.download.prepareFailed", { name });
+        two = t("onboarding.download.prepareFailedDetail");
+      }
       tone = "text-warning";
       break;
     default:

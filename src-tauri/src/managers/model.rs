@@ -39,6 +39,9 @@ pub enum ModelSource {
     /// Already present on disk — a user-provided custom model, or one discovered
     /// in a shared cache. Nothing to download.
     Local,
+    /// Built into the operating system, which also manages its files. Handy
+    /// can't download, delete or locate it.
+    System,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -102,6 +105,51 @@ fn canonicalize_supported_languages(languages: Vec<String>) -> Vec<String> {
     }
 
     canonical
+}
+
+/// The languages Apple Speech offers, from its BCP-47 locales. The language
+/// picker works on base codes, so regional variants collapse into one.
+fn apple_speech_languages(locales: &[String]) -> Vec<String> {
+    let mut languages = canonicalize_supported_languages(
+        locales
+            .iter()
+            .map(|locale| base_language(locale).to_string())
+            // "Multiple languages" (Apple lists `mul-IN`) isn't one to pick.
+            .filter(|language| language != "mul")
+            .collect(),
+    );
+    languages.sort();
+    languages
+}
+
+/// Apple Speech's registry entry, or `None` if it hears no language.
+fn apple_speech_model(locales: &[String]) -> Option<ModelInfo> {
+    let supported_languages = apple_speech_languages(locales);
+    if supported_languages.is_empty() {
+        return None;
+    }
+    Some(ModelInfo {
+        id: crate::speech_analyzer::MODEL_ID.to_string(),
+        name: "Apple Speech".to_string(),
+        description: "Apple's on-device speech recognition. macOS downloads and manages its files."
+            .to_string(),
+        filename: String::new(),
+        source: ModelSource::System,
+        size_mb: 0,
+        is_downloaded: true,
+        is_downloading: false,
+        partial_size: 0,
+        // Not benchmarked.
+        accuracy_score: 0.0,
+        speed_score: 0.0,
+        supports_translation: false,
+        is_recommended: false,
+        supports_language_selection: supported_languages.len() > 1,
+        supported_languages,
+        is_custom: false,
+        supports_streaming: true,
+        supports_language_detection: false,
+    })
 }
 
 /// One downloadable quantization of a catalog model. (Its sha256, the trust
@@ -875,6 +923,9 @@ pub struct ModelManager {
     /// One language detector transfer at a time, however many downloads
     /// want it.
     detector_download: tokio::sync::Mutex<()>,
+    /// macOS didn't say whether it has Apple Speech, so its absence from the
+    /// registry doesn't mean it's gone.
+    apple_speech_unknown: AtomicBool,
 }
 
 impl ModelManager {
@@ -1063,6 +1114,8 @@ impl ModelManager {
         // find. Additive — see `seed_catalog_models`.
         Self::seed_catalog_models(&mut available_models);
 
+        let apple_speech_unknown = !Self::discover_apple_speech(&mut available_models);
+
         // Auto-discover custom transcribe-cpp models (.bin / .gguf) in the models directory
         if let Err(e) = Self::discover_custom_transcribe_models(&models_dir, &mut available_models)
         {
@@ -1079,6 +1132,7 @@ impl ModelManager {
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
             is_rescanning: Arc::new(AtomicBool::new(false)),
             detector_download: tokio::sync::Mutex::new(()),
+            apple_speech_unknown: AtomicBool::new(apple_speech_unknown),
         };
 
         // Migrate any bundled models to user directory
@@ -1174,6 +1228,10 @@ impl ModelManager {
             warn!("Rescan: failed to discover custom models: {}", e);
         }
         Self::discover_hf_cache_models(&mut snapshot);
+        if self.apple_speech_unknown.load(Ordering::Relaxed) {
+            let unknown = !Self::discover_apple_speech(&mut snapshot);
+            self.apple_speech_unknown.store(unknown, Ordering::Relaxed);
+        }
 
         // Merge only the genuinely-new ids back into the live registry. `or_insert`
         // leaves every existing entry exactly as it was.
@@ -1320,6 +1378,10 @@ impl ModelManager {
         let mut vanished_models: Vec<String> = Vec::new();
 
         for model in models.values_mut() {
+            // Listed only where the system has it; there are no files to check.
+            if matches!(model.source, ModelSource::System) {
+                continue;
+            }
             if let ModelSource::HuggingFace { repo_id, revision } = &model.source {
                 // A models-dir copy counts too: mirror-fallback downloads land
                 // there, and it makes manual drop-ins of catalog files work.
@@ -1393,6 +1455,12 @@ impl ModelManager {
             }
     }
 
+    /// Whether Handy may pick this model without being asked. A system model is
+    /// always there, so it would take over from any model that went missing.
+    fn is_auto_selectable(model: &ModelInfo) -> bool {
+        model.is_downloaded && !matches!(model.source, ModelSource::System)
+    }
+
     fn selected_model_is_available(models: &HashMap<String, ModelInfo>, model_id: &str) -> bool {
         models
             .get(model_id)
@@ -1445,6 +1513,38 @@ impl ModelManager {
         Ok(deleted)
     }
 
+    /// Keep waiting for macOS to answer about Apple Speech, if it didn't in time
+    /// at startup, and list it then.
+    pub fn await_apple_speech(self: &Arc<Self>) {
+        if !self.apple_speech_unknown.load(Ordering::Relaxed) {
+            return;
+        }
+        let manager = Arc::clone(self);
+        std::thread::spawn(move || {
+            if crate::speech_analyzer::supported_locales(Duration::from_secs(60)).is_ok() {
+                if let Err(e) = manager.rescan_local_models() {
+                    warn!("Couldn't list Apple Speech: {}", e);
+                }
+            }
+        });
+    }
+
+    /// Adds Apple Speech if this Mac has it. Returns whether macOS answered.
+    fn discover_apple_speech(models: &mut HashMap<String, ModelInfo>) -> bool {
+        match crate::speech_analyzer::supported_locales(crate::speech_analyzer::LOCALES_TIMEOUT) {
+            Ok(locales) => {
+                if let Some(model) = apple_speech_model(&locales) {
+                    models.insert(model.id.clone(), model);
+                }
+                true
+            }
+            Err(e) => {
+                warn!("Couldn't list Apple Speech: {}", e);
+                false
+            }
+        }
+    }
+
     fn auto_select_model_if_needed(&self) -> Result<()> {
         let mut settings = get_settings(&self.app_handle);
 
@@ -1463,7 +1563,11 @@ impl ModelManager {
                 .iter()
                 .any(|model| model.id == settings.selected_model && self.is_retired_on_disk(model));
 
-            if !is_available && !is_retired {
+            // It's listed once macOS answers.
+            let is_unknown = settings.selected_model == crate::speech_analyzer::MODEL_ID
+                && self.apple_speech_unknown.load(Ordering::Relaxed);
+
+            if !is_available && !is_retired && !is_unknown {
                 info!(
                     "Selected model '{}' is not available on disk; clearing selection",
                     settings.selected_model
@@ -1487,7 +1591,7 @@ impl ModelManager {
             if let Some(available_model) = self
                 .get_available_models()
                 .into_iter()
-                .find(|model| model.is_downloaded)
+                .find(Self::is_auto_selectable)
             {
                 info!(
                     "Auto-selecting model: {} ({})",
@@ -1917,7 +2021,7 @@ impl ModelManager {
 
     /// The language detector, when `model` needs it for Auto and it isn't on
     /// disk.
-    fn missing_detector_for(
+    pub fn missing_detector_for(
         &self,
         model: &ModelInfo,
     ) -> Option<&'static crate::catalog::LanguageDetectorFile> {
@@ -2280,6 +2384,9 @@ impl ModelManager {
             ModelSource::Local => {
                 return Err(anyhow::anyhow!("No download source for model"));
             }
+            ModelSource::System => {
+                return Err(anyhow::anyhow!("The system manages this model's files"));
+            }
         };
         let model_path = self.models_dir.join(&model_info.filename);
         let partial_path = self
@@ -2380,6 +2487,10 @@ impl ModelManager {
             model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
 
         debug!("ModelManager: Found model info: {:?}", model_info);
+
+        if matches!(model_info.source, ModelSource::System) {
+            return Err(anyhow::anyhow!("System models can't be deleted"));
+        }
 
         if let ModelSource::HuggingFace { repo_id, revision } = &model_info.source {
             // Only this entry's own file, every cached copy of it. Other
@@ -2507,6 +2618,15 @@ impl ModelManager {
         let _ = self.app_handle.emit("models-updated", ());
     }
 
+    /// Whether the model can be loaded: its file is on disk, or the system
+    /// provides it.
+    pub fn check_model_available(&self, model_id: &str) -> Result<()> {
+        match self.get_model_info(model_id) {
+            Some(model) if matches!(model.source, ModelSource::System) => Ok(()),
+            _ => self.get_model_path(model_id).map(drop),
+        }
+    }
+
     pub fn get_model_path(&self, model_id: &str) -> Result<PathBuf> {
         let model_info = self
             .get_model_info(model_id)
@@ -2522,6 +2642,10 @@ impl ModelManager {
                 "Model is currently downloading: {}",
                 model_id
             ));
+        }
+
+        if matches!(model_info.source, ModelSource::System) {
+            return Err(anyhow::anyhow!("System models have no file: {}", model_id));
         }
 
         if let ModelSource::HuggingFace { repo_id, revision } = &model_info.source {
@@ -3121,6 +3245,35 @@ mod tests {
         assert!(!models.contains_key("readme"));
         assert!(!models.contains_key("download.bin"));
         assert!(!models.contains_key("some-directory"));
+    }
+
+    #[test]
+    fn apple_speech_offers_each_language_once() {
+        let locales = [
+            "en-US", "en-GB", "zh-CN", "zh-TW", "yue-CN", "de-DE", "mul-IN",
+        ]
+        .map(String::from);
+        let model = apple_speech_model(&locales).unwrap();
+        // Cantonese is its own language, not a Chinese variant.
+        assert_eq!(model.supported_languages, ["de", "en", "yue", "zh"]);
+        assert!(model.supports_language_selection);
+
+        let english = apple_speech_model(&locales[..2]).unwrap();
+        assert_eq!(english.supported_languages, ["en"]);
+        assert!(!english.supports_language_selection);
+
+        assert!(apple_speech_model(&[]).is_none());
+    }
+
+    #[test]
+    fn system_models_are_not_auto_selected() {
+        let mut model = apple_speech_model(&["ja-JP".to_string()]).unwrap();
+        assert!(model.is_downloaded);
+        assert!(!ModelManager::is_auto_selectable(&model));
+        assert!(!ModelManager::disappears_when_missing(&model));
+
+        model.source = ModelSource::Local;
+        assert!(ModelManager::is_auto_selectable(&model));
     }
 
     #[test]

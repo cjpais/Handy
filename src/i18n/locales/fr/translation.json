@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimisé pour le mandarin taïwanais. Prise en charge de l'alternance codique."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Reconnaissance vocale d'Apple sur l'appareil. macOS télécharge et gère ses fichiers."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} sur {{total}}, {{time}} restantes",
       "checkingName": "Vérification de {{name}}",
       "checkingDetail": "On s'assure que le téléchargement est complet",
+      "preparing": "Préparation de {{name}}",
+      "preparingDetail": "macOS doit peut-être télécharger des fichiers pour votre langue",
+      "preparingProgress": "macOS télécharge les fichiers de votre langue, {{percent}} %",
+      "prepareFailed": "Impossible de préparer {{name}}",
+      "prepareFailedDetail": "Réessayez, ou revenez en arrière et choisissez un autre modèle",
       "stopped": "Le téléchargement de {{name}} s'est interrompu",
       "retryDetail": "Le nouvel essai reprend là où il s'est arrêté",
       "retryDownload": "Réessayer le téléchargement",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Personnalisé",
+    "system": "Système",
     "streaming": "Streaming",
     "active": "Actif",
     "noModelsAvailable": "Aucun modèle disponible",

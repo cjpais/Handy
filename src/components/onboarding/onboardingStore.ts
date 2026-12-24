@@ -45,13 +45,28 @@ interface Persisted {
   atLogin: boolean;
 }
 
-interface OnboardingState extends Persisted {
-  /** Debug preview: no permission prompts, downloads or setting writes. */
-  preview: boolean;
+/** Selecting the picked model, which also loads it. */
+export interface ModelLoad {
+  /** Catalog id. */
+  id: string;
+  state: "loading" | "ready" | "failed";
+  /** How much of a system model macOS has downloaded (0–1), once it says. */
+  progress: number | null;
+}
+
+/** What's forgotten on a relaunch. */
+interface Session {
   /** The download of `downloadId` stopped (failed, or cut off by a quit). */
   downloadFailed: boolean;
+  /** The last load; one that failed isn't retried until the next pick. */
+  modelLoad: ModelLoad | null;
+}
 
-  set: (patch: Partial<Persisted & { downloadFailed: boolean }>) => void;
+interface OnboardingState extends Persisted, Session {
+  /** Debug preview: no permission prompts, downloads or setting writes. */
+  preview: boolean;
+
+  set: (patch: Partial<Persisted & Session>) => void;
   setLessons: (patch: Partial<{ hold: boolean; tap: boolean }>) => void;
   /** Start over (a new person, or a preview). */
   reset: (preview: boolean) => void;
@@ -153,6 +168,7 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
   ...load(),
   preview: false,
   downloadFailed: false,
+  modelLoad: null,
 
   set: (patch) => {
     set(patch);
@@ -163,6 +179,11 @@ export const useOnboardingStore = create<OnboardingState>()((set, get) => ({
     save(get());
   },
   reset: (preview) => {
-    set({ ...(preview ? fresh() : load()), preview, downloadFailed: false });
+    set({
+      ...(preview ? fresh() : load()),
+      preview,
+      downloadFailed: false,
+      modelLoad: null,
+    });
   },
 }));

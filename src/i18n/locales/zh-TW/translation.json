@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "針對臺灣華語最佳化。支援語碼轉換。"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apple 的裝置端語音辨識。檔案由 macOS 下載與管理。"
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} / {{total}}，還需 {{time}}",
       "checkingName": "正在檢查 {{name}}",
       "checkingDetail": "確認下載是否完整",
+      "preparing": "正在準備 {{name}}",
+      "preparingDetail": "macOS 可能需要下載你的語言所需的檔案",
+      "preparingProgress": "macOS 正在下載你的語言所需的檔案，{{percent}}%",
+      "prepareFailed": "無法準備 {{name}}",
+      "prepareFailedDetail": "請重試，或返回選擇其他模型",
       "stopped": "{{name}} 已停止下載",
       "retryDetail": "重試時會從中斷處繼續",
       "retryDownload": "重試下載",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "自訂",
+    "system": "系統",
     "streaming": "串流",
     "active": "使用中",
     "noModelsAvailable": "沒有可用的模型",

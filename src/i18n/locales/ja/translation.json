@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "台湾華語に最適化。コードスイッチングに対応。"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "デバイス上で動作するAppleの音声認識。ファイルはmacOSがダウンロードして管理します。"
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} / {{total}}、残り {{time}}",
       "checkingName": "{{name}} を確認中",
       "checkingDetail": "ダウンロードが完了しているか確認しています",
+      "preparing": "{{name}} を準備中",
+      "preparingDetail": "macOS が言語のファイルをダウンロードすることがあります",
+      "preparingProgress": "macOS が言語のファイルをダウンロード中 {{percent}}%",
+      "prepareFailed": "{{name}} を準備できませんでした",
+      "prepareFailedDetail": "再試行するか、戻って別のモデルを選んでください",
       "stopped": "{{name}} のダウンロードが停止しました",
       "retryDetail": "再試行すると、止まったところから再開します",
       "retryDownload": "ダウンロードを再試行",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "カスタム",
+    "system": "システム",
     "streaming": "ストリーミング",
     "active": "アクティブ",
     "noModelsAvailable": "利用可能なモデルがありません",

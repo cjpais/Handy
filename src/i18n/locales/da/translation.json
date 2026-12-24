@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Optimeret til taiwansk mandarin. Understøtter kodeskift."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apples talegenkendelse på enheden. macOS downloader og administrerer filerne."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} af {{total}}, {{time}} tilbage",
       "checkingName": "Kontrollerer {{name}}",
       "checkingDetail": "Sikrer, at download er fuldført",
+      "preparing": "Gør {{name}} klar",
+      "preparingDetail": "macOS skal muligvis downloade filer til dit sprog",
+      "preparingProgress": "macOS downloader filer til dit sprog, {{percent}} %",
+      "prepareFailed": "{{name}} kunne ikke gøres klar",
+      "prepareFailedDetail": "Prøv igen, eller gå tilbage og vælg en anden model",
       "stopped": "Download af {{name}} stoppede",
       "retryDetail": "Forsøger igen fra det sted, hvor den stoppede",
       "retryDownload": "Prøv download igen",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Brugerdefineret",
+    "system": "System",
     "streaming": "Streaming",
     "active": "Aktiv",
     "noModelsAvailable": "Ingen modeller tilgængelige",

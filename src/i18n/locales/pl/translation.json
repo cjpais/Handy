@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Zoptymalizowany dla tajwańskiego mandaryńskiego. Obsługa przełączania języków."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Rozpoznawanie mowy firmy Apple działające na urządzeniu. Jego pliki pobiera i nimi zarządza macOS."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} z {{total}}, zostało {{time}}",
       "checkingName": "Sprawdzanie: {{name}}",
       "checkingDetail": "Upewniamy się, że pobieranie jest kompletne",
+      "preparing": "Przygotowywanie: {{name}}",
+      "preparingDetail": "macOS może musieć pobrać pliki dla Twojego języka",
+      "preparingProgress": "macOS pobiera pliki dla Twojego języka, {{percent}}%",
+      "prepareFailed": "Nie udało się przygotować {{name}}",
+      "prepareFailedDetail": "Spróbuj ponownie albo wróć i wybierz inny model",
       "stopped": "Pobieranie {{name}} zostało zatrzymane",
       "retryDetail": "Ponowienie wznowi od miejsca zatrzymania",
       "retryDownload": "Ponów pobieranie",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Własny",
+    "system": "Systemowy",
     "streaming": "Streaming",
     "active": "Aktywny",
     "noModelsAvailable": "Brak dostępnych modeli",
