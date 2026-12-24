@@ -14,7 +14,9 @@ use super::{
     StreamFinalizeReply, StreamPerf, TranscriptionManager,
 };
 use crate::audio_toolkit::OutputLanguageEvidence;
-use crate::engine_supervisor::{EngineError, LoadedInfo, StreamHandle, StreamProgress};
+use crate::engine_supervisor::{
+    EngineError, EngineSupervisor, LoadedInfo, StreamHandle, StreamProgress,
+};
 use crate::settings::{get_settings, AppSettings};
 
 /// One recording's live decode.
@@ -25,6 +27,9 @@ pub(super) struct LiveSession<'a> {
 enum LiveDecoder<'a> {
     /// With the run setup its result finishes with.
     Stream(StreamSession<'a>, Box<RunSetup>),
+    /// Dual-preview fork: a stream on the preview engine whose text is
+    /// shown in the overlay and always discarded at finish.
+    Preview(StreamSession<'a>),
     /// Its setup is resolved by its first chunk.
     Chunked(Box<ChunkedDecode<'a>>),
 }
@@ -55,7 +60,8 @@ impl<'a> LiveSession<'a> {
                 // A stream's language is fixed before any audio, so it can't
                 // be detected; a detect plan falls back.
                 let setup = tm.setup_for(info, &settings, &plan, &[]);
-                let stream = StreamSession::begin(tm, info, &settings, &setup, model_id)?;
+                let stream =
+                    StreamSession::begin(tm, &tm.engine, info, &settings, &setup, model_id)?;
                 LiveDecoder::Stream(stream, Box::new(setup))
             }
             LiveDecode::Chunked => {
@@ -77,9 +83,32 @@ impl<'a> LiveSession<'a> {
         Some(Self { decoder })
     }
 
+    /// Dual-preview fork: begin a preview-only stream on the preview
+    /// engine. `info`/`model_id` describe the preview model, not the final
+    /// model. `None` when the stream couldn't begin.
+    pub(super) fn begin_preview(
+        tm: &'a TranscriptionManager,
+        info: &LoadedInfo,
+        model_id: &str,
+    ) -> Option<Self> {
+        let settings = get_settings(&tm.app_handle);
+        let plan = tm.language_plan(&settings, model_id, info);
+        let setup = tm.setup_for(info, &settings, &plan, &[]);
+        let stream =
+            StreamSession::begin(tm, &tm.preview_engine, info, &settings, &setup, model_id)?;
+        info!(
+            "Dual-preview: live preview started (preview model '{}', final model stays selected)",
+            model_id
+        );
+        Some(Self {
+            decoder: LiveDecoder::Preview(stream),
+        })
+    }
+
     pub(super) fn feed(&mut self, pcm: Vec<f32>) {
         match &mut self.decoder {
             LiveDecoder::Stream(stream, _) => stream.feed(pcm),
+            LiveDecoder::Preview(stream) => stream.feed(pcm),
             LiveDecoder::Chunked(chunks) => chunks.push(pcm),
         }
     }
@@ -96,6 +125,14 @@ impl<'a> LiveSession<'a> {
                         text,
                         model_detected_language,
                     }))
+            }
+            LiveDecoder::Preview(stream) => {
+                // Discard the preview unconditionally without finalizing:
+                // dropping the handle skips queued feeds and resets the
+                // stream, so the final batch run is not delayed decoding
+                // preview audio nobody will read.
+                stream.discard();
+                Ok(None)
             }
             LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples),
         }
@@ -155,6 +192,7 @@ struct StreamSession<'a> {
 impl<'a> StreamSession<'a> {
     fn begin(
         tm: &'a TranscriptionManager,
+        engine: &EngineSupervisor,
         info: &LoadedInfo,
         settings: &AppSettings,
         setup: &RunSetup,
@@ -188,7 +226,7 @@ impl<'a> StreamSession<'a> {
         // result, and the caller falls back to batch transcription.
         // StreamOptions::default() uses CommitPolicy::Auto and lets the
         // family pick its own streaming strategy (no family-specific ext).
-        let stream = match tm.engine.start_stream(
+        let stream = match engine.start_stream(
             setup.run_options.clone(),
             StreamOptions::default(),
             on_progress,
@@ -218,6 +256,12 @@ impl<'a> StreamSession<'a> {
     fn feed(&mut self, pcm: Vec<f32>) {
         lock_perf(&self.perf).record_feed(pcm.len());
         self.stream.feed(pcm);
+    }
+
+    /// Drop the stream without decoding what is still queued.
+    fn discard(self) {
+        drop(self.stream);
+        self.tm.stream_active.store(false, Ordering::Release);
     }
 
     fn finish(self) -> Result<Option<Decoded>, EngineError> {

@@ -437,6 +437,12 @@ pub struct AppSettings {
     pub whats_new_last_seen_version: String,
     #[serde(default = "default_model")]
     pub selected_model: String,
+    /// Dual-preview fork: model used ONLY for live overlay preview text while
+    /// the selected (non-streaming) model produces the final transcription.
+    /// Empty = auto-pick the first downloaded custom streaming model that is
+    /// not the selected model. Set to "none" to disable preview entirely.
+    #[serde(default)]
+    pub preview_model_id: String,
     #[serde(default)]
     pub onboarding_completed: bool,
     #[serde(default = "default_always_on_microphone")]
@@ -1022,6 +1028,7 @@ pub fn get_default_settings() -> AppSettings {
         show_whats_new_on_update: default_show_whats_new_on_update(),
         whats_new_last_seen_version: default_whats_new_last_seen_version(),
         selected_model: "".to_string(),
+        preview_model_id: "".to_string(),
         onboarding_completed: false,
         always_on_microphone: false,
         spoken_languages: Vec::new(),

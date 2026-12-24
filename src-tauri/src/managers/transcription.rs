@@ -246,6 +246,12 @@ pub struct TranscriptionManager {
     /// The transcribe-cpp engine: owns the worker process, its model, and
     /// recovery from crashes and hangs.
     engine: EngineSupervisor,
+    /// Dual-preview fork: a second engine holding the preview-only streaming
+    /// model. Its text is shown in the overlay while recording and always
+    /// discarded; the final transcription comes from `engine`'s model.
+    preview_engine: EngineSupervisor,
+    /// Model id currently loaded in `preview_engine`, if any.
+    preview_model_id: Arc<Mutex<Option<String>>>,
     model_manager: Arc<ModelManager>,
     app_handle: AppHandle,
     current_model_id: Arc<Mutex<Option<String>>>,
@@ -284,6 +290,8 @@ impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, model_manager: Arc<ModelManager>) -> Result<Self> {
         let manager = Self {
             engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            preview_engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            preview_model_id: Arc::new(Mutex::new(None)),
             model_manager,
             app_handle: app_handle.clone(),
             current_model_id: Arc::new(Mutex::new(None)),
@@ -467,6 +475,10 @@ impl TranscriptionManager {
     /// it. Only the worker's exit is left to wait for.
     fn begin_unload(&self) -> Unloading {
         let unloading = self.engine.unload();
+        // Dual-preview fork: freeing the final model frees the preview model
+        // too, so idle unload returns both models' GPU/CPU memory.
+        drop(self.preview_engine.unload());
+        *self.preview_model_id.lock().unwrap() = None;
         self.language_detector.unload();
         {
             let mut current_model = self.current_model_id.lock().unwrap();
@@ -890,6 +902,55 @@ impl TranscriptionManager {
             ModelTraits::of(&info),
             get_settings(&self.app_handle).long_form_chunking,
         );
+        // Dual-preview fork: a non-streaming final model (e.g. Ggml Nava)
+        // gets live overlay text from a separate streaming preview model
+        // (e.g. Nemotron Streaming Farsi) on its own engine. The preview
+        // result is always discarded, so finalize reports no live result
+        // and the recording is transcribed in batch by the final model.
+        // Any preview failure falls through to the stock live path.
+        if mode != LiveDecode::Stream {
+            if let Some(candidate) = self.preview_candidate(&model_id) {
+                match self.ensure_preview_loaded(&candidate) {
+                    Ok(preview_info) if preview_info.capabilities.supports_streaming => {
+                        if let Some(mut session) =
+                            LiveSession::begin_preview(self, &preview_info, &candidate.id)
+                        {
+                            self.touch_activity();
+                            while let Ok(cmd) = rx.recv() {
+                                match cmd {
+                                    StreamCmd::Feed(pcm) => {
+                                        if cancelled.load(Ordering::Acquire) {
+                                            continue;
+                                        }
+                                        self.touch_activity();
+                                        session.feed(pcm);
+                                    }
+                                    StreamCmd::Finalize { reply, samples } => {
+                                        let _ = reply.send(session.finish(samples));
+                                        return;
+                                    }
+                                    StreamCmd::Cancel => return,
+                                }
+                            }
+                            return;
+                        }
+                        warn!("Dual-preview: preview stream could not begin; continuing without live preview");
+                    }
+                    Ok(_) => {
+                        warn!(
+                            "Dual-preview: preview model '{}' does not support streaming; continuing without live preview",
+                            candidate.id
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Dual-preview: preview model '{}' failed to load ({}); continuing without live preview",
+                            candidate.id, e
+                        );
+                    }
+                }
+            }
+        }
         let Some(mut session) = LiveSession::begin(self, mode, &info, &model_id) else {
             // Nothing to decode live: the recording is transcribed in batch.
             self.router.clear();
@@ -965,6 +1026,77 @@ impl TranscriptionManager {
     /// worker for it.
     pub fn cancel_transcription(&self) {
         self.engine.cancel();
+        self.preview_engine.cancel();
+    }
+
+    /// Dual-preview fork: the model that would feed live overlay preview for
+    /// a recording whose final model is `final_model_id`, if any. An explicit
+    /// `preview_model_id` setting wins ("none" disables); empty auto-picks
+    /// the first downloaded custom streaming model other than the final one.
+    pub fn preview_candidate(
+        &self,
+        final_model_id: &str,
+    ) -> Option<crate::managers::model::ModelInfo> {
+        let settings = get_settings(&self.app_handle);
+        // Preview text is only visible in the Live overlay; don't spend GPU
+        // on it for Minimal/None.
+        if settings.overlay_style != crate::settings::OverlayStyle::Live {
+            return None;
+        }
+        pick_preview_model(
+            self.model_manager.get_available_models(),
+            final_model_id,
+            &settings.preview_model_id,
+        )
+    }
+
+    /// Whether a preview model is available for `final_model_id` (used by the
+    /// recording-start path to size the overlay and start the live worker).
+    pub fn has_preview_candidate(&self, final_model_id: &str) -> bool {
+        self.preview_candidate(final_model_id).is_some()
+    }
+
+    /// Load the preview model into the preview engine if it isn't already.
+    /// Returns its loaded info. Errors are the caller's to log; a preview
+    /// failure must never block the final transcription.
+    fn ensure_preview_loaded(
+        &self,
+        candidate: &crate::managers::model::ModelInfo,
+    ) -> Result<LoadedInfo> {
+        {
+            let loaded = self.preview_model_id.lock().unwrap();
+            if loaded.as_deref() == Some(candidate.id.as_str()) {
+                if let Some(info) = self.preview_engine.loaded() {
+                    return Ok(info);
+                }
+            }
+        }
+        let path = self.model_manager.get_model_path(&candidate.id)?;
+        let settings = get_settings(&self.app_handle);
+        let (backend, device) = match resolve_gpu_device(
+            settings.transcribe_accelerator,
+            settings.transcribe_gpu_device.as_deref(),
+        ) {
+            Some(key) => (Backend::Auto, DeviceSelector::Key(key)),
+            None => (
+                select_transcribe_backend(settings.transcribe_accelerator),
+                DeviceSelector::Auto,
+            ),
+        };
+        let info = self
+            .preview_engine
+            .load(LoadSpec {
+                path,
+                backend,
+                device,
+            })
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        info!(
+            "Dual-preview: loaded preview model '{}' (backend '{}', supports_streaming={})",
+            candidate.id, info.backend, info.capabilities.supports_streaming
+        );
+        *self.preview_model_id.lock().unwrap() = Some(candidate.id.clone());
+        Ok(info)
     }
 
     /// Emit a working-phase event to the streaming overlay (spinner + label).
@@ -1999,12 +2131,100 @@ pub fn get_available_accelerators(tm: &TranscriptionManager) -> AvailableAcceler
     }
 }
 
+/// Dual-preview fork: pure preview-model selection (see
+/// [`TranscriptionManager::preview_candidate`]).
+fn pick_preview_model(
+    models: Vec<crate::managers::model::ModelInfo>,
+    final_model_id: &str,
+    wanted_setting: &str,
+) -> Option<crate::managers::model::ModelInfo> {
+    let wanted = wanted_setting.trim();
+    if wanted.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    if !wanted.is_empty() {
+        return models.into_iter().find(|m| {
+            m.id == wanted && m.id != final_model_id && m.is_downloaded && m.supports_streaming
+        });
+    }
+    // Auto mode only when exactly one candidate exists, so downloading an
+    // unrelated streaming model never silently doubles GPU memory.
+    let mut candidates = models.into_iter().filter(|m| {
+        m.is_custom && m.id != final_model_id && m.is_downloaded && m.supports_streaming
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn languages(codes: &[&str]) -> Vec<String> {
         codes.iter().map(|code| (*code).to_string()).collect()
+    }
+
+    fn preview_test_model(
+        id: &str,
+        is_custom: bool,
+        is_downloaded: bool,
+        supports_streaming: bool,
+    ) -> crate::managers::model::ModelInfo {
+        crate::managers::model::ModelInfo {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            filename: format!("{id}.gguf"),
+            source: crate::managers::model::ModelSource::Local,
+            size_mb: 1,
+            is_downloaded,
+            is_downloading: false,
+            partial_size: 0,
+            accuracy_score: 0.0,
+            speed_score: 0.0,
+            supports_translation: false,
+            is_recommended: false,
+            supported_languages: Vec::new(),
+            supports_language_selection: false,
+            is_custom,
+            supports_streaming,
+            supports_language_detection: false,
+        }
+    }
+
+    #[test]
+    fn dual_preview_auto_picks_custom_streaming_model_other_than_final() {
+        let models = vec![
+            preview_test_model("ggml-nava", true, true, false),
+            preview_test_model("nemotron-streaming-farsi", true, true, true),
+        ];
+        let picked = pick_preview_model(models, "ggml-nava", "").unwrap();
+        assert_eq!(picked.id, "nemotron-streaming-farsi");
+    }
+
+    #[test]
+    fn dual_preview_never_picks_the_final_model_or_non_streaming() {
+        let models = vec![
+            preview_test_model("nemotron-streaming-farsi", true, true, true),
+            preview_test_model("ggml-nava", true, true, false),
+        ];
+        assert!(pick_preview_model(models.clone(), "nemotron-streaming-farsi", "").is_none());
+        assert!(pick_preview_model(models, "ggml-nava", "none").is_none());
+    }
+
+    #[test]
+    fn dual_preview_explicit_setting_must_be_downloaded_and_streaming() {
+        let models = vec![
+            preview_test_model("a", false, true, true),
+            preview_test_model("b", true, false, true),
+        ];
+        assert_eq!(
+            pick_preview_model(models.clone(), "final", "a").unwrap().id,
+            "a"
+        );
+        assert!(pick_preview_model(models, "final", "b").is_none());
     }
 
     #[test]
