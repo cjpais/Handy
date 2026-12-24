@@ -31,6 +31,25 @@ private final class ResultBox: @unchecked Sendable {
     var error: String?
 }
 
+/// How far a language download has got, for `runBlocking` to tell a slow one
+/// from a stuck one.
+private final class DownloadProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var progress: Progress?
+
+    var fraction: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return progress?.fractionCompleted ?? 0
+    }
+
+    func follow(_ progress: Progress) {
+        lock.lock()
+        self.progress = progress
+        lock.unlock()
+    }
+}
+
 @available(macOS 26.0, *)
 private final class StreamBox: @unchecked Sendable {
     var session: StreamingSession?
@@ -265,10 +284,18 @@ private final class StreamingSession: @unchecked Sendable {
     }
 }
 
-/// Run an async operation to completion on the calling (FFI) thread.
-private func runBlocking(_ operation: @escaping @Sendable () async throws -> String)
-    -> ResponsePointer
-{
+/// How long Apple Speech may take before it counts as stuck. Work on a recording
+/// may take longer; see `speechAnalyzerTranscribe`.
+private let stuckAfter: TimeInterval = 60
+
+/// Run an async operation on the calling (FFI) thread, giving up on it after
+/// `limit`. Time only counts while `download`, if there is one, isn't moving.
+/// The operation can't be stopped, so it's left behind and its result dropped.
+private func runBlocking(
+    limit: TimeInterval = stuckAfter,
+    download: DownloadProgress? = nil,
+    _ operation: @escaping @Sendable () async throws -> String
+) -> ResponsePointer {
     let responsePtr = makeResponse()
     let semaphore = DispatchSemaphore(value: 0)
     let box = ResultBox()
@@ -282,7 +309,18 @@ private func runBlocking(_ operation: @escaping @Sendable () async throws -> Str
         }
     }
 
-    semaphore.wait()
+    var deadline = DispatchTime.now() + limit
+    var fraction = 0.0
+    while semaphore.wait(timeout: min(deadline, .now() + 1)) == .timedOut {
+        if let download, download.fraction != fraction {
+            fraction = download.fraction
+            deadline = .now() + limit
+        } else if .now() >= deadline {
+            responsePtr.pointee.error_message = duplicateCString(
+                "macOS made no progress for \(Int(limit)) seconds.")
+            return responsePtr
+        }
+    }
 
     if let text = box.text {
         responsePtr.pointee.text = duplicateCString(text)
@@ -349,7 +387,8 @@ private func reservation(_ reservedLocale: Locale, matches selectedLocale: Local
 @available(macOS 26.0, *)
 private func ensureAssets(
     for transcriber: SpeechTranscriber,
-    locale: Locale
+    locale: Locale,
+    download: DownloadProgress
 ) async throws {
     let selectedIdentifier = locale.identifier(.bcp47)
     let reservedLocales = await AssetInventory.reservedLocales
@@ -376,6 +415,7 @@ private func ensureAssets(
     }
 
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        download.follow(request.progress)
         try await request.downloadAndInstall()
     }
 }
@@ -555,7 +595,8 @@ public func speechAnalyzerPrepare(
             "SpeechTranscriber is not available on this device.")
         return responsePtr
     }
-    return runBlocking {
+    let download = DownloadProgress()
+    return runBlocking(download: download) {
         let locale = try await resolveLocale(swiftLocaleId)
         let transcriber = SpeechTranscriber(
             locale: locale,
@@ -563,7 +604,7 @@ public func speechAnalyzerPrepare(
             reportingOptions: [],
             attributeOptions: []
         )
-        try await ensureAssets(for: transcriber, locale: locale)
+        try await ensureAssets(for: transcriber, locale: locale, download: download)
 
         // Success text doubles as a diagnostic notice for the Rust side to
         // log. Handy always feeds 16 kHz mono Float32, and the transcribe/stream
@@ -608,7 +649,9 @@ public func speechAnalyzerTranscribe(
         return responsePtr
     }
     let sampleArray = Array(UnsafeBufferPointer(start: samples, count: Int(sampleCount)))
-    return runBlocking {
+    // The same allowance as transcribe.cpp models get on a GPU.
+    let limit = max(stuckAfter, Double(sampleCount) / 16_000 * 10)
+    return runBlocking(limit: limit) {
         try await transcribeSamples(sampleArray, localeId: swiftLocaleId)
     }
 }
