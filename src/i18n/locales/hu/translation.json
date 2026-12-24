@@ -547,6 +547,10 @@
           "auto": "Automatikus (ajánlott)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Fókuszváltás a Chrome Remote Desktophoz",
+        "description": "A Chrome Remote Desktopban a Ctrl+V beillesztés előtt rövid időre másik ablakra vált. A diktált szöveg a vágólapon marad."
+      },
       "clipboardHandling": {
         "title": "Vágólap kezelése",
         "description": "A Vágólap változatlanul hagyása az átírás után is megőrzi a vágólap jelenlegi tartalmát. A Másolás a vágólapra beillesztés után a vágólapon hagyja az átírás eredményét.",

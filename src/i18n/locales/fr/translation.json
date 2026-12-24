@@ -547,6 +547,10 @@
           "auto": "Auto (Recommandé)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Changer le focus pour Chrome Remote Desktop",
+        "description": "Change brièvement la fenêtre active avant de coller avec Ctrl+V dans Chrome Remote Desktop. Le texte dicté reste dans le presse-papiers."
+      },
       "clipboardHandling": {
         "title": "Gestion du presse-papiers",
         "description": "Ne pas modifier le presse-papiers préserve le contenu actuel de votre presse-papiers après la transcription. Copier dans le presse-papiers laisse le résultat de la transcription dans votre presse-papiers après le collage.",

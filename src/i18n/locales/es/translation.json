@@ -547,6 +547,10 @@
           "auto": "Auto (recomendado)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Cambiar el foco para Chrome Remote Desktop",
+        "description": "Cambia brevemente el foco de la ventana antes de pegar con Ctrl+V en Chrome Remote Desktop. El texto dictado queda en el portapapeles."
+      },
       "clipboardHandling": {
         "title": "Manejo del portapapeles",
         "description": "No modificar portapapeles conserva el contenido actual de tu portapapeles después de la transcripción. Copiar al portapapeles deja el resultado de la transcripción en tu portapapeles después de pegar.",

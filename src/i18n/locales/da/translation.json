@@ -547,6 +547,10 @@
           "auto": "Auto (anbefalet)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Skift fokus for Chrome Remote Desktop",
+        "description": "Skifter kortvarigt vinduesfokus før indsættelse med Ctrl+V i Chrome Remote Desktop. Den dikterede tekst bliver i udklipsholderen."
+      },
       "clipboardHandling": {
         "title": "Håndtering af udklipsholder",
         "description": "Rør ikke ved udklipsholder bevarer dit nuværende udklipsholderindhold efter transskription. Kopiér til udklipsholder efterlader transskriptionsresultatet i din udklipsholder efter indsætning.",

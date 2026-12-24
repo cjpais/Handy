@@ -547,6 +547,10 @@
           "auto": "Auto (Recommended)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Switch focus for Chrome Remote Desktop",
+        "description": "Briefly switches window focus before pasting with Ctrl+V in Chrome Remote Desktop. The dictated text stays on the clipboard."
+      },
       "clipboardHandling": {
         "title": "Clipboard Handling",
         "description": "Don't Modify Clipboard preserves your current clipboard contents after transcription. Copy to Clipboard leaves the transcription result in your clipboard after pasting.",

@@ -4,6 +4,7 @@ import { ShowOverlay } from "../ShowOverlay";
 import { ModelUnloadTimeoutSetting } from "../ModelUnloadTimeout";
 import { CustomWords } from "../CustomWords";
 import { SettingsGroup } from "../../ui/SettingsGroup";
+import { ToggleSwitch } from "../../ui/ToggleSwitch";
 import { StartHidden } from "../StartHidden";
 import { AutostartToggle } from "../AutostartToggle";
 import { ShowTrayIcon } from "../ShowTrayIcon";
@@ -17,6 +18,7 @@ import { HistoryLimit } from "../HistoryLimit";
 import { RecordingRetentionPeriodSelector } from "../RecordingRetentionPeriod";
 import { ExperimentalToggle } from "../ExperimentalToggle";
 import { useSettings } from "../../../hooks/useSettings";
+import { useOsType } from "../../../hooks/useOsType";
 import { KeyboardImplementationSelector } from "../debug/KeyboardImplementationSelector";
 import { VoiceActivityDetection } from "../VoiceActivityDetection";
 import { LongFormChunking } from "../LongFormChunking";
@@ -29,7 +31,8 @@ import { VadBackendSelector } from "../VadBackendSelector";
 
 export const AdvancedSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { getSetting } = useSettings();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
+  const osType = useOsType();
   const experimentalEnabled = getSetting("experimental_enabled") || false;
 
   return (
@@ -47,6 +50,21 @@ export const AdvancedSettings: React.FC = () => {
         <PasteMethodSetting descriptionMode="tooltip" grouped={true} />
         <TypingToolSetting descriptionMode="tooltip" grouped={true} />
         <ClipboardHandlingSetting descriptionMode="tooltip" grouped={true} />
+        {osType === "windows" && (
+          <ToggleSwitch
+            checked={getSetting("chrome_remote_desktop_focus") ?? false}
+            onChange={(enabled) =>
+              updateSetting("chrome_remote_desktop_focus", enabled)
+            }
+            disabled={(getSetting("paste_method") ?? "ctrl_v") !== "ctrl_v"}
+            isUpdating={isUpdating("chrome_remote_desktop_focus")}
+            label={t("settings.advanced.chromeRemoteDesktopFocus.title")}
+            description={t(
+              "settings.advanced.chromeRemoteDesktopFocus.description",
+            )}
+            grouped
+          />
+        )}
         <AutoSubmit descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
 

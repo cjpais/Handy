@@ -12,6 +12,19 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
+#[cfg(target_os = "windows")]
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetForegroundWindow, GetWindowTextW,
+            SetForegroundWindow, ShowWindow, SW_SHOWNOACTIVATE, WS_BORDER, WS_EX_TOOLWINDOW,
+            WS_POPUP,
+        },
+    },
+};
+
 #[cfg(target_os = "linux")]
 use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 
@@ -47,6 +60,65 @@ fn with_enigo<T: Send + 'static>(
         .map_err(|_| "Main thread dropped the input request".to_string())?
 }
 
+#[cfg(target_os = "windows")]
+fn chrome_remote_desktop_target() -> Option<isize> {
+    let window = unsafe { GetForegroundWindow() };
+    let mut title = [0; 512];
+    let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
+    String::from_utf16_lossy(&title[..length])
+        .contains("Chrome Remote Desktop")
+        .then_some(window.0 as isize)
+}
+
+// Chrome Remote Desktop can refresh its clipboard when its window regains focus.
+#[cfg(target_os = "windows")]
+fn refresh_clipboard_with_focus_change(
+    app_handle: &AppHandle,
+    target: isize,
+) -> Result<(), String> {
+    let helper = with_enigo(app_handle, move |_| unsafe {
+        if GetForegroundWindow().0 as isize != target {
+            return Err("The paste target lost focus before the clipboard refresh".into());
+        }
+
+        let helper = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Handy"),
+            WS_POPUP | WS_BORDER,
+            0,
+            0,
+            64,
+            24,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|e| format!("Could not create the clipboard focus window: {e}"))?;
+        let _ = ShowWindow(helper, SW_SHOWNOACTIVATE);
+        if !SetForegroundWindow(helper).as_bool() || GetForegroundWindow() != helper {
+            let _ = DestroyWindow(helper);
+            return Err("Windows did not activate the clipboard focus window".into());
+        }
+        Ok(helper.0 as isize)
+    })?;
+
+    // Keep the main thread free to process the focus change.
+    std::thread::sleep(Duration::from_millis(200));
+
+    with_enigo(app_handle, move |_| unsafe {
+        let helper = HWND(helper as *mut _);
+        let activated = GetForegroundWindow() == helper
+            && SetForegroundWindow(HWND(target as *mut _)).as_bool();
+        let _ = DestroyWindow(helper);
+        if !activated {
+            return Err("Could not return focus to the paste target".into());
+        }
+        Ok(())
+    })
+}
+
 fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if is_wayland() && is_wl_copy_available() {
@@ -70,20 +142,26 @@ fn finish_clipboard_paste(
     paste_result
 }
 
-/// Pastes text using the clipboard: saves current content, writes text, sends paste keystroke, restores clipboard.
+/// Pastes text using the clipboard, optionally restoring its previous contents.
 fn paste_via_clipboard(
     text: &str,
     app_handle: &AppHandle,
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    remote_desktop_target: Option<isize>,
 ) -> Result<(), String> {
+    let keep_transcript = remote_desktop_target.is_some();
     let clipboard = app_handle.clipboard();
-    let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
+    let saved_text = if keep_transcript {
+        None
+    } else {
+        clipboard.read_text().ok().filter(|t| !t.is_empty())
+    };
     // Only probe for an image when there is no text to restore. Text is by far the
     // common case, and reading an image decodes the full bitmap, so this keeps the
     // text path exactly as cheap as it was before.
-    let saved_image = if saved_text.is_none() {
+    let saved_image = if !keep_transcript && saved_text.is_none() {
         clipboard.read_image().ok().map(|image| image.to_owned())
     } else {
         None
@@ -115,11 +193,25 @@ fn paste_via_clipboard(
         return Err(e);
     }
 
-    std::thread::sleep(Duration::from_millis(paste_delay_ms));
-
-    // Capture key injection errors so the original clipboard is restored before
-    // propagating them to the caller.
+    // Capture focus and key injection errors so the original clipboard is
+    // restored before propagating them to the caller.
     let paste_result = (|| -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        let paste_delay_ms = if let Some(target) = remote_desktop_target {
+            if let Err(error) = refresh_clipboard_with_focus_change(app_handle, target) {
+                if unsafe { GetForegroundWindow().0 as isize } != target {
+                    return Err(error);
+                }
+                log::warn!("Chrome Remote Desktop focus change failed: {error}");
+            }
+            // Give the remote clipboard time to sync after reactivation.
+            paste_delay_ms.max(500)
+        } else {
+            paste_delay_ms
+        };
+
+        std::thread::sleep(Duration::from_millis(paste_delay_ms));
+
         // Send paste key combo
         #[cfg(target_os = "linux")]
         let key_combo_sent = try_send_key_combo_linux(paste_method);
@@ -130,13 +222,22 @@ fn paste_via_clipboard(
         // Fall back to enigo if no native tool handled it
         if !key_combo_sent {
             let paste_method = *paste_method;
-            with_enigo(app_handle, move |enigo| match paste_method {
-                // The legacy path cannot detect a mistimed chord, so it keeps the
-                // conservative 100ms modifier hold.
-                PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
-                PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
-                PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
-                _ => Err("Invalid paste method for clipboard paste".into()),
+            with_enigo(app_handle, move |enigo| {
+                #[cfg(target_os = "windows")]
+                if let Some(target) = remote_desktop_target {
+                    if unsafe { GetForegroundWindow().0 as isize } != target {
+                        return Err("The paste target lost focus before Ctrl+V".into());
+                    }
+                }
+
+                match paste_method {
+                    // The legacy path cannot detect a mistimed chord, so it keeps the
+                    // conservative 100ms modifier hold.
+                    PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
+                    PasteMethod::CtrlShiftV => input::send_paste_ctrl_shift_v(enigo, 100),
+                    PasteMethod::ShiftInsert => input::send_paste_shift_insert(enigo, 100),
+                    _ => Err("Invalid paste method for clipboard paste".into()),
+                }
             })?;
         }
 
@@ -144,6 +245,9 @@ fn paste_via_clipboard(
     })();
 
     finish_clipboard_paste(paste_result, paste_delay_after_ms, || {
+        if keep_transcript {
+            return;
+        }
         // Restore original clipboard content even when key injection failed.
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
@@ -926,6 +1030,15 @@ fn paste_as_configured(
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
     let paste_delay_after_ms = settings.paste_delay_after_ms;
+    #[cfg(target_os = "windows")]
+    let remote_desktop_target =
+        if settings.chrome_remote_desktop_focus && paste_method == PasteMethod::CtrlV {
+            chrome_remote_desktop_target()
+        } else {
+            None
+        };
+    #[cfg(not(target_os = "windows"))]
+    let remote_desktop_target = None;
 
     // Append trailing space if setting is enabled
     let text = if settings.append_trailing_space {
@@ -958,8 +1071,10 @@ fn paste_as_configured(
             // On success it fully handles the paste (including auto-submit and
             // clipboard handling) asynchronously; on failure fall through to
             // the legacy path untouched.
+            // Chrome Remote Desktop needs plain text on the clipboard
+            // before the focus change, so use the immediate-write path for it.
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if settings.reliable_paste {
+            if settings.reliable_paste && remote_desktop_target.is_none() {
                 // Runs entirely on the main thread, as it requires.
                 let (text, app) = (text.clone(), app_handle.clone());
                 let (auto_submit, auto_submit_key, clipboard_handling) = (
@@ -991,6 +1106,7 @@ fn paste_as_configured(
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                remote_desktop_target,
             )?
         }
         PasteMethod::ExternalScript => {
@@ -1014,7 +1130,9 @@ fn paste_as_configured(
     }
 
     // After pasting, optionally copy to clipboard based on settings
-    if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
+    if settings.clipboard_handling == ClipboardHandling::CopyToClipboard
+        && remote_desktop_target.is_none()
+    {
         write_text_to_clipboard(&app_handle, &text)?;
     }
 

@@ -547,6 +547,10 @@
           "auto": "אוטומטי (מומלץ)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "החלפת מיקוד עבור Chrome Remote Desktop",
+        "description": "מעביר לרגע את המיקוד לחלון אחר לפני הדבקה באמצעות Ctrl+V ב־Chrome Remote Desktop. הטקסט שהוכתב נשאר בלוח."
+      },
       "clipboardHandling": {
         "title": "התנהגות הלוח",
         "description": "אל תשנה את הלוח ישמור על תוכן הלוח הנוכחי שלך אחרי התמלול. העתק ללוח ישאיר את תוצאת התמלול בלוח אחרי ההדבקה.",

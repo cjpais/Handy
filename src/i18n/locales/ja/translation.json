@@ -547,6 +547,10 @@
           "auto": "自動 (推奨)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Chrome Remote Desktop 用にフォーカスを切り替える",
+        "description": "Chrome Remote Desktop で Ctrl+V による貼り付けの前に、一時的に別のウィンドウにフォーカスを移します。音声入力したテキストはクリップボードに残ります。"
+      },
       "clipboardHandling": {
         "title": "クリップボードの処理",
         "description": "クリップボードを変更しないを選択すると、文字起こし後も現在のクリップボード内容が保持されます。クリップボードにコピーを選択すると、貼り付け後も文字起こし結果がクリップボードに残ります。",
