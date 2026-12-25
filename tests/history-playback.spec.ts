@@ -69,3 +69,49 @@ test("replaying a different recording does not revive a cancelled load", async (
     .poll(() => first.evaluate((el) => (el as HTMLAudioElement).paused))
     .toBe(false);
 });
+
+test("multiple close and reopen cycles preserve manual playback and one active recording", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/audio-player.html");
+  const first = page.locator("audio").first();
+  const second = page.locator("audio").nth(1);
+  const firstButton = page
+    .locator("audio")
+    .first()
+    .locator("..")
+    .getByRole("button");
+  const secondButton = page
+    .locator("audio")
+    .nth(1)
+    .locator("..")
+    .getByRole("button");
+  const hide = page.getByRole("button", { name: "Hide main window" });
+
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await firstButton.click();
+    await expect
+      .poll(() => first.evaluate((el) => (el as HTMLAudioElement).paused))
+      .toBe(false);
+    await hide.click();
+    await expect
+      .poll(() => first.evaluate((el) => (el as HTMLAudioElement).paused))
+      .toBe(true);
+  }
+  await firstButton.click();
+  await expect
+    .poll(() => first.evaluate((el) => (el as HTMLAudioElement).paused))
+    .toBe(false);
+  await secondButton.click();
+  await page.getByRole("button", { name: "Resolve audio load" }).click();
+  await expect
+    .poll(() => second.evaluate((el) => (el as HTMLAudioElement).paused))
+    .toBe(false);
+  await expect
+    .poll(() => first.evaluate((el) => (el as HTMLAudioElement).paused))
+    .toBe(true);
+  await hide.click();
+  await expect
+    .poll(() => second.evaluate((el) => (el as HTMLAudioElement).paused))
+    .toBe(true);
+});
