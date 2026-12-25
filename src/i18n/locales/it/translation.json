@@ -547,6 +547,10 @@
           "auto": "Auto (Consigliato)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Cambia il focus per Chrome Remote Desktop",
+        "description": "Cambia brevemente la finestra attiva prima di incollare con Ctrl+V in Chrome Remote Desktop. Il testo dettato rimane negli appunti."
+      },
       "clipboardHandling": {
         "title": "Gestione Appunti",
         "description": "Non Modificare gli Appunti mantiene il contenuto dei tuoi appunti dopo la trascrizione. Copia negli Appunti lascia il risultato della trascrizione negli appunti dopo aver incollato.",

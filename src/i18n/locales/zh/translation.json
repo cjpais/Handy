@@ -547,6 +547,10 @@
           "auto": "Auto（推荐）"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "为 Chrome Remote Desktop 切换焦点",
+        "description": "在 Chrome Remote Desktop 中使用 Ctrl+V 粘贴前，短暂切换窗口焦点。听写文本会保留在剪贴板中。"
+      },
       "clipboardHandling": {
         "title": "剪贴板处理",
         "description": "不修改剪贴板将在转录后保留当前剪贴板内容。复制到剪贴板将在粘贴后将转录结果留在剪贴板中。",

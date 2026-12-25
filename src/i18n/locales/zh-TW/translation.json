@@ -547,6 +547,10 @@
           "auto": "自動（推薦）"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "為 Chrome Remote Desktop 切換焦點",
+        "description": "在 Chrome Remote Desktop 中使用 Ctrl+V 貼上前，短暫切換視窗焦點。語音輸入的文字會保留在剪貼簿中。"
+      },
       "clipboardHandling": {
         "title": "剪貼簿處理",
         "description": "不修改剪貼簿將在轉錄後保留目前剪貼簿內容。複製到剪貼簿會在貼上後將轉錄結果留在剪貼簿中",

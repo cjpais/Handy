@@ -547,6 +547,10 @@
           "auto": "Automatisch (Aanbevolen)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Focus wisselen voor Chrome Remote Desktop",
+        "description": "Wisselt kort van venster voordat tekst met Ctrl+V in Chrome Remote Desktop wordt geplakt. De gedicteerde tekst blijft op het klembord."
+      },
       "clipboardHandling": {
         "title": "Klembordbeheer",
         "description": "'Klembord niet aanpassen' behoudt je huidige klembordinhoud na een transcriptie. 'Kopiëren naar klembord' laat de getranscribeerde tekst achter op je klembord.",

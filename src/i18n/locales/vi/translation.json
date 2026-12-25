@@ -547,6 +547,10 @@
           "auto": "Auto (Khuyến nghị)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Đổi tiêu điểm cho Chrome Remote Desktop",
+        "description": "Tạm thời chuyển tiêu điểm cửa sổ trước khi dán bằng Ctrl+V trong Chrome Remote Desktop. Văn bản đọc chính tả vẫn nằm trong bộ nhớ tạm."
+      },
       "clipboardHandling": {
         "title": "Xử lý Clipboard",
         "description": "Không sửa đổi Clipboard giữ nguyên nội dung clipboard hiện tại sau khi chuyển đổi. Sao chép vào Clipboard để lại kết quả chuyển đổi trong clipboard sau khi dán.",

@@ -547,6 +547,10 @@
           "auto": "Automàtica (recomanada)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Canvia el focus per a Chrome Remote Desktop",
+        "description": "Canvia breument el focus de la finestra abans d’enganxar amb Ctrl+V a Chrome Remote Desktop. El text dictat es manté al porta-retalls."
+      },
       "clipboardHandling": {
         "title": "Gestió del porta-retalls",
         "description": "«No modifiqueu el porta-retalls» conserva el contingut actual del porta-retalls després de la transcripció. «Copieu al porta-retalls» hi deixa el resultat de la transcripció després d'enganxar-lo.",

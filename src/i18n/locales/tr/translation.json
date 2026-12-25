@@ -547,6 +547,10 @@
           "auto": "Otomatik (Önerilen)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Chrome Remote Desktop için odağı değiştir",
+        "description": "Chrome Remote Desktop’ta Ctrl+V ile yapıştırmadan önce pencere odağını kısa süreliğine değiştirir. Dikte edilen metin panoda kalır."
+      },
       "clipboardHandling": {
         "title": "Pano Yönetimi",
         "description": "Panoyu Değiştirme, transkripsiyon sonrası mevcut pano içeriğini korur. Panoya Kopyala ise yapıştırma işleminden sonra transkripsiyon sonucunu panoda bırakır.",

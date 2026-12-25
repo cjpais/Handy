@@ -547,6 +547,10 @@
           "auto": "Auto (Rekommenderas)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Byt fokus för Chrome Remote Desktop",
+        "description": "Byter tillfälligt fönsterfokus före inklistring med Ctrl+V i Chrome Remote Desktop. Den dikterade texten ligger kvar i urklippet."
+      },
       "clipboardHandling": {
         "title": "Hantering av urklipp",
         "description": "Ändra inte urklipp bevarar ditt nuvarande urklippsinnehåll efter transkription. Kopiera till urklipp lämnar transkriptionsresultatet i ditt urklipp efter att ha klistrat in.",
