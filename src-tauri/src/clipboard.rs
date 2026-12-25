@@ -60,13 +60,22 @@ fn with_enigo<T: Send + 'static>(
         .map_err(|_| "Main thread dropped the input request".to_string())?
 }
 
+/// Whether a window title belongs to Chrome Remote Desktop. The name has to be a
+/// whole part of the title, as in "my-pc - Chrome Remote Desktop - Google Chrome",
+/// so that a page that only mentions it is not taken for a session.
+#[cfg(any(target_os = "windows", test))]
+fn is_chrome_remote_desktop_title(title: &str) -> bool {
+    title
+        .split(['-', '\u{2013}', '\u{2014}', '|'])
+        .any(|part| part.trim() == "Chrome Remote Desktop")
+}
+
 #[cfg(target_os = "windows")]
 fn chrome_remote_desktop_target() -> Option<isize> {
     let window = unsafe { GetForegroundWindow() };
     let mut title = [0; 512];
     let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
-    String::from_utf16_lossy(&title[..length])
-        .contains("Chrome Remote Desktop")
+    is_chrome_remote_desktop_title(&String::from_utf16_lossy(&title[..length]))
         .then_some(window.0 as isize)
 }
 
@@ -194,16 +203,14 @@ fn paste_via_clipboard(
     }
 
     // Capture focus and key injection errors so the original clipboard is
-    // restored before propagating them to the caller.
+    // restored before propagating them to the caller. For Chrome Remote Desktop
+    // the transcript stays on the clipboard instead, also after an error.
     let paste_result = (|| -> Result<(), String> {
         #[cfg(target_os = "windows")]
         let paste_delay_ms = if let Some(target) = remote_desktop_target {
-            if let Err(error) = refresh_clipboard_with_focus_change(app_handle, target) {
-                if unsafe { GetForegroundWindow().0 as isize } != target {
-                    return Err(error);
-                }
-                log::warn!("Chrome Remote Desktop focus change failed: {error}");
-            }
+            // Without the focus change the remote clipboard may still hold older
+            // text, and Ctrl+V would paste that. Report the failure instead.
+            refresh_clipboard_with_focus_change(app_handle, target)?;
             // Give the remote clipboard time to sync after reactivation.
             paste_delay_ms.max(500)
         } else {
@@ -1143,6 +1150,33 @@ fn paste_as_configured(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn recognizes_chrome_remote_desktop_titles() {
+        for title in [
+            "Chrome Remote Desktop",
+            "Chrome Remote Desktop - Google Chrome",
+            "my-pc - Chrome Remote Desktop",
+            "my-pc - Chrome Remote Desktop - Google Chrome",
+            "Chrome Remote Desktop - my-pc",
+            "my-pc \u{2013} Chrome Remote Desktop",
+        ] {
+            assert!(is_chrome_remote_desktop_title(title), "{title}");
+        }
+    }
+
+    #[test]
+    fn ignores_titles_that_only_mention_chrome_remote_desktop() {
+        for title in [
+            "",
+            "Remote Desktop Connection",
+            "refresh clipboard for Chrome Remote Desktop by someone - Google Chrome",
+            "How to use Chrome Remote Desktop - YouTube - Google Chrome",
+            "Chrome Remote Desktop notes.txt - Notepad",
+        ] {
+            assert!(!is_chrome_remote_desktop_title(title), "{title}");
+        }
+    }
 
     #[cfg(target_os = "linux")]
     const YDOTOOL_0_1_8_HELP: &str = r#"
