@@ -601,6 +601,17 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
                     let set_pos_started = std::time::Instant::now();
                     let _ = overlay_window
                         .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
+                    // GTK skips a move that repeats its last request, even though the
+                    // window manager may have moved the window since. Without this the
+                    // overlay reappears wherever the window manager left it.
+                    #[cfg(target_os = "linux")]
+                    if let Some(gdk_window) = overlay_window
+                        .gtk_window()
+                        .ok()
+                        .and_then(|window| gtk::prelude::WidgetExt::window(&window))
+                    {
+                        gdk_window.move_(x.round() as i32, y.round() as i32);
+                    }
                     set_pos_started.elapsed()
                 } else {
                     std::time::Duration::ZERO
