@@ -471,8 +471,21 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
                     debug!("GTK layer shell not available, falling back to regular window");
                     // X11 fallback: otherwise the WM activates the overlay on map and steals focus (#2316)
                     if let Ok(gtk_window) = window.gtk_window() {
-                        use gtk::prelude::GtkWindowExt;
+                        use gtk::prelude::{GtkWindowExt, WidgetExt};
                         gtk_window.set_focus_on_map(false);
+                        // Tiling WMs (i3 and others) decide whether to float a window from
+                        // its type or a fixed size. The overlay has to be resizable on
+                        // X11 (see above), so without a type it gets tiled like an
+                        // ordinary app window.
+                        gtk_window.set_type_hint(gtk::gdk::WindowTypeHint::Utility);
+                        // The window is larger than the card, so a shadow from the
+                        // compositor outlines an empty box. Declaring that we draw our
+                        // own (none) sets _GTK_FRAME_EXTENTS, which picom's stock config
+                        // excludes from shadows.
+                        gtk_window.realize();
+                        if let Some(gdk_window) = gtk_window.window() {
+                            gdk_window.set_shadow_width(0, 0, 0, 0);
+                        }
                     }
                 }
             }
