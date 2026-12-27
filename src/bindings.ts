@@ -582,6 +582,26 @@ async isPortable() : Promise<boolean> {
 async isUpdateChecksLocked() : Promise<boolean> {
     return await TAURI_INVOKE("is_update_checks_locked");
 },
+/**
+ * The `latest.json` entry this build updates from, when it isn't the one the
+ * updater plugin picks.
+ */
+async updateTarget() : Promise<string | null> {
+    return await TAURI_INVOKE("update_target");
+},
+/**
+ * Downloads and installs an update the frontend found with the updater
+ * plugin's `check`; `rid` is that update's resource id. False when the user
+ * closed the password prompt.
+ */
+async installUpdate(rid: number, onProgress: TAURI_CHANNEL<UpdateProgress>) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_update", { rid, onProgress }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getAppDirPath() : Promise<Result<string, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_app_dir_path") };
@@ -1499,7 +1519,7 @@ export type LanguageStatus =
 { kind: "auto_unavailable"; language: string; reason: AutoUnavailableReason }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
- * A paired phone, as the Mobile tab lists it.
+ * A paired device, as the Handy Remote tab lists it.
  */
 export type MobileDevice = { id: string; name: string; 
 /**
@@ -1515,7 +1535,7 @@ active: boolean; kind: DeviceKind;
  */
 can_type: boolean }
 /**
- * Something on the Mobile tab is out of date: a phone paired, connected,
+ * Something on the Handy Remote tab is out of date: a phone paired, connected,
  * left, or started or finished dictating.
  */
 export type MobileLinkChanged = { 
@@ -1733,7 +1753,7 @@ export type RemoteLinkState =
  */
 export type RemoteModel = { id: string; name: string; languages: string[]; supports_language_selection: boolean; supports_translation: boolean; supports_language_detection: boolean }
 /**
- * A paired computer, as the Models tab lists it.
+ * A paired computer, as the Handy Remote tab lists it.
  */
 export type RemoteServer = { id: string; name: string; 
 /**
@@ -1890,7 +1910,7 @@ export type TranscriptionEngine =
  */
 "local" | 
 /**
- * Another computer running Handy, paired from the Models tab.
+ * Another computer running Handy, paired from the Handy Remote tab.
  */
 "remote"
 /**
@@ -1931,6 +1951,15 @@ export type TranscriptionOutcome =
  */
 "failed"
 export type TypingTool = "auto" | "wtype" | "kwtype" | "dotool" | "ydotool" | "xdotool"
+export type UpdateProgress = { 
+/**
+ * Bytes downloaded so far.
+ */
+downloaded: number; 
+/**
+ * The size of the download, when the server says.
+ */
+total: number | null }
 export type VadBackend = "silero" | "earshot"
 export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_access: PermissionAccess; device_access: PermissionAccess; app_access: PermissionAccess; desktop_app_access: PermissionAccess }
 

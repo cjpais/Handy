@@ -71,6 +71,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 - `shortcut.rs` - Global keyboard shortcut handling
 - `settings.rs` - Application settings management
 - `notices.rs` - Reports background errors to the user (see [Error notices](#error-notices))
+- `updates.rs` - Installs an update of the app (see [Releases and updates](#releases-and-updates))
 - `overlay.rs` - Recording overlay window (platform-specific)
 - `signal_handle.rs` - `send_transcription_input()` reusable function
 - `utils.rs` - Platform detection helpers
@@ -264,6 +265,13 @@ Closing the main window never quits while Handy has somewhere to live; where tha
 - `--start-hidden` is always honored, so `--start-hidden --no-tray` on Windows/Linux is an intentional headless launch; launching Handy again opens the window.
 - With Start Hidden greyed out, the settings page shows it off but keeps the saved value for when the tray returns.
 - History: #903 forced the window open with the tray off and dropped quit-on-close (#667); this caused #2355, #1005 and #1932.
+
+## Releases and updates
+
+Publishing a release for a `v*` tag builds the packages and adds them to it (`ubuntu-24.04.yml`, `arch.yml`, `android.yml`). `updater-manifest.yml` then signs the desktop packages and adds `latest.json`, which installed copies read from this repository's latest release (`plugins.updater` in `tauri.conf.json`). Until the first build has finished, a check for updates fails.
+
+- The updater only accepts packages signed with the key whose public half is `plugins.updater.pubkey`; the private half is in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Changing the key cuts off every installed copy. When merging upstream, keep this repository's `pubkey` and `endpoints`.
+- The updater plugin finds, downloads and verifies every update, and installs the AppImage and deb. `src-tauri/src/updates.rs` installs the rpm (RPM 6 refuses one without a GPG signature unless told otherwise) and the Arch package (built with `HANDY_PACKAGE=pacman`, as its binary is otherwise the deb's).
 
 ## Debug Mode
 

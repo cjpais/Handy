@@ -32,6 +32,7 @@ mod transcription_coordinator;
 mod transcription_hook;
 mod tray;
 mod tray_i18n;
+mod updates;
 mod utils;
 pub mod webkit_renderer;
 
@@ -806,6 +807,8 @@ pub fn run(cli_args: CliArgs) {
             commands::cancel_operation,
             commands::is_portable,
             commands::is_update_checks_locked,
+            updates::update_target,
+            updates::install_update,
             commands::get_app_dir_path,
             commands::get_app_settings,
             commands::get_default_settings,

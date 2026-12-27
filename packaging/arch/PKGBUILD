@@ -8,8 +8,8 @@
 #
 # Tauri builds the deb and package() unpacks it, so the files and their layout
 # (/usr/bin/handy, app-private libs in /usr/lib/Handy) are the same as in the
-# deb and rpm. The updater stays off: the binary is stamped as a deb build and
-# Arch has no dpkg to install an update with.
+# deb and rpm. The binary is stamped as a deb build, so HANDY_PACKAGE tells it
+# to update itself with pacman instead (src-tauri/src/updates.rs).
 
 pkgname=handy
 pkgver=0.11.0
@@ -71,8 +71,8 @@ pkgver() {
 build() {
   cd "$(_root)"
 
-  # The updater artifacts need the release signing key; this package doesn't
-  # use them.
+  # The updater artifacts need the release signing key. The release signs this
+  # package itself (.github/workflows/updater-manifest.yml).
   printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false}}\n' "$(_version)" \
     > "$srcdir/arch.conf.json"
 
@@ -80,7 +80,7 @@ build() {
   rm -rf src-tauri/target/release/bundle/deb
 
   bun install --frozen-lockfile
-  bun run tauri build --bundles deb --config "$srcdir/arch.conf.json"
+  HANDY_PACKAGE=pacman bun run tauri build --bundles deb --config "$srcdir/arch.conf.json"
 }
 
 package() {

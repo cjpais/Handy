@@ -1115,6 +1115,8 @@
     "installing": "설치 중...",
     "preparing": "준비 중...",
     "checkForUpdates": "업데이트 확인",
+    "updateCheckFailed": "업데이트를 확인할 수 없음",
+    "updateFailed": "업데이트 실패",
     "portableUpdateTitle": "수동 업데이트 필요",
     "portableUpdateMessage": "포터블 설치는 자동으로 업데이트할 수 없습니다. 아래에서 사용 중인 시스템에 맞는 설치 프로그램을 다운로드해 실행하고 같은 폴더에 설치하세요. Data/ 폴더(설정, 모델, 녹음)는 그대로 유지됩니다.",
     "portableUpdateButton": "설치 프로그램 다운로드",

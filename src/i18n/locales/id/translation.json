@@ -1115,6 +1115,8 @@
     "installing": "Menginstal...",
     "preparing": "Menyiapkan...",
     "checkForUpdates": "Periksa pembaruan",
+    "updateCheckFailed": "Gagal memeriksa pembaruan",
+    "updateFailed": "Pembaruan gagal",
     "portableUpdateTitle": "Pembaruan manual diperlukan",
     "portableUpdateMessage": "Instalasi portabel tidak dapat diperbarui secara otomatis. Unduh penginstal untuk sistem Anda di bawah ini, jalankan, lalu instal ke folder yang sama — folder Data/ Anda (pengaturan, model, rekaman) tetap dipertahankan.",
     "portableUpdateButton": "Unduh penginstal",

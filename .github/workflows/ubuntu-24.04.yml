@@ -1,8 +1,8 @@
 name: "Ubuntu 24.04 Build"
 
 # Builds Handy on Ubuntu 24.04 (x86_64) and uploads the deb, rpm and AppImage
-# as workflow artifacts. Needs no secrets: the updater artifacts (which need
-# TAURI_SIGNING_PRIVATE_KEY) are turned off for this build.
+# as workflow artifacts. The build needs no secrets: updater artifacts are off,
+# and updater-manifest.yml signs the packages once they are on the release.
 #
 # Runs only when started by hand or when a release is published. Publishing a
 # release for a tag like v0.11.0 builds that version (taken from the tag) and
@@ -154,3 +154,14 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" \
               --repo "$GITHUB_REPOSITORY" --clobber
           fi
+
+  # Lets installed copies of Handy update to this release.
+  updater-manifest:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/updater-manifest.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

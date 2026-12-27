@@ -1479,11 +1479,11 @@ enum BundleKind {
     Other,
 }
 
-/// Whether the updater plugin can install an update on Linux. It runs
-/// `dpkg -i` for a deb build, `rpm -U` for an rpm build, and otherwise swaps
-/// the running AppImage. A build with no bundle type, or one whose tool is
-/// missing (the deb repacked for Arch), would only fail after a password
-/// prompt. Pure so it can be tested on any OS.
+/// Whether Handy can install its own update on Linux: with the package's tool
+/// for a deb or rpm build, and by swapping the file for an AppImage. A build
+/// with no bundle type, or one whose tool is missing (the deb repacked for
+/// another distro), would only fail after a password prompt. Handy's own Arch
+/// package is told apart before this. Pure so it can be tested on any OS.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn linux_self_update_possible(kind: Option<BundleKind>, has_tool: impl Fn(&str) -> bool) -> bool {
     match kind {
@@ -1516,6 +1516,9 @@ fn self_update_possible() -> bool {
                     .unwrap_or(false)
             })
     };
+    if crate::updates::PACMAN_BUILD {
+        return has_tool("pacman");
+    }
     linux_self_update_possible(kind, has_tool)
 }
 

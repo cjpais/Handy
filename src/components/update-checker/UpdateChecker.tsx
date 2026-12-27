@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { Channel } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { listen } from "@tauri-apps/api/event";
@@ -7,11 +8,17 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { arch, platform } from "@tauri-apps/plugin-os";
 import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
-import { commands } from "../../bindings";
+import { useNoticeStore } from "../../stores/noticeStore";
+import { commands, type UpdateProgress } from "../../bindings";
 import {
   resolvePortableInstallerUrl,
   PORTABLE_RELEASES_URL,
 } from "./portableInstaller";
+
+const findUpdate = async () => {
+  const target = await commands.updateTarget();
+  return check(target ? { target } : undefined);
+};
 
 interface UpdateCheckerProps {
   className?: string;
@@ -19,6 +26,7 @@ interface UpdateCheckerProps {
 
 const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
   const { t } = useTranslation();
+  const notify = useNoticeStore((state) => state.notify);
   // Update checking state
   const [isChecking, setIsChecking] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -44,8 +52,6 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
 
   const upToDateTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const isManualCheckRef = useRef(false);
-  const downloadedBytesRef = useRef(0);
-  const contentLengthRef = useRef(0);
 
   useEffect(() => {
     // Wait for settings to load before doing anything
@@ -82,7 +88,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
 
     try {
       setIsChecking(true);
-      const update = await check();
+      const update = await findUpdate();
 
       if (update) {
         setUpdateAvailable(true);
@@ -107,6 +113,10 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       }
     } catch (error) {
       console.error("Failed to check for updates:", error);
+      // The check at launch fails quietly: the computer may just be offline.
+      if (isManualCheckRef.current) {
+        notify({ title: t("footer.updateCheckFailed"), detail: String(error) });
+      }
     } finally {
       setIsChecking(false);
       isManualCheckRef.current = false;
@@ -131,42 +141,34 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     try {
       setIsInstalling(true);
       setDownloadProgress(0);
-      downloadedBytesRef.current = 0;
-      contentLengthRef.current = 0;
-      const update = await check();
+      const update = await findUpdate();
 
       if (!update) {
         console.log("No update available during install attempt");
         return;
       }
 
-      await update.downloadAndInstall((event) => {
-        switch (event.event) {
-          case "Started":
-            downloadedBytesRef.current = 0;
-            contentLengthRef.current = event.data.contentLength ?? 0;
-            break;
-          case "Progress":
-            downloadedBytesRef.current += event.data.chunkLength;
-            const progress =
-              contentLengthRef.current > 0
-                ? Math.round(
-                    (downloadedBytesRef.current / contentLengthRef.current) *
-                      100,
-                  )
-                : 0;
-            setDownloadProgress(Math.min(progress, 100));
-            break;
+      const onProgress = new Channel<UpdateProgress>();
+      onProgress.onmessage = ({ downloaded, total }) => {
+        if (total) {
+          setDownloadProgress(
+            Math.min(Math.round((downloaded / total) * 100), 100),
+          );
         }
-      });
-      await relaunch();
+      };
+      const result = await commands.installUpdate(update.rid, onProgress);
+      if (result.status === "error") throw new Error(result.error);
+      // False when the password prompt was closed.
+      if (result.data) await relaunch();
     } catch (error) {
       console.error("Failed to install update:", error);
+      notify({
+        title: t("footer.updateFailed"),
+        detail: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);
-      downloadedBytesRef.current = 0;
-      contentLengthRef.current = 0;
     }
   };
 

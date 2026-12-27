@@ -1,0 +1,70 @@
+name: "Updater Manifest"
+
+# Signs a release's packages for the in-app updater and adds latest.json, which
+# installed copies of Handy read to find the update. The Ubuntu and Arch builds
+# each run this once their packages are on the release, so the last one to
+# finish lists everything. Run it by hand to redo it for an existing release.
+#
+# Needs two repository secrets:
+#   TAURI_SIGNING_PRIVATE_KEY           the updater's private key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
+# The public half is plugins.updater.pubkey in src-tauri/tauri.conf.json. Every
+# installed copy only accepts updates signed with that key, so keep it.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, such as v0.13.0"
+        required: true
+        type: string
+
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # One at a time per release: each run replaces latest.json with a list of
+    # the packages it found.
+    concurrency:
+      group: updater-manifest-${{ inputs.tag }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Download packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir packages \
+            --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+
+      - name: Sign packages and write latest.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/ci/updater-manifest.sh packages "$TAG" "$GITHUB_REPOSITORY"
+
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" packages/*.sig packages/latest.json \
+            --repo "$GITHUB_REPOSITORY" --clobber

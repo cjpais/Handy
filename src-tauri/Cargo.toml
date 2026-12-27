@@ -191,6 +191,8 @@ gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 # version against the release that introduced damage-based compositing.
 webkit2gtk-sys = "2.0"
 gtk = "0.18"
+# Holds a downloaded package while the package manager installs it (src/updates.rs).
+tempfile = "3"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = [
   "dynamic-backends",
   "vulkan",

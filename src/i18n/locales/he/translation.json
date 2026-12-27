@@ -1115,6 +1115,8 @@
     "installing": "מתקין...",
     "preparing": "מכין...",
     "checkForUpdates": "בדוק עדכונים",
+    "updateCheckFailed": "לא ניתן לבדוק עדכונים",
+    "updateFailed": "העדכון נכשל",
     "portableUpdateTitle": "נדרש עדכון ידני",
     "portableUpdateMessage": "התקנות ניידות אינן מתעדכנות אוטומטית. הורד למטה את המתקין המתאים למערכת שלך, הפעל אותו והתקן לאותה תיקייה — תיקיית Data/ (הגדרות, מודלים, הקלטות) נשמרת במקומה.",
     "portableUpdateButton": "הורדת המתקין",

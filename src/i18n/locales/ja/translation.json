@@ -1115,6 +1115,8 @@
     "installing": "インストール中…",
     "preparing": "準備中…",
     "checkForUpdates": "アップデートを確認",
+    "updateCheckFailed": "アップデートを確認できませんでした",
+    "updateFailed": "アップデートに失敗しました",
     "portableUpdateTitle": "手動での更新が必要です",
     "portableUpdateMessage": "ポータブル版は自動的に更新できません。下のボタンからお使いのシステム向けのインストーラーをダウンロードし、実行して同じフォルダーにインストールしてください。Data フォルダー(設定、モデル、録音)はそのまま残ります。",
     "portableUpdateButton": "インストーラーをダウンロード",
