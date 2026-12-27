@@ -956,6 +956,7 @@
     "pasteBlockedElevated": "アクティブなアプリが管理者として実行されているため、Handy は貼り付けできません。文字起こしは履歴からコピーできます。",
     "postProcessFailedTitle": "後処理なしで貼り付けました",
     "postProcessFailed": "後処理が完了しなかったため、文字起こしをそのまま貼り付けました。",
+    "fileTranscriptionPartialTitle": "ファイルの一部を文字起こしできませんでした",
     "filePostProcessFailedTitle": "後処理なしで文字起こししました",
     "filePostProcessFailed": "後処理が完了しなかったため、文字起こしをそのまま保存しました。",
     "fileTranscriptionFailedTitle": "ファイルの文字起こしに失敗しました",

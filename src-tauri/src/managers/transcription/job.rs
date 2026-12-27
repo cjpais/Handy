@@ -1,8 +1,10 @@
 //! Background transcription, always chunked: chunks are the unit of
 //! progress, of yielding to dictation, and of retry.
 
+mod recovery;
 use anyhow::Result;
 use log::{debug, info, warn};
+use recovery::Attempt;
 use std::time::Instant;
 use transcribe_cpp::Transcript;
 
@@ -34,19 +36,22 @@ pub trait ChunkControl {
 
 impl TranscriptionManager {
     /// Transcribe `audio` chunk by chunk with the selected model, one
-    /// paragraph per chunk. `None` if `control` stopped it.
+    /// paragraph per chunk. The flag indicates missing intervals. `None` if `control` stopped it.
     pub fn transcribe_in_chunks(
         &self,
         audio: Vec<f32>,
         control: &dyn ChunkControl,
-    ) -> Result<Option<Transcription>> {
+    ) -> Result<Option<(Transcription, bool)>> {
         let started = Instant::now();
         let total = audio.len();
         if total == 0 {
-            return Ok(Some(Transcription {
-                text: String::new(),
-                language: None,
-            }));
+            return Ok(Some((
+                Transcription {
+                    text: String::new(),
+                    language: None,
+                },
+                false,
+            )));
         }
 
         self.touch_activity();
@@ -65,6 +70,7 @@ impl TranscriptionManager {
         let mut pieces = audio.chunks(FEED_SAMPLES);
 
         let mut transcripts: Vec<Transcript> = Vec::new();
+        let mut gaps = Vec::new();
         let mut done = 0;
         control.progress(done, total);
         loop {
@@ -78,24 +84,55 @@ impl TranscriptionManager {
             };
             for chunk in chunks {
                 let len = chunk.len();
-                let mut attempts = 0;
-                let transcript = loop {
-                    if !control.proceed() {
-                        return Ok(None);
-                    }
-                    attempts += 1;
-                    // A fresh mark per chunk: a dictation's cancel stops only
-                    // the chunk it caught, which is then tried again.
-                    let mark = self.engine.cancel_mark();
-                    match self.run_batch(mark, chunk.clone(), &setup.run_options, &active_model) {
-                        Ok(transcript) => break transcript,
-                        Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
-                            warn!("A background chunk was cancelled; trying it again");
+                let completed = recovery::recover(
+                    &chunk,
+                    done,
+                    &mut transcripts,
+                    &mut gaps,
+                    |part, offset, depth| {
+                        let mut attempts = 0;
+                        loop {
+                            if !control.proceed() {
+                                return Ok(Attempt::Cancelled);
+                            }
+                            attempts += 1;
+                            let mark = self.engine.cancel_mark();
+                            match self.run_batch(
+                                mark,
+                                part.to_vec(),
+                                &setup.run_options,
+                                &active_model,
+                            ) {
+                                Ok(transcript) => {
+                                    if depth > 0 {
+                                        debug!(
+                                            "Recovered audio at {} (depth {depth})",
+                                            recovery::timestamp(offset)
+                                        );
+                                    }
+                                    return Ok(Attempt::Complete(transcript));
+                                }
+                                Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
+                                    warn!("A background chunk was cancelled; trying it again");
+                                }
+                                Err(EngineError::Failed(message))
+                                    if recovery::incomplete(&message) =>
+                                {
+                                    warn!(
+                                        "Incomplete audio {}–{} (depth {depth}): {message}",
+                                        recovery::timestamp(offset),
+                                        recovery::timestamp(offset + part.len())
+                                    );
+                                    return Ok(Attempt::Split);
+                                }
+                                Err(e) => return Err(engine_error(e)),
+                            }
                         }
-                        Err(e) => return Err(engine_error(e)),
-                    }
-                };
-                transcripts.push(transcript);
+                    },
+                )?;
+                if !completed {
+                    return Ok(None);
+                }
                 done += len;
                 control.progress(done, total);
             }
@@ -106,7 +143,7 @@ impl TranscriptionManager {
 
         debug!("Transcribed {} chunks in the background", transcripts.len());
         let language = setup.spoken_language(agreed_language(&transcripts).as_deref());
-        let paragraphs: Vec<String> = transcripts
+        let mut paragraphs: Vec<String> = transcripts
             .into_iter()
             .map(|t| {
                 let output_language = setup.output_language(&settings, t.language);
@@ -118,8 +155,22 @@ impl TranscriptionManager {
                     &setup.languages,
                 )
             })
-            .filter(|p| !p.trim().is_empty())
             .collect();
+
+        let partial = !gaps.is_empty();
+        if partial {
+            let strings =
+                crate::tray_i18n::get_tray_translations(Some(settings.app_language.clone()));
+            anyhow::ensure!(
+                recovery::mark_gaps(
+                    &mut paragraphs,
+                    gaps,
+                    &strings.file_transcription_failed_title
+                ),
+                "No speech could be transcribed after retrying incomplete output"
+            );
+        }
+        paragraphs.retain(|p| !p.trim().is_empty());
 
         let elapsed_secs = started.elapsed().as_secs_f64();
         let audio_secs = total as f64 / 16_000.0;
@@ -130,9 +181,29 @@ impl TranscriptionManager {
             elapsed_secs,
             real_time_factor(audio_secs, elapsed_secs)
         );
-        Ok(Some(Transcription {
-            text: paragraphs.join("\n\n"),
-            language: Some(language),
-        }))
+        Ok(Some((
+            Transcription {
+                text: paragraphs.join("\n\n"),
+                language: Some(language),
+            },
+            partial,
+        )))
+    }
+}
+
+#[test]
+fn recovery_recognizes_worker_error_strings() {
+    use transcribe_cpp::Error;
+    for error in [
+        Error::OutputTruncated {
+            message: "limit".into(),
+            partial: None,
+        },
+        Error::OutputRepetition {
+            message: "loop".into(),
+            partial: None,
+        },
+    ] {
+        assert!(recovery::incomplete(&error.to_string()));
     }
 }

@@ -281,10 +281,16 @@ impl TranscriptionJobManager {
                 }
                 Ok(JobEnd::Finished {
                     post_process_failed,
+                    partial,
                 }) => {
                     // Clear first, so the warning about this job survives it.
                     notices::clear(&self.app, NoticeSource::File);
-                    if post_process_failed {
+                    if partial {
+                        notices::raise(
+                            &self.app,
+                            Notice::new(NoticeCode::FileTranscriptionPartial, NoticeSource::File),
+                        );
+                    } else if post_process_failed {
                         notices::raise(
                             &self.app,
                             Notice::new(NoticeCode::FilePostProcessFailed, NoticeSource::File),
@@ -315,7 +321,8 @@ impl TranscriptionJobManager {
             cancelled,
             percent: Cell::new(0),
         };
-        let Some(Transcription { text, language }) = tm.transcribe_in_chunks(samples, &control)?
+        let Some((Transcription { text, language }, partial)) =
+            tm.transcribe_in_chunks(samples, &control)?
         else {
             return Ok(JobEnd::Cancelled);
         };
@@ -329,7 +336,8 @@ impl TranscriptionJobManager {
         let processed = tauri::async_runtime::block_on(process_transcription_output(
             &self.app,
             &text,
-            entry.post_process_requested,
+            // A rewrite could remove the missing-audio markers.
+            entry.post_process_requested && !partial,
         ));
         // Post-processing can take a while; a cancel during it still wins.
         if cancelled.load(Ordering::Acquire) {
@@ -345,13 +353,17 @@ impl TranscriptionJobManager {
         )?;
         Ok(JobEnd::Finished {
             post_process_failed,
+            partial,
         })
     }
 }
 
 /// A cancelled job changes no notices.
 enum JobEnd {
-    Finished { post_process_failed: bool },
+    Finished {
+        post_process_failed: bool,
+        partial: bool,
+    },
     Cancelled,
 }
 

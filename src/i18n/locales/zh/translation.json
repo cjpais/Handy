@@ -956,6 +956,7 @@
     "pasteBlockedElevated": "当前活动的应用程序以管理员身份运行，因此 Handy 无法粘贴到其中。可以从历史记录中复制转录内容。",
     "postProcessFailedTitle": "已粘贴，未经后处理",
     "postProcessFailed": "后处理未完成，因此按原样粘贴转录内容。",
+    "fileTranscriptionPartialTitle": "文件已部分转录",
     "filePostProcessFailedTitle": "已转录，未经后处理",
     "filePostProcessFailed": "后处理未完成，因此按原样保存转录内容。",
     "fileTranscriptionFailedTitle": "文件转录失败",
