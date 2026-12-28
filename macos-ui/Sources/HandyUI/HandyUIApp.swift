@@ -50,6 +50,7 @@ final class AppRuntime {
     let mainWindow: MainWindowController
     let mainMenu: MainMenu
     let windowRouter: WindowRequestRouter
+    let notifications: HandyNotificationManager
     var panel: NotchPanelController?
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -61,6 +62,8 @@ final class AppRuntime {
     private var pendingDeepLinks: [HandyDeepLink] = []
     private var pendingAudioImportPaths: [String] = []
     private var lastTranscript: String?
+    private var preFocusTranslation: Bool?
+    private var preFocusPaused: Bool?
 
     init(options: LaunchOptions, enginePID: Int32) {
         self.options = options
@@ -80,6 +83,17 @@ final class AppRuntime {
                 _ = try? await client.ackWindow(id: id)
             }
         )
+        notifications = HandyNotificationManager(
+            client: client,
+            mainWindow: mainWindow,
+            windowModel: windowModel
+        )
+    }
+
+    private func syncLanguage() {
+        let language = windowModel.appLanguage
+        HandyIntentBridge.updateLanguage(language)
+        notifications.registerCategories(language: language)
     }
 
     private func updateMenuBar(settings: SettingsPayload?) {
@@ -220,7 +234,17 @@ final class AppRuntime {
         lastPhase = phase
     }
 
-    func handle(deepLink: HandyDeepLink) {
+    func handle(deepLink: HandyDeepLink, fromExternalURL: Bool = false) {
+        if fromExternalURL && deepLink.requiresConfirmation {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = hud.appearance.strings("Run this action from an external link?")
+            alert.informativeText = hud.appearance.strings(deepLink.confirmationDescription)
+            alert.addButton(withTitle: hud.appearance.strings("Allow"))
+            alert.addButton(withTitle: hud.appearance.strings("Cancel"))
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         guard hud.connected else {
             pendingDeepLinks.append(deepLink)
             return
@@ -287,6 +311,80 @@ final class AppRuntime {
         throw HandyIntentError.noTranscript
     }
 
+    private func notifyBackgroundTranscription(entryId: Int64, client: ControlApiClient, windowModel: MainWindowModel) {
+        Task { [weak self, weak windowModel] in
+            guard let entry = try? await client.historyEntry(id: entryId),
+                  !Task.isCancelled,
+                  windowModel?.windowVisible != true else { return }
+            let preview = entry.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !preview.isEmpty else { return }
+            // File and meeting imports carry a source name and notify even
+            // during live dictation. Live dictation waits for an idle HUD.
+            if entry.sourceName == nil, self?.hud.snapshot.phase != "idle" { return }
+            self?.notifications.notifyTranscriptionDone(entryId: entryId, preview: preview)
+        }
+    }
+
+    func applyFocusFilter(englishTranslation: Bool?, pausePostProcessing: Bool?) async throws {
+        if let translation = englishTranslation {
+            if preFocusTranslation == nil {
+                preFocusTranslation = menu.translationEnabled
+            }
+            try await applyFocusTranslation(translation)
+        } else if let previous = preFocusTranslation {
+            preFocusTranslation = nil
+            try await applyFocusTranslation(previous)
+        }
+
+        if let pause = pausePostProcessing {
+            if preFocusPaused == nil {
+                preFocusPaused = menu.paused
+            }
+            try await applyFocusPause(pause)
+        } else if let previous = preFocusPaused {
+            preFocusPaused = nil
+            try await applyFocusPause(previous)
+        }
+    }
+
+    private func applyFocusTranslation(_ enabled: Bool) async throws {
+        let patch = menu.translationPatch(enabled)
+        try await windowModel.coordinator.write(optimistic: patch) { _ in
+            try await self.client.patchSettings(patch)
+        }
+    }
+
+    private func applyFocusPause(_ paused: Bool) async throws {
+        _ = try await client.setPostProcessPaused(paused)
+        windowModel.statusGate.invalidate()
+        windowModel.status?.postProcessPaused = paused
+        menu.invalidateContext()
+    }
+
+    private func notifyHermesApproval(approvalId: String, summary: String?) {
+        let summary = summary ?? ""
+        if let match = windowModel.voice.uiState.pendingApprovals.first(where: { $0.approvalId == approvalId }) {
+            notifications.notifyHermesApproval(
+                taskId: match.taskId,
+                approvalId: approvalId,
+                summary: summary.isEmpty ? match.summary : summary
+            )
+        } else {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.windowModel.voice.refresh(client: self.client)
+                guard let match = self.windowModel.voice.uiState.pendingApprovals.first(where: { $0.approvalId == approvalId }) else {
+                    return
+                }
+                self.notifications.notifyHermesApproval(
+                    taskId: match.taskId,
+                    approvalId: approvalId,
+                    summary: summary.isEmpty ? match.summary : summary
+                )
+            }
+        }
+    }
+
     func importAudioFiles(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         guard hud.connected else {
@@ -322,6 +420,7 @@ final class AppRuntime {
         Task { [weak self] in
             guard let self else { return }
             await self.windowModel.refreshSettings(client: self.client)
+            self.syncLanguage()
             if self.windowModel.settings == nil { self.updateMenuBar(settings: nil) }
             if !self.presentedLaunch {
                 self.presentedLaunch = true
@@ -362,9 +461,12 @@ final class AppRuntime {
         windowModel.onSettingsChanged = { [weak self] settings in
             self?.mainMenu.install()
             self?.updateMenuBar(settings: settings)
+            self?.syncLanguage()
         }
         installSignals()
         HandyIntentBridge.shared.runtime = self
+        syncLanguage()
+        notifications.install()
         applyStatusAppearance()
         observeStatusAppearance()
 
@@ -407,6 +509,11 @@ final class AppRuntime {
                 switch envelope.event {
                 case .snapshot(let snapshot):
                     _ = windowRouter?.handlePending(in: snapshot)
+                    if snapshot.hermesPendingCount > 0,
+                       let approvalId = snapshot.hermesApprovalId,
+                       !approvalId.isEmpty {
+                        self?.notifyHermesApproval(approvalId: approvalId, summary: nil)
+                    }
                     if resync, let client, let windowModel {
                         windowModel.invalidateSession()
                         menu?.invalidate()
@@ -451,6 +558,18 @@ final class AppRuntime {
                             menu.invalidate()
                         }
                     }
+                    if deleted.isEmpty,
+                       let id,
+                       let client,
+                       let windowModel,
+                       windowModel.windowVisible == false {
+                        self?.notifyBackgroundTranscription(entryId: id, client: client, windowModel: windowModel)
+                    }
+                case .hermesApproval(let pendingCount, let approvalId, let summaryText):
+                    guard pendingCount > 0,
+                          let approvalId,
+                          !approvalId.isEmpty else { break }
+                    self?.notifyHermesApproval(approvalId: approvalId, summary: summaryText)
                 case .finalText(let text, _):
                     if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self?.lastTranscript = text
@@ -543,6 +662,7 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
     let runtime: AppRuntime
 
     private let engine: Process
+    private let servicesProvider = HandyServicesProvider()
 
     init(engine: Process, options: LaunchOptions) {
         self.engine = engine
@@ -559,7 +679,9 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
         var audioPaths: [String] = []
         for url in urls {
             if url.scheme?.lowercased() == "handy" {
-                if let link = HandyDeepLink.parse(url) { runtime.handle(deepLink: link) }
+                if let link = HandyDeepLink.parse(url) {
+                    runtime.handle(deepLink: link, fromExternalURL: true)
+                }
             } else if url.isFileURL {
                 audioPaths.append(contentsOf: HandyAudioDrop.filterSupportedAudioPaths([url]))
             }
@@ -568,6 +690,9 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        servicesProvider.runtime = runtime
+        NSApp.servicesProvider = servicesProvider
+        NSUpdateDynamicServices()
         runtime.windowModel.about.startUpdater()
         runtime.mainMenu.install()
         runtime.start()

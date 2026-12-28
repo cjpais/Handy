@@ -64,6 +64,7 @@ impl Response {
             412 => "Precondition Failed",
             413 => "Content Too Large",
             431 => "Request Header Fields Too Large",
+            502 => "Bad Gateway",
             503 => "Service Unavailable",
             504 => "Gateway Timeout",
             _ => "Internal Server Error",

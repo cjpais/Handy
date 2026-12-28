@@ -1419,6 +1419,69 @@ impl EditorService {
         final_out
     }
 
+    /// Process text submitted through macOS Services or the private UI
+    /// `process-text` endpoint. Unlike dictation, this path is fail-closed:
+    /// it skips the dictation short-circuits and returns an error when the
+    /// configured backend is unavailable, fails, or returns no output.
+    pub async fn process_service_text(&self, text: &str, mode: &str) -> Result<String, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err("text is empty".into());
+        }
+        if !prompts::is_prompt_mode(mode) {
+            return Err(format!("unsupported post-process mode: {mode}"));
+        }
+        let config = self.config();
+        let opencode_active = config.post_process_backend() == "opencode";
+        let out = if opencode_active {
+            if !self.backend.is_enabled(mode) {
+                return Err(format!(
+                    "backend is not enabled for mode {mode}: {}",
+                    self.backend
+                        .last_http_error()
+                        .unwrap_or_else(|| "unavailable".into())
+                ));
+            }
+            let (input, placeholders, draft_required) = if mode == "en_prompt" {
+                self.build_en_prompt_input_with_secrets(trimmed, None)
+            } else {
+                let ([remote_s], placeholders) = self.redact_remote_fields([trimmed]);
+                let draft_required: Vec<_> = placeholders
+                    .iter()
+                    .filter(|(placeholder, _)| remote_s.contains(placeholder))
+                    .cloned()
+                    .collect();
+                (remote_s, placeholders, draft_required)
+            };
+            let raw = self
+                .backend
+                .rewrite(&input, mode, None)
+                .await
+                .map_err(|error| format!("backend failed: {error}"))?;
+            if raw.trim().is_empty() {
+                return Err("backend returned empty output".into());
+            }
+            Self::restore_remote_output_for_draft(raw, &placeholders, &draft_required)
+                .ok_or_else(|| "backend response lost a secret placeholder".to_string())?
+        } else {
+            let _permit = self.acquire_model_permit().await;
+            let out = self
+                .local_backend
+                .rewrite(trimmed, mode, None)
+                .await
+                .map_err(|error| format!("backend failed: {error}"))?;
+            if out.trim().is_empty() {
+                return Err("backend returned empty output".into());
+            }
+            out
+        };
+        let trimmed_out = out.trim();
+        if trimmed_out.is_empty() {
+            return Err("backend returned empty output".into());
+        }
+        Ok(trimmed_out.to_string())
+    }
+
     pub async fn edit(
         &self,
         raw: &str,
@@ -1918,12 +1981,30 @@ impl EditorService {
         model: &str,
         content: &str,
     ) -> Result<Value, ()> {
+        self.handle_chat_completion_with_mode(received, model, content, None)
+            .await
+    }
+
+    /// Like [`Self::handle_chat_completion`], but optionally forces a specific
+    /// post-process mode for this request without mutating shared runtime state.
+    pub async fn handle_chat_completion_with_mode(
+        self: &Arc<Self>,
+        received: Instant,
+        model: &str,
+        content: &str,
+        mode_override: Option<&str>,
+    ) -> Result<Value, ()> {
         self.preview.begin_final_work();
         self.cancel_preroute();
         self.cancel_bg_prompt(None);
         let mut timings = HashMap::new();
         timings.insert("handoffMs".into(), elapsed_ms(received));
-        let pp_mode = self.resolve_post_process_mode();
+        let pp_mode = match mode_override {
+            Some(mode) if prompts::is_prompt_mode(mode) && !prompts::is_draft_mode(mode) => {
+                mode.to_string()
+            }
+            _ => self.resolve_post_process_mode(),
+        };
         let (_ctx_unused, raw_for_route) = split_handy_context(content);
         let out = self.edit(content, &pp_mode, &mut timings).await;
         let started = Instant::now();
@@ -2201,6 +2282,7 @@ mod tests {
     struct CountingBackend {
         calls: std::sync::atomic::AtomicUsize,
         reply: String,
+        fail: bool,
     }
 
     impl CountingBackend {
@@ -2208,6 +2290,15 @@ mod tests {
             Self {
                 calls: std::sync::atomic::AtomicUsize::new(0),
                 reply: reply.to_string(),
+                fail: false,
+            }
+        }
+
+        fn failing() -> Self {
+            Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                reply: String::new(),
+                fail: true,
             }
         }
 
@@ -2241,6 +2332,9 @@ mod tests {
         ) -> opencode::BoxFuture<'a, Result<String, opencode::BackendError>> {
             Box::pin(async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.fail {
+                    return Err(opencode::BackendError::Http("upstream failed".into()));
+                }
                 Ok(self.reply.clone())
             })
         }
@@ -2628,5 +2722,68 @@ mod tests {
             .await;
         assert_eq!(out, "Translated after recovery.");
         assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn process_service_text_sends_short_non_cyrillic_text_in_translation_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(CountingBackend::new("Hello world"));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                ..EditorConfig::default()
+            },
+            EditorPaths::from_app_data(dir.path()),
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        let out = service
+            .process_service_text("Hola mundo", "en_prompt")
+            .await
+            .expect("translation must call the backend");
+        assert_eq!(out, "Hello world");
+        assert_eq!(backend.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn process_service_text_fails_closed_when_backend_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(CountingBackend::failing());
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                ..EditorConfig::default()
+            },
+            EditorPaths::from_app_data(dir.path()),
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        let err = service
+            .process_service_text("Hola mundo", "en_prompt")
+            .await
+            .expect_err("backend failure must not fall back to the original text");
+        assert!(err.contains("backend failed"), "unexpected error: {err}");
+        assert_eq!(backend.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn process_service_text_fails_when_backend_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                ..EditorConfig::default()
+            },
+            EditorPaths::from_app_data(dir.path()),
+            SecretStore::memory(),
+        );
+
+        let err = service
+            .process_service_text("Hola mundo", "en_prompt")
+            .await
+            .expect_err("unavailable backend must fail closed");
+        assert!(err.contains("not enabled"), "unexpected error: {err}");
     }
 }

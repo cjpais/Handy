@@ -20,6 +20,70 @@
    <string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Handy uses the microphone for dictation and meeting recordings.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Handy captures system audio during meetings so both sides of the conversation can be transcribed.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Clean Up with Handy</string>
+      </dict>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSMessage</key>
+      <string>cleanUpText</string>
+      <key>NSPortName</key>
+      <string>Handy</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>NSStringPboardType</string>
+      </array>
+      <key>NSReturnTypes</key>
+      <array>
+        <string>NSStringPboardType</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Translate with Handy</string>
+      </dict>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSMessage</key>
+      <string>translateText</string>
+      <key>NSPortName</key>
+      <string>Handy</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>NSStringPboardType</string>
+      </array>
+      <key>NSReturnTypes</key>
+      <array>
+        <string>NSStringPboardType</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>Transcribe with Handy</string>
+      </dict>
+      <key>NSRequiredContext</key>
+      <dict/>
+      <key>NSMessage</key>
+      <string>transcribeFiles</string>
+      <key>NSPortName</key>
+      <string>Handy</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>NSFilenamesPboardType</string>
+      </array>
+    </dict>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

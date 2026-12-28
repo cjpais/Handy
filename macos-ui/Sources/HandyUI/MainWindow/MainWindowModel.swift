@@ -180,6 +180,7 @@ final class MainWindowModel {
     var historyCommand: HistoryCommand?
     var navigationLocked: Bool { meetings.isBusy }
     var appearance: AppAppearance { hud.appearance }
+    var appLanguage: AppLanguage { appearance.appLanguage }
     var debugMode: Bool { settings?.debugMode == true }
     var status: StatusResponse?
     var modelLoadStatus: ModelLoadStatus? { status?.modelLoadStatus }

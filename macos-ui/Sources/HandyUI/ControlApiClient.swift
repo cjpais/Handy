@@ -163,6 +163,19 @@ actor ControlApiClient {
         try await get("/v1/ui/last-dictation")
     }
 
+    func processText(_ text: String, translate: Bool? = nil) async throws -> String {
+        struct Request: Encodable {
+            let text: String
+            let translate: Bool?
+        }
+        struct Response: Decodable {
+            let text: String
+            let changed: Bool
+        }
+        let response: Response = try await post("/v1/ui/process-text", body: Request(text: text, translate: translate))
+        return response.text
+    }
+
     func patchSettings(_ settingsPatch: SettingsPatch) async throws -> SettingsPayload {
         try await patch("/v1/settings", body: settingsPatch)
     }

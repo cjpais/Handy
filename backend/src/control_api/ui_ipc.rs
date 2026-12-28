@@ -416,6 +416,29 @@ async fn dispatch_ui(
             crate::actions::set_post_process_paused(args.paused);
             Ok(json!({"ok": true}))
         }
+        ("POST", "/v1/ui/process-text") => {
+            #[derive(Deserialize)]
+            struct ProcessText {
+                text: String,
+                translate: Option<bool>,
+            }
+            let args: ProcessText = parse_body(&request.body)?;
+            if args.text.trim().is_empty() {
+                return Err(ApiError::bad("Text cannot be empty"));
+            }
+            let processed =
+                crate::actions::process_text_for_service(app, &args.text, args.translate).await;
+            if processed.post_process_failed || processed.post_processed_text.is_none() {
+                return Err(ApiError(
+                    502,
+                    "Handy could not process the selected text.".into(),
+                ));
+            }
+            Ok(json!({
+                "text": processed.final_text,
+                "changed": true,
+            }))
+        }
         ("GET", "/v1/ui/last-dictation") => {
             let history = app
                 .state::<Arc<crate::managers::history::HistoryManager>>()
@@ -819,6 +842,7 @@ mod tests {
         let error = super::super::rest_operation(&req, "/v1/ui/quit", "").unwrap_err();
         assert_eq!(error.0, 404);
         assert!(is_ui_path("/v1/ui/window-ack"));
+        assert!(is_ui_path("/v1/ui/process-text"));
         assert!(!is_ui_path("/v1/status"));
     }
 

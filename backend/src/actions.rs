@@ -704,6 +704,18 @@ async fn post_process_transcription(
     recent: &[String],
     app: Option<&EngineContext>,
 ) -> PostProcessOutcome {
+    post_process_transcription_with_mode(settings, transcription, app_context, recent, app, None)
+        .await
+}
+
+async fn post_process_transcription_with_mode(
+    settings: &AppSettings,
+    transcription: &str,
+    app_context: Option<&ActiveAppContext>,
+    recent: &[String],
+    app: Option<&EngineContext>,
+    native_mode: Option<&str>,
+) -> PostProcessOutcome {
     if is_blank_transcription(transcription) {
         debug!("Post-processing skipped because the transcription is empty");
         return PostProcessOutcome::Skipped;
@@ -744,7 +756,9 @@ async fn post_process_transcription(
     } else {
         user_message
     };
-    if let Some(outcome) = native_editor_post_process(settings, &user_message, app).await {
+    if let Some(outcome) =
+        native_editor_post_process(settings, &user_message, app, native_mode).await
+    {
         return restore_native_outcome(outcome, &placeholders);
     }
     run_output_model(settings, system_prompt, &user_message, false, &placeholders).await
@@ -782,6 +796,7 @@ async fn native_editor_post_process(
     settings: &AppSettings,
     user_message: &str,
     app: Option<&EngineContext>,
+    mode_override: Option<&str>,
 ) -> Option<PostProcessOutcome> {
     if !settings.native_editor_enabled {
         return None;
@@ -804,7 +819,10 @@ async fn native_editor_post_process(
         );
         return Some(PostProcessOutcome::Failed);
     }
-    match runtime.post_process(&model, user_message).await {
+    match runtime
+        .post_process_with_mode(&model, user_message, mode_override)
+        .await
+    {
         Ok(content) if !content.trim().is_empty() => Some(PostProcessOutcome::Done(
             strip_think_block(&content).to_owned(),
         )),
@@ -1100,6 +1118,137 @@ pub(crate) async fn process_transcription_output(
         Some(app),
     )
     .await
+}
+
+/// Runs the macOS Services menu pipeline on selected text, always with
+/// post-processing enabled. `translate_override` selects translation mode.
+pub(crate) async fn process_text_for_service(
+    app: &EngineContext,
+    text: &str,
+    translate_override: Option<bool>,
+) -> ProcessedTranscription {
+    let mut settings = get_settings(app);
+    settings.post_process_enabled = true;
+    let native_mode = translate_override.map(|flag| if flag { "en_prompt" } else { "clear" });
+    if let Some(flag) = translate_override {
+        settings.native_editor_translation_enabled = flag;
+        settings.profile_formatting_prompt = Some(if flag {
+            "Translate the following text to English. Return only the translation without commentary."
+        } else {
+            "Clean up the following text in its original language. Remove filler words, fix punctuation and grammar, preserve all facts and meaning. Return only the cleaned text without commentary."
+        }
+        .to_owned());
+    }
+    if settings.native_editor_enabled
+        && settings
+            .active_post_process_provider()
+            .is_some_and(|provider| provider.is_editor_target())
+    {
+        let mode = if translate_override == Some(true) {
+            "en_prompt"
+        } else {
+            "clear"
+        };
+        return process_native_service_text(app, text, mode, &settings).await;
+    }
+    match native_mode {
+        Some(mode) => process_service_text(&settings, text, app, Some(mode)).await,
+        None => process_output(&settings, text, true, None, None, &[], Some(app)).await,
+    }
+}
+
+async fn process_native_service_text(
+    app: &EngineContext,
+    text: &str,
+    mode: &str,
+    settings: &AppSettings,
+) -> ProcessedTranscription {
+    let failed = || ProcessedTranscription {
+        final_text: text.to_owned(),
+        post_processed_text: None,
+        post_process_prompt: None,
+        post_process_failed: true,
+    };
+    let Some(runtime) = crate::editor::runtime::runtime_from_app(app) else {
+        error!("Native editor service processing failed: editor runtime is not available");
+        return failed();
+    };
+    let outcome = tokio::time::timeout(
+        POST_PROCESS_TIMEOUT,
+        runtime.process_service_text(text, mode),
+    )
+    .await;
+    match outcome {
+        Ok(Ok(result)) if !result.trim().is_empty() => ProcessedTranscription {
+            final_text: result.clone(),
+            post_processed_text: Some(result),
+            post_process_prompt: formatting_prompt(settings).map(str::to_owned),
+            post_process_failed: false,
+        },
+        Ok(Ok(_)) => {
+            error!("Native editor service processing returned empty output");
+            failed()
+        }
+        Ok(Err(error)) => {
+            error!("Native editor service processing failed: {error}");
+            failed()
+        }
+        Err(_) => {
+            warn!(
+                "Native editor service processing timed out after {:?}",
+                POST_PROCESS_TIMEOUT
+            );
+            failed()
+        }
+    }
+}
+
+async fn process_service_text(
+    settings: &AppSettings,
+    transcription: &str,
+    app: &EngineContext,
+    native_mode: Option<&str>,
+) -> ProcessedTranscription {
+    let mut final_text = transcription.to_owned();
+    let mut post_processed_text = None;
+    let mut post_process_prompt = None;
+    let mut post_process_failed = false;
+    let outcome = match tokio::time::timeout(
+        POST_PROCESS_TIMEOUT,
+        post_process_transcription_with_mode(
+            settings,
+            transcription,
+            None,
+            &[],
+            Some(app),
+            native_mode,
+        ),
+    )
+    .await
+    {
+        Ok(PostProcessOutcome::Done(text)) => non_blank_post_processed_text(text)
+            .map_or(PostProcessOutcome::Failed, PostProcessOutcome::Done),
+        Ok(outcome) => outcome,
+        Err(_) => {
+            warn!("Post-processing timed out after {:?}", POST_PROCESS_TIMEOUT);
+            PostProcessOutcome::Failed
+        }
+    };
+    match outcome {
+        PostProcessOutcome::Skipped => {}
+        PostProcessOutcome::Failed => post_process_failed = true,
+        PostProcessOutcome::Done(processed_text) => {
+            post_processed_text = Some(processed_text.clone());
+            final_text = processed_text;
+            post_process_prompt = formatting_prompt(settings).map(str::to_owned);
+        }
+    }
+    ProcessedTranscription {
+        final_text,
+        post_processed_text,
+        post_process_prompt,
+        post_process_failed,
+    }
 }
 
 async fn process_output(

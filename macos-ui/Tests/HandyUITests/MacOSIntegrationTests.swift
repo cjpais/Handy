@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import HandyUI
 
 @MainActor
@@ -28,6 +29,64 @@ struct MacOSIntegrationTests {
         #expect(try parse("handy://toggle-translation") == .toggleTranslation)
         #expect(try parse("handy://toggle-pause") == .togglePostProcessPause)
         #expect(try parse("handy://copy-last") == .copyLastTranscript)
+    }
+
+    @Test func deepLinksRequireConfirmationOnlyForActions() {
+        let sections: [HandyDeepLink] = [
+            .openSection(.history), .openSection(.meetings), .openSection(.models),
+            .openSection(.voiceMode), .openSection(.general), .openSection(.postProcessing),
+            .openSection(.automation), .openSection(.advanced), .openSection(.debug), .openSection(.about),
+        ]
+        for link in sections {
+            #expect(!link.requiresConfirmation)
+            #expect(link.confirmationDescription.isEmpty)
+        }
+        let actions: [HandyDeepLink] = [
+            .toggleDictation, .toggleTranslation, .togglePostProcessPause, .copyLastTranscript,
+        ]
+        for link in actions {
+            #expect(link.requiresConfirmation)
+            #expect(!link.confirmationDescription.isEmpty)
+        }
+    }
+
+    @Test func notificationCategoriesExposeApprovalAndTranscriptionActions() throws {
+        let categories = HandyNotificationManager.makeCategories()
+        let hermes = try #require(categories.first {
+            $0.identifier == HandyNotificationManager.hermesCategoryIdentifier
+        })
+        #expect(hermes.actions.map(\.identifier) == [
+            HandyNotificationManager.approveActionIdentifier,
+            HandyNotificationManager.denyActionIdentifier,
+        ])
+        let deny = try #require(hermes.actions.first {
+            $0.identifier == HandyNotificationManager.denyActionIdentifier
+        })
+        #expect(deny.options.contains(.destructive))
+
+        let transcription = try #require(categories.first {
+            $0.identifier == HandyNotificationManager.transcriptionCategoryIdentifier
+        })
+        #expect(transcription.actions.map(\.identifier) == [
+            HandyNotificationManager.openHistoryActionIdentifier,
+            HandyNotificationManager.copyTranscriptActionIdentifier,
+        ])
+        let openHistory = try #require(transcription.actions.first {
+            $0.identifier == HandyNotificationManager.openHistoryActionIdentifier
+        })
+        #expect(openHistory.options.contains(.foreground))
+    }
+
+    @Test func notificationManagerDeduplicatesPendingApprovals() {
+        let manager = HandyNotificationManager()
+        #expect(manager.claimApprovalNotification("approval-1"))
+        #expect(!manager.claimApprovalNotification("approval-1"))
+        #expect(!manager.claimApprovalNotification("   "))
+        manager.notifyHermesApproval(taskId: "task-1", approvalId: "approval-2", summary: "Run command")
+        manager.notifyHermesApproval(taskId: "task-1", approvalId: "approval-2", summary: "Run command")
+        #expect(manager.notifiedApprovalIds == ["approval-1", "approval-2"])
+        #expect(manager.claimTranscriptionNotification(7))
+        #expect(!manager.claimTranscriptionNotification(7))
     }
 
     @Test func rejectsUnknownOrForeignDeepLinks() throws {

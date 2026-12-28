@@ -203,11 +203,20 @@ impl EditorRuntime {
     }
 
     pub async fn post_process(&self, model: &str, content: &str) -> Result<String, String> {
+        self.post_process_with_mode(model, content, None).await
+    }
+
+    pub async fn post_process_with_mode(
+        &self,
+        model: &str,
+        content: &str,
+        mode: Option<&str>,
+    ) -> Result<String, String> {
         let Some(service) = self.service().await else {
             return Err("native editor is not running".into());
         };
         match service
-            .handle_chat_completion(Instant::now(), model, content)
+            .handle_chat_completion_with_mode(Instant::now(), model, content, mode)
             .await
         {
             Ok(response) => response
@@ -221,6 +230,13 @@ impl EditorRuntime {
                 .ok_or_else(|| "native editor returned no content".into()),
             Err(()) => Err("native editor post-processing failed".into()),
         }
+    }
+
+    pub async fn process_service_text(&self, text: &str, mode: &str) -> Result<String, String> {
+        let Some(service) = self.service().await else {
+            return Err("native editor is not running".into());
+        };
+        service.process_service_text(text, mode).await
     }
 
     pub async fn live_preview(&self, text: &str) -> PreviewOutcome {

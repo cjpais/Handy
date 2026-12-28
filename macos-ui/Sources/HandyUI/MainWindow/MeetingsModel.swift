@@ -139,6 +139,10 @@ final class MeetingsModel {
         default: true
         }
     }
+    var isRecording: Bool {
+        if case .recording = captureState { return true }
+        return false
+    }
 
     var items: [MeetingListItem] = []
     var selectedID: Int64?
