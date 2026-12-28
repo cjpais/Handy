@@ -143,11 +143,22 @@ struct MeetingsView: View {
 
     @ViewBuilder private var detail: some View {
         if let meeting = model.selected {
+            let shareableText = meeting.shareableNotesText(
+                decisionsTitle: t("Decisions"),
+                actionItemsTitle: t("Action Items")
+            )
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
                         Text(meeting.title).font(.title2.bold())
                         Spacer()
+                        if !shareableText.isEmpty {
+                            ShareLink(item: shareableText) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .help(t("Share"))
+                            .accessibilityLabel(t("Share"))
+                        }
                         Menu {
                             Button(t("Open in History")) {
                                 openHistory(meeting.sourceName)

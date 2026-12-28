@@ -98,6 +98,38 @@ cp backend/Info.plist "$contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 plutil -insert CFBundleVersion -string "$version" "$contents/Info.plist"
 
+# Package App Intents metadata before signing so the signature covers it.
+appintents_proc=$(xcrun --find appintentsmetadataprocessor 2>/dev/null || true)
+if [[ -n $appintents_proc ]]; then
+  case "$configuration" in
+    debug) swift_cfg=Debug ;;
+    release) swift_cfg=Release ;;
+  esac
+  const_list="$stage/appintents-const-vals.list"
+  : > "$const_list"
+  metadata_root="macos-ui/.build/out/Intermediates.noindex/HandyUI.build/$swift_cfg/HandyUI-p.build/Objects-normal"
+  if [[ -d $metadata_root ]]; then
+    find "$metadata_root" -mindepth 2 -maxdepth 2 -name '*.swiftconstvalues' -print >> "$const_list"
+  fi
+  if [[ -s $const_list ]]; then
+    src_list="$stage/appintents-sources.list"
+    find macos-ui/Sources/HandyUI -name '*.swift' -print | sort > "$src_list"
+    "$appintents_proc" \
+      --output "$contents/Resources" \
+      --toolchain-dir "$(dirname "$(dirname "$(dirname "$appintents_proc")")")" \
+      --module-name HandyUI \
+      --sdk-root "$(xcrun --show-sdk-path)" \
+      --xcode-version "$(xcodebuild -version | awk 'NR==1 {print $2}')" \
+      --platform-family macOS \
+      --deployment-target 15.0 \
+      --target-triple "$(uname -m)-apple-macos15.0" \
+      --source-file-list "$src_list" \
+      --swift-const-vals-list "$const_list" \
+      --no-app-shortcuts-localization \
+      --force
+  fi
+fi
+
 identity=${HANDY_SIGN_IDENTITY:-}
 if [[ -z $identity ]]; then
   identities=$(security find-identity -v -p codesigning 2>/dev/null || true)

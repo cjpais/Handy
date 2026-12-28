@@ -925,5 +925,15 @@ struct L10n: Sendable, Equatable {
         "Taiwan Mandarin with English mixed in. Traditional script, no punctuation": "Тайваньский путунхуа с вкраплениями английского. Традиционные иероглифы, без пунктуации.",
         "Most languages at usable accuracy. Best on Apple Silicon or a GPU.": "Большинство языков с хорошей точностью. Лучше на Apple Silicon или GPU.",
         "Shared spoken-language detector for multilingual transcription models": "Общий определитель языка речи для многоязычных моделей.",
+        "Share": "Поделиться",
+        "Copy Last Transcript": "Скопировать последнюю расшифровку",
+        "Start Dictation": "Начать диктовку",
+        "Stop Dictation": "Остановить диктовку",
+        "Pause Post-Processing": "Приостановить постобработку",
+        "Resume Post-Processing": "Возобновить постобработку",
+        "Enable English Translation": "Включить перевод на английский",
+        "Disable English Translation": "Отключить перевод на английский",
+        "Open Handy": "Открыть Handy",
+        "Open History": "Открыть историю",
     ]
 }

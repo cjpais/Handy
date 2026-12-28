@@ -749,6 +749,11 @@ private struct HistoryRow: View {
             }
         }
 
+        ShareLink(item: entry.displayText) {
+            Label(t("Share"), systemImage: "square.and.arrow.up")
+        }
+        .disabled(entry.displayText.isEmpty)
+
         if activeJob != nil {
             Button(t("Cancel transcription"), systemImage: "xmark") {
                 Task { await model.cancelHistoryRetry(entry, client: client) }

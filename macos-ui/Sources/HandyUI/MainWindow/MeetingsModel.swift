@@ -63,6 +63,30 @@ struct MeetingRecord: Decodable, Sendable {
     }
 }
 
+extension MeetingRecord {
+    /// Formats the meeting title, notes, and any available transcript for sharing.
+    func shareableNotesText(decisionsTitle: String, actionItemsTitle: String) -> String {
+        var body: [String] = []
+        if let notes {
+            if !notes.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                body.append(notes.summary)
+            }
+            if !notes.decisions.isEmpty {
+                body.append(decisionsTitle + ":\n" + notes.decisions.map { "• \($0)" }.joined(separator: "\n"))
+            }
+            if !notes.actionItems.isEmpty {
+                body.append(actionItemsTitle + ":\n" + notes.actionItems.map { "• \($0)" }.joined(separator: "\n"))
+            }
+        }
+        if body.isEmpty, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.append(transcript)
+        }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !body.isEmpty else { return body.joined(separator: "\n\n") }
+        return ([title] + body).joined(separator: "\n\n")
+    }
+}
+
 struct MeetingConfiguration: Decodable, Sendable {
     struct Provider: Codable, Sendable {
         let id: String

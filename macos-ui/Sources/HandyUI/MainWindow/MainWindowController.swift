@@ -7,6 +7,7 @@ import SwiftUI
 final class MainWindowController: NSObject, NSWindowDelegate {
     static let initialSize = NSSize(width: 960, height: 700)
     static let minimumSize = NSSize(width: 820, height: 520)
+    static let frameAutosaveName = "HandyMainWindow"
 
     let model: MainWindowModel
     let client: ControlApiClient
@@ -91,7 +92,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window.contentView = hosting
         hostingView = hosting
         window.setContentSize(Self.initialSize)
-        window.center()
+        _ = window.setFrameAutosaveName(Self.frameAutosaveName)
+        if !window.setFrameUsingName(Self.frameAutosaveName) {
+            window.center()
+        }
         return window
     }
 

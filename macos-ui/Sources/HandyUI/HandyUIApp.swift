@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Observation
 import SwiftUI
 
 private enum UiClientEvent: Sendable {
@@ -56,6 +57,10 @@ final class AppRuntime {
     private var signalSources: [DispatchSourceSignal] = []
     private var meterTask: Task<Void, Never>?
     private var envelopeTask: Task<Void, Never>?
+    private var lastPhase: String?
+    private var pendingDeepLinks: [HandyDeepLink] = []
+    private var pendingAudioImportPaths: [String] = []
+    private var lastTranscript: String?
 
     init(options: LaunchOptions, enginePID: Int32) {
         self.options = options
@@ -85,10 +90,24 @@ final class AppRuntime {
         if !mainWindow.isOpen { NSApp.setActivationPolicy(enabled ? .accessory : .regular) }
         if enabled, statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Handy")
-            item.button?.target = self
-            item.button?.action = #selector(toggleMenu)
+            if let button = item.button {
+                button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Handy")
+                let dropView = StatusItemDropView(frame: button.bounds)
+                dropView.autoresizingMask = [.width, .height]
+                dropView.button = button
+                dropView.onDrop = { [weak self] paths in
+                    self?.importAudioFiles(paths)
+                }
+                dropView.onLeftClick = { [weak self] in
+                    self?.togglePopover()
+                }
+                dropView.onRightClick = { [weak self] in
+                    self?.showStatusMenu()
+                }
+                button.addSubview(dropView)
+            }
             statusItem = item
+            applyStatusAppearance()
         } else if !enabled, let statusItem {
             popover.performClose(nil)
             NSStatusBar.system.removeStatusItem(statusItem)
@@ -96,7 +115,7 @@ final class AppRuntime {
         }
     }
 
-    @objc private func toggleMenu() {
+    private func togglePopover() {
         guard let button = statusItem?.button else { return }
         if popover.isShown {
             popover.performClose(nil)
@@ -113,6 +132,183 @@ final class AppRuntime {
                 popover.contentViewController = NSHostingController(rootView: view)
             }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    private func showStatusMenu() {
+        guard let button = statusItem?.button else { return }
+        popover.performClose(nil)
+        let statusMenu = HandyStatusMenu.makeMenu(
+            t: hud.appearance.strings,
+            state: HandyStatusMenu.State(
+                dictationActive: hud.isRecordingLike,
+                paused: menu.paused,
+                translationEnabled: menu.translationEnabled,
+                hasRecentTranscript: currentLastTranscript != nil
+            ),
+            actions: HandyStatusMenu.Actions(
+                toggleDictation: { [weak self] in self?.handle(deepLink: .toggleDictation) },
+                togglePause: { [weak self] in self?.handle(deepLink: .togglePostProcessPause) },
+                toggleTranslation: { [weak self] in self?.handle(deepLink: .toggleTranslation) },
+                copyLast: { [weak self] in self?.handle(deepLink: .copyLastTranscript) },
+                openHandy: { [weak self] in
+                    guard let self else { return }
+                    self.mainWindow.open(section: self.windowModel.selectedSection)
+                },
+                openHistory: { [weak self] in self?.mainWindow.open(section: .history) },
+                openVoiceStudio: { [weak self] in self?.mainWindow.open(section: .voiceMode) },
+                quit: { NSApp.terminate(nil) }
+            )
+        )
+        statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
+    private var currentLastTranscript: String? {
+        if let lastTranscript,
+           !lastTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return lastTranscript
+        }
+        if let recent = menu.history.first?.displayText,
+           !recent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return recent
+        }
+        return nil
+    }
+
+    private func syncLastTranscriptFromRecents() {
+        guard lastTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return }
+        if let recent = menu.history.first?.displayText,
+           !recent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lastTranscript = recent
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    private func observeStatusAppearance() {
+        withObservationTracking {
+            _ = hud.snapshot.phase
+            _ = menu.paused
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.statusAppearanceChanged()
+            }
+        }
+    }
+
+    private func statusAppearanceChanged() {
+        applyStatusAppearance()
+        observeStatusAppearance()
+    }
+
+    private func applyStatusAppearance() {
+        let phase = hud.snapshot.phase
+        statusItem?.button?.image = NSImage(
+            systemSymbolName: HandyStatusIcon.symbolName(paused: menu.paused, recording: hud.isRecordingLike),
+            accessibilityDescription: "Handy"
+        )
+        guard phase != lastPhase else { return }
+        if phase == "recording" && lastPhase != "recording" {
+            HandyHaptics.dictationStarted()
+        } else if phase == "completed" {
+            HandyHaptics.dictationCompleted()
+        }
+        lastPhase = phase
+    }
+
+    func handle(deepLink: HandyDeepLink) {
+        guard hud.connected else {
+            pendingDeepLinks.append(deepLink)
+            return
+        }
+        switch deepLink {
+        case .openSection(let section):
+            mainWindow.open(section: section)
+        case .toggleDictation:
+            let binding = menu.dictationBinding
+            Task { [client] in
+                _ = try? await client.toggleDictation(binding: binding)
+            }
+        case .toggleTranslation:
+            let enabled = !menu.translationEnabled
+            Task { [weak self] in
+                guard let self else { return }
+                await self.menu.setTranslationEnabled(enabled, client: self.client)
+            }
+        case .togglePostProcessPause:
+            Task { [weak self] in
+                guard let self else { return }
+                await self.menu.togglePause(client: self.client)
+            }
+        case .copyLastTranscript:
+            Task { [weak self] in
+                _ = try? await self?.copyLastTranscript()
+            }
+        }
+    }
+
+    @discardableResult
+    func copyLastTranscript() async throws -> String {
+        if let text = currentLastTranscript {
+            guard copyToPasteboard(text) else {
+                throw HandyIntentError.engineFailed("Could not copy the last transcript.")
+            }
+            return text
+        }
+        var lastError: Error?
+        do {
+            if let entry = try await client.lastDictation(),
+               !entry.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lastTranscript = entry.displayText
+                menu.copy(entry, last: true)
+                return entry.displayText
+            }
+        } catch {
+            lastError = error
+        }
+        do {
+            let page = try await client.getHistory(limit: 1)
+            if let entry = page.entries.first,
+               !entry.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lastTranscript = entry.displayText
+                menu.copy(entry, last: true)
+                return entry.displayText
+            }
+        } catch {
+            lastError = error
+        }
+        if let lastError {
+            throw HandyIntentError.engineFailed(MainWindowModel.errorMessage(lastError))
+        }
+        throw HandyIntentError.noTranscript
+    }
+
+    func importAudioFiles(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        guard hud.connected else {
+            pendingAudioImportPaths.append(contentsOf: paths)
+            return
+        }
+        mainWindow.open(section: .history)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.client.importHistoryPaths(paths)
+                if result.queued == 0 && result.failures.isEmpty {
+                    self.windowModel.lastError = "No audio or video files found."
+                } else if let failure = result.failures.first {
+                    self.windowModel.lastError = failure.error
+                } else {
+                    self.windowModel.lastError = nil
+                }
+                await self.windowModel.refreshHistory(client: self.client)
+            } catch {
+                self.windowModel.lastError = MainWindowModel.errorMessage(error)
+            }
         }
     }
 
@@ -137,7 +333,18 @@ final class AppRuntime {
                     self.mainWindow.open(section: self.windowModel.selectedSection)
                 }
             }
-            if self.menu.fetchesEnabled { await self.menu.refresh(client: self.client) }
+            if self.menu.fetchesEnabled {
+                await self.menu.refresh(client: self.client)
+                self.syncLastTranscriptFromRecents()
+            } else if !self.pendingDeepLinks.isEmpty {
+                try? await self.windowModel.loadStatus(client: self.client)
+            }
+            let pendingLinks = self.pendingDeepLinks
+            self.pendingDeepLinks.removeAll()
+            for link in pendingLinks { self.handle(deepLink: link) }
+            let pendingImports = self.pendingAudioImportPaths
+            self.pendingAudioImportPaths.removeAll()
+            if !pendingImports.isEmpty { self.importAudioFiles(pendingImports) }
         }
     }
 
@@ -157,6 +364,9 @@ final class AppRuntime {
             self?.updateMenuBar(settings: settings)
         }
         installSignals()
+        HandyIntentBridge.shared.runtime = self
+        applyStatusAppearance()
+        observeStatusAppearance()
 
         hud.onLayoutChange = { [weak panel, weak hud] in
             guard let panel, let hud else { return }
@@ -233,12 +443,18 @@ final class AppRuntime {
                     }
                     if let menu, menu.fetchesEnabled, let client {
                         if menu.visible {
-                            Task { await menu.refreshHistory(client: client) }
+                            Task { [weak self] in
+                                await menu.refreshHistory(client: client)
+                                self?.syncLastTranscriptFromRecents()
+                            }
                         } else {
                             menu.invalidate()
                         }
                     }
-                case .finalText:
+                case .finalText(let text, _):
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self?.lastTranscript = text
+                    }
                     if menu?.visible == false { menu?.invalidate() }
                 case .modelDownloadProgress(let modelId, let progress, let status):
                     if let windowModel {
@@ -293,6 +509,7 @@ final class AppRuntime {
     }
 
     func shutdown() {
+        if HandyIntentBridge.shared.runtime === self { HandyIntentBridge.shared.runtime = nil }
         hud.onLayoutChange = nil
         hud.onCorrectionSuggestionExpired = nil
         meterTask?.cancel()
@@ -336,6 +553,18 @@ final class HandyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         runtime.mainWindow.open(section: runtime.windowModel.selectedSection)
         return false
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        var audioPaths: [String] = []
+        for url in urls {
+            if url.scheme?.lowercased() == "handy" {
+                if let link = HandyDeepLink.parse(url) { runtime.handle(deepLink: link) }
+            } else if url.isFileURL {
+                audioPaths.append(contentsOf: HandyAudioDrop.filterSupportedAudioPaths([url]))
+            }
+        }
+        if !audioPaths.isEmpty { runtime.importAudioFiles(audioPaths) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
