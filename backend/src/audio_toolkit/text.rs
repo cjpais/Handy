@@ -727,11 +727,14 @@ fn gated_filler_patterns_for_language(lang: &str) -> &'static [Regex] {
     static ENGLISH: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["um", "ah", "eh"]));
     static GERMAN: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["äh", "ähm"]));
     static FRENCH: Lazy<Vec<Regex>> = Lazy::new(|| compile_builtin_fillers(&["euh"]));
+    static RUSSIAN: Lazy<Vec<Regex>> =
+        Lazy::new(|| compile_builtin_fillers(&["ээ", "эээ", "эмм", "ааа"]));
 
     match lang.split(['-', '_']).next().unwrap_or(lang) {
         "en" => &ENGLISH,
         "de" => &GERMAN,
         "fr" => &FRENCH,
+        "ru" => &RUSSIAN,
         _ => &[],
     }
 }
@@ -1170,6 +1173,21 @@ mod tests {
 
         let result = filter_transcription_output(text, "de", &None);
         assert_eq!(result, "ich glaube das passt");
+    }
+
+    #[test]
+    fn test_filter_russian_gated_fillers_require_evidence() {
+        let text = "ээ я думаю эмм это 5 мм";
+
+        let unknown = remove_filler_words(text, &OutputLanguageEvidence::Unknown, &None, true);
+        assert_eq!(normalize_transcription_output(&unknown), text);
+
+        let result = filter_transcription_output(text, "ru", &None);
+        assert_eq!(result, "я думаю это 5 мм");
+        assert_eq!(
+            filter_transcription_output("Напиши букву эм", "ru", &None),
+            "Напиши букву эм"
+        );
     }
 
     #[test]
