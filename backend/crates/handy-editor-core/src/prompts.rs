@@ -417,10 +417,10 @@ pub fn load_filtered_hints_block(path: Option<&Path>, utterance: &str) -> String
 
 pub fn system_prompt(mode: &str, hints_block: &str) -> Option<String> {
     let base = base_prompt(mode)?;
-    Some(if mode == "en_prompt" {
-        format!("{base}{hints_block}")
-    } else {
+    Some(if hints_block.is_empty() {
         base.to_string()
+    } else {
+        format!("{base}{hints_block}")
     })
 }
 
@@ -655,6 +655,26 @@ mod tests {
             empty_block.is_empty(),
             "short variant 'пр' and 4-char 'нано' must not match 'просто'/'надо': {empty_block}"
         );
+    }
+
+    #[test]
+    fn system_prompt_appends_hints_across_prompt_modes() {
+        let hints = "\nPersonal ASR hints: пиар -> PR";
+        for mode in [
+            "en_prompt",
+            "en_prompt_live",
+            "clear",
+            "expert",
+            "compose",
+            "revise",
+        ] {
+            let prompt = system_prompt(mode, hints).unwrap();
+            assert!(
+                prompt.contains("пиар -> PR"),
+                "mode {mode} dropped hints: {prompt}"
+            );
+            assert_eq!(system_prompt(mode, "").unwrap(), base_prompt(mode).unwrap());
+        }
     }
 
     #[test]

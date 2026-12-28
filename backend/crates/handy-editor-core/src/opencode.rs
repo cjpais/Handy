@@ -1316,8 +1316,11 @@ impl LlmBackend for OpenCodeBackend {
             let max_tokens = ((words * 3).max(48) as u32).min(160);
             let cfg_timeout = config.live_preview_timeout.unwrap_or(config.timeout);
             let timeout = cfg_timeout.min(2.5).max(0.2);
+            let hints = self.hints_block_for(clean_text);
+            let system = prompts::system_prompt("en_prompt_live", &hints)
+                .unwrap_or_else(|| prompts::PROMPT_EN_LIVE.to_string());
             let messages = vec![
-                ChatMessage::new("system", prompts::PROMPT_EN_LIVE),
+                ChatMessage::new("system", system),
                 ChatMessage::new("user", prompts::format_live_input(clean_text, context_en)),
             ];
             let raw = self
@@ -1891,5 +1894,71 @@ mod tests {
             Some("incomplete_stream")
         );
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn translate_preview_includes_filtered_asr_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let hints_path = dir.path().join("asr_hints.json");
+        std::fs::write(
+            &hints_path,
+            serde_json::json!({
+                "hints": [
+                    {"heard": "пиар", "means": "PR", "when": "git"},
+                    {"heard": "нано", "means": "Arduino Nano", "when": "hardware"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = vec![0u8; 65536];
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buffer[..read]).to_string();
+            let payload =
+                json!({"choices":[{"message":{"content":"Open the PR"},"finish_reason":"stop"}]})
+                    .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: {}
+Connection: close
+
+{}",
+                payload.len(),
+                payload
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            raw.split_once("\r\n\r\n")
+                .map(|(_, body)| body.to_string())
+                .unwrap_or_default()
+        });
+
+        let cfg = OpenCodeConfig {
+            api_key: Some("synthetic-test-key".into()),
+            base_url: format!("http://{address}/v1"),
+            translate_backend: Some("opencode".into()),
+            asr_hints_path: Some(hints_path),
+            ..Default::default()
+        };
+        let backend = OpenCodeBackend::new(cfg);
+        let translated = backend.translate_preview("открой пиар", None, None).await;
+        assert_eq!(translated, "Open the PR");
+
+        let body = server.await.unwrap();
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        let system = parsed["messages"][0]["content"].as_str().unwrap_or("");
+        assert!(
+            system.contains("PR"),
+            "expected matched ASR hint in system prompt: {system}"
+        );
+        assert!(
+            !system.contains("Arduino Nano"),
+            "unrelated ASR hint must be filtered out: {system}"
+        );
     }
 }
