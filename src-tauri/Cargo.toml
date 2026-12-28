@@ -184,6 +184,8 @@ gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 # version against the release that introduced damage-based compositing.
 webkit2gtk-sys = "2.0"
 gtk = "0.18"
+gdkx11 = "0.18"
+x11 = { version = "2.21", features = ["xlib"] }
 transcribe-cpp = { version = "0.6.0", default-features = false, features = [
   "dynamic-backends",
   "vulkan",

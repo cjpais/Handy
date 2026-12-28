@@ -167,6 +167,50 @@ fn init_gtk_layer_shell(overlay_window: &tauri::webview::WebviewWindow) -> bool 
     false
 }
 
+#[cfg(target_os = "linux")]
+fn configure_gtk_overlay_focus(gtk_window: &gtk::ApplicationWindow) {
+    use gdkx11::{X11Display, X11Window};
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::{Cast, CastNone, GtkWindowExt, WidgetExt};
+    use x11::xlib;
+
+    gtk_window.set_focus_on_map(false);
+    let Ok(display) = gtk_window.display().downcast::<X11Display>() else {
+        return;
+    };
+
+    // GTK advertises WM_TAKE_FOCUS even with accept-focus disabled. KWin
+    // treats that protocol as focus support and activates the XWayland overlay
+    // on click. Remove just that protocol before the overlay is first mapped.
+    gtk_window.realize();
+    let Some(window) = gtk_window.window().and_downcast::<X11Window>() else {
+        return;
+    };
+    display.error_trap_push();
+    // The realized GDK window and its X11 display are live on the GTK thread.
+    unsafe {
+        let xdisplay = gdkx11::ffi::gdk_x11_display_get_xdisplay(display.to_glib_none().0);
+        let xid = window.xid();
+        let mut protocols = std::ptr::null_mut();
+        let mut count = 0;
+        if xlib::XGetWMProtocols(xdisplay, xid, &mut protocols, &mut count) != 0 {
+            let take_focus = xlib::XInternAtom(xdisplay, c"WM_TAKE_FOCUS".as_ptr(), xlib::True);
+            let mut retained: Vec<_> = (0..count)
+                .map(|index| *protocols.add(index as usize))
+                .filter(|&protocol| protocol != take_focus)
+                .collect();
+            if retained.len() < count as usize {
+                xlib::XSetWMProtocols(xdisplay, xid, retained.as_mut_ptr(), retained.len() as i32);
+            }
+            xlib::XFree(protocols.cast());
+        }
+    }
+    let error = display.error_trap_pop();
+    if error != 0 {
+        debug!("Failed to update recording overlay X11 focus protocols: {error}");
+    }
+}
+
 /// Forces a window to be topmost using Win32 API (Windows only)
 /// This is more reliable than Tauri's set_always_on_top which can be overridden
 #[cfg(target_os = "windows")]
@@ -469,10 +513,8 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
                     debug!("GTK layer shell initialized for overlay window");
                 } else {
                     debug!("GTK layer shell not available, falling back to regular window");
-                    // X11 fallback: otherwise the WM activates the overlay on map and steals focus (#2316)
                     if let Ok(gtk_window) = window.gtk_window() {
-                        use gtk::prelude::GtkWindowExt;
-                        gtk_window.set_focus_on_map(false);
+                        configure_gtk_overlay_focus(&gtk_window);
                     }
                 }
             }
