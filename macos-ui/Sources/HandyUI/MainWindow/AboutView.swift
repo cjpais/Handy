@@ -41,8 +41,8 @@ struct AboutView: View {
     @Bindable var model: MainWindowModel
     let client: ControlApiClient
     @Bindable var state: AboutState
-    @State private var canCheck = false
-    @State private var automaticChecks = false
+    @ViewState private var canCheck = false
+    @ViewState private var automaticChecks = false
 
     init(
         model: MainWindowModel,

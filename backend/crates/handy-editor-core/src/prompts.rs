@@ -49,7 +49,7 @@ Rules:
 2. Do NOT answer the question, do NOT execute the task, and do NOT add requirements, restrictions, or extra sections that were not in the draft.
 3. Remove filler words, stutters, repeated hedging (e.g. 'наверное ... наверное', 'ну', 'короче', 'вот это всё'), and exact repetitions. Keep all facts, tone, names, negations, and constraints naturally inline in the translated text.
 4. Preserve exact file paths, branch names, CLI flags/commands, code identifiers, and tool names verbatim.
-5. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context. NEVER replace an ordinary, valid Russian word with a different domain term (for example, translate 'перевод' as 'translation', never 'transcription', and 'распознавание' as 'recognition') unless the Russian word is clearly garbled in context.
+5. The draft comes from Russian speech-to-text for a software developer: fix obvious phonetic ASR mishearings of dev/git terms and Russian verb-ending slips (e.g. 'давай подумаю' -> 'Let's think') using context. NEVER replace an ordinary, valid Russian word with a different domain term (for example, translate 'перевод' as 'translation', never 'transcription', and 'распознавание' as 'recognition') unless the Russian word is clearly garbled in context. Preserve numeric comparisons and direction accurately (never invert '200 is too high' into 'lower to 200'), and never replace an unfamiliar product or model name with a different ML term.
 6. If [Window context: ...] or [Workspace terms: ...] lines precede the draft, use them ONLY to disambiguate phonetic ASR mishearings of filenames, symbols, tools, or short follow-ups. NEVER repeat or include context lines in your output.
 7. In everyday speech, шёпот or шепот means a whisper and говорить шёпотом means to whisper. Use the proper name Whisper only for an explicit reference to the speech recognition model. For example, translate микрофон не слышит шёпот as the microphone cannot pick up whispers.
 8. Return ONLY the ready prompt without quotes, prefixes, labels, or explanations."#;
@@ -333,6 +333,12 @@ fn bounded_levenshtein(a: &[char], b: &[char], max_dist: usize) -> bool {
     prev[b.len()] <= max_dist
 }
 
+const STEM_PREFIX: usize = 5;
+
+fn shares_stem_prefix(a: &[char], b: &[char], min_prefix: usize) -> bool {
+    a.len() >= min_prefix && b.len() >= min_prefix && a[..min_prefix] == b[..min_prefix]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HintMatchKind {
     None,
@@ -353,16 +359,30 @@ fn hint_match_kind(
                 return HintMatchKind::Exact;
             }
             let phrase_words = tokenize_words(variant);
-            if phrase_words.len() >= 2
-                && phrase_words.iter().all(|pw| {
+            let phrase_has_long = phrase_words.iter().any(|pw| pw.chars().count() >= 5);
+            let phrase_len = phrase_words.len();
+            if phrase_len >= 2 && tokens.len() >= phrase_len {
+                let word_matches = |pw: &str, tok: &str, tchars: &[char]| {
                     let pw_chars: Vec<char> = pw.chars().collect();
                     let pw_len = pw_chars.len();
-                    tokens.iter().zip(token_chars.iter()).any(|(tok, tchars)| {
-                        tok == pw || (pw_len >= 5 && bounded_levenshtein(&pw_chars, tchars, 1))
+                    tok == pw
+                        || (pw_len >= STEM_PREFIX
+                            && (shares_stem_prefix(&pw_chars, tchars, STEM_PREFIX)
+                                || bounded_levenshtein(&pw_chars, tchars, 1)))
+                        || (pw_len >= 3
+                            && pw_len < STEM_PREFIX
+                            && phrase_has_long
+                            && bounded_levenshtein(&pw_chars, tchars, 1))
+                };
+                let window_matches = |start: usize| {
+                    phrase_words.iter().enumerate().all(|(i, pw)| {
+                        let index = start + i;
+                        word_matches(pw, &tokens[index], &token_chars[index])
                     })
-                })
-            {
-                best = HintMatchKind::Fuzzy;
+                };
+                if (0..=tokens.len() - phrase_len).any(window_matches) {
+                    best = HintMatchKind::Fuzzy;
+                }
             }
             continue;
         }
@@ -375,7 +395,9 @@ fn hint_match_kind(
         if vlen >= 5 {
             let max_dist = if vlen <= 6 { 1 } else { 2 };
             if tokens.iter().zip(token_chars.iter()).any(|(tok, tchars)| {
-                tok.contains(variant.as_str()) || bounded_levenshtein(&vchars, tchars, max_dist)
+                tok.contains(variant.as_str())
+                    || shares_stem_prefix(&vchars, tchars, STEM_PREFIX)
+                    || bounded_levenshtein(&vchars, tchars, max_dist)
             }) {
                 best = HintMatchKind::Fuzzy;
             }
@@ -681,5 +703,55 @@ mod tests {
     fn en_prompt_guards_against_over_correcting_valid_russian_words() {
         assert!(PROMPT_EN.contains("translation"));
         assert!(PROMPT_EN.contains("never 'transcription'"));
+    }
+
+    #[test]
+    fn en_prompt_preserves_numeric_comparisons_and_brand_names() {
+        assert!(PROMPT_EN.contains("Preserve numeric comparisons and direction accurately"));
+        assert!(PROMPT_EN.contains("never replace an unfamiliar product or model name"));
+    }
+
+    #[test]
+    fn filtered_hints_match_cyrillic_inflections() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asr_hints.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "hints": [
+                    {"heard": "замеры в деф / замеры в дев", "means": "merge into dev", "when": "git"},
+                    {"heard": "дипсик", "means": "DeepSeek", "when": "models"},
+                    {"heard": "перевод", "means": "translation", "when": "text"},
+                    {"heard": "deploy", "means": "deployment", "when": "ops"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let utterance = "Мы замерен в дев и модели дипсиковские";
+        let block = load_filtered_hints_block(Some(&path), utterance);
+        assert!(
+            block.contains("merge into dev"),
+            "expected merge-into-dev hint in {block}"
+        );
+        assert!(
+            block.contains("DeepSeek"),
+            "expected DeepSeek hint in {block}"
+        );
+
+        let scattered = "Замеры готовы, осталось разобраться в деталях и составить список дел";
+        let scattered_block = load_filtered_hints_block(Some(&path), scattered);
+        assert!(
+            scattered_block.is_empty(),
+            "scattered phrase must not match: {scattered_block}"
+        );
+
+        let unrelated = "Просто надо посмотреть на переменная и depletion";
+        let empty_block = load_filtered_hints_block(Some(&path), unrelated);
+        assert!(
+            empty_block.is_empty(),
+            "inflected hint matching must not match unrelated text: {empty_block}"
+        );
     }
 }
