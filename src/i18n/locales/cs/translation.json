@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Spouštět skrytě",
-        "description": "Spustit do systémové lišty bez otevření okna."
+        "description": "Spustit bez otevření okna.",
+        "needsTray": "Vyžaduje ikonu v oznamovací oblasti. Bez ní zavření okna ukončí Handy."
       },
       "autostart": {
         "label": "Spouštět při startu",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Zobrazit ikonu v systémové liště",
-        "description": "Zobrazit ikonu Handy v systémové liště."
+        "description": "Zobrazit ikonu Handy v oznamovací oblasti. Když je vypnutá, zavření okna ukončí Handy.",
+        "descriptionMacos": "Zobrazit ikonu Handy v řádku nabídek. Když je vypnutá, Handy zůstane v Docku."
       },
       "overlay": {
         "style": {
@@ -940,12 +942,18 @@
     },
     "noInputDeviceTitle": "Mikrofon nebyl nalezen",
     "noInputDevice": "Nebylo detekováno žádné zvukové vstupní zařízení. Připojte mikrofon nebo sluchátka a zkuste to znovu.",
+    "microphoneSilentTitle": "Mikrofon je tichý",
+    "microphoneSilent": "Mikrofon posílá jen ticho. Zkontrolujte, že není ztlumený, nebo vyberte jiný mikrofon v Nastavení.",
     "recordingFailedTitle": "Nepodařilo se spustit nahrávání",
     "modelLoadFailed": "Handy nemohl načíst tento model. Zkuste to znovu nebo vyberte jiný.",
     "modelLoadFailedTitle": "Nepodařilo se načíst model",
+    "noModelSelected": "Stáhněte nebo vyberte model v Nastavení > Modely.",
+    "noModelSelectedTitle": "Není vybrán žádný model",
     "modelDownloadFailed": "Stahování selhalo",
     "pasteFailedTitle": "Vložení textu se nezdařilo",
     "pasteFailed": "Text nebylo možné vložit do aktivní aplikace.",
+    "pasteBlockedElevatedTitle": "Nelze vložit do aplikace správce",
+    "pasteBlockedElevated": "Aktivní aplikace běží jako správce, takže do ní Handy nemůže vkládat. Přepis můžete zkopírovat z Historie.",
     "postProcessFailedTitle": "Vloženo bez následného zpracování",
     "postProcessFailed": "Následné zpracování se nedokončilo, takže byl přepis vložen beze změn.",
     "filePostProcessFailedTitle": "Přepsáno bez následného zpracování",

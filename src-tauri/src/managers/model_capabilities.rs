@@ -34,6 +34,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "voxtral_realtime",
     "cohere",
     "cohere_asr",
+    "cohere_v2",
     "canary",
     "canary_qwen",
     "moonshine",
@@ -46,6 +47,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "granite_speech_nar",
     "funasr_nano",
     "granite5_ctc",
+    "granite_speech5_ctc",
     "medasr",
     "moss",
     "sortformer",
@@ -255,6 +257,20 @@ mod tests {
         assert_eq!(probe.languages, Some(vec!["en".to_string()]));
         // Absent key stays unknown rather than defaulting to false.
         assert_eq!(probe.supports_translation, None);
+    }
+
+    #[test]
+    fn granite_speech5_ctc_is_compatible() {
+        // The catalog calls this family `granite5_ctc`, but transcribe.cpp writes
+        // `granite_speech5_ctc` into the GGUF.
+        let meta = meta_with(vec![(
+            "general.architecture",
+            GgufValue::String("granite_speech5_ctc".into()),
+        )]);
+        assert_eq!(
+            CapabilityProbe::from_metadata(&meta).verdict,
+            Compatibility::Compatible
+        );
     }
 
     #[test]

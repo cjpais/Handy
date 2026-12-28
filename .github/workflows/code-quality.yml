@@ -49,6 +49,9 @@ jobs:
       - name: Check translation consistency
         run: bun run check:translations
 
+      - name: Check color-mix() fallbacks
+        run: bun run check:color-fallbacks
+
       - name: Check model language coverage
         run: bun run check:model-languages
 

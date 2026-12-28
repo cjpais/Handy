@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "Iniciar oculto",
-        "description": "Lanzar en la bandeja del sistema sin abrir la ventana."
+        "description": "Iniciar sin abrir la ventana.",
+        "needsTray": "Requiere el icono de la bandeja del sistema. Sin él, cerrar la ventana sale de Handy."
       },
       "autostart": {
         "label": "Iniciar al arranque",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "Mostrar icono de bandeja",
-        "description": "Mostrar el icono de Handy en la bandeja del sistema."
+        "description": "Mostrar el icono de Handy en la bandeja del sistema. Si está desactivado, cerrar la ventana sale de Handy.",
+        "descriptionMacos": "Mostrar el icono de Handy en la barra de menús. Si está desactivado, Handy se queda en el Dock."
       },
       "overlay": {
         "style": {
@@ -940,12 +942,18 @@
     },
     "noInputDeviceTitle": "No se encontró micrófono",
     "noInputDevice": "No se detectó ningún dispositivo de entrada de audio. Conecta un micrófono o auriculares e inténtalo de nuevo.",
+    "microphoneSilentTitle": "El micrófono está en silencio",
+    "microphoneSilent": "Tu micrófono solo envió silencio. Comprueba que no esté silenciado o elige otro micrófono en Configuración.",
     "recordingFailedTitle": "Error al iniciar la grabación",
     "modelLoadFailed": "Handy no pudo cargar este modelo. Inténtalo de nuevo o elige otro.",
     "modelLoadFailedTitle": "Error al cargar el modelo",
+    "noModelSelected": "Descarga o elige un modelo en Configuración > Modelos.",
+    "noModelSelectedTitle": "Ningún modelo seleccionado",
     "modelDownloadFailed": "Error en la descarga",
     "pasteFailedTitle": "Error al pegar el texto",
     "pasteFailed": "No se pudo pegar el texto en la aplicación activa.",
+    "pasteBlockedElevatedTitle": "No se puede pegar en apps admin",
+    "pasteBlockedElevated": "La aplicación activa se ejecuta como administrador, así que Handy no puede pegar en ella. Puedes copiar la transcripción desde Historial.",
     "postProcessFailedTitle": "Pegado sin post proceso",
     "postProcessFailed": "El post proceso no terminó, así que la transcripción se pegó tal cual.",
     "filePostProcessFailedTitle": "Transcrito sin post proceso",

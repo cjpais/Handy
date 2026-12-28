@@ -496,7 +496,8 @@
       },
       "startHidden": {
         "label": "התחל מוסתר",
-        "description": "הפעל לתוך מגש המערכת בלי לפתוח את החלון."
+        "description": "הפעלה בלי לפתוח את החלון.",
+        "needsTray": "נדרש סמל במגש המערכת. בלעדיו, סגירת החלון סוגרת את Handy."
       },
       "autostart": {
         "label": "הפעל עם עליית המערכת",
@@ -504,7 +505,8 @@
       },
       "showTrayIcon": {
         "label": "הצג אייקון במגש",
-        "description": "הצג את האייקון של Handy במגש המערכת."
+        "description": "הצגת הסמל של Handy במגש המערכת. כשהוא כבוי, סגירת החלון סוגרת את Handy.",
+        "descriptionMacos": "הצגת הסמל של Handy בשורת התפריטים. כשהוא כבוי, Handy נשאר ב-Dock."
       },
       "overlay": {
         "style": {
@@ -940,12 +942,18 @@
     },
     "noInputDeviceTitle": "לא נמצא מיקרופון",
     "noInputDevice": "לא זוהה התקן קלט שמע. חבר מיקרופון או אוזנייה ונסה שוב.",
+    "microphoneSilentTitle": "המיקרופון שקט",
+    "microphoneSilent": "המיקרופון שלח רק שקט. ודאו שהוא לא מושתק, או בחרו מיקרופון אחר בהגדרות.",
     "recordingFailedTitle": "הפעלת ההקלטה נכשלה",
     "modelLoadFailed": "Handy לא הצליח לטעון את המודל הזה. נסו שוב או בחרו מודל אחר.",
     "modelLoadFailedTitle": "טעינת המודל נכשלה",
+    "noModelSelected": "הורידו או בחרו מודל בהגדרות > מודלים.",
+    "noModelSelectedTitle": "לא נבחר מודל",
     "modelDownloadFailed": "ההורדה נכשלה",
     "pasteFailedTitle": "ההדבקה נכשלה",
     "pasteFailed": "לא ניתן היה להדביק את הטקסט ביישום הפעיל.",
+    "pasteBlockedElevatedTitle": "לא ניתן להדביק ביישומי מנהל",
+    "pasteBlockedElevated": "היישום הפעיל רץ כמנהל מערכת, ולכן Handy לא יכול להדביק בו. אפשר להעתיק את התמלול מההיסטוריה.",
     "postProcessFailedTitle": "הודבק ללא עיבוד משלים",
     "postProcessFailed": "העיבוד המשלים לא הסתיים, ולכן התמלול הודבק כפי שהוא.",
     "filePostProcessFailedTitle": "תומלל ללא עיבוד משלים",
