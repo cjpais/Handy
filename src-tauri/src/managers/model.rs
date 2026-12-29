@@ -1550,6 +1550,72 @@ impl ModelManager {
                 continue;
             }
 
+            // TinyASR models (`.tzf.gz` checked before `.tzf`, `.bin`, `.gguf`)
+            // carry their language list in the header and never touch GGUF probing.
+            if let Some(stem) = crate::tinyasr_backend::tinyasr_stem(&filename) {
+                let model_id = stem.to_string();
+                if predefined_filenames.contains(&filename) || available_models.contains_key(&model_id) {
+                    continue;
+                }
+                let meta = match crate::tinyasr_backend::probe_tinyasr_metadata(&path) {
+                    Ok(meta) => meta,
+                    Err(e) => {
+                        warn!("Skipping invalid TinyASR model {}: {}", filename, e);
+                        continue;
+                    }
+                };
+                let languages = canonicalize_supported_languages(meta.languages);
+                let display_name = model_id
+                    .replace(['-', '_'], " ")
+                    .split_whitespace()
+                    .map(|word| {
+                        let mut chars = word.chars();
+                        match chars.next() {
+                            None => String::new(),
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let size_mb = match path.metadata() {
+                    Ok(meta) => meta.len() / (1024 * 1024),
+                    Err(e) => {
+                        warn!("Failed to get metadata for {}: {}", filename, e);
+                        0
+                    }
+                };
+                let supports_language_detection =
+                    languages.len() == 1 || crate::tinyasr_backend::has_tinylid(models_dir);
+                info!(
+                    "Discovered custom TinyASR model: {} ({}, {} MB, langs={:?}, lid={})",
+                    model_id, filename, size_mb, languages, supports_language_detection
+                );
+                available_models.insert(
+                    model_id.clone(),
+                    ModelInfo {
+                        id: model_id,
+                        name: display_name,
+                        description: "TinyASR (INT4 Zipformer)".to_string(),
+                        filename,
+                        source: ModelSource::Local,
+                        size_mb,
+                        is_downloaded: true,
+                        is_downloading: false,
+                        partial_size: 0,
+                        accuracy_score: 0.0,
+                        speed_score: 0.0,
+                        supports_translation: false,
+                        is_recommended: false,
+                        supports_language_selection: languages.len() > 1,
+                        supported_languages: languages,
+                        is_custom: true,
+                        supports_streaming: true,
+                        supports_language_detection,
+                    },
+                );
+                continue;
+            }
+
             // Only process Whisper-family model files: legacy GGML `.bin` or
             // GGUF `.gguf` (both load through transcribe-cpp). Anything else —
             // including `.partial` downloads like "model.bin.partial" — is
@@ -2422,30 +2488,7 @@ impl ModelManager {
             return Ok(());
         }
 
-        let model_path = self.models_dir.join(&model_info.filename);
-        let partial_path = self
-            .models_dir
-            .join(format!("{}.partial", &model_info.filename));
-        debug!("ModelManager: Model path: {:?}", model_path);
-        debug!("ModelManager: Partial path: {:?}", partial_path);
-
-        let mut deleted_something = false;
-
-        // Delete complete model file if it exists
-        if model_path.exists() {
-            info!("Deleting model file at: {:?}", model_path);
-            fs::remove_file(&model_path)?;
-            info!("Model file deleted successfully");
-            deleted_something = true;
-        }
-
-        // Delete partial file if it exists
-        if partial_path.exists() {
-            info!("Deleting partial file at: {:?}", partial_path);
-            fs::remove_file(&partial_path)?;
-            info!("Partial file deleted successfully");
-            deleted_something = true;
-        }
+        let deleted_something = remove_local_model_files(&self.models_dir, &model_info.filename)?;
 
         // Files already missing (e.g. removed outside Handy) is not a failure —
         // deleting is idempotent, so this still needs to fall through and clear
@@ -2610,6 +2653,33 @@ impl ModelManager {
         info!("Download cancellation initiated for: {}", model_id);
         Ok(())
     }
+}
+
+fn remove_local_model_files(models_dir: &Path, filename: &str) -> Result<bool> {
+    let model_path = models_dir.join(filename);
+    let partial_path = models_dir.join(format!("{filename}.partial"));
+    debug!("ModelManager: Model path: {:?}", model_path);
+    debug!("ModelManager: Partial path: {:?}", partial_path);
+
+    let mut deleted_something = false;
+
+    if model_path.exists() {
+        info!("Deleting model file at: {:?}", model_path);
+        fs::remove_file(&model_path)?;
+        info!("Model file deleted successfully");
+        deleted_something = true;
+    }
+
+    if partial_path.exists() {
+        info!("Deleting partial file at: {:?}", partial_path);
+        fs::remove_file(&partial_path)?;
+        info!("Partial file deleted successfully");
+        deleted_something = true;
+    }
+
+    crate::tinyasr_backend::remove_cached_tzf(models_dir, filename);
+
+    Ok(deleted_something)
 }
 
 #[cfg(test)]
@@ -3383,5 +3453,99 @@ mod tests {
             !models.contains_key("someone/llama-7b/llama-q8.gguf"),
             "non-ASR gguf must be ignored"
         );
+    }
+
+    fn write_synthetic_tzf(path: &Path, langs: &[&str], gzipped: bool) {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let push_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"TZF7");
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        push_str(&mut buf, "n_langs");
+        buf.extend_from_slice(&(langs.len() as i32).to_le_bytes());
+        buf.extend_from_slice(&(langs.len() as u32).to_le_bytes());
+        for (i, lang) in langs.iter().enumerate() {
+            push_str(&mut buf, &format!("lang.{i}"));
+            push_str(&mut buf, lang);
+        }
+        let bytes = if gzipped {
+            let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&buf).unwrap();
+            enc.finish().unwrap()
+        } else {
+            buf
+        };
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn discovers_tzf_and_tzf_gz_models_and_ignores_support_subdir() {
+        let tmp = TempDir::new().unwrap();
+        let models_dir = tmp.path();
+        let support = models_dir.join(crate::tinyasr_backend::SUPPORT_DIR_NAME);
+        fs::create_dir_all(&support).unwrap();
+        fs::write(support.join("silero_vad.onnx"), b"vad").unwrap();
+        fs::write(support.join("tinylid.bin"), b"TLID").unwrap();
+        write_synthetic_tzf(&models_dir.join("en-fa.tzf"), &["en", "fa"], false);
+        write_synthetic_tzf(&models_dir.join("ko.tzf.gz"), &["ko"], true);
+        fs::write(models_dir.join("corrupt.tzf"), b"nope").unwrap();
+
+        let mut models = HashMap::new();
+        ModelManager::discover_custom_transcribe_models(models_dir, &mut models).unwrap();
+
+        let en_fa = models
+            .get("en-fa")
+            .expect("en-fa.tzf should be discovered");
+        assert_eq!(en_fa.supported_languages, vec!["en", "fa"]);
+        assert!(en_fa.supports_streaming);
+        assert!(!en_fa.supports_translation);
+        assert!(en_fa.supports_language_selection);
+        assert!(en_fa.supports_language_detection);
+        assert!(en_fa.is_custom);
+        assert_eq!(en_fa.description, "TinyASR (INT4 Zipformer)");
+
+        let ko = models.get("ko").expect("ko.tzf.gz should be discovered");
+        assert_eq!(ko.supported_languages, vec!["ko"]);
+        assert!(!ko.supports_language_selection);
+        assert!(ko.supports_language_detection);
+
+        assert!(!models.contains_key("corrupt"));
+        assert!(!models.contains_key("silero_vad"));
+        assert!(!models.contains_key("tinylid"));
+    }
+
+    #[test]
+    fn multilingual_tzf_without_tinylid_disables_language_detection() {
+        let tmp = TempDir::new().unwrap();
+        let models_dir = tmp.path();
+        write_synthetic_tzf(&models_dir.join("en-fa.tzf"), &["en", "fa"], false);
+        write_synthetic_tzf(&models_dir.join("ko.tzf"), &["ko"], false);
+
+        let mut models = HashMap::new();
+        ModelManager::discover_custom_transcribe_models(models_dir, &mut models).unwrap();
+
+        assert!(!models.get("en-fa").unwrap().supports_language_detection);
+        assert!(models.get("ko").unwrap().supports_language_detection);
+    }
+
+    #[test]
+    fn deleting_tzf_gz_removes_cached_tzf() {
+        let tmp = TempDir::new().unwrap();
+        let models_dir = tmp.path();
+        let gz = models_dir.join("en-fa.tzf.gz");
+        write_synthetic_tzf(&gz, &["en", "fa"], true);
+        let cache_dir = models_dir
+            .join(crate::tinyasr_backend::SUPPORT_DIR_NAME)
+            .join(crate::tinyasr_backend::CACHE_DIR_NAME);
+        let cached = crate::tinyasr_backend::ensure_uncompressed_tzf(&gz, &cache_dir).unwrap();
+        assert!(cached.exists());
+
+        remove_local_model_files(models_dir, "en-fa.tzf.gz").unwrap();
+        assert!(!gz.exists());
+        assert!(!cached.exists());
     }
 }
