@@ -28,6 +28,7 @@ mod settings;
 mod shortcut;
 mod signal_handle;
 mod system_languages;
+pub mod tinyasr_backend;
 mod transcription_coordinator;
 mod transcription_hook;
 mod tray;

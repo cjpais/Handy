@@ -80,6 +80,8 @@ chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 libc = "0.2"
+flate2 = "1"
+tinyasr = { path = "../../tinyasr" }
 # Every model runs through transcribe-cpp (GGUF/ggml, native backends).
 # Per-platform backend features are added in the target tables (Cargo unifies
 # features, so `serde` here applies to every platform).
