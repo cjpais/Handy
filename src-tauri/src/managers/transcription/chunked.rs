@@ -147,13 +147,18 @@ impl<'a> ChunkedDecode<'a> {
                 return;
             }
             // The first chunk picks the language for every chunk.
-            let run_options = self.setup.resolve(self.tm, &chunk).run_options.clone();
+            let run_setup = self.setup.resolve(self.tm, &chunk);
+            let run_options = run_setup.run_options.clone();
+            let candidate_languages = run_setup.candidate_languages.clone();
             let audio_secs = chunk.len() as f64 / 16_000.0;
             let started = Instant::now();
-            match self
-                .tm
-                .run_batch(self.mark, chunk, &run_options, &self.model_id)
-            {
+            match self.tm.run_batch(
+                self.mark,
+                chunk,
+                &run_options,
+                candidate_languages.as_deref(),
+                &self.model_id,
+            ) {
                 Ok(transcript) => {
                     self.transcripts.push(transcript);
                     // Real-time factor: audio seconds decoded per second of

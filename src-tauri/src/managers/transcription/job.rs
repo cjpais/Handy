@@ -53,56 +53,80 @@ impl TranscriptionManager {
         self.initiate_model_load(false);
         // Read once: the model can't change until the job ends.
         let BatchContext {
+            info,
             settings,
             active_model,
             setup,
-            ..
         } = self.batch_context(&audio)?;
 
-        let backend = settings.vad_backend;
-        let app_handle = self.app_handle.clone();
-        let mut chunker = Chunker::new(Box::new(move || create_detector(backend, &app_handle)));
-        let mut pieces = audio.chunks(FEED_SAMPLES);
+        let run_with_retry = |chunk: Vec<f32>| -> Result<Option<Transcript>> {
+            let mut attempts = 0;
+            loop {
+                if !control.proceed() {
+                    return Ok(None);
+                }
+                attempts += 1;
+                // A fresh mark per chunk: a dictation's cancel stops only
+                // the chunk it caught, which is then tried again.
+                let mark = self.engine.cancel_mark();
+                match self.run_batch(
+                    mark,
+                    chunk.clone(),
+                    &setup.run_options,
+                    setup.candidate_languages.as_deref(),
+                    &active_model,
+                ) {
+                    Ok(transcript) => return Ok(Some(transcript)),
+                    Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
+                        warn!("A background chunk was cancelled; trying it again");
+                    }
+                    Err(e) => return Err(engine_error(e)),
+                }
+            }
+        };
 
-        let mut transcripts: Vec<Transcript> = Vec::new();
-        let mut done = 0;
-        control.progress(done, total);
-        loop {
-            // Scoring waits out dictation too, and stops on cancel.
-            if !control.proceed() {
+        let transcripts: Vec<Transcript> = if info.arch == crate::tinyasr_backend::TINYASR_ARCH {
+            // TinyASR runs whole-file so `tinypar` keeps full-context paragraph
+            // breaks and `tinylid` chooses one language for the entire clip.
+            control.progress(0, total);
+            let Some(transcript) = run_with_retry(audio)? else {
                 return Ok(None);
-            }
-            let (chunks, last) = match pieces.next() {
-                Some(piece) => (chunker.push(piece), false),
-                None => (chunker.finish(), true),
             };
-            for chunk in chunks {
-                let len = chunk.len();
-                let mut attempts = 0;
-                let transcript = loop {
-                    if !control.proceed() {
-                        return Ok(None);
-                    }
-                    attempts += 1;
-                    // A fresh mark per chunk: a dictation's cancel stops only
-                    // the chunk it caught, which is then tried again.
-                    let mark = self.engine.cancel_mark();
-                    match self.run_batch(mark, chunk.clone(), &setup.run_options, &active_model) {
-                        Ok(transcript) => break transcript,
-                        Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
-                            warn!("A background chunk was cancelled; trying it again");
-                        }
-                        Err(e) => return Err(engine_error(e)),
-                    }
+            control.progress(total, total);
+            vec![transcript]
+        } else {
+            let backend = settings.vad_backend;
+            let app_handle = self.app_handle.clone();
+            let mut chunker = Chunker::new(Box::new(move || create_detector(backend, &app_handle)));
+            let mut pieces = audio.chunks(FEED_SAMPLES);
+
+            let mut transcripts: Vec<Transcript> = Vec::new();
+            let mut done = 0;
+            control.progress(done, total);
+            loop {
+                // Scoring waits out dictation too, and stops on cancel.
+                if !control.proceed() {
+                    return Ok(None);
+                }
+                let (chunks, last) = match pieces.next() {
+                    Some(piece) => (chunker.push(piece), false),
+                    None => (chunker.finish(), true),
                 };
-                transcripts.push(transcript);
-                done += len;
-                control.progress(done, total);
+                for chunk in chunks {
+                    let len = chunk.len();
+                    let Some(transcript) = run_with_retry(chunk)? else {
+                        return Ok(None);
+                    };
+                    transcripts.push(transcript);
+                    done += len;
+                    control.progress(done, total);
+                }
+                if last {
+                    break;
+                }
             }
-            if last {
-                break;
-            }
-        }
+            transcripts
+        };
 
         debug!("Transcribed {} chunks in the background", transcripts.len());
         let language = setup.spoken_language(agreed_language(&transcripts).as_deref());
@@ -116,6 +140,7 @@ impl TranscriptionManager {
                     setup.custom_words_prompted(),
                     &output_language,
                     &setup.languages,
+                    setup.preserve_newlines,
                 )
             })
             .filter(|p| !p.trim().is_empty())

@@ -479,6 +479,31 @@ pub fn normalize_transcription_output(text: &str) -> String {
     normalized.trim().to_string()
 }
 
+pub fn normalize_transcription_output_preserving_newlines(text: &str) -> String {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    let mut saw_blank = false;
+
+    for raw_line in unified.split('\n') {
+        let normalized_line = normalize_transcription_output(raw_line);
+        if normalized_line.is_empty() {
+            if !lines.is_empty() && !saw_blank {
+                lines.push(String::new());
+                saw_blank = true;
+            }
+        } else {
+            lines.push(normalized_line);
+            saw_blank = false;
+        }
+    }
+
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,5 +908,26 @@ mod tests {
         let custom_words = vec!["你号".to_string()];
         let result = apply_custom_words(text, &custom_words, 1.0);
         assert_eq!(result, text);
+    }
+
+    #[test]
+    fn normalize_preserving_newlines_keeps_paragraphs_and_collapses_stutters_per_line() {
+        let input = "first  line   one\n\n\nsecond wh wh wh line\nthird  line";
+        assert_eq!(
+            normalize_transcription_output_preserving_newlines(input),
+            "first line one\n\nsecond wh line\nthird line"
+        );
+        assert_eq!(
+            normalize_transcription_output_preserving_newlines("\n\nhello\r\n\r\nworld\n\n"),
+            "hello\n\nworld"
+        );
+    }
+
+    #[test]
+    fn normalize_default_still_flattens_newlines() {
+        assert_eq!(
+            normalize_transcription_output("first\n\nsecond"),
+            "first second"
+        );
     }
 }

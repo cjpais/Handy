@@ -1,7 +1,8 @@
 use crate::audio_toolkit::chunking;
 use crate::audio_toolkit::{
     apply_custom_words, detect_output_language, normalize_transcription_output,
-    remove_filler_words, OutputLanguageEvidence,
+    normalize_transcription_output_preserving_newlines, remove_filler_words,
+    OutputLanguageEvidence,
 };
 use crate::chinese_script::{chinese_variety_for_text, convert_chinese_script};
 use crate::engine_supervisor::{
@@ -1192,7 +1193,13 @@ impl TranscriptionManager {
                 .map_err(engine_error)?,
                 BatchDecode::Whole => {
                     let transcript = self
-                        .run_batch(mark, audio, &setup.run_options, &active_model)
+                        .run_batch(
+                            mark,
+                            audio,
+                            &setup.run_options,
+                            setup.candidate_languages.as_deref(),
+                            &active_model,
+                        )
                         .map_err(engine_error)?;
                     (vec![transcript], setup)
                 }
@@ -1213,11 +1220,17 @@ impl TranscriptionManager {
         mark: CancelMark,
         pcm: Vec<f32>,
         run_options: &RunOptions,
+        candidate_languages: Option<&[String]>,
         active_model: &str,
     ) -> Result<Transcript, EngineError> {
         self.touch_activity();
         self.engine
-            .transcribe_since(mark, pcm, run_options.clone(), None)
+            .transcribe_since(
+                mark,
+                pcm,
+                run_options.clone(),
+                candidate_languages.map(|list| list.to_vec()),
+            )
             .inspect_err(|e| {
                 if !matches!(e, EngineError::Cancelled) {
                     self.forget_model_if_engine_dropped(active_model, &e.to_string());
@@ -1275,6 +1288,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
         setup.custom_words_prompted(),
         &output_language,
         &setup.languages,
+        setup.preserve_newlines,
     )
 }
 
@@ -1282,6 +1296,11 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
 /// configured on the loaded model, and what post-processing needs to know.
 struct RunSetup {
     run_options: RunOptions,
+    /// Optional language candidates restricting `tinylid` in Auto mode on
+    /// multilingual TinyASR packs.
+    candidate_languages: Option<Vec<String>>,
+    /// Keep `\n` / `\n\n` breaks from `tinypar` on TinyASR models only.
+    preserve_newlines: bool,
     /// The language every run uses, and how it was chosen.
     language: LanguageDecision,
     languages: Vec<String>,
@@ -1389,8 +1408,22 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         run_options.vocabulary.len()
     );
 
+    let is_tinyasr = info.arch == crate::tinyasr_backend::TINYASR_ARCH;
+    let candidate_languages = if is_tinyasr
+        && run_options.language.is_none()
+        && !settings.spoken_languages.is_empty()
+    {
+        let filtered =
+            crate::tinyasr_backend::select_candidates(&languages, Some(&settings.spoken_languages));
+        Some(filtered)
+    } else {
+        None
+    };
+
     RunSetup {
         run_options,
+        candidate_languages,
+        preserve_newlines: is_tinyasr,
         language,
         languages,
         applied_language_hint,
@@ -1692,6 +1725,7 @@ fn post_process_transcription_text(
     custom_words_already_prompted: bool,
     output_language: &OutputLanguageEvidence,
     supported_languages: &[String],
+    preserve_newlines: bool,
 ) -> String {
     fail_open_text_transform(raw, |raw| {
         // Last-resort language evidence: confidence-gated detection from the
@@ -1738,7 +1772,11 @@ fn post_process_transcription_text(
             settings.filler_word_removal_enabled,
         );
 
-        let text = normalize_transcription_output(&without_fillers);
+        let text = if preserve_newlines {
+            normalize_transcription_output_preserving_newlines(&without_fillers)
+        } else {
+            normalize_transcription_output(&without_fillers)
+        };
         // Short, wordless clips often come back as just "." or "?".
         if text.chars().any(char::is_alphanumeric) {
             text
@@ -2080,6 +2118,7 @@ mod tests {
                 false,
                 &evidence,
                 &languages(&["zh", "ja", "en"]),
+                false,
             );
 
             assert_eq!(result, "学校に行きます", "{evidence:?}");
@@ -2100,6 +2139,7 @@ mod tests {
             false,
             &OutputLanguageEvidence::ModelDetected("en".to_string()),
             &languages(&["zh", "en", "ja"]),
+            false,
         );
 
         assert_eq!(
@@ -2137,6 +2177,7 @@ mod tests {
             false,
             &OutputLanguageEvidence::Unknown,
             &languages(&["zh", "en", "ja"]),
+            false,
         );
 
         assert_eq!(result, "我们今天下午一起去学校图书馆看书，然后再去吃晚饭。");
@@ -2159,6 +2200,7 @@ mod tests {
             false,
             &evidence,
             &supported,
+            false,
         );
 
         assert_eq!(
@@ -2211,6 +2253,7 @@ mod tests {
             false,
             &evidence,
             &languages(&["en", "pt"]),
+            false,
         );
 
         assert_eq!(evidence, OutputLanguageEvidence::Unknown);
@@ -2231,6 +2274,7 @@ mod tests {
             false,
             &OutputLanguageEvidence::Unknown,
             &languages(&["en", "pt", "es", "de"]),
+            false,
         );
 
         assert_eq!(
@@ -2252,6 +2296,7 @@ mod tests {
             false,
             &OutputLanguageEvidence::Unknown,
             &languages(&["en", "pt", "es", "de"]),
+            false,
         );
 
         assert_eq!(
@@ -2339,6 +2384,7 @@ mod tests {
             false,
             &evidence,
             &supported,
+            false,
         );
         assert_eq!(result, "eu vi um carro");
     }
@@ -2427,6 +2473,7 @@ mod tests {
             true,
             &evidence,
             &supported,
+            false,
         );
         assert_eq!(prompted, "i use handy every day");
 
@@ -2437,8 +2484,82 @@ mod tests {
             false,
             &evidence,
             &supported,
+            false,
         );
         assert_eq!(corrected, "i use Handy every day");
+    }
+
+    #[test]
+    fn tinyasr_run_setup_sets_preserve_newlines_and_candidates() {
+        use transcribe_cpp::{Capabilities, TimestampKind};
+        let make_info = |arch: &str| LoadedInfo {
+            arch: arch.to_string(),
+            variant: "int4".to_string(),
+            backend: "cpu".to_string(),
+            device: "CPU".to_string(),
+            device_uuid: None,
+            on_gpu: false,
+            capabilities: Capabilities {
+                native_sample_rate: 16_000,
+                languages: languages(&["en", "es", "it", "pt"]),
+                translate_target_languages: Vec::new(),
+                max_timestamp_kind: TimestampKind::Word,
+                supports_language_detect: true,
+                supports_translate: false,
+                supports_streaming: true,
+                supports_spec_decode: false,
+                max_audio_ms: 0,
+            },
+            supports_initial_prompt: false,
+            supports_long_form: true,
+            supports_vocabulary: true,
+        };
+        let settings = AppSettings {
+            spoken_languages: languages(&["en", "es", "it"]),
+            ..Default::default()
+        };
+        let decision = LanguageDecision {
+            language: None,
+            source: LanguageSource::Model,
+        };
+
+        let tiny = run_setup(&make_info("tinyasr"), &settings, decision.clone());
+        assert!(tiny.preserve_newlines);
+        assert_eq!(
+            tiny.candidate_languages,
+            Some(languages(&["en", "es", "it"]))
+        );
+
+        let whisper = run_setup(&make_info("whisper"), &settings, decision);
+        assert!(!whisper.preserve_newlines);
+        assert_eq!(whisper.candidate_languages, None);
+    }
+
+    #[test]
+    fn post_process_preserves_tinypar_breaks_only_when_flagged() {
+        let settings = AppSettings {
+            filler_word_removal_enabled: false,
+            ..Default::default()
+        };
+        let evidence = OutputLanguageEvidence::UserSelected("en".to_string());
+        let supported = languages(&["en"]);
+        let raw = "First paragraph.\n\nSecond paragraph.".to_string();
+
+        assert_eq!(
+            post_process_transcription_text(
+                raw.clone(),
+                &settings,
+                false,
+                &evidence,
+                &supported,
+                true
+            ),
+            "First paragraph.\n\nSecond paragraph."
+        );
+        assert_eq!(
+            post_process_transcription_text(raw, &settings, false, &evidence, &supported, false),
+            "First paragraph. Second paragraph."
+        );
     }
 
     #[test]
