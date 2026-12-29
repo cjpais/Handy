@@ -254,7 +254,7 @@ struct CachedContexts {
 static CONTEXTS_CACHE: Mutex<Option<CachedContexts>> = Mutex::new(None);
 
 const BUNDLE_ID_CACHE_TTL: Duration = Duration::from_millis(250);
-static BUNDLE_ID_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+static BUNDLE_ID_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 fn compile_scope_rules(active: &[PersonalRule], ctx: &str) -> Option<Arc<CompiledScopeRules>> {
     let mut rules: HashMap<String, String> = HashMap::new();
@@ -507,22 +507,37 @@ fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<S
 static BUNDLE_ID_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"bundleID\s*=\s*"([^"]+)""#).expect("bundle id regex"));
 
+/// Seed the frontmost-app cache with a fresh bundle id resolved from
+/// NSWorkspace, avoiding two /usr/bin/lsappinfo spawns on the dictation path.
+/// Empty ids are ignored so the cache is never poisoned with `None`.
+pub fn set_frontmost_bundle_id_hint(bundle_id: &str) {
+    let bundle_id = bundle_id.trim();
+    if bundle_id.is_empty() {
+        return;
+    }
+    if let Ok(mut cache) = BUNDLE_ID_CACHE.lock() {
+        *cache = Some((Instant::now(), bundle_id.to_owned()));
+    }
+}
+
 pub fn frontmost_bundle_id() -> Option<String> {
     if let Ok(cache) = BUNDLE_ID_CACHE.lock() {
         if let Some((cached_at, cached_id)) = cache.as_ref() {
             if cached_at.elapsed() < BUNDLE_ID_CACHE_TTL {
-                return cached_id.clone();
+                return Some(cached_id.clone());
             }
         }
     }
     let query_started = Instant::now();
     let resolved = query_frontmost_bundle_id();
-    if let Ok(mut cache) = BUNDLE_ID_CACHE.lock() {
-        let keep_existing = cache
-            .as_ref()
-            .is_some_and(|(cached_at, _)| *cached_at > query_started);
-        if !keep_existing {
-            *cache = Some((query_started, resolved.clone()));
+    if let Some(resolved) = resolved.as_ref() {
+        if let Ok(mut cache) = BUNDLE_ID_CACHE.lock() {
+            let keep_existing = cache
+                .as_ref()
+                .is_some_and(|(cached_at, _)| *cached_at > query_started);
+            if !keep_existing {
+                *cache = Some((query_started, resolved.clone()));
+            }
         }
     }
     resolved

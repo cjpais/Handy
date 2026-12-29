@@ -23,6 +23,7 @@ pub async fn apply(app: &EngineContext, text: String) -> String {
         if text.is_empty() {
             return text;
         }
+        crate::app_context::seed_native_editor_frontmost_bundle();
         if let Some(runtime) = crate::editor::runtime::runtime_from_app(app) {
             return runtime.apply_hook(&dir, &text).await;
         }

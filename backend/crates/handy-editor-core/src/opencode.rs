@@ -260,9 +260,9 @@ pub struct OpenCodeBackend {
 }
 
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
-const WARM_COOLDOWN: Duration = Duration::from_secs(30);
+const WARM_COOLDOWN: Duration = Duration::from_secs(15);
 const WARM_TIMEOUT: Duration = Duration::from_secs(5);
-const REWRITE_TTFT_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
+const REWRITE_TTFT_RETRY_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Default)]
 struct BackendStatus {
@@ -275,6 +275,7 @@ impl OpenCodeBackend {
     pub fn new(config: OpenCodeConfig) -> Self {
         let client = reqwest::Client::builder()
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+            .tcp_nodelay(true)
             .tcp_keepalive(Duration::from_secs(15))
             .http2_keep_alive_interval(Duration::from_secs(20))
             .http2_keep_alive_timeout(Duration::from_secs(10))
@@ -627,7 +628,7 @@ impl OpenCodeBackend {
                 self.set_last_error(Some(reason));
                 // Compatibility fallback: JSON-only endpoints that reject `stream: true`
                 // with 400/422 fall back to a non-streaming request within the remaining budget.
-                if attempt == 0 && (status == 400 || status == 422) {
+                if status == 400 || status == 422 {
                     let fallback_remaining =
                         total_deadline.saturating_duration_since(Instant::now());
                     if !fallback_remaining.is_zero() {
@@ -1856,6 +1857,78 @@ mod tests {
             "retry should complete quickly after TTFT stall, took {:?}",
             started.elapsed()
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn rewrite_falls_back_to_json_after_second_attempt_rejects_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_server = Arc::clone(&attempts);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let attempt = attempts_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buffer = vec![0u8; 65536];
+                    let _ = socket.read(&mut buffer).await;
+                    match attempt {
+                        0 => {
+                            // Stall the first streaming attempt so attempt 1 runs.
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        1 => {
+                            let response = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        }
+                        _ => {
+                            let payload = json!({
+                                "choices": [{
+                                    "message": {"content": "Fallback content"},
+                                    "finish_reason": "stop"
+                                }]
+                            })
+                            .to_string();
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            );
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let cfg = OpenCodeConfig {
+            api_key: Some("synthetic-test-key".into()),
+            base_url: format!("http://{address}/v1"),
+            prompt_backend: "opencode".into(),
+            timeout: 4.0,
+            modes: vec!["clear".into()],
+            ..Default::default()
+        };
+        let backend = OpenCodeBackend::new(cfg);
+        let messages = vec![
+            ChatMessage::new("system", "Test"),
+            ChatMessage::new("user", "Test"),
+        ];
+        let result = backend
+            .call_messages_streaming_with_ttft(
+                messages,
+                64,
+                None,
+                0.1,
+                Some(4.0),
+                Duration::from_millis(150),
+            )
+            .await;
+        assert_eq!(result.as_deref(), Some("Fallback content"));
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
         server.abort();
     }
 

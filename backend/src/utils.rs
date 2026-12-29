@@ -39,6 +39,14 @@ pub fn cancel_current_operation(app: &Backend) {
     tm.cancel_stream();
     tm.cancel_transcription();
 
+    // Abort any speculative rewrite started during or after release; Escape must
+    // cancel it even when finalize_live already took the stream route.
+    if let Some(runtime) = crate::editor::runtime::runtime_from_app(app) {
+        crate::runtime::spawn(async move {
+            runtime.cancel_speculative().await;
+        });
+    }
+
     // Cancel any ongoing recording
     let audio_manager = app.state::<Arc<AudioRecordingManager>>();
     let recording_was_active = audio_manager.is_recording();

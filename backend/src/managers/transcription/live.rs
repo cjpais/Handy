@@ -13,8 +13,8 @@ use super::chunked::{ChunkSetup, ChunkedDecode, DecodedChunks, PendingSetup};
 use super::live_translate::{LiveTranslator, SpeculativeContext, SpeculativeRewriter};
 use super::policy::LiveDecode;
 use super::{
-    emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
-    StreamFinalizeReply, StreamPerf, TranscriptionManager, MAX_FEED_SAMPLES,
+    emit_stream_text, is_effectively_silent, join_chunks, lock_perf, PreviewScript, RunOutcome,
+    RunSetup, StreamFinalizeReply, StreamPerf, TranscriptionManager, MAX_FEED_SAMPLES,
 };
 use crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE;
 use crate::audio_toolkit::OutputLanguageEvidence;
@@ -32,6 +32,25 @@ const PREVIEW_LANG_DETECT_SPEECH_SAMPLES: usize = 2 * SAMPLE_RATE;
 const PREVIEW_GPU_MIN_COOLDOWN: Duration = Duration::from_millis(350);
 const PREVIEW_CPU_MIN_COOLDOWN: Duration = Duration::from_millis(800);
 const PREVIEW_SLOW_THRESHOLD: Duration = Duration::from_millis(2_500);
+/// A preview decode of the whole window can be reused on release when the
+/// audio recorded after it is empty or at most this long and the silence gate
+/// would also discard it.
+const PREVIEW_REUSE_MAX_TAIL_SAMPLES: usize = SAMPLE_RATE / 4;
+
+/// Whether audio recorded after a preview decode is short enough and silent
+/// enough under the recording silence gate to reuse that decode instead of
+/// running a second full batch decode. Reusing only audio the gate itself
+/// discards guarantees quiet speech (e.g. a 0.013 whisper peak) never skips
+/// batch decode.
+fn preview_tail_reusable(tail: &[f32]) -> bool {
+    if tail.is_empty() {
+        return true;
+    }
+    if tail.len() > PREVIEW_REUSE_MAX_TAIL_SAMPLES {
+        return false;
+    }
+    is_effectively_silent(tail)
+}
 
 /// One recording's live decode.
 pub(super) struct LiveSession<'a> {
@@ -127,19 +146,20 @@ impl<'a> LiveSession<'a> {
     }
 
     /// The live result; `None` to transcribe the recording in batch instead.
-    /// `recorded_samples` is the whole recording's length.
-    pub(super) fn finish(self, recorded_samples: usize) -> StreamFinalizeReply {
+    /// `recorded_samples` is the whole recording's PCM, used to check coverage
+    /// and whether a late tail is silent enough to reuse the last preview.
+    pub(super) fn finish(self, recorded_samples: &[f32]) -> StreamFinalizeReply {
         match self.decoder {
             LiveDecoder::Stream(stream, setup) => Ok(stream
-                .finish(self.captured_samples, recorded_samples)?
+                .finish(self.captured_samples, recorded_samples.len())?
                 .map(|(text, model_detected_language)| RunOutcome {
                     setup: *setup,
                     text,
                     model_detected_language,
                     timed_segments: None,
                 })),
-            LiveDecoder::Preview(preview) => preview.finish(),
-            LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples),
+            LiveDecoder::Preview(preview) => preview.finish(recorded_samples),
+            LiveDecoder::Chunked(chunks) => finish_chunks(*chunks, recorded_samples.len()),
         }
     }
 }
@@ -693,6 +713,10 @@ struct PreviewSession<'a> {
     last_emitted: (String, String),
     translator: Option<LiveTranslator>,
     speculative: Option<SpeculativeRewriter>,
+    /// Samples covered by the last successful whole-window preview decode.
+    last_preview_samples: usize,
+    /// The last successful whole-window preview decode, reusable on release.
+    last_preview_outcome: Option<RunOutcome>,
     finished: bool,
     failed: bool,
 }
@@ -742,6 +766,8 @@ impl<'a> PreviewSession<'a> {
             last_emitted: (String::new(), String::new()),
             translator,
             speculative,
+            last_preview_samples: 0,
+            last_preview_outcome: None,
             finished: false,
             failed: false,
         }
@@ -839,6 +865,28 @@ impl<'a> PreviewSession<'a> {
             Ok(transcript) => {
                 self.scheduler
                     .record_result(self.total_samples, finished, elapsed);
+                if !self.scheduler.is_tripped()
+                    && !self.plan.detects()
+                    && self.total_samples <= PREVIEW_WINDOW_SAMPLES
+                    && self.language_detected
+                {
+                    if let Some(setup) = self.setup.as_ref() {
+                        let mut timed_segments = Some(Vec::new());
+                        super::job::append_timed_segments(
+                            &mut timed_segments,
+                            &transcript,
+                            0,
+                            self.window_pcm.len(),
+                        );
+                        self.last_preview_samples = self.window_pcm.len();
+                        self.last_preview_outcome = Some(RunOutcome {
+                            setup: setup.clone(),
+                            text: transcript.text.clone(),
+                            model_detected_language: transcript.language.clone(),
+                            timed_segments: timed_segments.filter(|segments| !segments.is_empty()),
+                        });
+                    }
+                }
                 if self.scheduler.is_tripped() {
                     info!(
                         "Live preview circuit breaker tripped after {:.2}s compute on {} \
@@ -892,13 +940,31 @@ impl<'a> PreviewSession<'a> {
         }
     }
 
-    fn finish(mut self) -> StreamFinalizeReply {
+    fn finish(mut self, recorded_samples: &[f32]) -> StreamFinalizeReply {
         self.finished = true;
         if let Some(translator) = &self.translator {
             translator.stop();
         }
         if let Some(speculative) = &self.speculative {
             speculative.stop_scheduling();
+        }
+        let recorded_len = recorded_samples.len();
+        if !self.failed
+            && !self.plan.detects()
+            && recorded_len >= self.last_preview_samples
+            && recorded_len <= PREVIEW_WINDOW_SAMPLES
+        {
+            if let Some(outcome) = self.last_preview_outcome.take() {
+                let tail = &recorded_samples[self.last_preview_samples..];
+                if preview_tail_reusable(tail) {
+                    debug!(
+                        "Reusing whole-window preview decode ({} samples, {} tail samples)",
+                        recorded_len,
+                        tail.len()
+                    );
+                    return Ok(Some(outcome));
+                }
+            }
         }
         Ok(None)
     }
@@ -1120,5 +1186,30 @@ mod tests {
         gpu.record_result(32_000, t0, Duration::from_millis(2_600));
         assert!(gpu.is_tripped());
         assert!(!gpu.should_run(40_000, far, false, false));
+    }
+
+    #[test]
+    fn preview_tail_reusable_only_for_short_silent_tail() {
+        assert!(preview_tail_reusable(&[]));
+        assert!(preview_tail_reusable(&[0.0; 1_000]));
+        assert!(preview_tail_reusable(
+            &[0.001; PREVIEW_REUSE_MAX_TAIL_SAMPLES]
+        ));
+        // Sustained quiet audio is preserved by the silence gate, not reused.
+        assert!(!preview_tail_reusable(
+            &[0.005; PREVIEW_REUSE_MAX_TAIL_SAMPLES]
+        ));
+        assert!(!preview_tail_reusable(&[0.2; 100]));
+        assert!(!preview_tail_reusable(
+            &[0.0; PREVIEW_REUSE_MAX_TAIL_SAMPLES + 1]
+        ));
+        // A single 0.013 whisper peak must not qualify as silent.
+        let mut whisper = vec![0.0; 1_000];
+        whisper[500] = 0.013;
+        assert!(!preview_tail_reusable(&whisper));
+        // A low RMS is not enough when a single sample peaks.
+        let mut spiky = vec![0.0; 1_000];
+        spiky[500] = 0.05;
+        assert!(!preview_tail_reusable(&spiky));
     }
 }

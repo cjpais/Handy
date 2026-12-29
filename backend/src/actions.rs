@@ -756,6 +756,7 @@ async fn post_process_transcription_with_mode(
     } else {
         user_message
     };
+    crate::app_context::seed_native_editor_frontmost_bundle();
     if let Some(outcome) =
         native_editor_post_process(settings, &user_message, app, native_mode).await
     {
@@ -1781,11 +1782,15 @@ impl ShortcutAction for TranscribeAction {
                 && post_process
                 && edit_start.is_none()
                 && !settings.voice_commands_enabled;
-            let recent_history_changes_ctx =
-                settings.context_aware_post_processing && settings.include_recent_history_context;
-            let prompt_compatible = formatting_prompt(&settings)
-                .filter(|p| !p.trim().is_empty())
-                .is_some_and(|p| !p.contains("${output}"));
+            let prompt = formatting_prompt(&settings);
+            let is_passthrough = prompt.is_some_and(|p| p.trim() == "${output}");
+            let recent_history_changes_ctx = !is_passthrough
+                && settings.context_aware_post_processing
+                && settings.include_recent_history_context;
+            let prompt_compatible = is_passthrough
+                || prompt
+                    .filter(|p| !p.trim().is_empty())
+                    .is_some_and(|p| !p.contains("${output}"));
             let editor_model_configured =
                 settings.active_post_process_provider().is_some_and(|p| {
                     p.is_editor_target()
@@ -1802,7 +1807,7 @@ impl ShortcutAction for TranscribeAction {
                 && prompt_compatible
                 && editor_model_configured)
                 .then(|| crate::managers::transcription::SpeculativeContext {
-                    context_aware: settings.context_aware_post_processing,
+                    context_aware: !is_passthrough && settings.context_aware_post_processing,
                     redact_secrets: settings.redact_secrets_before_llm,
                     window_context: window_context.clone(),
                 });

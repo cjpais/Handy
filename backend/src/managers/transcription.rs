@@ -80,10 +80,10 @@ enum StreamCmd {
     /// Flush the live decode and reply with what it decoded, or `None` if
     /// there is no usable live result (caller should fall back to batch
     /// transcription). `Err(Cancelled)` if the finalize itself was cancelled.
-    /// `samples` is the whole recording's length, checked before trusting live text.
+    /// `samples` is the whole recording's PCM, checked before trusting live text.
     Finalize {
         reply: mpsc::Sender<StreamFinalizeReply>,
-        samples: usize,
+        samples: Arc<Vec<f32>>,
     },
     Cancel,
 }
@@ -154,7 +154,7 @@ mod stream_queue_tests {
             .unwrap();
         tx.send(StreamCmd::Finalize {
             reply,
-            samples: MAX_FEED_SAMPLES + 2,
+            samples: Arc::new(vec![0.0; MAX_FEED_SAMPLES + 2]),
         })
         .unwrap();
 
@@ -182,7 +182,7 @@ mod stream_queue_tests {
             .unwrap();
         tx.send(StreamCmd::Finalize {
             reply,
-            samples: 2 * MAX_FEED_SAMPLES + 1,
+            samples: Arc::new(vec![0.0; 2 * MAX_FEED_SAMPLES + 1]),
         })
         .unwrap();
 
@@ -1155,7 +1155,7 @@ impl TranscriptionManager {
                         drop(session);
                         let _ = reply.send(Ok(None));
                     } else {
-                        let _ = reply.send(session.finish(samples));
+                        let _ = reply.send(session.finish(samples.as_slice()));
                     }
                     return;
                 }
@@ -1168,21 +1168,23 @@ impl TranscriptionManager {
     }
 
     /// Flush the live decode (a stream, or chunks decoded while recording)
-    /// and return what it produced. `recorded_samples` is the length of the
-    /// whole recording, used to check that the live decode covered it.
+    /// and return what it produced. `recorded_samples` is the whole recording's
+    /// PCM, used to check that the live decode covered it and to inspect a late
+    /// tail before reusing a preview.
     ///
     /// `Ok(None)` means no usable live result exists and the caller should
     /// fall back to batch transcription. `Err` means the transcription was
     /// cancelled. There is no timeout here: waiting behind a model load is a
     /// queue position, not a failure (#1841), and the engine bounds the
     /// finalize itself by the audio it still has to decode.
-    fn finalize_live(&self, recorded_samples: usize) -> Result<Option<RunOutcome>> {
+    fn finalize_live(&self, recorded_samples: Arc<Vec<f32>>) -> Result<Option<RunOutcome>> {
         let Some(route) = self.router.take() else {
             debug!("Live finalize unavailable: no route");
             return Ok(None);
         };
         route.stopping.store(true, Ordering::Release);
         let started = Instant::now();
+        let recorded_len = recorded_samples.len();
         let (reply_tx, reply_rx) = mpsc::channel();
         let finalize = StreamCmd::Finalize {
             reply: reply_tx,
@@ -1198,7 +1200,7 @@ impl TranscriptionManager {
             Ok(None)
         };
         debug!(
-            "Live finalize: {} in {:?} for {recorded_samples} samples",
+            "Live finalize: {} in {:?} for {recorded_len} samples",
             match &result {
                 Ok(Some(_)) => "decoded",
                 Ok(None) => "batch fallback",
@@ -1344,7 +1346,7 @@ impl TranscriptionManager {
             self.cancel_stream();
             None
         } else {
-            self.finalize_live(samples.len())?
+            self.finalize_live(Arc::clone(&samples))?
         };
         let stage = if live.is_some() {
             "decode_live"
@@ -1795,6 +1797,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> (String, bool) {
 
 /// How every run of one transcription (each chunk, or a whole clip) is
 /// configured on the loaded model, and what post-processing needs to know.
+#[derive(Clone)]
 struct RunSetup {
     run_options: RunOptions,
     /// The language every run uses, and how it was chosen.

@@ -101,6 +101,18 @@ pub fn active_edit_context() -> ActiveAppContext {
         .with_browser_url()
 }
 
+/// Seed the native editor's frontmost-bundle cache with a fresh NSWorkspace
+/// lookup right before post-processing or a hook. Only non-empty bundle ids are
+/// seeded: a missing frontmost app must never poison the shared cache, and a
+/// recording-start context may be stale by release time.
+pub fn seed_native_editor_frontmost_bundle() {
+    if let Some(bundle_id) = active_app_context_fast().bundle_id {
+        if !bundle_id.is_empty() {
+            crate::editor::hook_pipeline::set_frontmost_bundle_id_hint(&bundle_id);
+        }
+    }
+}
+
 fn looks_like_browser(ctx: &ActiveAppContext) -> bool {
     const BROWSER_BUNDLES: &[&str] = &[
         "com.apple.safari",

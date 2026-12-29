@@ -11,7 +11,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const DEBOUNCE: Duration = Duration::from_millis(30);
-const RELEASE_GRACE: Duration = Duration::from_millis(50);
+/// X11 synthesizes release/press pairs while a key auto-repeats; macOS
+/// CGEventTap never does, so macOS resolves releases immediately.
+const DEFAULT_RELEASE_GRACE: Duration = if cfg!(target_os = "macos") {
+    Duration::ZERO
+} else {
+    Duration::from_millis(50)
+};
 
 /// Recording phase events for windows that follow along (onboarding's Try it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,16 +272,22 @@ struct CoordinatorState {
     last_press: Option<Instant>,
     pending_release: Option<PendingRelease>,
     pending_press: Option<PendingPress>,
+    release_grace: Duration,
 }
 
 impl CoordinatorState {
     fn new() -> Self {
+        Self::with_release_grace(DEFAULT_RELEASE_GRACE)
+    }
+
+    fn with_release_grace(release_grace: Duration) -> Self {
         Self {
             stage: Stage::Idle,
             hold: None,
             last_press: None,
             pending_release: None,
             pending_press: None,
+            release_grace,
         }
     }
 
@@ -324,9 +336,12 @@ impl CoordinatorState {
                     hold_threshold: input.effective_hold_threshold(),
                     binding_id: input.binding_id,
                     hotkey_string: input.hotkey_string,
-                    deadline: now + RELEASE_GRACE,
+                    deadline: now + self.release_grace,
                     released_at: now,
                 });
+                if self.release_grace.is_zero() {
+                    return self.on_grace_expired();
+                }
                 return None;
             }
             PttAction::Passthrough => {}
@@ -838,6 +853,11 @@ fn stop(app: &EngineContext, binding_id: &str, hotkey_string: &str, stopped_at: 
 mod tests {
     use super::*;
 
+    /// State with the X11 50ms auto-repeat release grace used by the sequence tests.
+    fn x11_state() -> CoordinatorState {
+        CoordinatorState::with_release_grace(Duration::from_millis(50))
+    }
+
     #[test]
     fn push_to_talk_release_while_recording_defers_release() {
         assert_eq!(
@@ -1028,7 +1048,7 @@ mod tests {
     /// Feeds an event sequence to a real [`CoordinatorState`] the way the
     /// coordinator thread would; effects are counted instead of executed.
     fn drive(events: &[Ev]) -> DriveResult {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let mut clock = Instant::now();
         let mut starts = 0u32;
         let mut stops = 0u32;
@@ -1115,7 +1135,7 @@ mod tests {
     /// once the pipeline drains.
     #[test]
     fn press_during_processing_starts_after_drain() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
 
         let effect = state.on_input(ptt_input(true), now);
@@ -1141,7 +1161,7 @@ mod tests {
     /// when the pipeline drains (toggle parity).
     #[test]
     fn toggle_presses_during_processing_net_noop_after_drain() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
 
         let effect = state.on_input(ptt_input(true), now);
@@ -1183,7 +1203,7 @@ mod tests {
     /// to idle and nothing starts.
     #[test]
     fn cancel_during_processing_drops_remembered_press() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
 
         let effect = state.on_input(ptt_input(true), now);
@@ -1244,7 +1264,7 @@ mod tests {
     /// two transcribe toggles still net to no-op.
     #[test]
     fn different_binding_does_not_replace_pending_press() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
         drive_into_processing(&mut state, now);
 
@@ -1267,7 +1287,7 @@ mod tests {
     /// drain, regardless of other bindings toggled in between.
     #[test]
     fn drain_starts_the_pending_binding_not_a_later_one() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
         drive_into_processing(&mut state, now);
 
@@ -1288,7 +1308,7 @@ mod tests {
     /// both be honoured, or the parity desyncs and recording wedges on.
     #[test]
     fn external_edges_inside_debounce_window_are_not_dropped() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
 
         let effect = state.on_input(toggle_input(true), now);
@@ -1306,7 +1326,7 @@ mod tests {
     /// is still dropped and recording stays active.
     #[test]
     fn keyboard_press_inside_debounce_window_is_still_dropped() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let now = Instant::now();
 
         let effect = state.on_input(toggle_input(false), now);
@@ -1324,7 +1344,7 @@ mod tests {
     /// denied), the optimistic transition rolls back to idle.
     #[test]
     fn failed_start_rolls_back_to_idle() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
 
         let effect = state.on_input(ptt_input(true), Instant::now());
         assert!(matches!(effect, Some(Effect::Start { .. })));
@@ -1362,7 +1382,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_long_hold_stops_on_release() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         assert!(matches!(
@@ -1381,7 +1401,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_tap_locks_recording_until_next_press() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         assert!(matches!(
@@ -1422,7 +1442,7 @@ mod tests {
     #[test]
     fn auto_mode_tap_survives_first_activation_start_latency() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         let mut press = input(mode, true);
@@ -1460,7 +1480,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_locked_session_ignores_release() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         state.on_input(input(mode, true), t0);
@@ -1481,7 +1501,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_press_while_held_is_ignored() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         state.on_input(input(mode, true), t0);
@@ -1496,7 +1516,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_autorepeat_burst_is_one_long_hold() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         let mut clock = t0;
 
@@ -1531,7 +1551,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_remembered_press_measures_hold_from_real_key_down() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         // Previous session: hold, release, stop → Processing.
@@ -1561,7 +1581,7 @@ mod tests {
     #[test]
     fn toggle_mode_ignores_release_and_stops_on_next_press() {
         let mode = ShortcutActivation::Toggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         assert!(matches!(
@@ -1586,7 +1606,7 @@ mod tests {
     #[test]
     fn push_to_talk_short_press_still_stops_on_release() {
         let mode = ShortcutActivation::PushToTalk;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         assert!(matches!(
@@ -1605,7 +1625,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_cancel_clears_locked_session() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         state.on_input(input(mode, true), t0);
@@ -1626,7 +1646,7 @@ mod tests {
     /// strand it: in toggle mode a press always stops.
     #[test]
     fn toggle_press_stops_recording_started_as_hold() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
 
         state.on_input(input(ShortcutActivation::HoldOrToggle, true), t0);
@@ -1655,7 +1675,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_tap_during_processing_queues_locked_start() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1673,7 +1693,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_completed_hold_during_processing_nets_noop() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1692,7 +1712,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_two_taps_during_processing_net_noop() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1715,7 +1735,7 @@ mod tests {
 
     #[test]
     fn ptt_tap_inside_busy_window_nets_noop() {
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1731,7 +1751,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_drain_inside_busy_release_grace_still_classifies_tap() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1754,7 +1774,7 @@ mod tests {
     #[test]
     fn hold_or_toggle_autorepeat_burst_straddling_drain_measures_from_first_press() {
         let mode = ShortcutActivation::HoldOrToggle;
-        let mut state = CoordinatorState::new();
+        let mut state = x11_state();
         let t0 = Instant::now();
         hold_or_toggle_into_processing(&mut state, t0);
 
@@ -1787,6 +1807,23 @@ mod tests {
             matches!(state.on_grace_expired(), Some(Effect::Stop { .. })),
             "held 400ms since the real key-down: must stop, not lock"
         );
+        assert_eq!(state.stage, Stage::Processing);
+    }
+
+    #[test]
+    fn zero_release_grace_stops_immediately_on_release() {
+        let mut state = CoordinatorState::with_release_grace(Duration::ZERO);
+        let t0 = Instant::now();
+        assert!(matches!(
+            state.on_input(ptt_input(true), t0),
+            Some(Effect::Start { .. })
+        ));
+        let effect = state.on_input(ptt_input(false), t0 + ms(500));
+        assert!(
+            matches!(effect, Some(Effect::Stop { .. })),
+            "macOS release must stop synchronously without parking in pending_release"
+        );
+        assert!(state.grace_deadline().is_none());
         assert_eq!(state.stage, Stage::Processing);
     }
 }

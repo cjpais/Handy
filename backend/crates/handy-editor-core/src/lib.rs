@@ -229,6 +229,26 @@ struct BgState {
 
 const SPECULATIVE_TTL: Duration = Duration::from_secs(30);
 
+/// Normalizes draft text for speculative-key matching by trimming leading and
+/// trailing horizontal whitespace and stripping at most one trailing `,` or
+/// sentence `.`. Case, internal whitespace, newlines, `?`, `!`, and ellipses
+/// (`...`) stay verbatim because they can change the rewrite.
+fn normalize_speculative_text(text: &str) -> String {
+    let trimmed = text.trim_matches(|ch| ch == ' ' || ch == '\t');
+    let stripped = if let Some(rest) = trimmed.strip_suffix(',') {
+        rest
+    } else if let Some(rest) = trimmed.strip_suffix('.') {
+        if rest.ends_with('.') {
+            trimmed
+        } else {
+            rest
+        }
+    } else {
+        trimmed
+    };
+    stripped.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpeculativeKey {
     pp_mode: String,
@@ -242,6 +262,7 @@ struct SpeculativeResult {
     final_out: String,
     raw_out: String,
     cacheable: bool,
+    source_text: String,
 }
 
 enum SpeculativeState {
@@ -1139,6 +1160,7 @@ impl EditorService {
                             final_out,
                             raw_out: out,
                             cacheable,
+                            source_text: s.to_string(),
                         });
                     }
                 }
@@ -1161,6 +1183,7 @@ impl EditorService {
                 final_out,
                 raw_out: s.to_string(),
                 cacheable: false,
+                source_text: s.to_string(),
             });
         }
         let _permit = self.acquire_model_permit().await;
@@ -1185,6 +1208,7 @@ impl EditorService {
             final_out,
             raw_out: res,
             cacheable: false,
+            source_text: s.to_string(),
         })
     }
 
@@ -1231,7 +1255,7 @@ impl EditorService {
         let key = SpeculativeKey {
             pp_mode: pp_mode.clone(),
             cmd_prefix: cmd_prefix.clone(),
-            text: s.clone(),
+            text: normalize_speculative_text(&s),
             ctx: ctx.clone(),
         };
         let id = self.speculative_seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1351,7 +1375,7 @@ impl EditorService {
         let spec_key = SpeculativeKey {
             pp_mode: pp_mode.to_string(),
             cmd_prefix: cmd_prefix.clone(),
-            text: s.clone(),
+            text: normalize_speculative_text(&s),
             ctx: ctx.clone(),
         };
         let speculative_hit = match self.take_or_subscribe_speculative(&spec_key) {
@@ -1367,7 +1391,9 @@ impl EditorService {
             SpeculativeLookup::Miss => None,
         };
         if let Some(spec) = speculative_hit {
-            if use_cache && spec.cacheable {
+            // Only persist when the speculative rewrite saw this exact draft:
+            // normalized keys can still differ in case, spacing, or punctuation.
+            if use_cache && spec.cacheable && spec.source_text == s {
                 self.edit_cache.put(pp_mode, &s, &spec.raw_out);
             }
             if pp_mode == "en_prompt" {
@@ -2509,6 +2535,128 @@ mod tests {
         ) -> opencode::BoxFuture<'a, Option<RouteResult>> {
             Box::pin(async { None })
         }
+    }
+
+    #[test]
+    fn speculative_key_trims_horizontal_space_and_one_trailing_punctuation() {
+        assert_eq!(
+            normalize_speculative_text("  \tХочу ускорить. \t"),
+            "Хочу ускорить"
+        );
+        assert_eq!(
+            normalize_speculative_text("Хочу ускорить,"),
+            "Хочу ускорить"
+        );
+        assert_eq!(
+            normalize_speculative_text("Хочу   ускорить"),
+            "Хочу   ускорить",
+            "internal whitespace stays verbatim"
+        );
+        assert_eq!(
+            normalize_speculative_text("строка1\nстрока2."),
+            "строка1\nстрока2",
+            "newlines stay verbatim"
+        );
+        assert_ne!(
+            normalize_speculative_text("open /tmp/Build"),
+            normalize_speculative_text("open /tmp/build"),
+            "case is significant"
+        );
+        assert_eq!(normalize_speculative_text("Wait..."), "Wait...");
+        assert_ne!(
+            normalize_speculative_text("Wait..."),
+            normalize_speculative_text("Wait"),
+            "ellipsis must not collapse to the bare word"
+        );
+        assert_ne!(
+            normalize_speculative_text("Хочу ускорить?"),
+            "Хочу ускорить"
+        );
+        assert_ne!(
+            normalize_speculative_text("Хочу ускорить!"),
+            "Хочу ускорить"
+        );
+    }
+
+    #[tokio::test]
+    async fn speculative_result_only_populates_edit_cache_for_exact_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(CountingBackend::new("Cleaned logs."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("clear".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        service.speculative_rewrite("Ну проверь логи").await;
+        assert_eq!(backend.calls(), 1);
+
+        let out = service
+            .edit("Ну проверь логи.", "clear", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Cleaned logs.");
+        assert_eq!(backend.calls(), 1, "normalized key still hits speculative");
+        assert!(
+            service
+                .edit_cache
+                .get("clear", "Ну проверь логи.")
+                .is_none(),
+            "result produced for a different source text must not enter edit_cache"
+        );
+
+        let out = service
+            .edit("Ну проверь логи.", "clear", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "Cleaned logs.");
+        assert_eq!(
+            backend.calls(),
+            2,
+            "draft with different source text was not cached"
+        );
+    }
+
+    #[tokio::test]
+    async fn speculative_rewrite_matches_trailing_period_but_not_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EditorPaths::from_app_data(dir.path());
+        fs::create_dir_all(&paths.base_dir).unwrap();
+        let backend = Arc::new(CountingBackend::new("I want to speed things up."));
+        let mut service = EditorService::new(
+            EditorConfig {
+                post_process_backend: Some("opencode".into()),
+                post_process_mode: Some("en_prompt".into()),
+                ..EditorConfig::default()
+            },
+            paths,
+            SecretStore::memory(),
+        );
+        service.backend = backend.clone();
+
+        service.speculative_rewrite("Хочу ускорить").await;
+        assert_eq!(backend.calls(), 1);
+
+        let out = service
+            .edit("Хочу ускорить.", "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "I want to speed things up.");
+        assert_eq!(backend.calls(), 1);
+
+        let out = service
+            .edit("Хочу ускорить?", "en_prompt", &mut HashMap::new())
+            .await;
+        assert_eq!(out, "I want to speed things up.");
+        assert_eq!(
+            backend.calls(),
+            2,
+            "a question mark changes the sentence type and must miss the speculative cache"
+        );
     }
 
     #[tokio::test]
