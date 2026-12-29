@@ -2,13 +2,18 @@
 //! caching, word joining, candidate language selection, and batch/streaming
 //! runtime wrappers.
 
+use crate::engine_supervisor::LoadedInfo;
 use crate::managers::model::canonical_language_code;
 use flate2::read::GzDecoder;
+use log::{info, warn};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+use transcribe_cpp::{
+    Capabilities, RunOptions, StreamText, StreamUpdate, TimestampKind, Transcript,
+};
 
 pub const TINYASR_ARCH: &str = "tinyasr";
 pub const SUPPORT_DIR_NAME: &str = "tinyasr";
@@ -300,10 +305,494 @@ pub fn append_words(target: &mut String, words: &[tinyasr::Word]) {
         if word.text.is_empty() {
             continue;
         }
-        if !target.is_empty() && !word.join {
+        let is_break = word.text == "\n" || word.text == "\n\n";
+        if !is_break && !target.is_empty() && !target.ends_with('\n') && !word.join {
             target.push(' ');
         }
         target.push_str(&word.text);
+    }
+}
+
+/// Minimum VAD-detected speech before running `tinylid` mid-stream (~0.8 s).
+pub const LID_MIN_SPEECH_SAMPLES: usize = 12_800;
+/// Fallback wall-audio length before running `tinylid` when any speech exists (~2.5 s).
+pub const LID_FALLBACK_AUDIO_SAMPLES: usize = 40_000;
+/// Hard cap on pre-detection buffering so noisy/silent rooms never stall live preview (~4.0 s).
+pub const LID_MAX_BUFFER_SAMPLES: usize = 64_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingDecision {
+    Wait,
+    Detect,
+    Fallback,
+}
+
+pub fn pending_buffer_decision(
+    buffered_samples: usize,
+    speech_samples: usize,
+    is_final: bool,
+) -> PendingDecision {
+    if is_final {
+        return PendingDecision::Detect;
+    }
+    if speech_samples >= LID_MIN_SPEECH_SAMPLES {
+        return PendingDecision::Detect;
+    }
+    if buffered_samples >= LID_FALLBACK_AUDIO_SAMPLES && speech_samples > 0 {
+        return PendingDecision::Detect;
+    }
+    if buffered_samples >= LID_MAX_BUFFER_SAMPLES {
+        return PendingDecision::Fallback;
+    }
+    PendingDecision::Wait
+}
+
+pub fn default_candidate_language(candidates: &[String]) -> String {
+    if let Some(en) = candidates
+        .iter()
+        .find(|code| canonical_language_code(&code.to_ascii_lowercase()) == "en")
+    {
+        return en.clone();
+    }
+    candidates
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "en".to_string())
+}
+
+pub fn resolve_explicit_or_single_language(
+    model_langs: &[String],
+    requested: Option<&str>,
+) -> Option<String> {
+    if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+        let req_id = canonical_language_code(&req.to_ascii_lowercase()).to_string();
+        if let Some(code) = model_langs
+            .iter()
+            .find(|m| canonical_language_code(&m.to_ascii_lowercase()) == req_id)
+        {
+            return Some(code.clone());
+        }
+    }
+    if model_langs.len() == 1 {
+        return Some(model_langs[0].clone());
+    }
+    None
+}
+
+fn format_tentative(committed: &str, words: &[tinyasr::Word]) -> String {
+    let Some(first) = words.iter().find(|w| !w.text.is_empty()) else {
+        return String::new();
+    };
+    let joined = join_words(words);
+    let is_break = first.text == "\n" || first.text == "\n\n";
+    if !is_break && !committed.is_empty() && !committed.ends_with('\n') && !first.join {
+        format!(" {joined}")
+    } else {
+        joined
+    }
+}
+
+#[derive(Default)]
+struct StreamTextState {
+    committed: String,
+    tentative: String,
+    revision: i32,
+    input_received_ms: i64,
+    audio_committed_ms: i64,
+    buffered_ms: i64,
+}
+
+impl StreamTextState {
+    fn record_input(&mut self, samples: usize) {
+        self.input_received_ms += (samples as i64 * 1000) / tinyasr::SAMPLE_RATE as i64;
+        self.buffered_ms = (self.input_received_ms - self.audio_committed_ms).max(0);
+    }
+
+    fn apply_events(&mut self, events: Vec<tinyasr::Event>, is_final: bool) -> StreamUpdate {
+        let prev_committed = self.committed.clone();
+        let prev_tentative = self.tentative.clone();
+        let mut saw_partial = false;
+        let mut partial_words = Vec::new();
+        let mut latest_committed_ms = self.audio_committed_ms;
+
+        for event in events {
+            match event {
+                tinyasr::Event::Commit(words) => {
+                    if let Some(last) = words.last() {
+                        latest_committed_ms =
+                            latest_committed_ms.max((last.end * 1000.0).round() as i64);
+                    }
+                    append_words(&mut self.committed, &words);
+                }
+                tinyasr::Event::Replace(words) => {
+                    if let Some(last) = words.last() {
+                        latest_committed_ms =
+                            latest_committed_ms.max((last.end * 1000.0).round() as i64);
+                    }
+                    self.committed = join_words(&words);
+                }
+                tinyasr::Event::Partial { open, tail } => {
+                    saw_partial = true;
+                    partial_words = open;
+                    partial_words.extend(tail);
+                }
+                tinyasr::Event::Eou { .. } => {}
+            }
+        }
+
+        if is_final {
+            self.tentative.clear();
+            latest_committed_ms = self.input_received_ms;
+        } else if saw_partial {
+            self.tentative = format_tentative(&self.committed, &partial_words);
+        }
+
+        self.audio_committed_ms = latest_committed_ms.min(self.input_received_ms);
+        self.buffered_ms = (self.input_received_ms - self.audio_committed_ms).max(0);
+
+        let committed_changed = self.committed != prev_committed;
+        let tentative_changed = self.tentative != prev_tentative;
+        let result_changed = committed_changed || tentative_changed || is_final;
+        if result_changed {
+            self.revision = self.revision.saturating_add(1);
+        }
+
+        StreamUpdate {
+            result_changed,
+            is_final,
+            revision: self.revision,
+            input_received_ms: self.input_received_ms,
+            audio_committed_ms: self.audio_committed_ms,
+            buffered_ms: self.buffered_ms,
+            committed_changed,
+            tentative_changed,
+        }
+    }
+
+    fn snapshot(&self) -> StreamText {
+        StreamText {
+            full: format!("{}{}", self.committed, self.tentative),
+            committed: self.committed.clone(),
+            tentative: self.tentative.clone(),
+        }
+    }
+}
+
+pub struct TinyAsrSession {
+    models: tinyasr::Models,
+    lid: Option<tinyasr::lid::Model>,
+    languages: Vec<String>,
+}
+
+impl TinyAsrSession {
+    pub fn load(model_path: &Path) -> Result<(Self, LoadedInfo), String> {
+        let support_dir = support_dir_for_model(model_path);
+        let vad_path = support_dir.join(VAD_FILENAME);
+        if !vad_path.is_file() {
+            return Err(format!(
+                "TinyASR requires Silero VAD at {}",
+                vad_path.display()
+            ));
+        }
+        let tzf_path = ensure_uncompressed_tzf(model_path, &support_dir.join(CACHE_DIR_NAME))?;
+        let mut models = tinyasr::Models::load_file(&tzf_path, &vad_path)
+            .map_err(|e| format!("Failed to load TinyASR model {}: {e}", tzf_path.display()))?;
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 4))
+            .unwrap_or(4);
+        models.set_threads(threads);
+
+        let para_path = support_dir.join(PARA_FILENAME);
+        if para_path.is_file() {
+            if let Err(e) = models.set_para_file(Some(&para_path)) {
+                warn!(
+                    "Failed to load optional tinypar model {}: {e}",
+                    para_path.display()
+                );
+            }
+        }
+
+        let lid_path = support_dir.join(LID_FILENAME);
+        let lid = if lid_path.is_file() {
+            match tinyasr::lid::Model::from_file(&lid_path) {
+                Ok(mut detector) => {
+                    match fs::read(&vad_path) {
+                        Ok(vad_bytes) => {
+                            if let Err(e) = detector.set_vad(&vad_bytes) {
+                                warn!("Failed to bind Silero VAD to tinylid: {e}");
+                            }
+                        }
+                        Err(e) => warn!("Failed to read Silero VAD for tinylid: {e}"),
+                    }
+                    detector.set_threads(threads);
+                    Some(detector)
+                }
+                Err(e) => {
+                    warn!("Failed to load tinylid {}: {e}", lid_path.display());
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let languages: Vec<String> = models.langs().into_iter().map(String::from).collect();
+        let supports_language_detect = languages.len() == 1 || lid.is_some();
+        info!(
+            "Loaded TinyASR model '{}' (langs={:?}, threads={}, tinylid={}, tinypar={})",
+            model_path.display(),
+            languages,
+            threads,
+            lid.is_some(),
+            para_path.is_file()
+        );
+
+        let info = LoadedInfo {
+            arch: TINYASR_ARCH.to_string(),
+            variant: "int4".to_string(),
+            backend: "cpu".to_string(),
+            device: "CPU".to_string(),
+            device_uuid: None,
+            on_gpu: false,
+            capabilities: Capabilities {
+                native_sample_rate: tinyasr::SAMPLE_RATE as i32,
+                languages: languages.clone(),
+                translate_target_languages: Vec::new(),
+                max_timestamp_kind: TimestampKind::Word,
+                supports_language_detect,
+                supports_translate: false,
+                supports_streaming: true,
+                supports_spec_decode: false,
+                max_audio_ms: 0,
+            },
+            supports_initial_prompt: false,
+            supports_long_form: true,
+            supports_vocabulary: true,
+        };
+
+        Ok((
+            Self {
+                models,
+                lid,
+                languages,
+            },
+            info,
+        ))
+    }
+
+    fn detect_language(&self, audio: &[f32], candidates: &[String]) -> String {
+        let Some(lid) = self.lid.as_ref() else {
+            return default_candidate_language(candidates);
+        };
+        if candidates.len() == 1 {
+            return candidates[0].clone();
+        }
+        let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+        match lid.detect(audio, &refs) {
+            Some((lang, prob)) => {
+                info!("tinylid selected '{}' (p={:.2}) from {:?}", lang, prob, refs);
+                lang
+            }
+            None => default_candidate_language(candidates),
+        }
+    }
+
+    pub fn run(
+        &mut self,
+        pcm: &[f32],
+        options: &RunOptions,
+        candidate_languages: Option<&[String]>,
+    ) -> Result<Transcript, String> {
+        let candidates = select_candidates(&self.languages, candidate_languages);
+        let language = resolve_explicit_or_single_language(&self.languages, options.language.as_deref())
+            .unwrap_or_else(|| self.detect_language(pcm, &candidates));
+
+        let mut tx = tinyasr::Transcription::new(&self.models, &language, tinyasr::DEFAULT_BEAM)?;
+        if !options.vocabulary.is_empty() {
+            let phrases: Vec<&str> = options.vocabulary.iter().map(String::as_str).collect();
+            tx.set_context_phrases(&phrases, tinyasr::DEFAULT_CONTEXT_SCORE);
+        }
+        tx.push(pcm);
+        tx.finish();
+
+        let mut all_words = Vec::new();
+        for piece in tx {
+            all_words.extend(piece);
+        }
+        let text = join_words(&all_words);
+        Ok(Transcript {
+            raw_text: text.clone(),
+            text,
+            language: Some(language),
+            timestamp_kind: TimestampKind::Word,
+            ..Default::default()
+        })
+    }
+
+    pub fn stream(
+        &mut self,
+        options: &RunOptions,
+        candidate_languages: Option<&[String]>,
+    ) -> Result<TinyAsrStream<'_>, String> {
+        let candidates = select_candidates(&self.languages, candidate_languages);
+        let inner = match resolve_explicit_or_single_language(
+            &self.languages,
+            options.language.as_deref(),
+        ) {
+            Some(language) => {
+                let session = create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
+                StreamInner::Active { session, language }
+            }
+            None if self.lid.is_none() => {
+                let language = default_candidate_language(&candidates);
+                let session = create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
+                StreamInner::Active { session, language }
+            }
+            None => StreamInner::PendingLid {
+                buffer: Vec::new(),
+                candidates,
+                vocabulary: options.vocabulary.clone(),
+            },
+        };
+
+        Ok(TinyAsrStream {
+            models: &self.models,
+            lid: self.lid.as_ref(),
+            inner,
+            state: StreamTextState::default(),
+        })
+    }
+}
+
+fn create_tinyasr_session<'a>(
+    models: &'a tinyasr::Models,
+    language: &str,
+    vocabulary: &[String],
+) -> Result<tinyasr::Session<'a>, String> {
+    let mut session = tinyasr::Session::new(models, language, tinyasr::Options::default())?;
+    if !vocabulary.is_empty() {
+        let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
+        session.set_context_phrases(&phrases, tinyasr::DEFAULT_CONTEXT_SCORE);
+    }
+    Ok(session)
+}
+
+enum StreamInner<'a> {
+    Active {
+        session: tinyasr::Session<'a>,
+        language: String,
+    },
+    PendingLid {
+        buffer: Vec<f32>,
+        candidates: Vec<String>,
+        vocabulary: Vec<String>,
+    },
+    Reset,
+}
+
+pub struct TinyAsrStream<'a> {
+    models: &'a tinyasr::Models,
+    lid: Option<&'a tinyasr::lid::Model>,
+    inner: StreamInner<'a>,
+    state: StreamTextState,
+}
+
+impl TinyAsrStream<'_> {
+    fn activate_from_pending(
+        &mut self,
+        decision: PendingDecision,
+    ) -> Result<Vec<tinyasr::Event>, String> {
+        let StreamInner::PendingLid {
+            buffer,
+            candidates,
+            vocabulary,
+        } = std::mem::replace(&mut self.inner, StreamInner::Reset)
+        else {
+            return Ok(Vec::new());
+        };
+        let language = match (decision, self.lid) {
+            (PendingDecision::Detect, Some(lid)) => {
+                let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+                match lid.detect(&buffer, &refs) {
+                    Some((lang, prob)) => {
+                        info!(
+                            "tinylid (stream) selected '{}' (p={:.2}) from {:?}",
+                            lang, prob, refs
+                        );
+                        lang
+                    }
+                    None => default_candidate_language(&candidates),
+                }
+            }
+            _ => default_candidate_language(&candidates),
+        };
+        let mut session = create_tinyasr_session(self.models, &language, &vocabulary)?;
+        let events = if buffer.is_empty() {
+            Vec::new()
+        } else {
+            session.push(&buffer)
+        };
+        self.inner = StreamInner::Active { session, language };
+        Ok(events)
+    }
+
+    pub fn feed(&mut self, pcm: &[f32]) -> Result<StreamUpdate, String> {
+        self.state.record_input(pcm.len());
+        let events = match &mut self.inner {
+            StreamInner::Active { session, .. } => session.push(pcm),
+            StreamInner::PendingLid { buffer, .. } => {
+                buffer.extend_from_slice(pcm);
+                let speech_samples = self
+                    .lid
+                    .and_then(|lid| lid.speech_ranges(buffer))
+                    .map(|ranges| ranges.into_iter().map(|(s, e)| e - s).sum())
+                    .unwrap_or(0);
+                let decision = pending_buffer_decision(buffer.len(), speech_samples, false);
+                if decision == PendingDecision::Wait {
+                    Vec::new()
+                } else {
+                    self.activate_from_pending(decision)?
+                }
+            }
+            StreamInner::Reset => return Err("TinyASR stream was reset".to_string()),
+        };
+        Ok(self.state.apply_events(events, false))
+    }
+
+    pub fn text(&self) -> StreamText {
+        self.state.snapshot()
+    }
+
+    pub fn language(&self) -> Option<String> {
+        match &self.inner {
+            StreamInner::Active { language, .. } => Some(language.clone()),
+            StreamInner::PendingLid { .. } | StreamInner::Reset => None,
+        }
+    }
+
+    pub fn finalize(
+        &mut self,
+        want_language: bool,
+    ) -> Result<(StreamUpdate, StreamText, Option<String>), String> {
+        let mut events = Vec::new();
+        if matches!(self.inner, StreamInner::PendingLid { .. }) {
+            events.extend(self.activate_from_pending(PendingDecision::Detect)?);
+        }
+        let detected = match &mut self.inner {
+            StreamInner::Active { session, language } => {
+                events.extend(session.finish());
+                want_language.then(|| language.clone())
+            }
+            StreamInner::PendingLid { .. } | StreamInner::Reset => None,
+        };
+        let update = self.state.apply_events(events, true);
+        let text = self.state.snapshot();
+        Ok((update, text, detected))
+    }
+
+    pub fn reset(&mut self) {
+        self.inner = StreamInner::Reset;
+        self.state = StreamTextState::default();
     }
 }
 
@@ -521,5 +1010,118 @@ mod tests {
         append_words(&mut committed, &[word("First", false), word("line.", false)]);
         append_words(&mut committed, &[word("Second", false), word("!", true)]);
         assert_eq!(committed, "First line. Second!");
+        assert_eq!(
+            join_words(&[
+                word("Para", false),
+                word("one.", false),
+                word("\n\n", false),
+                word("Para", false),
+                word("two.", false),
+            ]),
+            "Para one.\n\nPara two."
+        );
+    }
+
+    #[test]
+    fn resolve_language_prefers_explicit_then_single_then_auto() {
+        let multi = strs(&["en", "es", "it", "pt"]);
+        assert_eq!(
+            resolve_explicit_or_single_language(&multi, Some("es")),
+            Some("es".to_string())
+        );
+        assert_eq!(
+            resolve_explicit_or_single_language(&multi, Some("IT-it")),
+            Some("it".to_string())
+        );
+        assert_eq!(resolve_explicit_or_single_language(&multi, None), None);
+        assert_eq!(
+            resolve_explicit_or_single_language(&multi, Some("auto")),
+            None
+        );
+
+        let single = strs(&["ko"]);
+        assert_eq!(
+            resolve_explicit_or_single_language(&single, None),
+            Some("ko".to_string())
+        );
+        assert_eq!(
+            default_candidate_language(&strs(&["es", "it", "en"])),
+            "en"
+        );
+        assert_eq!(default_candidate_language(&strs(&["fa", "ku"])), "fa");
+    }
+
+    #[test]
+    fn apply_events_handles_commit_partial_and_replace() {
+        let mut st = StreamTextState::default();
+        let u1 = st.apply_events(
+            vec![tinyasr::Event::Partial {
+                open: vec![word("Hello", false)],
+                tail: vec![word("there", false)],
+            }],
+            false,
+        );
+        assert!(!u1.committed_changed);
+        assert!(u1.tentative_changed);
+        assert!(u1.result_changed);
+        assert_eq!(st.snapshot().display(), "Hello there");
+
+        let u2 = st.apply_events(
+            vec![
+                tinyasr::Event::Commit(vec![word("Hello", false), word("world.", false)]),
+                tinyasr::Event::Partial {
+                    open: vec![word("How", false)],
+                    tail: vec![word("are", false)],
+                },
+            ],
+            false,
+        );
+        assert!(u2.committed_changed);
+        assert!(u2.tentative_changed);
+        assert_eq!(st.snapshot().committed, "Hello world.");
+        // Leading space on tentative so StreamText::display() = committed + tentative stays readable.
+        assert_eq!(st.snapshot().tentative, " How are");
+        assert_eq!(st.snapshot().display(), "Hello world. How are");
+
+        // Final tinypar Replace overwrites committed and clears tentative.
+        let u3 = st.apply_events(
+            vec![tinyasr::Event::Replace(vec![
+                word("Hello", false),
+                word("world.\n\nHow", false),
+                word("are", false),
+                word("you?", false),
+            ])],
+            true,
+        );
+        assert!(u3.is_final);
+        assert!(u3.committed_changed);
+        assert!(u3.tentative_changed);
+        assert_eq!(st.snapshot().tentative, "");
+        assert_eq!(st.snapshot().full, "Hello world.\n\nHow are you?");
+    }
+
+    #[test]
+    fn pending_buffer_decision_thresholds() {
+        assert_eq!(pending_buffer_decision(8_000, 4_000, false), PendingDecision::Wait);
+        assert_eq!(
+            pending_buffer_decision(16_000, LID_MIN_SPEECH_SAMPLES, false),
+            PendingDecision::Detect
+        );
+        assert_eq!(
+            pending_buffer_decision(LID_FALLBACK_AUDIO_SAMPLES, 1, false),
+            PendingDecision::Detect
+        );
+        assert_eq!(
+            pending_buffer_decision(LID_FALLBACK_AUDIO_SAMPLES, 0, false),
+            PendingDecision::Wait
+        );
+        assert_eq!(
+            pending_buffer_decision(LID_MAX_BUFFER_SAMPLES, 0, false),
+            PendingDecision::Fallback
+        );
+        assert_eq!(
+            pending_buffer_decision(1_000, 200, true),
+            PendingDecision::Detect
+        );
     }
 }
