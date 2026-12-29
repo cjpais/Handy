@@ -1,6 +1,6 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::apple_intelligence;
-use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, SoundType};
+use crate::audio_feedback::{play_feedback_sound, prepare_start_sound, SoundType};
 use crate::audio_toolkit::VadPolicy;
 use crate::managers::audio::{recording_notice_code, AudioRecordingManager};
 use crate::managers::history::HistoryManager;
@@ -625,6 +625,7 @@ impl ShortcutAction for TranscribeAction {
                     recording_start_time.elapsed()
                 );
                 let generation = readiness.generation();
+                let start_sound = prepare_start_sound(app, &settings);
                 let app_clone = app.clone();
                 let rm_clone = Arc::clone(&rm);
                 std::thread::spawn(move || {
@@ -653,15 +654,25 @@ impl ShortcutAction for TranscribeAction {
                         return;
                     }
 
-                    debug!("Microphone is receiving samples; recording is ready");
+                    debug!(
+                        "Microphone is receiving samples; recording is ready after {:?}",
+                        start_time.elapsed()
+                    );
                     utils::emit_recording_ready(&app_clone);
 
-                    // The start chime is a readiness cue, so it must follow the
-                    // first real input callback rather than Stream::play() or a
-                    // fixed delay. The helper returns immediately when feedback
-                    // is disabled; mute still follows the same readiness point.
-                    if rm_clone.is_recording_readiness_current(generation) {
-                        play_feedback_sound_blocking(&app_clone, SoundType::Start);
+                    // A slow output may finish opening after stop or cancel.
+                    // Recheck this recording before queuing any sound.
+                    if let Some(worker) = start_sound {
+                        match worker.join() {
+                            Ok(Some(sound))
+                                if rm_clone.is_recording_readiness_current(generation) =>
+                            {
+                                debug!("Playing recording cue after {:?}", start_time.elapsed());
+                                sound.play_blocking();
+                            }
+                            Ok(_) => {}
+                            Err(_) => error!("Start sound preparation panicked"),
+                        }
                     }
                     if rm_clone.is_recording_readiness_current(generation) {
                         rm_clone.apply_mute();

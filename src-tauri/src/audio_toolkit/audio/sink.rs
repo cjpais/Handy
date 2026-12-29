@@ -46,7 +46,7 @@ impl CaptureVad {
         }
     }
 
-    /// Samples per detector frame; the recorder delivers chunks of this size.
+    /// Samples per detector frame. A frame can span multiple recorder chunks.
     pub fn frame_samples(&self) -> usize {
         self.detector.frame_samples()
     }
@@ -80,7 +80,7 @@ pub struct CapturedAudio {
 
 /// One recording's consumer of 16 kHz mono audio from handy-recorder. Runs on
 /// the recorder's delivery thread, never the real-time audio thread, so it
-/// can run VAD inline. Chunks are exactly one VAD frame long.
+/// can run VAD inline once a full detector frame has arrived.
 pub struct CaptureSink {
     vad: CaptureVad,
     policy: VadPolicy,
@@ -90,6 +90,7 @@ pub struct CaptureSink {
     /// Signalled on the first chunk: the device is delivering audio. Silence
     /// counts; readiness is not speech.
     ready: Option<mpsc::Sender<()>>,
+    pending_frame: Vec<f32>,
     samples: Vec<f32>,
     heard_sound: bool,
 }
@@ -126,6 +127,7 @@ impl CaptureSink {
             on_levels,
             on_audio,
             ready: Some(ready),
+            pending_frame: Vec::new(),
             samples: Vec::new(),
             heard_sound: false,
         }
@@ -138,7 +140,13 @@ impl CaptureSink {
 
     /// Hands back the recording and the detector. Logs what VAD still held
     /// back when the recording stopped.
-    pub fn finish(self) -> CapturedAudio {
+    pub fn finish(mut self) -> CapturedAudio {
+        // A stop can land between chunks, even at an exact chunk boundary.
+        if !self.pending_frame.is_empty() {
+            self.pending_frame.resize(self.vad.frame_samples(), 0.0);
+            self.process_vad_frame();
+        }
+
         // Diagnostic for audio still withheld when capture stopped; it is not
         // conclusive in either direction.
         if self.policy != VadPolicy::Disabled {
@@ -163,6 +171,19 @@ impl CaptureSink {
         }
     }
 
+    fn process_vad_frame(&mut self) {
+        let frame = &self.pending_frame;
+        if let VadFrame::Speech(speech) = self
+            .vad
+            .detector
+            .push_frame(frame)
+            .unwrap_or(VadFrame::Speech(frame))
+        {
+            Self::emit(&mut self.samples, &self.on_audio, speech);
+        }
+        self.pending_frame.clear();
+    }
+
     fn emit(samples: &mut Vec<f32>, on_audio: &AudioFrameCallback, frame: &[f32]) {
         samples.extend_from_slice(frame);
         on_audio(frame);
@@ -171,6 +192,9 @@ impl CaptureSink {
 
 impl Sink for CaptureSink {
     fn process_chunk(&mut self, chunk: AudioChunk<'_>) {
+        if chunk.valid_frames == 0 {
+            return;
+        }
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
         }
@@ -189,16 +213,9 @@ impl Sink for CaptureSink {
             return;
         }
 
-        // The detector needs whole frames, so the final chunk goes in with its
-        // zero padding; at most one frame of silence reaches the recording.
-        match self
-            .vad
-            .detector
-            .push_frame(chunk.samples)
-            .unwrap_or(VadFrame::Speech(chunk.samples))
-        {
-            VadFrame::Speech(frame) => Self::emit(&mut self.samples, &self.on_audio, frame),
-            VadFrame::Noise => {}
+        self.pending_frame.extend_from_slice(real);
+        if self.pending_frame.len() == self.vad.frame_samples() {
+            self.process_vad_frame();
         }
     }
 }
