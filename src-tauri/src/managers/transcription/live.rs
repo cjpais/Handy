@@ -191,6 +191,7 @@ impl<'a> StreamSession<'a> {
         let stream = match tm.engine.start_stream(
             setup.run_options.clone(),
             StreamOptions::default(),
+            None,
             on_progress,
         ) {
             Ok(stream) => stream,

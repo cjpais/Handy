@@ -37,10 +37,18 @@ pub enum Request {
     /// Followed by the PCM to transcribe.
     Run {
         options: RunOptions,
+        /// Optional language codes restricting `tinylid` in Auto mode on
+        /// multilingual TinyASR packs. Ignored by `transcribe-cpp`.
+        #[serde(default)]
+        candidate_languages: Option<Vec<String>>,
     },
     StreamBegin {
         run: RunOptions,
         stream: StreamOptions,
+        /// Optional language codes restricting `tinylid` in Auto mode on
+        /// multilingual TinyASR packs. Ignored by `transcribe-cpp`.
+        #[serde(default)]
+        candidate_languages: Option<Vec<String>>,
     },
     /// Followed by the PCM frame to feed.
     Feed,
@@ -267,13 +275,36 @@ mod tests {
             &mut buf,
             &Request::Run {
                 options: RunOptions::default(),
+                candidate_languages: Some(vec!["en".into(), "es".into()]),
             },
             Some(&pcm),
         )
         .unwrap();
         let (req, got): (Request, Vec<f32>) = read_message(&mut buf.as_slice()).unwrap().unwrap();
-        assert!(matches!(req, Request::Run { .. }));
+        match req {
+            Request::Run {
+                candidate_languages,
+                ..
+            } => assert_eq!(
+                candidate_languages,
+                Some(vec!["en".to_string(), "es".to_string()])
+            ),
+            other => panic!("expected Run, got {other:?}"),
+        }
         assert_eq!(got, pcm);
+    }
+
+    #[test]
+    fn missing_candidate_languages_defaults_to_none() {
+        let json = r#"{"Run":{"options":{}}}"#;
+        let req: Request = serde_json::from_str(json).unwrap();
+        match req {
+            Request::Run {
+                candidate_languages,
+                ..
+            } => assert_eq!(candidate_languages, None),
+            other => panic!("expected Run, got {other:?}"),
+        }
     }
 
     #[test]
@@ -289,6 +320,7 @@ mod tests {
             &mut buf,
             &Request::Run {
                 options: RunOptions::default(),
+                candidate_languages: None,
             },
             Some(&[0.5f32; 8]),
         )

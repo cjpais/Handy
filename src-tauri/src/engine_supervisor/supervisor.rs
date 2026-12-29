@@ -122,7 +122,7 @@ impl LoadSpec {
     }
 
     fn cpu_only(&self) -> bool {
-        self.backend == Backend::Cpu
+        self.backend == Backend::Cpu || crate::tinyasr_backend::is_tinyasr_path(&self.path)
     }
 
     fn cpu(&self) -> Self {
@@ -184,6 +184,7 @@ enum Command {
     Transcribe {
         pcm: Vec<f32>,
         run: RunOptions,
+        candidate_languages: Option<Vec<String>>,
         epoch: u64,
         reply: Reply<Result<Transcript, EngineError>>,
     },
@@ -191,6 +192,7 @@ enum Command {
         active: ActiveStream,
         run: RunOptions,
         stream: StreamOptions,
+        candidate_languages: Option<Vec<String>>,
         reply: Reply<Result<(), EngineError>>,
     },
     Feed {
@@ -406,7 +408,7 @@ impl EngineSupervisor {
     /// Transcribe 16 kHz mono PCM with the loaded model. A worker crash or
     /// hang is retried once in a fresh worker (on CPU if it was on the GPU).
     pub fn transcribe(&self, pcm: Vec<f32>, run: RunOptions) -> Result<Transcript, EngineError> {
-        self.transcribe_since(self.cancel_mark(), pcm, run)
+        self.transcribe_since(self.cancel_mark(), pcm, run, None)
     }
 
     /// A point to cancel from: every run given it is cancelled by any
@@ -422,11 +424,13 @@ impl EngineSupervisor {
         mark: CancelMark,
         pcm: Vec<f32>,
         run: RunOptions,
+        candidate_languages: Option<Vec<String>>,
     ) -> Result<Transcript, EngineError> {
         let epoch = mark.0;
         self.ask(|reply| Command::Transcribe {
             pcm,
             run,
+            candidate_languages,
             epoch,
             reply,
         })
@@ -440,6 +444,7 @@ impl EngineSupervisor {
         &self,
         run: RunOptions,
         stream: StreamOptions,
+        candidate_languages: Option<Vec<String>>,
         on_progress: impl FnMut(StreamProgress) + Send + 'static,
     ) -> Result<StreamHandle, EngineError> {
         let id = self.shared.next_id();
@@ -457,6 +462,7 @@ impl EngineSupervisor {
             },
             run,
             stream,
+            candidate_languages,
             reply,
         })
         .unwrap_or_else(|| Err(engine_stopped()))?;
@@ -667,18 +673,30 @@ impl Owner {
                 Command::Transcribe {
                     pcm,
                     run,
+                    candidate_languages,
                     epoch,
                     reply,
                 } => {
-                    let _ = reply.send(self.transcribe(&pcm, &run, epoch));
+                    let _ = reply.send(self.transcribe(
+                        &pcm,
+                        &run,
+                        candidate_languages.as_deref(),
+                        epoch,
+                    ));
                 }
                 Command::StreamBegin {
                     active,
                     run,
                     stream,
+                    candidate_languages,
                     reply,
                 } => {
-                    let _ = reply.send(self.stream_begin(active, &run, &stream));
+                    let _ = reply.send(self.stream_begin(
+                        active,
+                        &run,
+                        &stream,
+                        candidate_languages.as_deref(),
+                    ));
                 }
                 Command::Feed { id, pcm } => self.feed(id, &pcm),
                 Command::Finalize {
@@ -914,12 +932,14 @@ impl Owner {
         &mut self,
         pcm: &[f32],
         run: &RunOptions,
+        candidate_languages: Option<&[String]>,
         epoch: u64,
     ) -> Result<Transcript, EngineError> {
         // A stream left open would make the worker refuse the run.
         self.end_stream();
         let request = Request::Run {
             options: run.clone(),
+            candidate_languages: candidate_languages.map(|list| list.to_vec()),
         };
         let mut retried = false;
         loop {
@@ -963,6 +983,7 @@ impl Owner {
         active: ActiveStream,
         run: &RunOptions,
         stream: &StreamOptions,
+        candidate_languages: Option<&[String]>,
     ) -> Result<(), EngineError> {
         self.end_stream();
         if self.shared.cancelled_since(active.epoch) {
@@ -973,6 +994,7 @@ impl Owner {
         let request = Request::StreamBegin {
             run: run.clone(),
             stream: stream.clone(),
+            candidate_languages: candidate_languages.map(|list| list.to_vec()),
         };
         match worker.call(&request, None, CALL_FLOOR) {
             Ok(Response::Ok) => {
@@ -1600,12 +1622,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tinyasr_load_spec_forces_cpu_only() {
+        let tzf = LoadSpec {
+            path: PathBuf::from("en-fa.tzf"),
+            backend: Backend::Auto,
+            device: DeviceSelector::Auto,
+        };
+        let gz = LoadSpec {
+            path: PathBuf::from("ko.tzf.gz"),
+            backend: Backend::Auto,
+            device: DeviceSelector::Auto,
+        };
+        let gguf = LoadSpec {
+            path: PathBuf::from("whisper.gguf"),
+            backend: Backend::Auto,
+            device: DeviceSelector::Auto,
+        };
+        assert!(tzf.cpu_only());
+        assert!(gz.cpu_only());
+        assert!(!gguf.cpu_only());
+    }
+
     fn stream_all(
         engine: &EngineSupervisor,
         pcm: &[f32],
     ) -> Result<Option<Finalized>, EngineError> {
-        let stream =
-            engine.start_stream(RunOptions::default(), StreamOptions::default(), |_| {})?;
+        let stream = engine.start_stream(
+            RunOptions::default(),
+            StreamOptions::default(),
+            None,
+            |_| {},
+        )?;
         feed_paced(&stream, pcm);
         stream.finalize(false)
     }
@@ -1662,11 +1710,11 @@ mod tests {
         engine.load(spec()).unwrap();
         let mark = engine.cancel_mark();
         engine
-            .transcribe_since(mark, test_pcm(), RunOptions::default())
+            .transcribe_since(mark, test_pcm(), RunOptions::default(), None)
             .unwrap();
         engine.cancel();
         assert!(matches!(
-            engine.transcribe_since(mark, test_pcm(), RunOptions::default()),
+            engine.transcribe_since(mark, test_pcm(), RunOptions::default(), None),
             Err(EngineError::Cancelled)
         ));
         engine
@@ -1729,7 +1777,12 @@ mod tests {
         let engine = EngineSupervisor::new(true);
         engine.load(spec()).unwrap();
         let stream = engine
-            .start_stream(RunOptions::default(), StreamOptions::default(), |_| {})
+            .start_stream(
+                RunOptions::default(),
+                StreamOptions::default(),
+                None,
+                |_| {},
+            )
             .unwrap();
         feed_paced(&stream, &pcm);
         let finalize = thread::spawn(move || stream.finalize(false));
@@ -1756,7 +1809,12 @@ mod tests {
         let engine = EngineSupervisor::new(true);
         engine.load(spec()).unwrap();
         let stream = engine
-            .start_stream(RunOptions::default(), StreamOptions::default(), |_| {})
+            .start_stream(
+                RunOptions::default(),
+                StreamOptions::default(),
+                None,
+                |_| {},
+            )
             .unwrap();
         feed_paced(&stream, &pcm);
         wait_in_flight(&engine, "stream feed");
@@ -2076,6 +2134,7 @@ mod tests {
         worker.call(&load, None, LOAD_TIMEOUT).unwrap();
         let run = Request::Run {
             options: RunOptions::default(),
+            candidate_languages: None,
         };
         assert!(worker
             .control

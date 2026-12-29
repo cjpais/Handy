@@ -9,6 +9,7 @@ use super::protocol::{
     read_message, write_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV};
+use crate::tinyasr_backend::{is_tinyasr_path, TinyAsrSession, TinyAsrStream};
 use log::{debug, error, warn, LevelFilter, Log, Metadata, Record};
 use std::fs::File;
 use std::io::{self, BufReader, Write};
@@ -18,6 +19,16 @@ use std::thread;
 use transcribe_cpp::{
     Backend, BackendMask, DeviceType, ErrorKind, Feature, Model, ModelOptions, Session, Stream,
 };
+
+enum ActiveSession {
+    TranscribeCpp(Session),
+    TinyAsr(TinyAsrSession),
+}
+
+enum ActiveStream<'a> {
+    TranscribeCpp(Stream<'a>),
+    TinyAsr(TinyAsrStream<'a>),
+}
 
 /// Prefix on worker log lines so the parent can tell them apart from raw
 /// native output (e.g. a `GGML_ASSERT` message right before an abort).
@@ -79,7 +90,7 @@ pub fn run() -> i32 {
     );
 
     let mut output = protocol_out;
-    let mut session: Option<(Session, LoadedInfo)> = None;
+    let mut session: Option<(ActiveSession, LoadedInfo)> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let finished_run = matches!(request, Request::Run { .. });
@@ -103,7 +114,13 @@ pub fn run() -> i32 {
             } => {
                 // Free any previous model first to avoid holding two at once.
                 session = None;
-                match load(&path, backend, device) {
+                let loaded = if is_tinyasr_path(&path) {
+                    TinyAsrSession::load(&path).map(|(s, info)| (ActiveSession::TinyAsr(s), info))
+                } else {
+                    load(&path, backend, device)
+                        .map(|(s, info)| (ActiveSession::TranscribeCpp(s), info))
+                };
+                match loaded {
                     Ok(loaded) => {
                         let info = loaded.1.clone();
                         session = Some(loaded);
@@ -112,8 +129,11 @@ pub fn run() -> i32 {
                     Err(e) => Response::Error(e),
                 }
             }
-            Request::Run { options } => match session.as_mut() {
-                Some((session, info)) => {
+            Request::Run {
+                options,
+                candidate_languages,
+            } => match session.as_mut() {
+                Some((ActiveSession::TranscribeCpp(session), info)) => {
                     if inject_fault("run", info.on_gpu) {
                         injected_backend_error()
                     } else {
@@ -123,24 +143,46 @@ pub fn run() -> i32 {
                         }
                     }
                 }
+                Some((ActiveSession::TinyAsr(session), _)) => {
+                    match session.run(&pcm, &options, candidate_languages.as_deref()) {
+                        Ok(transcript) => Response::Transcript(transcript),
+                        Err(e) => Response::Error(e),
+                    }
+                }
                 None => not_loaded(),
             },
-            Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some((session, info)) => match session.stream(&run, &stream) {
-                    Ok(stream) => {
-                        if write_message(&mut output, &Response::Ok, None).is_err() {
-                            return 1;
+            Request::StreamBegin {
+                run,
+                stream,
+                candidate_languages,
+            } => match session.as_mut() {
+                Some((active, info)) => {
+                    let started = match active {
+                        ActiveSession::TranscribeCpp(session) => session
+                            .stream(&run, &stream)
+                            .map(ActiveStream::TranscribeCpp)
+                            .map_err(run_error),
+                        ActiveSession::TinyAsr(session) => session
+                            .stream(&run, candidate_languages.as_deref())
+                            .map(ActiveStream::TinyAsr)
+                            .map_err(Response::Error),
+                    };
+                    match started {
+                        Ok(stream) => {
+                            if write_message(&mut output, &Response::Ok, None).is_err() {
+                                return 1;
+                            }
+                            let on_gpu = info.on_gpu;
+                            if let Err(e) = serve_stream(stream, &requests, &mut output, on_gpu) {
+                                error!("Protocol write failed during stream: {}", e);
+                                return 1;
+                            }
+                            crate::memory::trim_freed_memory();
+                            continue;
                         }
-                        let on_gpu = info.on_gpu;
-                        if let Err(e) = serve_stream(stream, &requests, &mut output, on_gpu) {
-                            error!("Protocol write failed during stream: {}", e);
-                            return 1;
-                        }
-                        crate::memory::trim_freed_memory();
-                        continue;
+                        Err(err_response) => err_response,
                     }
-                    Err(e) => run_error(e),
-                },
+                }
                 None => not_loaded(),
             },
             Request::Feed | Request::Finalize { .. } | Request::StreamReset => {
@@ -193,7 +235,7 @@ fn exit_now(code: i32) -> ! {
 
 /// Serve requests against an active stream until it is finalized or reset.
 fn serve_stream(
-    mut stream: Stream<'_>,
+    mut stream: ActiveStream<'_>,
     requests: &mpsc::Receiver<Incoming>,
     output: &mut impl Write,
     on_gpu: bool,
@@ -205,13 +247,23 @@ fn serve_stream(
                     write_message(output, &injected_backend_error(), None)?;
                     continue;
                 }
-                match stream.feed(&pcm) {
-                    Ok(update) => {
-                        let text = (update.committed_changed || update.tentative_changed)
-                            .then(|| stream.text());
-                        (Response::Fed { update, text }, false)
-                    }
-                    Err(e) => (run_error(e), false),
+                match &mut stream {
+                    ActiveStream::TranscribeCpp(stream) => match stream.feed(&pcm) {
+                        Ok(update) => {
+                            let text = (update.committed_changed || update.tentative_changed)
+                                .then(|| stream.text());
+                            (Response::Fed { update, text }, false)
+                        }
+                        Err(e) => (run_error(e), false),
+                    },
+                    ActiveStream::TinyAsr(stream) => match stream.feed(&pcm) {
+                        Ok(update) => {
+                            let text = (update.committed_changed || update.tentative_changed)
+                                .then(|| stream.text());
+                            (Response::Fed { update, text }, false)
+                        }
+                        Err(e) => (Response::Error(e), false),
+                    },
                 }
             }
             Request::Finalize { want_language } => {
@@ -219,29 +271,45 @@ fn serve_stream(
                     write_message(output, &injected_backend_error(), None)?;
                     break;
                 }
-                match stream.finalize() {
-                    Ok(update) => {
-                        let language = if want_language {
-                            stream.snapshot().language
-                        } else {
-                            None
-                        };
-                        let text = stream.text();
-                        (
+                match &mut stream {
+                    ActiveStream::TranscribeCpp(stream) => match stream.finalize() {
+                        Ok(update) => {
+                            let language = if want_language {
+                                stream.snapshot().language
+                            } else {
+                                None
+                            };
+                            let text = stream.text();
+                            (
+                                Response::Finalized {
+                                    update,
+                                    text,
+                                    language,
+                                },
+                                true,
+                            )
+                        }
+                        // Finalize ends the stream even when it fails.
+                        Err(e) => (run_error(e), true),
+                    },
+                    ActiveStream::TinyAsr(stream) => match stream.finalize(want_language) {
+                        Ok((update, text, language)) => (
                             Response::Finalized {
                                 update,
                                 text,
                                 language,
                             },
                             true,
-                        )
-                    }
-                    // Finalize ends the stream even when it fails.
-                    Err(e) => (run_error(e), true),
+                        ),
+                        Err(e) => (Response::Error(e), true),
+                    },
                 }
             }
             Request::StreamReset => {
-                stream.reset();
+                match &mut stream {
+                    ActiveStream::TranscribeCpp(stream) => stream.reset(),
+                    ActiveStream::TinyAsr(stream) => stream.reset(),
+                }
                 (Response::Ok, true)
             }
             _ => (

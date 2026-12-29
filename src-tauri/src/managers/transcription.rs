@@ -1217,7 +1217,7 @@ impl TranscriptionManager {
     ) -> Result<Transcript, EngineError> {
         self.touch_activity();
         self.engine
-            .transcribe_since(mark, pcm, run_options.clone())
+            .transcribe_since(mark, pcm, run_options.clone(), None)
             .inspect_err(|e| {
                 if !matches!(e, EngineError::Cancelled) {
                     self.forget_model_if_engine_dropped(active_model, &e.to_string());
