@@ -59,7 +59,7 @@ impl TranscriptionManager {
             setup,
         } = self.batch_context(&audio)?;
 
-        let run_with_retry = |chunk: Vec<f32>| -> Result<Option<Transcript>> {
+        let run_with_retry = |chunk: std::sync::Arc<[f32]>| -> Result<Option<Transcript>> {
             let mut attempts = 0;
             loop {
                 if !control.proceed() {
@@ -71,7 +71,7 @@ impl TranscriptionManager {
                 let mark = self.engine.cancel_mark();
                 match self.run_batch(
                     mark,
-                    chunk.clone(),
+                    std::sync::Arc::clone(&chunk),
                     &setup.run_options,
                     setup.candidate_languages.as_deref(),
                     &active_model,
@@ -89,7 +89,7 @@ impl TranscriptionManager {
             // TinyASR runs whole-file so `tinypar` keeps full-context paragraph
             // breaks and `tinylid` chooses one language for the entire clip.
             control.progress(0, total);
-            let Some(transcript) = run_with_retry(audio)? else {
+            let Some(transcript) = run_with_retry(std::sync::Arc::from(audio))? else {
                 return Ok(None);
             };
             control.progress(total, total);
@@ -114,7 +114,7 @@ impl TranscriptionManager {
                 };
                 for chunk in chunks {
                     let len = chunk.len();
-                    let Some(transcript) = run_with_retry(chunk)? else {
+                    let Some(transcript) = run_with_retry(std::sync::Arc::from(chunk))? else {
                         return Ok(None);
                     };
                     transcripts.push(transcript);

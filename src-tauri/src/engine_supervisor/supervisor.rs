@@ -182,7 +182,7 @@ enum Command {
     Load(LoadSpec, Reply<Result<LoadedInfo, EngineError>>),
     Unload(Reply<()>),
     Transcribe {
-        pcm: Vec<f32>,
+        pcm: Arc<[f32]>,
         run: RunOptions,
         candidate_languages: Option<Vec<String>>,
         epoch: u64,
@@ -408,7 +408,7 @@ impl EngineSupervisor {
     /// Transcribe 16 kHz mono PCM with the loaded model. A worker crash or
     /// hang is retried once in a fresh worker (on CPU if it was on the GPU).
     pub fn transcribe(&self, pcm: Vec<f32>, run: RunOptions) -> Result<Transcript, EngineError> {
-        self.transcribe_since(self.cancel_mark(), pcm, run, None)
+        self.transcribe_since(self.cancel_mark(), Arc::from(pcm), run, None)
     }
 
     /// A point to cancel from: every run given it is cancelled by any
@@ -422,7 +422,7 @@ impl EngineSupervisor {
     pub fn transcribe_since(
         &self,
         mark: CancelMark,
-        pcm: Vec<f32>,
+        pcm: Arc<[f32]>,
         run: RunOptions,
         candidate_languages: Option<Vec<String>>,
     ) -> Result<Transcript, EngineError> {
@@ -1710,11 +1710,11 @@ mod tests {
         engine.load(spec()).unwrap();
         let mark = engine.cancel_mark();
         engine
-            .transcribe_since(mark, test_pcm(), RunOptions::default(), None)
+            .transcribe_since(mark, Arc::from(test_pcm()), RunOptions::default(), None)
             .unwrap();
         engine.cancel();
         assert!(matches!(
-            engine.transcribe_since(mark, test_pcm(), RunOptions::default(), None),
+            engine.transcribe_since(mark, Arc::from(test_pcm()), RunOptions::default(), None),
             Err(EngineError::Cancelled)
         ));
         engine

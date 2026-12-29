@@ -1,4 +1,3 @@
-use crate::utils;
 use log::{debug, warn};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1433,36 +1432,6 @@ fn linux_self_update_possible(kind: Option<BundleKind>, has_tool: impl Fn(&str) 
         Some(BundleKind::Rpm) => has_tool("rpm"),
         Some(BundleKind::Other) | None => false,
     }
-}
-
-#[cfg(target_os = "linux")]
-fn self_update_possible() -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    use tauri::utils::config::BundleType;
-    use tauri::utils::platform::bundle_type;
-
-    let kind = bundle_type().map(|b| match b {
-        BundleType::AppImage => BundleKind::AppImage,
-        BundleType::Deb => BundleKind::Deb,
-        BundleType::Rpm => BundleKind::Rpm,
-        _ => BundleKind::Other,
-    });
-    let has_tool = |name: &str| {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        std::env::split_paths(&path)
-            .chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(std::path::PathBuf::from))
-            .any(|dir| {
-                std::fs::metadata(dir.join(name))
-                    .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                    .unwrap_or(false)
-            })
-    };
-    linux_self_update_possible(kind, has_tool)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn self_update_possible() -> bool {
-    true
 }
 
 /// Update checks are permanently disabled for this custom local TinyASR build

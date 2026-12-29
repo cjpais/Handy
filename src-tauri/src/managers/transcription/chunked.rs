@@ -154,7 +154,7 @@ impl<'a> ChunkedDecode<'a> {
             let started = Instant::now();
             match self.tm.run_batch(
                 self.mark,
-                chunk,
+                std::sync::Arc::from(chunk),
                 &run_options,
                 candidate_languages.as_deref(),
                 &self.model_id,

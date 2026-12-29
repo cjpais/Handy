@@ -134,7 +134,7 @@ fn parse_tzf_header(r: &mut impl Read) -> Result<TinyAsrMeta, String> {
     }
     let n_langs = n_langs as usize;
 
-    let languages = if text.is_empty() {
+    let languages = if !has_text_map {
         if cfg.contains_key("lang.0") {
             (0..n_langs)
                 .map(|k| {
@@ -368,6 +368,31 @@ pub fn default_candidate_language(candidates: &[String]) -> String {
         .unwrap_or_else(|| "en".to_string())
 }
 
+const LID_VAD_STRIDE_SAMPLES: usize = 2_560; // 160 ms
+
+fn resolve_initial_stream_language(
+    model_langs: &[String],
+    requested: Option<&str>,
+    candidates: &[String],
+    has_lid: bool,
+) -> Option<String> {
+    if let Some(language) = resolve_explicit_or_single_language(model_langs, requested) {
+        return Some(language);
+    }
+    if candidates.len() == 1 {
+        return Some(candidates[0].clone());
+    }
+    if !has_lid {
+        return Some(default_candidate_language(candidates));
+    }
+    None
+}
+
+fn should_run_lid_vad(buffered_len: usize, last_vad_len: usize) -> bool {
+    buffered_len.saturating_sub(last_vad_len) >= LID_VAD_STRIDE_SAMPLES
+        || buffered_len >= LID_FALLBACK_AUDIO_SAMPLES
+}
+
 pub fn resolve_explicit_or_single_language(
     model_langs: &[String],
     requested: Option<&str>,
@@ -526,18 +551,22 @@ impl TinyAsrSession {
         let lid_path = support_dir.join(LID_FILENAME);
         let lid = if lid_path.is_file() {
             match tinyasr::lid::Model::from_file(&lid_path) {
-                Ok(mut detector) => {
-                    match fs::read(&vad_path) {
-                        Ok(vad_bytes) => {
-                            if let Err(e) = detector.set_vad(&vad_bytes) {
-                                warn!("Failed to bind Silero VAD to tinylid: {e}");
-                            }
+                Ok(mut detector) => match fs::read(&vad_path) {
+                    Ok(vad_bytes) => match detector.set_vad(&vad_bytes) {
+                        Ok(()) => {
+                            detector.set_threads(threads);
+                            Some(detector)
                         }
-                        Err(e) => warn!("Failed to read Silero VAD for tinylid: {e}"),
+                        Err(e) => {
+                            warn!("Failed to bind Silero VAD to tinylid; disabling tinylid: {e}");
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        warn!("Failed to read Silero VAD for tinylid; disabling tinylid: {e}");
+                        None
                     }
-                    detector.set_threads(threads);
-                    Some(detector)
-                }
+                },
                 Err(e) => {
                     warn!("Failed to load tinylid {}: {e}", lid_path.display());
                     None
@@ -650,26 +679,24 @@ impl TinyAsrSession {
         candidate_languages: Option<&[String]>,
     ) -> Result<TinyAsrStream<'_>, String> {
         let candidates = select_candidates(&self.languages, candidate_languages);
-        let inner =
-            match resolve_explicit_or_single_language(&self.languages, options.language.as_deref())
-            {
-                Some(language) => {
-                    let session =
-                        create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
-                    StreamInner::Active { session, language }
-                }
-                None if self.lid.is_none() => {
-                    let language = default_candidate_language(&candidates);
-                    let session =
-                        create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
-                    StreamInner::Active { session, language }
-                }
-                None => StreamInner::PendingLid {
-                    buffer: Vec::new(),
-                    candidates,
-                    vocabulary: options.vocabulary.clone(),
-                },
-            };
+        let inner = match resolve_initial_stream_language(
+            &self.languages,
+            options.language.as_deref(),
+            &candidates,
+            self.lid.is_some(),
+        ) {
+            Some(language) => {
+                let session = create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
+                StreamInner::Active { session, language }
+            }
+            None => StreamInner::PendingLid {
+                buffer: Vec::new(),
+                last_vad_len: 0,
+                last_speech_samples: 0,
+                candidates,
+                vocabulary: options.vocabulary.clone(),
+            },
+        };
 
         Ok(TinyAsrStream {
             models: &self.models,
@@ -700,6 +727,8 @@ enum StreamInner<'a> {
     },
     PendingLid {
         buffer: Vec<f32>,
+        last_vad_len: usize,
+        last_speech_samples: usize,
         candidates: Vec<String>,
         vocabulary: Vec<String>,
     },
@@ -722,6 +751,7 @@ impl TinyAsrStream<'_> {
             buffer,
             candidates,
             vocabulary,
+            ..
         } = std::mem::replace(&mut self.inner, StreamInner::Reset)
         else {
             return Ok(Vec::new());
@@ -756,14 +786,22 @@ impl TinyAsrStream<'_> {
         self.state.record_input(pcm.len());
         let events = match &mut self.inner {
             StreamInner::Active { session, .. } => session.push(pcm),
-            StreamInner::PendingLid { buffer, .. } => {
+            StreamInner::PendingLid {
+                buffer,
+                last_vad_len,
+                last_speech_samples,
+                ..
+            } => {
                 buffer.extend_from_slice(pcm);
-                let speech_samples = self
-                    .lid
-                    .and_then(|lid| lid.speech_ranges(buffer))
-                    .map(|ranges| ranges.into_iter().map(|(s, e)| e - s).sum())
-                    .unwrap_or(0);
-                let decision = pending_buffer_decision(buffer.len(), speech_samples, false);
+                if should_run_lid_vad(buffer.len(), *last_vad_len) {
+                    *last_vad_len = buffer.len();
+                    *last_speech_samples = self
+                        .lid
+                        .and_then(|lid| lid.speech_ranges(buffer))
+                        .map(|ranges| ranges.into_iter().map(|(s, e)| e - s).sum())
+                        .unwrap_or(0);
+                }
+                let decision = pending_buffer_decision(buffer.len(), *last_speech_samples, false);
                 if decision == PendingDecision::Wait {
                     Vec::new()
                 } else {
@@ -1142,5 +1180,51 @@ mod tests {
             pending_buffer_decision(1_000, 200, true),
             PendingDecision::Detect
         );
+    }
+
+    #[test]
+    fn probe_tzf7_with_empty_text_map_is_rejected() {
+        let dir = TempDir::new().unwrap();
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"TZF7");
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        push_str(&mut buf, "n_langs");
+        buf.extend_from_slice(&4i32.to_le_bytes());
+        // Empty text map on TZF7 must NOT fall back to legacy 4-lang table.
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        let p = dir.path().join("corrupt-tzf7.tzf");
+        fs::write(&p, buf).unwrap();
+        assert!(probe_tinyasr_metadata(&p).is_err());
+    }
+
+    #[test]
+    fn initial_stream_language_short_circuits_single_candidate() {
+        let pack = strs(&["en", "es", "it", "pt"]);
+        assert_eq!(
+            resolve_initial_stream_language(&pack, None, &strs(&["es"]), true),
+            Some("es".to_string())
+        );
+        assert_eq!(
+            resolve_initial_stream_language(&pack, None, &strs(&["en", "es"]), true),
+            None
+        );
+        assert_eq!(
+            resolve_initial_stream_language(&pack, None, &strs(&["es", "it"]), false),
+            Some("es".to_string())
+        );
+    }
+
+    #[test]
+    fn should_run_lid_vad_throttles_rescans() {
+        assert!(!should_run_lid_vad(640, 0));
+        assert!(should_run_lid_vad(LID_VAD_STRIDE_SAMPLES, 0));
+        assert!(!should_run_lid_vad(
+            LID_VAD_STRIDE_SAMPLES + 640,
+            LID_VAD_STRIDE_SAMPLES
+        ));
+        assert!(should_run_lid_vad(
+            LID_FALLBACK_AUDIO_SAMPLES,
+            LID_FALLBACK_AUDIO_SAMPLES - 100
+        ));
     }
 }

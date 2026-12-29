@@ -1195,7 +1195,7 @@ impl TranscriptionManager {
                     let transcript = self
                         .run_batch(
                             mark,
-                            audio,
+                            Arc::from(audio),
                             &setup.run_options,
                             setup.candidate_languages.as_deref(),
                             &active_model,
@@ -1218,7 +1218,7 @@ impl TranscriptionManager {
     fn run_batch(
         &self,
         mark: CancelMark,
-        pcm: Vec<f32>,
+        pcm: Arc<[f32]>,
         run_options: &RunOptions,
         candidate_languages: Option<&[String]>,
         active_model: &str,
