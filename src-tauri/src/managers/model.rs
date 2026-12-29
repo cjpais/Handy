@@ -1554,7 +1554,9 @@ impl ModelManager {
             // carry their language list in the header and never touch GGUF probing.
             if let Some(stem) = crate::tinyasr_backend::tinyasr_stem(&filename) {
                 let model_id = stem.to_string();
-                if predefined_filenames.contains(&filename) || available_models.contains_key(&model_id) {
+                if predefined_filenames.contains(&filename)
+                    || available_models.contains_key(&model_id)
+                {
                     continue;
                 }
                 let meta = match crate::tinyasr_backend::probe_tinyasr_metadata(&path) {
@@ -1572,7 +1574,9 @@ impl ModelManager {
                         let mut chars = word.chars();
                         match chars.next() {
                             None => String::new(),
-                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            Some(first) => {
+                                first.to_uppercase().collect::<String>() + chars.as_str()
+                            }
                         }
                     })
                     .collect::<Vec<_>>()
@@ -3497,9 +3501,7 @@ mod tests {
         let mut models = HashMap::new();
         ModelManager::discover_custom_transcribe_models(models_dir, &mut models).unwrap();
 
-        let en_fa = models
-            .get("en-fa")
-            .expect("en-fa.tzf should be discovered");
+        let en_fa = models.get("en-fa").expect("en-fa.tzf should be discovered");
         assert_eq!(en_fa.supported_languages, vec!["en", "fa"]);
         assert!(en_fa.supports_streaming);
         assert!(!en_fa.supports_translation);

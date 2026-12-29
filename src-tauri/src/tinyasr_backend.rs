@@ -150,7 +150,10 @@ fn parse_tzf_header(r: &mut impl Read) -> Result<TinyAsrMeta, String> {
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             match n_langs {
-                3 => vec!["en", "ru", "uk"].into_iter().map(String::from).collect(),
+                3 => vec!["en", "ru", "uk"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
                 4 => vec!["en", "es", "it", "pt"]
                     .into_iter()
                     .map(String::from)
@@ -177,7 +180,8 @@ pub fn probe_tinyasr_metadata(path: &Path) -> Result<TinyAsrMeta, String> {
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| "invalid model path".to_string())?;
-    let file = File::open(path).map_err(|e| format!("cannot open model {}: {e}", path.display()))?;
+    let file =
+        File::open(path).map_err(|e| format!("cannot open model {}: {e}", path.display()))?;
     let reader = BufReader::new(file);
     if filename.ends_with(".tzf.gz") {
         let mut decoder = GzDecoder::new(reader);
@@ -230,8 +234,12 @@ pub fn ensure_uncompressed_tzf(path: &Path, cache_dir: &Path) -> Result<PathBuf,
         return Ok(cached_path);
     }
 
-    fs::create_dir_all(cache_dir)
-        .map_err(|e| format!("cannot create TinyASR cache dir {}: {e}", cache_dir.display()))?;
+    fs::create_dir_all(cache_dir).map_err(|e| {
+        format!(
+            "cannot create TinyASR cache dir {}: {e}",
+            cache_dir.display()
+        )
+    })?;
     let tmp_path = cache_dir.join(format!("{stem}.tzf.tmp.{}", std::process::id()));
     let decompress_result = (|| -> Result<(), String> {
         let src = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
@@ -364,7 +372,10 @@ pub fn resolve_explicit_or_single_language(
     model_langs: &[String],
     requested: Option<&str>,
 ) -> Option<String> {
-    if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+    if let Some(req) = requested
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+    {
         let req_id = canonical_language_code(&req.to_ascii_lowercase()).to_string();
         if let Some(code) = model_langs
             .iter()
@@ -590,7 +601,10 @@ impl TinyAsrSession {
         let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
         match lid.detect(audio, &refs) {
             Some((lang, prob)) => {
-                info!("tinylid selected '{}' (p={:.2}) from {:?}", lang, prob, refs);
+                info!(
+                    "tinylid selected '{}' (p={:.2}) from {:?}",
+                    lang, prob, refs
+                );
                 lang
             }
             None => default_candidate_language(candidates),
@@ -604,8 +618,9 @@ impl TinyAsrSession {
         candidate_languages: Option<&[String]>,
     ) -> Result<Transcript, String> {
         let candidates = select_candidates(&self.languages, candidate_languages);
-        let language = resolve_explicit_or_single_language(&self.languages, options.language.as_deref())
-            .unwrap_or_else(|| self.detect_language(pcm, &candidates));
+        let language =
+            resolve_explicit_or_single_language(&self.languages, options.language.as_deref())
+                .unwrap_or_else(|| self.detect_language(pcm, &candidates));
 
         let mut tx = tinyasr::Transcription::new(&self.models, &language, tinyasr::DEFAULT_BEAM)?;
         if !options.vocabulary.is_empty() {
@@ -635,25 +650,26 @@ impl TinyAsrSession {
         candidate_languages: Option<&[String]>,
     ) -> Result<TinyAsrStream<'_>, String> {
         let candidates = select_candidates(&self.languages, candidate_languages);
-        let inner = match resolve_explicit_or_single_language(
-            &self.languages,
-            options.language.as_deref(),
-        ) {
-            Some(language) => {
-                let session = create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
-                StreamInner::Active { session, language }
-            }
-            None if self.lid.is_none() => {
-                let language = default_candidate_language(&candidates);
-                let session = create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
-                StreamInner::Active { session, language }
-            }
-            None => StreamInner::PendingLid {
-                buffer: Vec::new(),
-                candidates,
-                vocabulary: options.vocabulary.clone(),
-            },
-        };
+        let inner =
+            match resolve_explicit_or_single_language(&self.languages, options.language.as_deref())
+            {
+                Some(language) => {
+                    let session =
+                        create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
+                    StreamInner::Active { session, language }
+                }
+                None if self.lid.is_none() => {
+                    let language = default_candidate_language(&candidates);
+                    let session =
+                        create_tinyasr_session(&self.models, &language, &options.vocabulary)?;
+                    StreamInner::Active { session, language }
+                }
+                None => StreamInner::PendingLid {
+                    buffer: Vec::new(),
+                    candidates,
+                    vocabulary: options.vocabulary.clone(),
+                },
+            };
 
         Ok(TinyAsrStream {
             models: &self.models,
@@ -1007,7 +1023,10 @@ mod tests {
         );
 
         let mut committed = String::new();
-        append_words(&mut committed, &[word("First", false), word("line.", false)]);
+        append_words(
+            &mut committed,
+            &[word("First", false), word("line.", false)],
+        );
         append_words(&mut committed, &[word("Second", false), word("!", true)]);
         assert_eq!(committed, "First line. Second!");
         assert_eq!(
@@ -1044,10 +1063,7 @@ mod tests {
             resolve_explicit_or_single_language(&single, None),
             Some("ko".to_string())
         );
-        assert_eq!(
-            default_candidate_language(&strs(&["es", "it", "en"])),
-            "en"
-        );
+        assert_eq!(default_candidate_language(&strs(&["es", "it", "en"])), "en");
         assert_eq!(default_candidate_language(&strs(&["fa", "ku"])), "fa");
     }
 
@@ -1102,7 +1118,10 @@ mod tests {
 
     #[test]
     fn pending_buffer_decision_thresholds() {
-        assert_eq!(pending_buffer_decision(8_000, 4_000, false), PendingDecision::Wait);
+        assert_eq!(
+            pending_buffer_decision(8_000, 4_000, false),
+            PendingDecision::Wait
+        );
         assert_eq!(
             pending_buffer_decision(16_000, LID_MIN_SPEECH_SAMPLES, false),
             PendingDecision::Detect
