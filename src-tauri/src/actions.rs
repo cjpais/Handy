@@ -624,6 +624,11 @@ impl ShortcutAction for TranscribeAction {
                     "Recording request accepted in {:?}; waiting for first microphone samples",
                     recording_start_time.elapsed()
                 );
+                #[cfg(target_os = "linux")]
+                {
+                    let app = app.clone();
+                    std::thread::spawn(move || crate::clipboard::prepare_first_paste(&app));
+                }
                 let generation = readiness.generation();
                 let app_clone = app.clone();
                 let rm_clone = Arc::clone(&rm);
