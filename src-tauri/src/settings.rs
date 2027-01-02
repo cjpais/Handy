@@ -425,6 +425,13 @@ pub struct AppSettings {
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
     pub autostart_enabled: bool,
+    /// "Extract text with Handy" in the file manager's right-click menu.
+    #[serde(default = "default_context_menu_enabled")]
+    pub context_menu_enabled: bool,
+    /// Files sent from that menu also get their transcript as a `.txt`
+    /// next to them.
+    #[serde(default = "default_context_menu_save_txt")]
+    pub context_menu_save_txt: bool,
     #[serde(default = "default_update_checks_enabled")]
     pub update_checks_enabled: bool,
     #[serde(default = "default_show_whats_new_on_update")]
@@ -602,6 +609,14 @@ fn default_start_hidden() -> bool {
 
 fn default_autostart_enabled() -> bool {
     false
+}
+
+fn default_context_menu_enabled() -> bool {
+    true
+}
+
+fn default_context_menu_save_txt() -> bool {
+    true
 }
 
 fn default_update_checks_enabled() -> bool {
@@ -1018,6 +1033,8 @@ pub fn get_default_settings() -> AppSettings {
         sound_theme: default_sound_theme(),
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
+        context_menu_enabled: default_context_menu_enabled(),
+        context_menu_save_txt: default_context_menu_save_txt(),
         update_checks_enabled: default_update_checks_enabled(),
         show_whats_new_on_update: default_show_whats_new_on_update(),
         whats_new_last_seen_version: default_whats_new_last_seen_version(),

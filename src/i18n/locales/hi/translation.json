@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Secure Input ने शॉर्टकट ब्लॉक किए हैं",
     "language": "भाषा",
     "autoLanguage": "ऑटो",
-    "otherLanguages": "अन्य भाषाएँ"
+    "otherLanguages": "अन्य भाषाएँ",
+    "extractTextWithHandy": "Handy से टेक्स्ट निकालें"
   },
   "sidebar": {
     "general": "सामान्य",
@@ -499,6 +500,16 @@
         "description": "विंडो खोले बिना शुरू करें।",
         "needsTray": "सिस्टम ट्रे आइकन ज़रूरी है। इसके बिना, विंडो बंद करने पर Handy बंद हो जाता है।"
       },
+      "contextMenu": {
+        "label": "राइट-क्लिक मेनू में दिखाएँ",
+        "description": "ऑडियो और वीडियो फ़ाइलों के राइट-क्लिक मेनू में “Handy से टेक्स्ट निकालें” जोड़ता है।",
+        "macHint": "Finder में यह क्विक ऐक्शन में है। अगर यह न दिखे, तो क्विक ऐक्शन → कस्टमाइज़ करें… चुनें और इसे चालू करें।",
+        "linuxHint": "GNOME Files (स्क्रिप्ट्स के अंतर्गत), Dolphin, Nemo और Thunar में काम करता है।"
+      },
+      "contextMenuSaveTxt": {
+        "label": "ट्रांसक्रिप्ट फ़ाइल के पास सहेजें",
+        "description": "राइट-क्लिक मेनू से भेजी गई फ़ाइलों का ट्रांसक्रिप्ट उसी फ़ोल्डर में .txt के रूप में भी सहेजा जाता है, जैसे lecture.mp4 के लिए lecture.txt। मौजूदा फ़ाइल कभी नहीं बदली जाती।"
+      },
       "autostart": {
         "label": "स्टार्टअप पर लॉन्च करें",
         "description": "कंप्यूटर में लॉग इन करने पर Handy अपने आप शुरू हो जाए."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "पोस्ट प्रोसेस के बिना ट्रांसक्राइब किया गया",
     "filePostProcessFailed": "पोस्ट प्रोसेस पूरा नहीं हुआ, इसलिए ट्रांसक्रिप्ट जैसा था वैसा ही सहेजा गया।",
     "fileTranscriptionFailedTitle": "फ़ाइल का ट्रांसक्रिप्शन नहीं हो सका",
+    "fileUnreadableTitle": "ऑडियो पढ़ा नहीं जा सका",
+    "fileUnreadable": "Handy इन फ़ाइलों से ऑडियो नहीं निकाल सका। हो सकता है वे खराब हों या ऐसे फ़ॉर्मैट में हों जिसे Handy पढ़ नहीं सकता।",
+    "transcriptNotSavedTitle": "ट्रांसक्रिप्ट सहेजा नहीं जा सका",
+    "transcriptNotSaved": "Handy इन फ़ाइलों के पास .txt नहीं सहेज सका, उदाहरण के लिए क्योंकि फ़ोल्डर केवल-पढ़ने योग्य है। ट्रांसक्रिप्ट इतिहास में हैं।",
     "transcriptionFailedTitle": "ट्रांसक्रिप्शन नहीं हो सका"
   },
   "notices": {

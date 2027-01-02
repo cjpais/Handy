@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Phím tắt bị Secure Input chặn",
     "language": "Ngôn ngữ",
     "autoLanguage": "Tự động",
-    "otherLanguages": "Ngôn ngữ khác"
+    "otherLanguages": "Ngôn ngữ khác",
+    "extractTextWithHandy": "Trích xuất văn bản bằng Handy"
   },
   "sidebar": {
     "general": "Chung",
@@ -499,6 +500,16 @@
         "description": "Khởi động mà không mở cửa sổ.",
         "needsTray": "Cần biểu tượng khay hệ thống. Nếu không có, đóng cửa sổ sẽ thoát Handy."
       },
+      "contextMenu": {
+        "label": "Hiện trong Menu Chuột Phải",
+        "description": "Thêm “Trích xuất văn bản bằng Handy” vào menu chuột phải của tệp âm thanh và video.",
+        "macHint": "Trong Finder, mục này nằm ở Tác vụ nhanh. Nếu không thấy, hãy chọn Tác vụ nhanh → Tùy chỉnh… và bật lên.",
+        "linuxHint": "Hoạt động trong GNOME Files (trong mục Tập lệnh), Dolphin, Nemo và Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Lưu Bản Ghi Cạnh Tệp",
+        "description": "Tệp gửi từ menu chuột phải cũng được lưu bản ghi dưới dạng .txt trong cùng thư mục, ví dụ lecture.txt cho lecture.mp4. Tệp có sẵn không bao giờ bị thay thế."
+      },
       "autostart": {
         "label": "Khởi động cùng hệ thống",
         "description": "Tự động khởi động Handy khi bạn đăng nhập vào máy tính."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Đã chép lời không qua xử lý sau",
     "filePostProcessFailed": "Xử lý sau chưa hoàn tất nên bản chép lời được lưu nguyên trạng.",
     "fileTranscriptionFailedTitle": "Phiên âm tệp thất bại",
+    "fileUnreadableTitle": "Không Đọc Được Âm Thanh",
+    "fileUnreadable": "Handy không thể lấy âm thanh từ các tệp này. Tệp có thể bị hỏng hoặc ở định dạng Handy không đọc được.",
+    "transcriptNotSavedTitle": "Không Lưu Được Bản Ghi",
+    "transcriptNotSaved": "Handy không lưu được tệp .txt cạnh các tệp này, ví dụ vì thư mục chỉ đọc. Các bản ghi nằm trong Lịch sử.",
     "transcriptionFailedTitle": "Phiên âm thất bại"
   },
   "notices": {

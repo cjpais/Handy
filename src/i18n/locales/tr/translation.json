@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Kısayollar Secure Input tarafından engelleniyor",
     "language": "Dil",
     "autoLanguage": "Otomatik",
-    "otherLanguages": "Diğer Diller"
+    "otherLanguages": "Diğer Diller",
+    "extractTextWithHandy": "Handy ile metni çıkar"
   },
   "sidebar": {
     "general": "Genel",
@@ -499,6 +500,16 @@
         "description": "Pencereyi açmadan başlat.",
         "needsTray": "Sistem tepsisi simgesi gerekir. Simge olmadan pencere kapatılınca Handy kapanır."
       },
+      "contextMenu": {
+        "label": "Sağ Tık Menüsünde Göster",
+        "description": "Ses ve video dosyalarının sağ tık menüsüne “Handy ile metni çıkar” öğesini ekler.",
+        "macHint": "Finder'da Hızlı Eylemler altındadır. Yoksa Hızlı Eylemler → Özelleştir… seçeneğini seçip açın.",
+        "linuxHint": "GNOME Dosyalar (Betikler altında), Dolphin, Nemo ve Thunar'da çalışır."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Dökümü Dosyanın Yanına Kaydet",
+        "description": "Sağ tık menüsünden gönderilen dosyaların dökümü aynı klasöre .txt olarak da kaydedilir; örneğin lecture.mp4 için lecture.txt. Var olan bir dosya asla değiştirilmez."
+      },
       "autostart": {
         "label": "Başlangıçta Çalıştır",
         "description": "Bilgisayara giriş yaptığınızda Handy otomatik olarak başlatılır."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Son işlem olmadan yazıya döküldü",
     "filePostProcessFailed": "Son işlem tamamlanmadı, bu yüzden metin olduğu gibi kaydedildi.",
     "fileTranscriptionFailedTitle": "Dosya transkripsiyonu başarısız oldu",
+    "fileUnreadableTitle": "Ses Okunamadı",
+    "fileUnreadable": "Handy bu dosyalardan ses alamadı. Dosyalar bozuk olabilir ya da Handy'nin okuyamadığı bir biçimde olabilir.",
+    "transcriptNotSavedTitle": "Döküm Kaydedilemedi",
+    "transcriptNotSaved": "Handy bu dosyaların yanına .txt kaydedemedi; örneğin klasör salt okunur olabilir. Dökümler Geçmiş'te.",
     "transcriptionFailedTitle": "Transkripsiyon başarısız oldu"
   },
   "notices": {

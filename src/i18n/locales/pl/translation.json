@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Skróty zablokowane przez Secure Input",
     "language": "Język",
     "autoLanguage": "Automatycznie",
-    "otherLanguages": "Inne języki"
+    "otherLanguages": "Inne języki",
+    "extractTextWithHandy": "Wyodrębnij tekst za pomocą Handy"
   },
   "sidebar": {
     "general": "Ogólne",
@@ -499,6 +500,16 @@
         "description": "Uruchom bez otwierania okna.",
         "needsTray": "Wymaga ikony w zasobniku systemowym. Bez niej zamknięcie okna zamyka Handy."
       },
+      "contextMenu": {
+        "label": "Pokaż w menu kontekstowym",
+        "description": "Dodaje „Wyodrębnij tekst za pomocą Handy” do menu kontekstowego plików audio i wideo.",
+        "macHint": "W Finderze znajdziesz to w Szybkich czynnościach. Jeśli tego brakuje, wybierz Szybkie czynności → Dostosuj… i włącz.",
+        "linuxHint": "Działa w GNOME Pliki (w menu Skrypty), Dolphinie, Nemo i Thunarze."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Zapisuj transkrypcję obok pliku",
+        "description": "Pliki wysłane z menu kontekstowego otrzymują też transkrypcję jako .txt w tym samym folderze, np. lecture.txt dla lecture.mp4. Istniejący plik nigdy nie jest zastępowany."
+      },
       "autostart": {
         "label": "Uruchamiaj przy starcie",
         "description": "Automatycznie uruchamiaj Handy po zalogowaniu."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Przetranskrybowano bez postprocesu",
     "filePostProcessFailed": "Postproces nie został ukończony, więc transkrypcja została zapisana bez zmian.",
     "fileTranscriptionFailedTitle": "Transkrypcja pliku nie powiodła się",
+    "fileUnreadableTitle": "Nie można odczytać dźwięku",
+    "fileUnreadable": "Handy nie mógł odczytać dźwięku z tych plików. Mogą być uszkodzone lub w formacie, którego Handy nie obsługuje.",
+    "transcriptNotSavedTitle": "Nie można zapisać transkrypcji",
+    "transcriptNotSaved": "Handy nie mógł zapisać pliku .txt obok tych plików, na przykład dlatego, że folder jest tylko do odczytu. Transkrypcje są w Historii.",
     "transcriptionFailedTitle": "Transkrypcja nie powiodła się"
   },
   "notices": {

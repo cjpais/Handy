@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Tastenkürzel durch Secure Input blockiert",
     "language": "Sprache",
     "autoLanguage": "Automatisch",
-    "otherLanguages": "Weitere Sprachen"
+    "otherLanguages": "Weitere Sprachen",
+    "extractTextWithHandy": "Text mit Handy extrahieren"
   },
   "sidebar": {
     "general": "Allgemein",
@@ -499,6 +500,16 @@
         "description": "Starten, ohne das Fenster zu öffnen.",
         "needsTray": "Erfordert das Symbol im Systembereich. Ohne das Symbol wird Handy beim Schließen des Fensters beendet."
       },
+      "contextMenu": {
+        "label": "Im Kontextmenü anzeigen",
+        "description": "Fügt „Text mit Handy extrahieren“ zum Kontextmenü von Audio- und Videodateien hinzu.",
+        "macHint": "Im Finder steht es unter „Schnellaktionen“. Fehlt es, wähle „Schnellaktionen“ → „Anpassen …“ und aktiviere es.",
+        "linuxHint": "Funktioniert in GNOME Dateien (unter „Skripte“), Dolphin, Nemo und Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Transkript neben der Datei speichern",
+        "description": "Dateien aus dem Kontextmenü erhalten ihr Transkript zusätzlich als .txt im selben Ordner, etwa lecture.txt für lecture.mp4. Eine vorhandene Datei wird nie ersetzt."
+      },
       "autostart": {
         "label": "Beim Start ausführen",
         "description": "Handy automatisch beim Anmelden starten."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Ohne Nachbearbeitung transkribiert",
     "filePostProcessFailed": "Die Nachbearbeitung wurde nicht abgeschlossen, daher wurde das Transkript unverändert gespeichert.",
     "fileTranscriptionFailedTitle": "Dateitranskription fehlgeschlagen",
+    "fileUnreadableTitle": "Audio nicht lesbar",
+    "fileUnreadable": "Handy konnte aus diesen Dateien keinen Ton lesen. Sie sind möglicherweise beschädigt oder in einem Format, das Handy nicht lesen kann.",
+    "transcriptNotSavedTitle": "Transkript nicht gespeichert",
+    "transcriptNotSaved": "Handy konnte neben diesen Dateien keine .txt speichern, etwa weil der Ordner schreibgeschützt ist. Die Transkripte sind im Verlauf.",
     "transcriptionFailedTitle": "Transkription fehlgeschlagen"
   },
   "notices": {

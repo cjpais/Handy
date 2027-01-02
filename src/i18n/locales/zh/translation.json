@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ 快捷键被 Secure Input 阻止",
     "language": "语言",
     "autoLanguage": "自动",
-    "otherLanguages": "其他语言"
+    "otherLanguages": "其他语言",
+    "extractTextWithHandy": "用 Handy 提取文字"
   },
   "sidebar": {
     "general": "通用",
@@ -499,6 +500,16 @@
         "description": "启动时不打开窗口。",
         "needsTray": "需要托盘图标。没有托盘图标时，关闭窗口会退出 Handy。"
       },
+      "contextMenu": {
+        "label": "在右键菜单中显示",
+        "description": "在音频和视频文件的右键菜单中添加“用 Handy 提取文字”。",
+        "macHint": "在访达中，它位于“快速操作”下。如果找不到，请选择“快速操作”→“自定…”并将其开启。",
+        "linuxHint": "适用于 GNOME 文件（位于“脚本”下）、Dolphin、Nemo 和 Thunar。"
+      },
+      "contextMenuSaveTxt": {
+        "label": "将转录文本保存在文件旁",
+        "description": "从右键菜单发送的文件，转录文本也会以 .txt 保存在同一文件夹中，例如 lecture.mp4 对应 lecture.txt。绝不会替换已有文件。"
+      },
       "autostart": {
         "label": "开机启动",
         "description": "登录计算机时自动启动 Handy。"
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "已转录，未经后处理",
     "filePostProcessFailed": "后处理未完成，因此按原样保存转录内容。",
     "fileTranscriptionFailedTitle": "文件转录失败",
+    "fileUnreadableTitle": "无法读取音频",
+    "fileUnreadable": "Handy 无法从这些文件中提取音频。文件可能已损坏，或格式不受 Handy 支持。",
+    "transcriptNotSavedTitle": "无法保存转录文本",
+    "transcriptNotSaved": "Handy 无法在这些文件旁保存 .txt，例如文件夹为只读。转录文本在历史记录中。",
     "transcriptionFailedTitle": "转录失败"
   },
   "notices": {

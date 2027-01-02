@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Sneltoetsen geblokkeerd door Secure Input",
     "language": "Taal",
     "autoLanguage": "Automatisch",
-    "otherLanguages": "Andere talen"
+    "otherLanguages": "Andere talen",
+    "extractTextWithHandy": "Tekst extraheren met Handy"
   },
   "sidebar": {
     "general": "Algemeen",
@@ -499,6 +500,16 @@
         "description": "Starten zonder het venster te openen.",
         "needsTray": "Vereist het pictogram in het systeemvak. Zonder pictogram wordt Handy afgesloten wanneer je het venster sluit."
       },
+      "contextMenu": {
+        "label": "Tonen in contextmenu",
+        "description": "Voegt ‘Tekst extraheren met Handy’ toe aan het contextmenu van audio- en videobestanden.",
+        "macHint": "In de Finder staat het onder Snelle taken. Ontbreekt het, kies dan Snelle taken → Pas aan… en schakel het in.",
+        "linuxHint": "Werkt in GNOME Bestanden (onder Scripts), Dolphin, Nemo en Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Transcript naast het bestand opslaan",
+        "description": "Bestanden die vanuit het contextmenu worden verstuurd, krijgen hun transcript ook als .txt in dezelfde map, zoals lecture.txt voor lecture.mp4. Een bestaand bestand wordt nooit vervangen."
+      },
       "autostart": {
         "label": "Starten bij opstarten",
         "description": "Handy automatisch starten zodra je inlogt op je computer."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Getranscribeerd zonder naverwerking",
     "filePostProcessFailed": "De naverwerking is niet voltooid, dus de transcriptie is ongewijzigd opgeslagen.",
     "fileTranscriptionFailedTitle": "Transcriptie van bestand mislukt",
+    "fileUnreadableTitle": "Audio niet leesbaar",
+    "fileUnreadable": "Handy kon geen audio uit deze bestanden halen. Ze zijn mogelijk beschadigd of in een formaat dat Handy niet kan lezen.",
+    "transcriptNotSavedTitle": "Transcript niet opgeslagen",
+    "transcriptNotSaved": "Handy kon geen .txt naast deze bestanden opslaan, bijvoorbeeld omdat de map alleen-lezen is. De transcripten staan in Geschiedenis.",
     "transcriptionFailedTitle": "Transcriptie mislukt"
   },
   "notices": {

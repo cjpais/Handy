@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ 快捷鍵被 Secure Input 阻擋",
     "language": "語言",
     "autoLanguage": "自動",
-    "otherLanguages": "其他語言"
+    "otherLanguages": "其他語言",
+    "extractTextWithHandy": "用 Handy 擷取文字"
   },
   "sidebar": {
     "general": "一般",
@@ -499,6 +500,16 @@
         "description": "啟動時不開啟視窗。",
         "needsTray": "需要系統匣圖示。沒有系統匣圖示時，關閉視窗會結束 Handy。"
       },
+      "contextMenu": {
+        "label": "在右鍵選單中顯示",
+        "description": "在音訊和影片檔案的右鍵選單中加入「用 Handy 擷取文字」。",
+        "macHint": "在 Finder 中，它位於「快速動作」下。若找不到，請選擇「快速動作」→「自訂⋯」並將其開啟。",
+        "linuxHint": "適用於 GNOME 檔案（位於「指令稿」下）、Dolphin、Nemo 和 Thunar。"
+      },
+      "contextMenuSaveTxt": {
+        "label": "將轉錄文字儲存在檔案旁",
+        "description": "從右鍵選單傳送的檔案，轉錄文字也會以 .txt 儲存在同一資料夾，例如 lecture.mp4 對應 lecture.txt。絕不會取代現有檔案。"
+      },
       "autostart": {
         "label": "開機啟動",
         "description": "登入電腦時自動啟動 Handy"
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "已轉錄，未經後處理",
     "filePostProcessFailed": "後處理未完成，因此按原樣儲存轉錄內容。",
     "fileTranscriptionFailedTitle": "檔案轉錄失敗",
+    "fileUnreadableTitle": "無法讀取音訊",
+    "fileUnreadable": "Handy 無法從這些檔案中擷取音訊。檔案可能已損壞，或格式不受 Handy 支援。",
+    "transcriptNotSavedTitle": "無法儲存轉錄文字",
+    "transcriptNotSaved": "Handy 無法在這些檔案旁儲存 .txt，例如資料夾為唯讀。轉錄文字在歷史紀錄中。",
     "transcriptionFailedTitle": "轉錄失敗"
   },
   "notices": {

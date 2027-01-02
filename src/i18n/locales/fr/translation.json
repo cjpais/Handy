@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Raccourcis bloqués par Secure Input",
     "language": "Langue",
     "autoLanguage": "Automatique",
-    "otherLanguages": "Autres langues"
+    "otherLanguages": "Autres langues",
+    "extractTextWithHandy": "Extraire le texte avec Handy"
   },
   "sidebar": {
     "general": "Général",
@@ -499,6 +500,16 @@
         "description": "Démarrer sans ouvrir la fenêtre.",
         "needsTray": "Nécessite l'icône de la zone de notification. Sans elle, fermer la fenêtre quitte Handy."
       },
+      "contextMenu": {
+        "label": "Afficher dans le menu contextuel",
+        "description": "Ajoute « Extraire le texte avec Handy » au menu contextuel des fichiers audio et vidéo.",
+        "macHint": "Dans le Finder, elle se trouve dans Actions rapides. Si elle n'y est pas, choisissez Actions rapides → Personnaliser… et activez-la.",
+        "linuxHint": "Fonctionne dans GNOME Fichiers (sous Scripts), Dolphin, Nemo et Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Enregistrer la transcription à côté du fichier",
+        "description": "Les fichiers envoyés depuis le menu contextuel reçoivent aussi leur transcription en .txt dans le même dossier, par exemple lecture.txt pour lecture.mp4. Un fichier existant n'est jamais remplacé."
+      },
       "autostart": {
         "label": "Lancer au démarrage",
         "description": "Démarrer automatiquement Handy lorsque vous vous connectez à votre ordinateur."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transcrit sans post-traitement",
     "filePostProcessFailed": "Le post-traitement n'a pas abouti, la transcription a donc été enregistrée telle quelle.",
     "fileTranscriptionFailedTitle": "Échec de la transcription du fichier",
+    "fileUnreadableTitle": "Audio illisible",
+    "fileUnreadable": "Handy n'a pas pu extraire l'audio de ces fichiers. Ils sont peut-être endommagés ou dans un format que Handy ne sait pas lire.",
+    "transcriptNotSavedTitle": "Transcription non enregistrée",
+    "transcriptNotSaved": "Handy n'a pas pu enregistrer de .txt à côté de ces fichiers, par exemple parce que le dossier est en lecture seule. Les transcriptions sont dans l'Historique.",
     "transcriptionFailedTitle": "Échec de la transcription"
   },
   "notices": {

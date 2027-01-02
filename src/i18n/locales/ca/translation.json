@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Dreceres blocades per l'entrada segura",
     "language": "Llengua",
     "autoLanguage": "Automàtica",
-    "otherLanguages": "Altres llengües"
+    "otherLanguages": "Altres llengües",
+    "extractTextWithHandy": "Extreu el text amb Handy"
   },
   "sidebar": {
     "general": "General",
@@ -499,6 +500,16 @@
         "description": "Inicia sense obrir la finestra.",
         "needsTray": "Cal la icona de la safata del sistema. Sense ella, tancar la finestra surt de Handy."
       },
+      "contextMenu": {
+        "label": "Mostra al menú contextual",
+        "description": "Afegeix «Extreu el text amb Handy» al menú contextual dels fitxers d'àudio i vídeo.",
+        "macHint": "Al Finder és a Accions ràpides. Si no hi és, tria Accions ràpides → Personalitzar… i activa-la.",
+        "linuxHint": "Funciona a GNOME Files (a Scripts), Dolphin, Nemo i Thunar."
+      },
+      "contextMenuSaveTxt": {
+        "label": "Desa la transcripció al costat del fitxer",
+        "description": "Els fitxers enviats des del menú contextual també obtenen la transcripció com a .txt a la mateixa carpeta, per exemple lecture.txt per a lecture.mp4. Mai no se substitueix un fitxer existent."
+      },
       "autostart": {
         "label": "Inicia en entrar a la sessió",
         "description": "Inicia automàticament el Handy quan entreu a la sessió de l'ordinador."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "Transcrit sense postprocessament",
     "filePostProcessFailed": "El postprocessament no ha acabat, així que la transcripció s'ha desat tal qual.",
     "fileTranscriptionFailedTitle": "La transcripció del fitxer ha fallat",
+    "fileUnreadableTitle": "No s'ha pogut llegir l'àudio",
+    "fileUnreadable": "Handy no ha pogut extreure l'àudio d'aquests fitxers. Potser estan malmesos o en un format que Handy no pot llegir.",
+    "transcriptNotSavedTitle": "No s'ha pogut desar la transcripció",
+    "transcriptNotSaved": "Handy no ha pogut desar un .txt al costat d'aquests fitxers, per exemple perquè la carpeta és només de lectura. Les transcripcions són a l'Historial.",
     "transcriptionFailedTitle": "La transcripció ha fallat"
   },
   "notices": {

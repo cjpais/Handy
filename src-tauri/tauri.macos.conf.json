@@ -1,0 +1,45 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": [
+          "mp3",
+          "m4a",
+          "aac",
+          "wav",
+          "flac",
+          "ogg",
+          "oga",
+          "opus",
+          "aif",
+          "aiff"
+        ],
+        "contentTypes": [
+          "public.mp3",
+          "com.apple.m4a-audio",
+          "public.mpeg-4-audio",
+          "public.aac-audio",
+          "com.microsoft.waveform-audio",
+          "org.xiph.flac",
+          "org.xiph.ogg-audio",
+          "public.aiff-audio"
+        ],
+        "name": "Audio",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mp4", "m4v", "mov", "webm"],
+        "contentTypes": [
+          "public.mpeg-4",
+          "com.apple.m4v-video",
+          "com.apple.quicktime-movie",
+          "org.webmproject.webm"
+        ],
+        "name": "Video",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  }
+}

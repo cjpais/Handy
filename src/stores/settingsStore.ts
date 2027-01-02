@@ -98,6 +98,10 @@ const settingUpdaters: {
   start_hidden: (value) => commands.changeStartHiddenSetting(value as boolean),
   autostart_enabled: (value) =>
     commands.changeAutostartSetting(value as boolean),
+  context_menu_enabled: (value) =>
+    commands.changeContextMenuSetting(value as boolean),
+  context_menu_save_txt: (value) =>
+    commands.changeContextMenuSaveTxtSetting(value as boolean),
   spoken_languages: (value) =>
     commands.changeSpokenLanguagesSetting(value as string[]),
   update_checks_enabled: (value) =>

@@ -33,6 +33,11 @@ pub enum NoticeLevel {
 pub enum NoticeSource {
     Dictation,
     File,
+    /// Files sent from outside the app (`--transcribe`) that couldn't be
+    /// queued. Its own slot, so a later file job's success doesn't clear it.
+    Import,
+    /// Transcripts that couldn't be saved as a `.txt` next to their file.
+    Export,
     Model,
 }
 
@@ -51,6 +56,8 @@ pub enum NoticeCode {
     PostProcessFailed,
     FileTranscriptionFailed,
     FilePostProcessFailed,
+    FileUnreadable,
+    TranscriptNotSaved,
 }
 
 impl NoticeCode {
@@ -65,7 +72,9 @@ impl NoticeCode {
             | Self::RecordingFailed
             | Self::ModelLoadFailed
             | Self::NoModelSelected
-            | Self::FileTranscriptionFailed => NoticeLevel::Error,
+            | Self::FileTranscriptionFailed
+            | Self::FileUnreadable
+            | Self::TranscriptNotSaved => NoticeLevel::Error,
             Self::PostProcessFailed | Self::FilePostProcessFailed => NoticeLevel::Warning,
         }
     }
@@ -85,6 +94,8 @@ impl NoticeCode {
             Self::PostProcessFailed => &strings.post_process_failed_title,
             Self::FileTranscriptionFailed => &strings.file_transcription_failed_title,
             Self::FilePostProcessFailed => &strings.file_post_process_failed_title,
+            Self::FileUnreadable => &strings.file_unreadable_title,
+            Self::TranscriptNotSaved => &strings.transcript_not_saved_title,
         }
     }
 }

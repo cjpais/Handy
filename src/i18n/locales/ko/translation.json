@@ -10,7 +10,8 @@
     "secureInputWarning": "⚠ Secure Input으로 단축키가 차단됨",
     "language": "언어",
     "autoLanguage": "자동",
-    "otherLanguages": "기타 언어"
+    "otherLanguages": "기타 언어",
+    "extractTextWithHandy": "Handy로 텍스트 추출"
   },
   "sidebar": {
     "general": "일반",
@@ -499,6 +500,16 @@
         "description": "창을 열지 않고 시작합니다.",
         "needsTray": "트레이 아이콘이 필요합니다. 아이콘이 없으면 창을 닫을 때 Handy가 종료됩니다."
       },
+      "contextMenu": {
+        "label": "오른쪽 클릭 메뉴에 표시",
+        "description": "오디오 및 비디오 파일의 오른쪽 클릭 메뉴에 ‘Handy로 텍스트 추출’을 추가합니다.",
+        "macHint": "Finder에서는 빠른 동작에 있습니다. 보이지 않으면 빠른 동작 → 사용자화…를 선택해 켜세요.",
+        "linuxHint": "GNOME 파일(스크립트 아래), Dolphin, Nemo, Thunar에서 작동합니다."
+      },
+      "contextMenuSaveTxt": {
+        "label": "파일 옆에 텍스트 저장",
+        "description": "오른쪽 클릭 메뉴에서 보낸 파일은 텍스트가 같은 폴더에 .txt로도 저장됩니다(예: lecture.mp4에는 lecture.txt). 기존 파일은 절대 덮어쓰지 않습니다."
+      },
       "autostart": {
         "label": "시작 시 실행",
         "description": "컴퓨터 로그인 시 Handy를 자동으로 시작합니다."
@@ -959,6 +970,10 @@
     "filePostProcessFailedTitle": "후처리 없이 받아씀",
     "filePostProcessFailed": "후처리가 완료되지 않아 받아쓰기 결과를 그대로 저장했습니다.",
     "fileTranscriptionFailedTitle": "파일 음성 인식 실패",
+    "fileUnreadableTitle": "오디오를 읽을 수 없음",
+    "fileUnreadable": "Handy가 이 파일에서 오디오를 가져오지 못했습니다. 파일이 손상되었거나 Handy가 읽을 수 없는 형식일 수 있습니다.",
+    "transcriptNotSavedTitle": "텍스트를 저장할 수 없음",
+    "transcriptNotSaved": "폴더가 읽기 전용인 등의 이유로 이 파일 옆에 .txt를 저장하지 못했습니다. 텍스트는 히스토리에 있습니다.",
     "transcriptionFailedTitle": "음성 인식 실패"
   },
   "notices": {
