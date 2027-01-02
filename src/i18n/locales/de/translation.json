@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}}-Einstellungen"
+      "title": "{{model}}-Einstellungen",
+      "cleanTranscript": {
+        "label": "Bereinigtes Transkript",
+        "description": "Entfernt beim Transkribieren Füllwörter, Wortwiederholungen und abgebrochene Satzanfänge."
+      }
     },
     "general": {
       "title": "Allgemein",

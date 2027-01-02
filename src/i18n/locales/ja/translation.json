@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} の設定"
+      "title": "{{model}} の設定",
+      "cleanTranscript": {
+        "label": "クリーンな文字起こし",
+        "description": "文字起こしの際に、フィラー語、繰り返された語、言い直しを削除します。"
+      }
     },
     "general": {
       "title": "一般",

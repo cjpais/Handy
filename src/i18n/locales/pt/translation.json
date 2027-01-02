@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Configurações de {{model}}"
+      "title": "Configurações de {{model}}",
+      "cleanTranscript": {
+        "label": "Transcrição limpa",
+        "description": "Remove palavras de preenchimento, palavras repetidas e falsos começos durante a transcrição."
+      }
     },
     "general": {
       "title": "Geral",

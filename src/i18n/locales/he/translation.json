@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "הגדרות עבור {{model}}"
+      "title": "הגדרות עבור {{model}}",
+      "cleanTranscript": {
+        "label": "תמלול נקי",
+        "description": "מסיר מילות מילוי, מילים חוזרות והתחלות שגויות במהלך התמלול."
+      }
     },
     "general": {
       "title": "כללי",

@@ -325,7 +325,11 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Cài đặt {{model}}"
+      "title": "Cài đặt {{model}}",
+      "cleanTranscript": {
+        "label": "Bản chép lời gọn gàng",
+        "description": "Loại bỏ từ đệm, từ lặp lại và những chỗ nói vấp trong khi chép lời."
+      }
     },
     "general": {
       "title": "Chung",

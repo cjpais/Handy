@@ -53,6 +53,19 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "sortformer",
 ];
 
+/// Architectures whose loader honors `RunOptions::transcript_style` (verbatim
+/// or clean). transcribe-cpp sets `Feature::TranscriptStyle` per family, not in
+/// GGUF metadata, so before a load the architecture is all there is to go on.
+/// Keep this in sync with transcribe-cpp, like [`KNOWN_ARCHES`].
+const TRANSCRIPT_STYLE_ARCHES: &[&str] = &["cohere_v2"];
+
+/// Whether a model of this architecture can return a clean transcript, with
+/// fillers, repetitions and false starts removed. Once the model loads, its own
+/// `Feature::TranscriptStyle` answer replaces this.
+pub fn supports_transcript_style(architecture: Option<&str>) -> bool {
+    architecture.is_some_and(|arch| TRANSCRIPT_STYLE_ARCHES.contains(&arch))
+}
+
 // GGUF metadata keys transcribe-cpp writes for ASR models.
 const KEY_ARCH: &str = "general.architecture";
 const KEY_NAME: &str = "general.name";
@@ -271,6 +284,14 @@ mod tests {
             CapabilityProbe::from_metadata(&meta).verdict,
             Compatibility::Compatible
         );
+    }
+
+    #[test]
+    fn only_cohere_v2_honors_transcript_style() {
+        assert!(supports_transcript_style(Some("cohere_v2")));
+        for arch in [Some("cohere"), Some("cohere_asr"), Some("whisper"), None] {
+            assert!(!supports_transcript_style(arch), "{arch:?}");
+        }
     }
 
     #[test]

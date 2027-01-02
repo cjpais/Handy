@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, Transcript, TranscriptStyle};
 
 mod chunked;
 mod job;
@@ -640,13 +640,15 @@ impl TranscriptionManager {
             caps.supports_translate,
             caps.supports_language_detect,
             caps.languages.clone(),
+            info.supports_transcript_style,
         );
         // The bound backend may differ from the request (e.g. CPU
         // fallback under Auto or after a GPU crash); log what loaded.
         info!(
             "Loaded transcribe-cpp model '{}' (requested {:?}, requested device {}, \
              bound backend '{}', bound device '{}' (uuid {}), supports_streaming={}, \
-             supports_translate={}, supports_language_detect={})",
+             supports_translate={}, supports_language_detect={}, \
+             supports_transcript_style={})",
             model_id,
             backend,
             requested_device,
@@ -655,7 +657,8 @@ impl TranscriptionManager {
             info.device_uuid.as_deref().unwrap_or("none"),
             caps.supports_streaming,
             caps.supports_translate,
-            caps.supports_language_detect
+            caps.supports_language_detect,
+            info.supports_transcript_style
         );
 
         // Update the current model ID
@@ -1379,14 +1382,20 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         language: run_plan.language,
         target_language: run_plan.target_language,
         vocabulary: vocabulary_for_model(info.supports_vocabulary, &settings.custom_words),
+        transcript_style: if info.supports_transcript_style && settings.clean_transcript {
+            TranscriptStyle::Clean
+        } else {
+            TranscriptStyle::Default
+        },
         ..Default::default()
     };
 
     debug!(
-        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}",
+        "transcribe-cpp run: task={:?}, language={:?}, vocabulary_terms={}, transcript_style={:?}",
         run_options.task,
         run_options.language,
-        run_options.vocabulary.len()
+        run_options.vocabulary.len(),
+        run_options.transcript_style
     );
 
     RunSetup {
@@ -2408,6 +2417,52 @@ mod tests {
         assert!(matches!(plan.task, Task::Transcribe));
         assert_eq!(plan.language.as_deref(), Some("es"));
         assert_eq!(plan.target_language, None);
+    }
+
+    fn loaded_info(supports_transcript_style: bool) -> LoadedInfo {
+        LoadedInfo {
+            arch: "cohere_v2".to_string(),
+            variant: String::new(),
+            backend: "cpu".to_string(),
+            device: "cpu".to_string(),
+            device_uuid: None,
+            on_gpu: false,
+            capabilities: transcribe_cpp::Capabilities {
+                native_sample_rate: 16_000,
+                languages: languages(&["en", "de"]),
+                translate_target_languages: Vec::new(),
+                max_timestamp_kind: transcribe_cpp::TimestampKind::Word,
+                supports_language_detect: true,
+                supports_translate: false,
+                supports_streaming: false,
+                supports_spec_decode: false,
+                max_audio_ms: 0,
+            },
+            supports_initial_prompt: false,
+            supports_long_form: true,
+            supports_vocabulary: false,
+            supports_transcript_style,
+        }
+    }
+
+    #[test]
+    fn clean_transcript_is_requested_only_when_chosen_and_supported() {
+        let style = |chosen: bool, supported: bool| {
+            let settings = AppSettings {
+                clean_transcript: chosen,
+                ..Default::default()
+            };
+            let language = LanguageDecision {
+                language: Some("en".to_string()),
+                source: LanguageSource::Selected,
+            };
+            run_setup(&loaded_info(supported), &settings, language)
+                .run_options
+                .transcript_style
+        };
+        assert_eq!(style(true, true), TranscriptStyle::Clean);
+        assert_eq!(style(true, false), TranscriptStyle::Default);
+        assert_eq!(style(false, true), TranscriptStyle::Default);
     }
 
     #[test]

@@ -453,6 +453,10 @@ pub struct AppSettings {
     pub selected_output_device: Option<String>,
     #[serde(default = "default_translate_to_english")]
     pub translate_to_english: bool,
+    /// Ask models that can (Cohere Transcribe 2) for a clean transcript, with
+    /// fillers, repetitions and false starts removed.
+    #[serde(default)]
+    pub clean_transcript: bool,
     #[serde(default = "default_selected_language")]
     pub selected_language: String,
     /// Every language the person dictates in (codes, e.g. ["en", "zh"]),
@@ -1030,6 +1034,7 @@ pub fn get_default_settings() -> AppSettings {
         clamshell_microphone: None,
         selected_output_device: None,
         translate_to_english: false,
+        clean_transcript: false,
         selected_language: "auto".to_string(),
         overlay_position: default_overlay_position(),
         debug_mode: false,
@@ -1557,6 +1562,13 @@ mod tests {
         assert!(settings.filler_word_removal_enabled);
         // Bindings default to empty; the load path merges the real defaults in.
         assert!(settings.bindings.is_empty());
+    }
+
+    #[test]
+    fn clean_transcript_is_off_unless_chosen() {
+        assert!(!get_default_settings().clean_transcript);
+        let stored: AppSettings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!stored.clean_transcript);
     }
 
     /// Frozen snapshot of a real v0.9.0-era settings store, as written to
