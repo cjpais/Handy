@@ -43,6 +43,7 @@
         libxtst
         gtk-layer-shell
         openssl
+        sqlite
         vulkan-loader
         vulkan-headers
         shaderc

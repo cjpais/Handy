@@ -173,6 +173,16 @@ fn is_blank_transcription(transcription: &str) -> bool {
 }
 
 fn non_blank_post_processed_text(text: String) -> Option<String> {
+    // Dictation is pasted into the focused field, where a line break can
+    // submit a form or send a message. Keep the model's words, but make its
+    // output a single paragraph before it reaches the paste path.
+    let text = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+
     if is_blank_transcription(&text) {
         warn!(
             "Post-processing returned an empty response. Falling back to original transcription."
