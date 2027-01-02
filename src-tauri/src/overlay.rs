@@ -311,18 +311,6 @@ fn current_overlay_logical_size(window: &tauri::webview::WebviewWindow) -> Optio
 #[cfg(target_os = "windows")]
 static WINDOWS_OVERLAY_IS_STREAMING: AtomicBool = AtomicBool::new(false);
 
-/// Windows accessibility text size (Settings > Accessibility > Text size), a
-/// separate axis from display scaling that WebView2 applies as a document zoom.
-#[cfg(target_os = "windows")]
-fn windows_text_scale_factor() -> f64 {
-    // Absent until the user moves the slider off 100%; stored as a percentage.
-    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Accessibility")
-        .and_then(|key| key.get_value::<u32, _>("TextScaleFactor"))
-        .map(|percent| (percent as f64 / 100.0).clamp(1.0, 2.25))
-        .unwrap_or(1.0)
-}
-
 /// Overlay rectangle in the destination monitor's physical pixels, so nothing
 /// is converted through the window's previous-monitor DPI.
 #[cfg(target_os = "windows")]
@@ -368,7 +356,7 @@ fn place_windows_overlay(
 
     let monitor = get_monitor_with_cursor(app_handle)
         .ok_or_else(|| "failed to determine the monitor containing the cursor".to_string())?;
-    let text_scale = windows_text_scale_factor();
+    let text_scale = crate::utils::windows_text_scale_factor();
     let (x, y, width, height) = windows_overlay_bounds(
         *monitor.position(),
         *monitor.size(),

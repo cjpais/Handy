@@ -22,8 +22,93 @@ pub fn redact_text(text: &str) -> &str {
     }
 }
 
-/// Main window's opening and minimum page size, in logical pixels.
+/// Main window's base opening and minimum page size, in logical pixels, before
+/// any Windows text scaling.
 pub const MAIN_WINDOW_SIZE: (f64, f64) = (720.0, 600.0);
+
+/// Windows accessibility text size (Settings > Accessibility > Text size), a
+/// separate axis from display scaling that WebView2 applies as a document zoom.
+#[cfg(target_os = "windows")]
+pub fn windows_text_scale_factor() -> f64 {
+    // Absent until the user moves the slider off 100%; stored as a percentage.
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Accessibility")
+        .and_then(|key| key.get_value::<u32, _>("TextScaleFactor"))
+        .map(|percent| (percent as f64 / 100.0).clamp(1.0, 2.25))
+        .unwrap_or(1.0)
+}
+
+/// Main window's opening and minimum inner size, in logical pixels.
+///
+/// On Windows, WebView2 applies the accessibility text size as a document zoom
+/// on top of the display scale, so the window grows with it to keep the fixed
+/// 720×600 onboarding layout from being clipped.
+pub fn main_window_size() -> (f64, f64) {
+    #[cfg(target_os = "windows")]
+    {
+        scaled_main_window_size(windows_text_scale_factor())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        MAIN_WINDOW_SIZE
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scaled_main_window_size(text_scale: f64) -> (f64, f64) {
+    (
+        (MAIN_WINDOW_SIZE.0 * text_scale).round(),
+        (MAIN_WINDOW_SIZE.1 * text_scale).round(),
+    )
+}
+
+/// Shrinks a logical window size to fit a monitor's work area, leaving room
+/// for the window frame, so a large text scale cannot push the window off-screen.
+#[cfg(any(target_os = "windows", test))]
+fn fit_window_size_to_work_area(
+    size: (f64, f64),
+    work_area: (f64, f64),
+    frame: (f64, f64),
+) -> (f64, f64) {
+    (
+        size.0.min((work_area.0 - frame.0).max(1.0)),
+        size.1.min((work_area.1 - frame.1).max(1.0)),
+    )
+}
+
+/// Fits the main window (and its minimum size) into its monitor's work area
+/// when the scaled size is too large, then centers it.
+#[cfg(target_os = "windows")]
+pub fn fit_main_window_to_work_area(window: &tauri::WebviewWindow, size: (f64, f64)) {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let work_area = monitor.work_area();
+    let work_area = (
+        work_area.size.width as f64 / scale,
+        work_area.size.height as f64 / scale,
+    );
+    let frame = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) => (
+            outer.width.saturating_sub(inner.width) as f64 / scale,
+            outer.height.saturating_sub(inner.height) as f64 / scale,
+        ),
+        _ => (0.0, 0.0),
+    };
+    let fitted = fit_window_size_to_work_area(size, work_area, frame);
+    if fitted != size {
+        let logical = tauri::LogicalSize::new(fitted.0, fitted.1);
+        let _ = window.set_min_size(Some(logical));
+        let _ = window.set_size(logical);
+        let _ = window.center();
+    }
+}
 
 /// Title bar height in logical pixels (macOS draws it inside the inner size).
 /// Call on the main thread.
@@ -409,6 +494,34 @@ mod tests {
         assert!(!native_machine_is_arm64(Some(0x8664))); // AMD64
         assert!(!native_machine_is_arm64(Some(0x014c))); // I386
         assert!(!native_machine_is_arm64(None)); // API unavailable or failed
+    }
+
+    #[test]
+    fn main_window_size_keeps_the_default_without_text_scaling() {
+        assert_eq!(scaled_main_window_size(1.0), MAIN_WINDOW_SIZE);
+    }
+
+    #[test]
+    fn main_window_size_grows_with_windows_text_scale() {
+        // 720×600 at 110% text size (the Windows accessibility slider).
+        assert_eq!(scaled_main_window_size(1.1), (792.0, 660.0));
+        assert_eq!(scaled_main_window_size(2.25), (1620.0, 1350.0));
+    }
+
+    #[test]
+    fn main_window_size_fits_the_monitor_work_area() {
+        let frame = (15.0, 37.0);
+
+        // 225% text scale on a 1920×1080 display at 100% DPI.
+        assert_eq!(
+            fit_window_size_to_work_area((1620.0, 1350.0), (1920.0, 1040.0), frame),
+            (1620.0, 1040.0 - frame.1)
+        );
+        // The 110%-text window already fits a 2560×1600 display at 150% DPI.
+        assert_eq!(
+            fit_window_size_to_work_area((792.0, 660.0), (1707.0, 1013.0), frame),
+            (792.0, 660.0)
+        );
     }
 
     #[test]
