@@ -6,7 +6,10 @@ use enigo::{Direction, Enigo, Key, Keyboard};
 use log::info;
 use std::process::Command;
 #[cfg(target_os = "linux")]
-use std::sync::OnceLock;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    OnceLock,
+};
 use std::sync::{mpsc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -897,6 +900,51 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
     }
 }
 
+/// Whether a paste on KDE Wayland is left to enigo because no installed tool takes it.
+#[cfg(target_os = "linux")]
+fn kde_paste_uses_enigo(
+    paste_method: PasteMethod,
+    typing_tool: TypingTool,
+    has_key_tool: bool,
+    has_kwtype: bool,
+) -> bool {
+    match paste_method {
+        PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => !has_key_tool,
+        PasteMethod::Direct => typing_tool == TypingTool::Auto && !has_key_tool && !has_kwtype,
+        PasteMethod::None | PasteMethod::ExternalScript => false,
+    }
+}
+
+/// Opens enigo's input connection before the first paste on KDE Wayland.
+///
+/// KWin creates that connection's virtual devices on the first simulated event.
+/// One of them is a touch device, so without a touchscreen the seat gains a
+/// capability, and Chromium apps react by replacing their keyboard object and
+/// dropping the keys in flight: the first paste was lost. The devices last as
+/// long as Handy runs, so once is enough. Skipped when enigo isn't needed, since
+/// KWin may ask the user to allow the connection. Call from a worker thread.
+#[cfg(target_os = "linux")]
+pub fn prepare_first_paste(app_handle: &AppHandle) {
+    static PREPARED: AtomicBool = AtomicBool::new(false);
+
+    if !is_kde_wayland() || PREPARED.load(Ordering::Relaxed) {
+        return;
+    }
+    let settings = get_settings(app_handle);
+    if !kde_paste_uses_enigo(
+        settings.paste_method,
+        settings.typing_tool,
+        is_dotool_available() || is_ydotool_available(),
+        is_kwtype_available(),
+    ) {
+        return;
+    }
+    match with_enigo(app_handle, input::open_input_connection) {
+        Ok(()) => PREPARED.store(true, Ordering::Relaxed),
+        Err(e) => log::warn!("Could not prepare the first paste: {e}"),
+    }
+}
+
 /// Pastes `text` into the focused app. Call from a worker thread, never the main
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
 pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
@@ -1119,6 +1167,31 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
             dotool_type_script("first line\nkey super+l\r\nclick left\n"),
             "type first line\nkey enter\ntype key super+l\nkey enter\ntype click left\nkey enter\n"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kde_key_combo_uses_enigo_without_a_key_tool() {
+        let uses_enigo = |key_tool, kwtype| {
+            kde_paste_uses_enigo(PasteMethod::CtrlV, TypingTool::Auto, key_tool, kwtype)
+        };
+        assert!(uses_enigo(false, false));
+        // kwtype types text but cannot send a key combo.
+        assert!(uses_enigo(false, true));
+        assert!(!uses_enigo(true, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kde_direct_paste_uses_enigo_only_as_the_automatic_fallback() {
+        let uses_enigo = |tool, key_tool, kwtype| {
+            kde_paste_uses_enigo(PasteMethod::Direct, tool, key_tool, kwtype)
+        };
+        assert!(uses_enigo(TypingTool::Auto, false, false));
+        assert!(!uses_enigo(TypingTool::Auto, true, false));
+        assert!(!uses_enigo(TypingTool::Auto, false, true));
+        // A tool the user picked either types the text or fails.
+        assert!(!uses_enigo(TypingTool::Kwtype, false, false));
     }
 
     #[test]

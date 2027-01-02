@@ -166,6 +166,15 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
     enigo.location().ok()
 }
 
+/// Moves the pointer by zero pixels: nothing visible happens, but the display
+/// server sets up the connection that later key events travel over.
+#[cfg(target_os = "linux")]
+pub fn open_input_connection(enigo: &mut Enigo) -> Result<(), String> {
+    enigo
+        .move_mouse(0, 0, enigo::Coordinate::Rel)
+        .map_err(|e| format!("Failed to open the input connection: {}", e))
+}
+
 /// Sends a Ctrl+V or Cmd+V paste command using platform-specific virtual key codes.
 /// This ensures the paste works regardless of keyboard layout (e.g., Russian, AZERTY, DVORAK).
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
