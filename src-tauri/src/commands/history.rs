@@ -46,6 +46,23 @@ pub async fn get_audio_file_path(
         .map(|s| s.to_string())
 }
 
+/// A recording's length in seconds, read from its WAV header so the history
+/// can show it without loading the audio.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_audio_duration(
+    history_manager: State<'_, Arc<HistoryManager>>,
+    file_name: String,
+) -> Result<f64, String> {
+    let path = history_manager.get_audio_file_path(&file_name);
+    let reader = hound::WavReader::open(path).map_err(|e| e.to_string())?;
+    let sample_rate = reader.spec().sample_rate;
+    if sample_rate == 0 {
+        return Err("Invalid sample rate".to_string());
+    }
+    Ok(f64::from(reader.duration()) / f64::from(sample_rate))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_history_entry(

@@ -429,6 +429,21 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
     [getAudioUrl, entry.file_name],
   );
 
+  // The audio loads only on play; read its length up front to show it.
+  const [audioDuration, setAudioDuration] = useState<number>();
+  useEffect(() => {
+    let current = true;
+    commands
+      .getAudioDuration(entry.file_name)
+      .then((result) => {
+        if (current && result.status === "ok") setAudioDuration(result.data);
+      })
+      .catch((error) => console.error("Failed to get audio duration:", error));
+    return () => {
+      current = false;
+    };
+  }, [entry.file_name]);
+
   const handleCopyText = async () => {
     if (!hasTranscription) {
       return;
@@ -580,7 +595,11 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
         )}
       </div>
 
-      <AudioPlayer onLoadRequest={handleLoadAudio} className="w-full" />
+      <AudioPlayer
+        onLoadRequest={handleLoadAudio}
+        initialDuration={audioDuration}
+        className="w-full"
+      />
     </div>
   );
 };
