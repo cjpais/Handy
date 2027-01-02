@@ -913,6 +913,14 @@ impl ShortcutAction for TranscribeAction {
                                         // UI while this paste ran.
                                         let owns_ui =
                                             || RECORDING_SESSION.load(Ordering::SeqCst) == session;
+                                        // Unmap the overlay before typing: while
+                                        // it is mapped on Wayland, the injected
+                                        // paste keys can land in the overlay
+                                        // instead of the target app (#2739).
+                                        #[cfg(target_os = "linux")]
+                                        if utils::is_wayland() {
+                                            crate::overlay::hide_overlay_before_paste(&ah_clone);
+                                        }
                                         let (outcome, notice) =
                                             match utils::paste(final_text, ah_clone.clone()) {
                                                 Ok(utils::PasteOutcome::Pasted) => {
