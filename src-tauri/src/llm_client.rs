@@ -3,9 +3,9 @@ use log::{debug, error, info};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug, Serialize)]
@@ -110,6 +110,59 @@ fn remember_rejection(key: String) {
     }
 }
 
+/// Bedrock Mantle serves every model on exactly one of three base paths, and
+/// its model list (`/v1/models`) does not say which: `/v1` (open-weight
+/// models) and `/openai/v1` (OpenAI GPT and a few others) speak Chat
+/// Completions, `/anthropic/v1` (Claude) speaks Anthropic Messages. A request
+/// on the wrong one is rejected (see `is_route_rejection`), so these are tried
+/// after the provider's own `/v1` base URL.
+const BEDROCK_MANTLE_ALTERNATE_ROUTES: [(&str, PostProcessApiFormat); 2] = [
+    ("/openai/v1", PostProcessApiFormat::OpenAi),
+    ("/anthropic/v1", PostProcessApiFormat::Anthropic),
+];
+
+/// The other ways of reaching a provider's models, as copies of the provider
+/// with the route's base URL and API format. Only Bedrock Mantle has any.
+fn alternate_routes(provider: &PostProcessProvider) -> Vec<PostProcessProvider> {
+    if provider.id != "bedrock_mantle" {
+        return Vec::new();
+    }
+    let Some(root) = provider.base_url.trim_end_matches('/').strip_suffix("/v1") else {
+        return Vec::new();
+    };
+    BEDROCK_MANTLE_ALTERNATE_ROUTES
+        .iter()
+        .map(|(path, api_format)| PostProcessProvider {
+            base_url: format!("{root}{path}"),
+            api_format: *api_format,
+            ..provider.clone()
+        })
+        .collect()
+}
+
+/// Whether an API error says the model exists but is served on another route.
+/// Bedrock Mantle words it two ways: "model `X` isn't supported on this route"
+/// and "The model 'X' does not support the '/v1/chat/completions' API".
+fn is_route_rejection(error: &str) -> bool {
+    error.contains("isn't supported on this route")
+        || (error.contains("does not support the '") && error.contains("' API"))
+}
+
+/// Index of the route that answered for an endpoint (base_url|model), where 0
+/// is the provider's own base URL. Remembered for the lifetime of the process
+/// so only the first dictation pays for the rejected attempts.
+static KNOWN_ROUTES: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
+
+fn known_route(key: &str) -> Option<usize> {
+    KNOWN_ROUTES.lock().ok()?.get(key).copied()
+}
+
+fn remember_route(key: String, index: usize) {
+    if let Ok(mut routes) = KNOWN_ROUTES.lock() {
+        routes.insert(key, index);
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct ChatCompletionRequest {
     model: String,
@@ -145,7 +198,12 @@ const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 struct AnthropicMessagesRequest {
     model: String,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
     messages: Vec<ChatMessage>,
+    /// Structured output: `{"format": {"type": "json_schema", "schema": ...}}`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -411,7 +469,7 @@ pub async fn send_chat_completion(
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
+        return send_anthropic_message(provider, api_key, model, prompt, None, None).await;
     }
 
     send_chat_completion_with_schema(
@@ -430,13 +488,97 @@ pub async fn send_chat_completion(
 /// When json_schema is provided, uses structured outputs mode.
 /// system_prompt is used as the system message when provided.
 ///
+/// A provider with alternate routes (see `alternate_routes`) is tried route by
+/// route while the endpoint answers that the model is served elsewhere, and
+/// the route that accepts the model is remembered per (base_url, model).
+pub async fn send_chat_completion_with_schema(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    user_content: String,
+    system_prompt: Option<String>,
+    json_schema: Option<Value>,
+    disable_reasoning: bool,
+) -> Result<Option<String>, String> {
+    let alternates = alternate_routes(provider);
+    if alternates.is_empty() {
+        return send_openai_chat_completion(
+            provider,
+            api_key,
+            model,
+            user_content,
+            system_prompt,
+            json_schema,
+            disable_reasoning,
+        )
+        .await;
+    }
+
+    let routes: Vec<&PostProcessProvider> = std::iter::once(provider).chain(&alternates).collect();
+    let key = endpoint_key(provider, model);
+    let first = known_route(&key).unwrap_or(0);
+    let order = std::iter::once(first).chain((0..routes.len()).filter(|index| *index != first));
+    let mut rejection = String::new();
+
+    for index in order {
+        let route = routes[index];
+        let result = match route.api_format {
+            PostProcessApiFormat::Anthropic => {
+                send_anthropic_message(
+                    route,
+                    api_key.clone(),
+                    model,
+                    user_content.clone(),
+                    system_prompt.clone(),
+                    json_schema.clone(),
+                )
+                .await
+            }
+            PostProcessApiFormat::OpenAi => {
+                send_openai_chat_completion(
+                    route,
+                    api_key.clone(),
+                    model,
+                    user_content.clone(),
+                    system_prompt.clone(),
+                    json_schema.clone(),
+                    disable_reasoning,
+                )
+                .await
+            }
+        };
+        match result {
+            Err(error) if is_route_rejection(&error) => {
+                info!(
+                    "'{}' does not serve model '{}'; trying the provider's next route",
+                    sanitized_url_for_log(&route.base_url),
+                    model
+                );
+                if rejection.is_empty() {
+                    rejection = error;
+                }
+            }
+            result => {
+                if result.is_ok() && index != first {
+                    remember_route(key, index);
+                }
+                return result;
+            }
+        }
+    }
+
+    Err(rejection)
+}
+
+/// Send a Chat Completions request (`/chat/completions`).
+///
 /// When disable_reasoning is set, the request carries the reasoning-disable
 /// fields the endpoint is expected to understand. Not every OpenAI-compatible
 /// endpoint accepts them (DeepSeek, Gemini's compat layer, and some OpenRouter
 /// upstreams reject with 400), so a 400/422 answer to such a request triggers
 /// one retry without the fields, and the rejection is remembered per
 /// (base_url, model) so later requests skip the failing attempt entirely.
-pub async fn send_chat_completion_with_schema(
+async fn send_openai_chat_completion(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
@@ -579,16 +721,19 @@ pub async fn send_chat_completion_with_schema(
     Ok(choice.message.content)
 }
 
-/// Send a single-prompt request to an Anthropic Messages API (`/messages`).
+/// Send a request to an Anthropic Messages API (`/messages`).
 /// Used by every provider with the Anthropic format (the built-in Anthropic
-/// provider and a custom provider set to it). None of them use structured
-/// output, and thinking is off unless requested, so no reasoning fields are
+/// provider and a custom provider set to it), none of which use a system
+/// prompt or structured output, and by Bedrock Mantle's Claude route, which
+/// uses both. Thinking is off unless requested, so no reasoning fields are
 /// needed.
 async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
     prompt: String,
+    system_prompt: Option<String>,
+    json_schema: Option<Value>,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -600,10 +745,14 @@ async fn send_anthropic_message(
     let request_body = AnthropicMessagesRequest {
         model: model.to_string(),
         max_tokens: ANTHROPIC_MAX_TOKENS,
+        system: system_prompt,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: prompt,
         }],
+        output_config: json_schema.map(
+            |schema| serde_json::json!({ "format": { "type": "json_schema", "schema": schema } }),
+        ),
     };
 
     let response = create_client(provider, &api_key)?
@@ -792,6 +941,243 @@ mod tests {
         format!("http://{address}")
     }
 
+    /// One request seen by `serve_routes`.
+    struct SeenRequest {
+        path: String,
+        headers: String,
+        body: Value,
+    }
+
+    /// Serve `routes` (path, status line, body) until the test ends; any other
+    /// path answers 404. Returns the server's base URL and the requests seen.
+    async fn serve_routes(
+        routes: &[(&'static str, &'static str, &'static str)],
+    ) -> (String, std::sync::Arc<Mutex<Vec<SeenRequest>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let routes = routes.to_vec();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let (head_len, body_len) = loop {
+                    let mut chunk = [0_u8; 4096];
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    raw.extend_from_slice(&chunk[..read]);
+                    if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+                        let body_len = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        break (end + 4, body_len);
+                    }
+                };
+                while raw.len() < head_len + body_len {
+                    let mut chunk = [0_u8; 4096];
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    raw.extend_from_slice(&chunk[..read]);
+                }
+
+                let headers = String::from_utf8_lossy(&raw[..head_len]).to_ascii_lowercase();
+                let path = headers.split(' ').nth(1).unwrap().to_string();
+                let (status, body) = routes
+                    .iter()
+                    .find(|(route, _, _)| *route == path)
+                    .map_or(("404 Not Found", ""), |(_, status, body)| (*status, *body));
+                log.lock().unwrap().push(SeenRequest {
+                    path,
+                    headers,
+                    body: serde_json::from_slice(&raw[head_len..]).unwrap(),
+                });
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        (format!("http://{address}"), seen)
+    }
+
+    fn seen_paths(seen: &Mutex<Vec<SeenRequest>>) -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.path.clone())
+            .collect()
+    }
+
+    const MANTLE_NOT_ON_THIS_ROUTE: &str = r#"{"error":{"code":"validation_error","message":"model `m` isn't supported on this route","param":null,"type":"invalid_request_error"}}"#;
+    const MANTLE_NOT_ON_THIS_API: &str = r#"{"error":{"code":"validation_error","message":"The model 'm' does not support the '/v1/chat/completions' API","param":null,"type":"invalid_request_error"}}"#;
+    const CHAT_OK: &str =
+        r#"{"choices":[{"message":{"content":"Cleaned text"},"finish_reason":"stop"}]}"#;
+
+    #[tokio::test]
+    async fn bedrock_mantle_finds_and_remembers_the_openai_route() {
+        let (base_url, seen) = serve_routes(&[
+            (
+                "/v1/chat/completions",
+                "400 Bad Request",
+                MANTLE_NOT_ON_THIS_ROUTE,
+            ),
+            ("/openai/v1/chat/completions", "200 OK", CHAT_OK),
+        ])
+        .await;
+        let mantle = provider("bedrock_mantle", &format!("{base_url}/v1"));
+
+        for _ in 0..2 {
+            let result = send_chat_completion(
+                &mantle,
+                "key".to_string(),
+                "m",
+                "raw text".to_string(),
+                false,
+            )
+            .await;
+            assert_eq!(result, Ok(Some("Cleaned text".to_string())));
+        }
+
+        // The second request goes straight to the route that answered.
+        assert_eq!(
+            seen_paths(&seen),
+            [
+                "/v1/chat/completions",
+                "/openai/v1/chat/completions",
+                "/openai/v1/chat/completions"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn bedrock_mantle_reaches_claude_on_the_anthropic_route() {
+        let (base_url, seen) = serve_routes(&[
+            ("/v1/chat/completions", "400 Bad Request", MANTLE_NOT_ON_THIS_API),
+            ("/openai/v1/chat/completions", "400 Bad Request", MANTLE_NOT_ON_THIS_API),
+            (
+                "/anthropic/v1/messages",
+                "200 OK",
+                r#"{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"{\"transcription\":\"Cleaned\"}"}],"stop_reason":"end_turn"}"#,
+            ),
+        ])
+        .await;
+        let schema = serde_json::json!({ "type": "object" });
+
+        let result = send_chat_completion_with_schema(
+            &provider("bedrock_mantle", &format!("{base_url}/v1")),
+            "key".to_string(),
+            "m",
+            "raw text".to_string(),
+            Some("system prompt".to_string()),
+            Some(schema.clone()),
+            false,
+        )
+        .await;
+        assert_eq!(
+            result,
+            Ok(Some(r#"{"transcription":"Cleaned"}"#.to_string()))
+        );
+
+        let seen = seen.lock().unwrap();
+        let claude = seen.last().unwrap();
+        assert_eq!(claude.path, "/anthropic/v1/messages");
+        assert!(claude.headers.contains("x-api-key: key"));
+        assert_eq!(claude.body["system"], "system prompt");
+        assert_eq!(claude.body["messages"][0]["content"], "raw text");
+        assert_eq!(
+            claude.body["output_config"]["format"]["type"],
+            "json_schema"
+        );
+        assert_eq!(claude.body["output_config"]["format"]["schema"], schema);
+    }
+
+    #[tokio::test]
+    async fn bedrock_mantle_keeps_other_errors_on_the_first_route() {
+        let (base_url, seen) = serve_routes(&[
+            (
+                "/v1/chat/completions",
+                "429 Too Many Requests",
+                r#"{"error":{"code":"rate_limit_exceeded","message":"Rate limit exceeded"}}"#,
+            ),
+            ("/openai/v1/chat/completions", "200 OK", CHAT_OK),
+        ])
+        .await;
+
+        let result = send_chat_completion(
+            &provider("bedrock_mantle", &format!("{base_url}/v1")),
+            "key".to_string(),
+            "m",
+            "raw text".to_string(),
+            false,
+        )
+        .await;
+        assert!(result.unwrap_err().contains("Rate limit exceeded"));
+        assert_eq!(seen_paths(&seen), ["/v1/chat/completions"]);
+    }
+
+    #[tokio::test]
+    async fn bedrock_mantle_reports_the_rejection_when_no_route_serves_the_model() {
+        let (base_url, seen) = serve_routes(&[
+            (
+                "/v1/chat/completions",
+                "400 Bad Request",
+                MANTLE_NOT_ON_THIS_ROUTE,
+            ),
+            (
+                "/openai/v1/chat/completions",
+                "400 Bad Request",
+                MANTLE_NOT_ON_THIS_ROUTE,
+            ),
+            (
+                "/anthropic/v1/messages",
+                "400 Bad Request",
+                MANTLE_NOT_ON_THIS_API,
+            ),
+        ])
+        .await;
+
+        let result = send_chat_completion(
+            &provider("bedrock_mantle", &format!("{base_url}/v1")),
+            "key".to_string(),
+            "m",
+            "raw text".to_string(),
+            false,
+        )
+        .await;
+        assert!(result
+            .unwrap_err()
+            .contains("isn't supported on this route"));
+        assert_eq!(seen_paths(&seen).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn other_providers_do_not_try_bedrock_mantle_routes() {
+        let (base_url, seen) = serve_routes(&[
+            (
+                "/v1/chat/completions",
+                "400 Bad Request",
+                MANTLE_NOT_ON_THIS_ROUTE,
+            ),
+            ("/openai/v1/chat/completions", "200 OK", CHAT_OK),
+        ])
+        .await;
+
+        let result = send_chat_completion(
+            &provider("custom", &format!("{base_url}/v1")),
+            "key".to_string(),
+            "m",
+            "raw text".to_string(),
+            false,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(seen_paths(&seen), ["/v1/chat/completions"]);
+    }
+
     #[test]
     fn error_source_chain_includes_all_nested_causes() {
         let error = TestError {
@@ -972,12 +1358,16 @@ mod tests {
         let request = AnthropicMessagesRequest {
             model: "claude-haiku".to_string(),
             max_tokens: ANTHROPIC_MAX_TOKENS,
+            system: None,
             messages: vec![ChatMessage {
                 role: "user".to_string(),
                 content: "hi".to_string(),
             }],
+            output_config: None,
         };
         let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("system").is_none());
+        assert!(json.get("output_config").is_none());
         assert_eq!(json["max_tokens"], ANTHROPIC_MAX_TOKENS);
         assert_eq!(json["messages"][0]["role"], "user");
         assert!(json.get("stream").is_none());
