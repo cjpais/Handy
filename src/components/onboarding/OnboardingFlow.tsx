@@ -1,11 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
 import { commands, type ChineseScript } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
 import {
   STEP_ORDER,
   clearOnboardingProgress,
   useOnboardingStore,
+  type ModelLoad,
   type OnboardingStep,
 } from "./onboardingStore";
 import { usePermissions } from "./usePermissions";
@@ -19,6 +21,7 @@ import { TryIt } from "./screens/TryIt";
 import { useOsType } from "@/hooks/useOsType";
 import { DownloadStatus } from "./DownloadStatus";
 import { useOnboardingModels } from "./useOnboardingModels";
+import { isSystemModel } from "../shared/modelTable/tableModel";
 import { useModelStore } from "@/stores/modelStore";
 import { moveScreens } from "./screenTransitions";
 import { downloadPick } from "./downloadPick";
@@ -69,29 +72,63 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     const onDisk = models.offered.filter(
       (m) => models.infoFor(m)?.is_downloaded,
     );
-    if (!onDisk.length) return;
     const selected = models.catalogFor(settings?.selected_model ?? "");
     const chosen =
       onDisk.find((m) => m.id === selected?.id) ??
       onDisk.find((m) => models.picks.some((p) => p.model.id === m.id)) ??
-      onDisk[0];
-    store.set({ downloadId: chosen.id });
+      // A system model is always on disk, so it's never the default.
+      onDisk.find((m) => !isSystemModel(models.infoFor(m)!));
+    if (chosen) store.set({ downloadId: chosen.id });
     // Decided once the model list is in.
   }, [models.offered.length]);
 
-  // Select the picked model as soon as it's on disk, so Try it can use it.
+  // Select the picked model as soon as it's on disk, so Try it can use it. A
+  // system model is loaded even if it's selected, to get its files.
   const downloaded = models.offered.find((m) => m.id === store.downloadId);
   const downloadedInfo = downloaded && models.infoFor(downloaded);
+  const isSystem = !!downloadedInfo && isSystemModel(downloadedInfo);
+  const { modelLoad } = store;
   useEffect(() => {
-    if (preview || !downloadedInfo?.is_downloaded) return;
-    if (currentModel !== downloadedInfo.id) selectModel(downloadedInfo.id);
+    if (preview || !downloaded || !downloadedInfo?.is_downloaded) return;
+    // One at a time, and once per pick.
+    if (modelLoad?.state === "loading" || modelLoad?.id === downloaded.id)
+      return;
+    if (!isSystem && currentModel === downloadedInfo.id) return;
+    let load: ModelLoad = {
+      id: downloaded.id,
+      state: "loading",
+      progress: null,
+    };
+    store.set({ modelLoad: load });
+    const update = (patch: Partial<ModelLoad>) => {
+      // Unless onboarding started over meanwhile.
+      if (useOnboardingStore.getState().modelLoad !== load) return;
+      load = { ...load, ...patch };
+      store.set({ modelLoad: load });
+    };
+    const unlisten = listen<number>("system-model-progress", (event) =>
+      update({ progress: event.payload }),
+    );
+    selectModel(downloadedInfo.id).then((ok) => {
+      update({ state: ok ? "ready" : "failed" });
+      unlisten.then((off) => off());
+    });
   }, [
     preview,
+    downloaded?.id,
     downloadedInfo?.id,
     downloadedInfo?.is_downloaded,
+    isSystem,
+    modelLoad,
     currentModel,
     selectModel,
   ]);
+
+  /** Load the pick again, unless a load is still running. */
+  const reload = () => {
+    if (useOnboardingStore.getState().modelLoad?.state !== "loading")
+      store.set({ modelLoad: null });
+  };
 
   // Demo and Try it teach hold and tap, which only hold_or_toggle supports;
   // settings migrated from push_to_talk may still be Toggle or PushToTalk.
@@ -165,7 +202,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   };
 
   const startModel = (id: string) => {
-    if (!preview) downloadPick(models, id, store.downloadId);
+    if (!preview) {
+      downloadPick(models, id, store.downloadId);
+      if (modelLoad?.state === "failed") reload();
+    }
     store.set({
       modelId: id,
       downloadId: id,
@@ -174,15 +214,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const downloadNow = preview
     ? ({ state: "ready" } as const)
     : models.downloadState(downloaded);
-  const modelReady = downloadNow.state === "ready";
+  const modelReady =
+    downloadNow.state === "ready" &&
+    (preview || !isSystem || modelLoad?.id === downloaded?.id);
 
-  const saveLanguages = () => {
+  const saveLanguages = async () => {
     if (preview) return;
     const { languages, script } = useOnboardingStore.getState();
     // The model's own Language stays as is; effective_language uses these.
-    updateSetting("spoken_languages", languages);
+    const saved = updateSetting("spoken_languages", languages);
     if (languages.some(isChinese))
       updateSetting("chinese_script", SCRIPT_SETTING[script]);
+    await saved;
+    // A system model may need other files now.
+    reload();
   };
 
   switch (step) {
@@ -220,7 +265,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           progress={progress}
           os={osType}
           ready={modelReady}
-          downloadFailed={downloadNow.state === "failed"}
+          retry={
+            downloadNow.state === "failed"
+              ? "download"
+              : downloadNow.state === "prepareFailed"
+                ? "prepare"
+                : null
+          }
           download={<DownloadStatus models={models} model={downloaded} />}
           onRetry={() => downloaded && startModel(downloaded.id)}
           onBack={back}

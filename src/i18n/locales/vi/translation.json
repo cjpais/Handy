@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Tối ưu hóa cho tiếng Quan Thoại Đài Loan. Hỗ trợ chuyển đổi ngôn ngữ."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Nhận dạng giọng nói của Apple ngay trên thiết bị. macOS tải xuống và quản lý các tệp."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} / {{total}}, còn {{time}}",
       "checkingName": "Đang kiểm tra {{name}}",
       "checkingDetail": "Đang đảm bảo bản tải xuống đã đầy đủ",
+      "preparing": "Đang chuẩn bị {{name}}",
+      "preparingDetail": "macOS có thể cần tải xuống các tệp cho ngôn ngữ của bạn",
+      "preparingProgress": "macOS đang tải xuống các tệp cho ngôn ngữ của bạn, {{percent}}%",
+      "prepareFailed": "Không thể chuẩn bị {{name}}",
+      "prepareFailedDetail": "Hãy thử lại, hoặc quay lại và chọn mô hình khác",
       "stopped": "{{name}} đã ngừng tải xuống",
       "retryDetail": "Thử lại sẽ tiếp tục từ chỗ đã dừng",
       "retryDownload": "Thử tải lại",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Tùy chỉnh",
+    "system": "Hệ thống",
     "streaming": "Truyền trực tiếp",
     "active": "Đang hoạt động",
     "noModelsAvailable": "Không có mô hình nào",

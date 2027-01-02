@@ -5,15 +5,14 @@ use crate::audio_toolkit::{
 };
 use crate::chinese_script::{chinese_variety_for_text, convert_chinese_script};
 use crate::engine_supervisor::{
-    CancelMark, DeviceInfo, DeviceSelector, EngineError, EngineSupervisor, LoadSpec, LoadedInfo,
-    Unloading,
+    CancelMark, DeviceInfo, DeviceSelector, EngineError, LoadSpec, LoadedInfo, Unloading,
 };
 use crate::language_detection::speech::speech_head;
 use crate::language_detection::{
     IdentifyError, LanguageDecision, LanguageDetector, LanguageSource, Plan,
 };
 use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
-use crate::managers::model::ModelManager;
+use crate::managers::model::{ModelInfo, ModelManager, ModelSource};
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
@@ -21,12 +20,14 @@ use crate::settings::{
 };
 use anyhow::Result;
 use chunked::{ChunkSetup, ChunkedDecode};
+use engine::Engine;
 use live::LiveSession;
 use log::{debug, error, info, warn};
 use policy::{batch_decode, live_decode, BatchDecode, ModelTraits};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -36,6 +37,7 @@ use tauri_specta::Event;
 use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
 
 mod chunked;
+mod engine;
 mod job;
 mod live;
 pub mod policy;
@@ -243,9 +245,8 @@ impl Drop for StreamWorkerGuard {
 
 #[derive(Clone)]
 pub struct TranscriptionManager {
-    /// The transcribe-cpp engine: owns the worker process, its model, and
-    /// recovery from crashes and hangs.
-    engine: EngineSupervisor,
+    /// Holds the loaded model and runs it: transcribe.cpp or Apple Speech.
+    engine: Engine,
     model_manager: Arc<ModelManager>,
     app_handle: AppHandle,
     current_model_id: Arc<Mutex<Option<String>>>,
@@ -283,7 +284,7 @@ pub struct TranscriptionManager {
 impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, model_manager: Arc<ModelManager>) -> Result<Self> {
         let manager = Self {
-            engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            engine: Engine::new(!transcribe_gpu_disabled_for_host()),
             model_manager,
             app_handle: app_handle.clone(),
             current_model_id: Arc::new(Mutex::new(None)),
@@ -581,10 +582,15 @@ impl TranscriptionManager {
             return Err(anyhow::anyhow!(error_msg));
         }
 
-        let model_path = self
-            .model_manager
-            .get_model_path(model_id)
-            .inspect_err(|error| emit_loading_failed(&error.to_string()))?;
+        // A system model has no file to load.
+        let model_path = match model_info.source {
+            ModelSource::System => None,
+            _ => Some(
+                self.model_manager
+                    .get_model_path(model_id)
+                    .inspect_err(|error| emit_loading_failed(&error.to_string()))?,
+            ),
+        };
 
         // Clear the id before loading: if the new load fails, status should
         // read "no loaded model", not the model the worker is replacing.
@@ -593,42 +599,16 @@ impl TranscriptionManager {
             *current_model = None;
         }
 
-        // The backend is chosen at load time. With an explicit
-        // `device_index` (the --device-index flag) hard-select that
-        // registered device; otherwise re-read the persisted
-        // accelerator preference (so an accelerator change marked for
-        // reload takes effect here). The worker resolves the selector
-        // to a device handle, and rejects an index that isn't a
-        // loadable device (a host without GPU access lists none).
-        let (backend, device) = match device_index {
-            Some(index) => (Backend::Auto, DeviceSelector::Index(index)),
-            None => {
-                let settings = get_settings(&self.app_handle);
-                let accelerator = settings.transcribe_accelerator;
-                match resolve_gpu_device(accelerator, settings.transcribe_gpu_device.as_deref()) {
-                    // Backend::Auto accepts an exact GPU device.
-                    Some(key) => (Backend::Auto, DeviceSelector::Key(key)),
-                    // Without a valid exact device, backend selection
-                    // handles the retired generic GPU state and host
-                    // CPU guard.
-                    None => (select_transcribe_backend(accelerator), DeviceSelector::Auto),
-                }
-            }
-        };
-        let requested_device = format!("{:?}", device);
-        let info = self
-            .engine
-            .load(LoadSpec {
-                path: model_path.clone(),
-                backend,
-                device,
-            })
-            .map_err(|e| {
-                // The worker's error already says it failed to load.
-                let error_msg = e.to_string();
-                emit_loading_failed(&error_msg);
-                anyhow::anyhow!(error_msg)
-            })?;
+        let info = match model_path {
+            Some(path) => self.load_transcribe_cpp(model_id, path, device_index),
+            None => self.load_apple_speech(&model_info),
+        }
+        .map_err(|e| {
+            // The engine's error already says it failed to load.
+            let error_msg = e.to_string();
+            emit_loading_failed(&error_msg);
+            anyhow::anyhow!(error_msg)
+        })?;
         // Reconcile the registry's advertised capabilities with the
         // loaded model's real ones (GGUF metadata) so badges/gating
         // reflect runtime truth, not the pre-download probe. The
@@ -640,22 +620,6 @@ impl TranscriptionManager {
             caps.supports_translate,
             caps.supports_language_detect,
             caps.languages.clone(),
-        );
-        // The bound backend may differ from the request (e.g. CPU
-        // fallback under Auto or after a GPU crash); log what loaded.
-        info!(
-            "Loaded transcribe-cpp model '{}' (requested {:?}, requested device {}, \
-             bound backend '{}', bound device '{}' (uuid {}), supports_streaming={}, \
-             supports_translate={}, supports_language_detect={})",
-            model_id,
-            backend,
-            requested_device,
-            info.backend,
-            info.device,
-            info.device_uuid.as_deref().unwrap_or("none"),
-            caps.supports_streaming,
-            caps.supports_translate,
-            caps.supports_language_detect
         );
 
         // Update the current model ID
@@ -691,6 +655,81 @@ impl TranscriptionManager {
             load_duration.as_millis()
         );
         Ok(())
+    }
+
+    fn load_transcribe_cpp(
+        &self,
+        model_id: &str,
+        path: PathBuf,
+        device_index: Option<usize>,
+    ) -> Result<LoadedInfo, EngineError> {
+        // The backend is chosen at load time. With an explicit
+        // `device_index` (the --device-index flag) hard-select that
+        // registered device; otherwise re-read the persisted
+        // accelerator preference (so an accelerator change marked for
+        // reload takes effect here). The worker resolves the selector
+        // to a device handle, and rejects an index that isn't a
+        // loadable device (a host without GPU access lists none).
+        let (backend, device) = match device_index {
+            Some(index) => (Backend::Auto, DeviceSelector::Index(index)),
+            None => {
+                let settings = get_settings(&self.app_handle);
+                let accelerator = settings.transcribe_accelerator;
+                match resolve_gpu_device(accelerator, settings.transcribe_gpu_device.as_deref()) {
+                    // Backend::Auto accepts an exact GPU device.
+                    Some(key) => (Backend::Auto, DeviceSelector::Key(key)),
+                    // Without a valid exact device, backend selection
+                    // handles the retired generic GPU state and host
+                    // CPU guard.
+                    None => (select_transcribe_backend(accelerator), DeviceSelector::Auto),
+                }
+            }
+        };
+        let requested_device = format!("{:?}", device);
+        let info = self.engine.load(LoadSpec {
+            path,
+            backend,
+            device,
+        })?;
+        let caps = &info.capabilities;
+        // The bound backend may differ from the request (e.g. CPU
+        // fallback under Auto or after a GPU crash); log what loaded.
+        info!(
+            "Loaded transcribe-cpp model '{}' (requested {:?}, requested device {}, \
+             bound backend '{}', bound device '{}' (uuid {}), supports_streaming={}, \
+             supports_translate={}, supports_language_detect={})",
+            model_id,
+            backend,
+            requested_device,
+            info.backend,
+            info.device,
+            info.device_uuid.as_deref().unwrap_or("none"),
+            caps.supports_streaming,
+            caps.supports_translate,
+            caps.supports_language_detect
+        );
+        Ok(info)
+    }
+
+    /// Loads Apple Speech for the language the next transcription is expected
+    /// to use, so macOS has its files by then.
+    fn load_apple_speech(&self, model: &ModelInfo) -> Result<LoadedInfo, EngineError> {
+        let settings = get_settings(&self.app_handle);
+        let plan = crate::language_detection::plan_for(&settings, Some(model), true);
+        let language = match &plan {
+            Plan::Fixed { language, .. } => language.as_str(),
+            Plan::Detect { languages, .. } => languages[0].as_str(),
+            Plan::Native => "en",
+        };
+        let info = self.engine.load_apple_speech(
+            language,
+            model.supported_languages.clone(),
+            &mut |done| {
+                let _ = self.app_handle.emit("system-model-progress", done);
+            },
+        )?;
+        info!("Loaded Apple Speech for language '{}'", language);
+        Ok(info)
     }
 
     /// Starts loading the model in the background unless it's loaded or
@@ -979,15 +1018,46 @@ impl TranscriptionManager {
     /// Transcribe a whole clip in batch: a re-transcribed history entry, or
     /// a file from the CLI.
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {
-        Ok(self.complete(Instant::now(), audio, None)?.text)
+        let mark = self.engine.cancel_mark();
+        Ok(self.complete(Instant::now(), mark, audio, None)?.text)
     }
 
     /// Transcribe a finished recording: what its live decode produced, or a
-    /// batch run of the whole recording when there is no live result.
+    /// batch run of the whole recording when there is no live result or the
+    /// live text was only a preview.
     pub fn transcribe_recording(&self, samples: Vec<f32>) -> Result<Transcription> {
         let started = Instant::now();
-        let live = self.finalize_live(samples.len())?;
-        self.complete(started, samples, live)
+        // Covers the live decode too: one cancelled while it was starting has no
+        // result, which must not start a batch run.
+        let mark = self.engine.cancel_mark();
+        let live = match self.finalize_live(samples.len())? {
+            Some(preview) if preview.is_preview => {
+                Some(self.replace_preview(mark, preview, samples.clone())?)
+            }
+            live => live,
+        };
+        self.complete(started, mark, samples, live)
+    }
+
+    /// Replaces a live preview with a batch run of the whole recording. If the
+    /// run fails, the preview stands, unless it was in another language: it
+    /// began before there was any audio to detect the language from.
+    fn replace_preview(
+        &self,
+        mark: CancelMark,
+        preview: RunOutcome,
+        audio: Vec<f32>,
+    ) -> Result<RunOutcome> {
+        self.touch_activity();
+        let batch = match self.batch_context(&audio) {
+            Ok(batch) if batch.active_model == crate::speech_analyzer::MODEL_ID => batch,
+            // They switched models while recording: the new one may not hear
+            // this language, or may not have loaded.
+            _ => return Ok(preview),
+        };
+        let preview =
+            (preview.setup.language.language == batch.setup.language.language).then_some(preview);
+        batch_or_preview(self.transcribe_cpp(mark, batch, audio), preview)
     }
 
     /// The final text of one transcription, from its live result or else a
@@ -995,6 +1065,7 @@ impl TranscriptionManager {
     fn complete(
         &self,
         started: Instant,
+        mark: CancelMark,
         audio: Vec<f32>,
         live: Option<RunOutcome>,
     ) -> Result<Transcription> {
@@ -1018,7 +1089,7 @@ impl TranscriptionManager {
 
         let outcome = match live {
             Some(outcome) => outcome,
-            None => self.decode_batch(audio)?,
+            None => self.decode_batch(mark, audio)?,
         };
         let settings = get_settings(&self.app_handle);
         let language = outcome
@@ -1060,11 +1131,9 @@ impl TranscriptionManager {
     }
 
     /// Decode a whole clip with the loaded model, loading it first if a load
-    /// is under way.
-    fn decode_batch(&self, audio: Vec<f32>) -> Result<RunOutcome> {
-        // A cancel from here on (during the model-load wait or chunk planning
-        // included) stops every run of this transcription.
-        let mark = self.engine.cancel_mark();
+    /// is under way. A cancel since `mark` (during the model-load wait or chunk
+    /// planning included) stops every run of this transcription.
+    fn decode_batch(&self, mark: CancelMark, audio: Vec<f32>) -> Result<RunOutcome> {
         self.touch_activity();
         let batch = self.batch_context(&audio)?;
         self.transcribe_cpp(mark, batch, audio)
@@ -1202,6 +1271,7 @@ impl TranscriptionManager {
             setup,
             text,
             model_detected_language,
+            is_preview: false,
         })
     }
 
@@ -1256,6 +1326,8 @@ struct RunOutcome {
     text: String,
     /// The language the model itself detected, if it reported one.
     model_detected_language: Option<String>,
+    /// See `LiveStream::is_preview`.
+    is_preview: bool,
 }
 
 /// One transcription's final text: its output language resolved, then
@@ -1265,6 +1337,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
         setup,
         text,
         model_detected_language,
+        is_preview: _,
     } = outcome;
     let output_language = setup.output_language(settings, model_detected_language);
     debug!("Output language evidence: {:?}", output_language);
@@ -1398,11 +1471,24 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
     }
 }
 
+/// The batch result, or the live preview if the batch run failed. A cancel
+/// stays a cancel, and a run that heard no words stays empty: text that only the
+/// preview has is mostly a stray word made out of a scrap of sound.
+fn batch_or_preview<T>(batch: Result<T>, preview: Option<T>) -> Result<T> {
+    match (batch, preview) {
+        (Err(e), Some(preview)) if !matches!(e.downcast_ref(), Some(EngineError::Cancelled)) => {
+            warn!("Batch run failed ({e:#}); using the live text");
+            Ok(preview)
+        }
+        (batch, _) => batch,
+    }
+}
+
 /// A batch run's error: a cancel stays recognisable as one.
 fn engine_error(e: EngineError) -> anyhow::Error {
     match e {
         EngineError::Cancelled => EngineError::Cancelled.into(),
-        e => anyhow::anyhow!("transcribe-cpp transcription failed: {}", e),
+        e => anyhow::anyhow!("transcription failed: {}", e),
     }
 }
 
@@ -1951,7 +2037,7 @@ fn effective_transcribe_accelerator(
 
 /// The compute devices the latest worker listed. On a host without GPU
 /// access every worker is CPU-only, so it lists no GPU.
-fn transcribe_compute_devices(engine: &EngineSupervisor) -> Result<Vec<DeviceInfo>> {
+fn transcribe_compute_devices(engine: &Engine) -> Result<Vec<DeviceInfo>> {
     engine
         .devices()
         .ok_or_else(|| anyhow::anyhow!("compute devices could not be listed (see the log for why)"))
@@ -1965,7 +2051,7 @@ fn available_transcribe_accelerators(gpu_disabled: bool) -> Vec<String> {
     }
 }
 
-fn gpu_device_options(engine: &EngineSupervisor) -> Vec<GpuDeviceOption> {
+fn gpu_device_options(engine: &Engine) -> Vec<GpuDeviceOption> {
     // GPU compute devices as the latest worker listed them, so a GPU that
     // comes back is picked up. `id` is a persistent identity key, never the
     // process-local registry index. It uses the backend's device_id where
@@ -2439,6 +2525,18 @@ mod tests {
             &supported,
         );
         assert_eq!(corrected, "i use Handy every day");
+    }
+
+    #[test]
+    fn a_failed_batch_run_keeps_the_preview_but_a_cancel_does_not() {
+        let live = Some("live");
+        assert_eq!(batch_or_preview(Ok("batch"), live).unwrap(), "batch");
+        assert_eq!(batch_or_preview(Ok(""), live).unwrap(), "");
+        let failed = || engine_error(EngineError::Failed("no".to_string()));
+        assert_eq!(batch_or_preview(Err(failed()), live).unwrap(), "live");
+        assert!(batch_or_preview::<&str>(Err(failed()), None).is_err());
+        let cancelled = engine_error(EngineError::Cancelled);
+        assert!(batch_or_preview(Err(cancelled), live).is_err());
     }
 
     #[test]

@@ -16,7 +16,13 @@ export type DownloadState =
   | { state: "checking" }
   | { state: "ready" }
   /** It stopped before it finished: failed, or cut off by a quit. */
-  | { state: "failed" };
+  | { state: "failed" }
+  /**
+   * On disk, but macOS is still getting its files for the language.
+   * `progress` (0–1) is null until macOS reports a download.
+   */
+  | { state: "preparing"; progress: number | null }
+  | { state: "prepareFailed" };
 
 /** The parts of the model store a download's state is read from. */
 interface DownloadSources {
@@ -26,7 +32,7 @@ interface DownloadSources {
   downloadProgress: Record<string, DownloadProgress>;
 }
 
-/** Where a model's download is, by the app's model id. Never "failed": the store doesn't track that. */
+/** Where a model's download is, by the app's model id. Never "failed" or about preparing: the store doesn't track those. */
 export const downloadStateOf = (
   s: DownloadSources,
   id: string,

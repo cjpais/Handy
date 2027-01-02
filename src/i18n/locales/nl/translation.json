@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Geoptimaliseerd voor Taiwanees-Mandarijn. Ondersteunt codewisseling."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Apples spraakherkenning op het apparaat. macOS downloadt en beheert de bestanden."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} van {{total}}, nog {{time}}",
       "checkingName": "{{name}} controleren",
       "checkingDetail": "Controleren of de download compleet is",
+      "preparing": "{{name}} voorbereiden",
+      "preparingDetail": "macOS moet mogelijk bestanden voor je taal downloaden",
+      "preparingProgress": "macOS downloadt bestanden voor je taal, {{percent}}%",
+      "prepareFailed": "{{name}} kon niet worden voorbereid",
+      "prepareFailedDetail": "Probeer het opnieuw, of ga terug en kies een ander model",
       "stopped": "Downloaden van {{name}} is gestopt",
       "retryDetail": "Opnieuw proberen gaat verder waar het stopte",
       "retryDownload": "Download opnieuw proberen",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Aangepast",
+    "system": "Systeem",
     "streaming": "Streaming",
     "active": "Actief",
     "noModelsAvailable": "Geen modellen beschikbaar",

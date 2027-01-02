@@ -155,7 +155,7 @@ impl fmt::Display for EngineError {
 impl std::error::Error for EngineError {}
 
 /// See [`EngineSupervisor::cancel_mark`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CancelMark(u64);
 
 /// The result of one stream feed, handed to the stream's callback.

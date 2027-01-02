@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Оптимизиран за тайвански мандарин. Поддръжка на смесване на езици."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Разпознаване на реч от Apple, което работи на устройството. macOS изтегля и управлява файловете му."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} от {{total}}, остава {{time}}",
       "checkingName": "Проверка на {{name}}",
       "checkingDetail": "Уверяваме се, че изтеглянето е пълно",
+      "preparing": "Подготвя се {{name}}",
+      "preparingDetail": "Може да се наложи macOS да изтегли файлове за вашия език",
+      "preparingProgress": "macOS изтегля файловете за вашия език, {{percent}}%",
+      "prepareFailed": "{{name}} не можа да се подготви",
+      "prepareFailedDetail": "Опитайте отново или се върнете и изберете друг модел",
       "stopped": "Изтеглянето на {{name}} спря",
       "retryDetail": "Повторният опит продължава от мястото на спиране",
       "retryDownload": "Опитай отново",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Персонализиран",
+    "system": "Системен",
     "streaming": "Стрийминг",
     "active": "Активен",
     "noModelsAvailable": "Няма налични модели",

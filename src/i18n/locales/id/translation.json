@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Dioptimalkan untuk Mandarin Taiwan. Mendukung alih kode."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Pengenalan ucapan Apple di perangkat. macOS mengunduh dan mengelola filenya."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} dari {{total}}, sisa {{time}}",
       "checkingName": "Memeriksa {{name}}",
       "checkingDetail": "Memastikan unduhan sudah lengkap",
+      "preparing": "Menyiapkan {{name}}",
+      "preparingDetail": "macOS mungkin perlu mengunduh file untuk bahasa Anda",
+      "preparingProgress": "macOS sedang mengunduh file untuk bahasa Anda, {{percent}}%",
+      "prepareFailed": "Gagal menyiapkan {{name}}",
+      "prepareFailedDetail": "Coba lagi, atau kembali dan pilih model lain",
       "stopped": "Unduhan {{name}} terhenti",
       "retryDetail": "Mencoba lagi akan melanjutkan dari titik terhenti",
       "retryDownload": "Coba unduh lagi",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Kustom",
+    "system": "Sistem",
     "streaming": "Streaming",
     "active": "Aktif",
     "noModelsAvailable": "Tidak ada model yang tersedia",

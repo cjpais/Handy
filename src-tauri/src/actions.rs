@@ -545,7 +545,7 @@ impl ShortcutAction for TranscribeAction {
             }
             if let Err(e) = app
                 .state::<Arc<ModelManager>>()
-                .get_model_path(&selected_model)
+                .check_model_available(&selected_model)
             {
                 warn!("Not starting recording: no model can transcribe it ({})", e);
                 if !load_started {

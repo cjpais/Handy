@@ -5,6 +5,7 @@ import {
   downloadStateOf,
   type DownloadState,
 } from "@/lib/models/downloadState";
+import { isSystemModel } from "@/components/shared/modelTable/tableModel";
 import { useOnboardingStore } from "./onboardingStore";
 
 export type { DownloadState };
@@ -24,9 +25,17 @@ export const useOnboardingModels = (languages: string[]) => {
     s.downloadFailed ? s.downloadId : null,
   );
 
+  const modelLoad = useOnboardingStore((s) => s.modelLoad);
+
   const downloadState = (model: CatalogModel | undefined): DownloadState => {
     const info = model && models.infoFor(model);
     if (!info) return { state: "none" };
+    // Loading a system model is when macOS downloads its files.
+    if (isSystemModel(info) && modelLoad?.id === model.id) {
+      if (modelLoad.state === "loading")
+        return { state: "preparing", progress: modelLoad.progress };
+      if (modelLoad.state === "failed") return { state: "prepareFailed" };
+    }
     const s = downloadStateOf(sources, info.id);
     return s.state === "none" && model.id === failedId
       ? { state: "failed" }

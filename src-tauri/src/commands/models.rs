@@ -1,4 +1,6 @@
-use crate::managers::model::{ModelInfo, ModelManager, RetiredModel, LANGUAGE_DETECTOR_ID};
+use crate::managers::model::{
+    ModelInfo, ModelManager, ModelSource, RetiredModel, LANGUAGE_DETECTOR_ID,
+};
 use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
 use crate::notices::{self, NoticeSource};
 use crate::settings::{get_settings, write_settings, ModelUnloadTimeout};
@@ -118,6 +120,14 @@ pub async fn delete_model(
     transcription_manager: State<'_, Arc<TranscriptionManager>>,
     model_id: String,
 ) -> Result<(), String> {
+    // Refuse before the active model is unloaded and deselected below.
+    if model_manager
+        .get_model_info(&model_id)
+        .is_some_and(|model| matches!(model.source, ModelSource::System))
+    {
+        return Err("System models can't be deleted".to_string());
+    }
+
     // If deleting the active model, unload it and clear the setting
     let settings = get_settings(&app_handle);
     if settings.selected_model == model_id {
@@ -140,6 +150,23 @@ pub async fn delete_model(
         error!("Model delete failed for {}: {}", model_id, e);
         e.to_string()
     })
+}
+
+/// Picking a system model is its download, so get the language detector with it,
+/// as other models do. Runs in the background: the model works meanwhile,
+/// without telling languages apart.
+fn fetch_detector_with_system_model(app: &AppHandle, model: &ModelInfo) {
+    let model_manager = app.state::<Arc<ModelManager>>();
+    if !matches!(model.source, ModelSource::System)
+        || model_manager.missing_detector_for(model).is_none()
+    {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // It reports its own failure.
+        let _ = download_language_detector(app.clone(), app.state()).await;
+    });
 }
 
 /// Shared logic for switching the active model, used by both the Tauri command
@@ -179,6 +206,8 @@ pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String
     settings.selected_model = model_id.to_string();
 
     write_settings(app, settings);
+
+    fetch_detector_with_system_model(app, &model_info);
 
     // Skip eager loading if unload is set to "Immediately" — the model
     // will be loaded on-demand during the next transcription.

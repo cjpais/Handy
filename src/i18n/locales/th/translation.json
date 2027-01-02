@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "ปรับแต่งเพื่อภาษาจีนกลางไต้หวัน รองรับการพูดสลับภาษา"
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "ระบบรู้จำเสียงพูดของ Apple ที่ทำงานบนอุปกรณ์ โดย macOS จะดาวน์โหลดและจัดการไฟล์ให้"
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} จาก {{total}}, เหลืออีก {{time}}",
       "checkingName": "กำลังตรวจสอบ {{name}}",
       "checkingDetail": "กำลังตรวจสอบความสมบูรณ์ของการดาวน์โหลด",
+      "preparing": "กำลังเตรียม {{name}}",
+      "preparingDetail": "macOS อาจต้องดาวน์โหลดไฟล์สำหรับภาษาของคุณ",
+      "preparingProgress": "macOS กำลังดาวน์โหลดไฟล์สำหรับภาษาของคุณ {{percent}}%",
+      "prepareFailed": "เตรียม {{name}} ไม่สำเร็จ",
+      "prepareFailedDetail": "ลองอีกครั้ง หรือย้อนกลับไปเลือกโมเดลอื่น",
       "stopped": "การดาวน์โหลด {{name}} หยุดลง",
       "retryDetail": "ลองใหม่เพื่อดาวน์โหลดต่อจากจุดที่ค้างไว้",
       "retryDownload": "ลองดาวน์โหลดใหม่",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "กำหนดเอง",
+    "system": "ระบบ",
     "streaming": "สตรีมมิง",
     "active": "ใช้งานอยู่",
     "noModelsAvailable": "ไม่มีโมเดลที่พร้อมใช้งาน",

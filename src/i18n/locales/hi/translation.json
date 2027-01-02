@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "ताइवानी मैंडरिन के लिए ऑप्टिमाइज़ किया गया. कोड-स्विचिंग की सुविधा."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "डिवाइस पर चलने वाली Apple की स्पीच रिकग्निशन. इसकी फ़ाइलें macOS डाउनलोड और मैनेज करता है."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{total}} में से {{done}}, {{time}} बाकी",
       "checkingName": "{{name}} की जांच हो रही है",
       "checkingDetail": "यह पक्का किया जा रहा है कि डाउनलोड पूरा है",
+      "preparing": "{{name}} तैयार हो रहा है",
+      "preparingDetail": "macOS को आपकी भाषा की फ़ाइलें डाउनलोड करनी पड़ सकती हैं",
+      "preparingProgress": "macOS आपकी भाषा की फ़ाइलें डाउनलोड कर रहा है, {{percent}}%",
+      "prepareFailed": "{{name}} तैयार नहीं हो सका",
+      "prepareFailedDetail": "फिर से कोशिश करें, या वापस जाकर कोई दूसरा मॉडल चुनें",
       "stopped": "{{name}} का डाउनलोड रुक गया",
       "retryDetail": "दोबारा कोशिश करने पर वहीं से शुरू होगा जहां रुका था",
       "retryDownload": "डाउनलोड फिर से करें",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "कस्टम",
+    "system": "सिस्टम",
     "streaming": "स्ट्रीमिंग",
     "active": "इस्तेमाल में",
     "noModelsAvailable": "कोई मॉडल उपलब्ध नहीं है",

@@ -15,7 +15,10 @@ import {
   useSpeedWords,
 } from "../../shared/modelTable/columns";
 import type { TableModel } from "../../shared/modelTable/context";
-import { toTableModel } from "../../shared/modelTable/tableModel";
+import {
+  isSystemModel,
+  toTableModel,
+} from "../../shared/modelTable/tableModel";
 import {
   CAPABILITIES,
   CAPABILITY_KEYS,
@@ -119,13 +122,17 @@ export const Model: React.FC<ModelProps> = ({
 
   const ui = i18n.language;
   const nameOf = (code: string) => languageName(code, ui);
-  const sizeOf = (m: CatalogModel) =>
-    formatModelSize(models.infoFor(m)?.size_mb);
+  const sizeOf = (m: CatalogModel) => {
+    const info = models.infoFor(m);
+    return info && isSystemModel(info) ? "—" : formatModelSize(info?.size_mb);
+  };
   /** The offered models as the table shows them, by catalog id like the picks. */
   const entriesFor = (rows: ModelRow[]): TableModel[] =>
     rows.flatMap((row) => {
       const info = models.infoFor(row.model);
-      return info ? [{ ...toTableModel(info, t), id: row.model.id }] : [];
+      return info
+        ? [{ ...toTableModel(info, t), id: row.model.id, model: row.model }]
+        : [];
     });
 
   const capabilityName = (c: Capability) => t(`modelTable.tags.${c}`);
@@ -201,17 +208,22 @@ export const Model: React.FC<ModelProps> = ({
   const loadingState = models.downloadState(loading);
   const lineFor = (id: string) =>
     id === downloadId &&
-    (loadingState.state === "downloading" || loadingState.state === "checking");
+    ["downloading", "checking", "preparing"].includes(loadingState.state);
   /** The full card says so, stopped included. */
   const showsDownload = (id: string) =>
-    lineFor(id) || (id === downloadId && loadingState.state === "failed");
+    lineFor(id) ||
+    (id === downloadId &&
+      ["failed", "prepareFailed"].includes(loadingState.state));
   const lineValue =
-    loadingState.state === "downloading" ? loadingState.progress : 1;
+    "progress" in loadingState ? (loadingState.progress ?? 1) : 1;
+  /** Not known how far it is. */
+  const lineBusy =
+    !("progress" in loadingState) || loadingState.progress == null;
   /** A small card's progress line. */
   const thinLine = (place: string) => (
     <ProgressLine
       value={lineValue}
-      busy={loadingState.state === "checking"}
+      busy={lineBusy}
       className={`absolute h-[3px] ${place}`}
     />
   );
@@ -219,13 +231,20 @@ export const Model: React.FC<ModelProps> = ({
   /** The full card's line, with how far on the left and the speed on the right. */
   const fullLine = () => {
     const s = loadingState;
-    if (s.state === "failed")
+    if (s.state === "failed" || s.state === "prepareFailed")
       return (
         <span className="mt-[10px] text-label text-warning">
-          {t("onboarding.download.failed")}
+          {s.state === "failed"
+            ? t("onboarding.download.failed")
+            : t("onboarding.download.prepareFailed", { name: loading?.name })}
         </span>
       );
-    if (s.state !== "downloading" && s.state !== "checking") return null;
+    if (
+      s.state !== "downloading" &&
+      s.state !== "checking" &&
+      s.state !== "preparing"
+    )
+      return null;
     let left: string;
     let right: string | null = null;
     if (s.state === "downloading") {
@@ -244,10 +263,16 @@ export const Model: React.FC<ModelProps> = ({
         speed && time
           ? t("onboarding.download.speedLeft", { speed, time })
           : (speed ?? (time && t("onboarding.download.timeLeft", { time })));
-    } else left = t("onboarding.download.checking");
+    } else if (s.state === "checking") left = t("onboarding.download.checking");
+    else if (s.progress == null)
+      left = t("onboarding.download.preparing", { name: loading?.name });
+    else
+      left = t("onboarding.download.preparingProgress", {
+        percent: words.percent({ progress: s.progress }),
+      });
     return (
       <span className="mt-[10px] flex flex-col gap-[5px] self-stretch">
-        <ProgressLine value={lineValue} busy={s.state === "checking"} />
+        <ProgressLine value={lineValue} busy={lineBusy} />
         <span className="flex justify-between gap-[12px] text-label tabular-nums text-ink-3">
           <span className="truncate">{left}</span>
           {right && <span className="shrink-0">{right}</span>}
@@ -589,7 +614,7 @@ export const Model: React.FC<ModelProps> = ({
         selected={on}
         mark={<Radio checked={on} />}
         download={
-          lineFor(id)
+          lineFor(id) && loadingState.state !== "preparing"
             ? {
                 state:
                   loadingState.state === "checking"

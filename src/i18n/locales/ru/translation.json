@@ -54,6 +54,10 @@
       "breeze-asr": {
         "name": "Breeze ASR",
         "description": "Оптимизирована для тайваньского мандаринского. Поддержка переключения языков."
+      },
+      "apple-speechanalyzer": {
+        "name": "Apple Speech",
+        "description": "Распознавание речи от Apple, работающее на устройстве. macOS сама загружает файлы и управляет ими."
       }
     },
     "errors": {
@@ -121,6 +125,11 @@
       "progressLeft": "{{done}} из {{total}}, осталось {{time}}",
       "checkingName": "Проверка {{name}}",
       "checkingDetail": "Убеждаемся, что загрузка завершена полностью",
+      "preparing": "Подготовка {{name}}",
+      "preparingDetail": "Возможно, macOS потребуется загрузить файлы для вашего языка",
+      "preparingProgress": "macOS загружает файлы для вашего языка, {{percent}} %",
+      "prepareFailed": "Не удалось подготовить {{name}}",
+      "prepareFailedDetail": "Повторите попытку или вернитесь и выберите другую модель",
       "stopped": "Загрузка {{name}} остановилась",
       "retryDetail": "Повтор продолжит с места остановки",
       "retryDownload": "Повторить загрузку",
@@ -307,6 +316,7 @@
   },
   "modelSelector": {
     "custom": "Пользовательская",
+    "system": "Системная",
     "streaming": "Потоковый",
     "active": "Активный",
     "noModelsAvailable": "Нет доступных моделей",
