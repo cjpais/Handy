@@ -36,6 +36,7 @@ mod utils;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
+
 #[cfg(debug_assertions)]
 use specta_typescript::{BigIntExportBehavior, Typescript};
 use tauri_specta::{collect_commands, collect_events, Builder};
@@ -761,6 +762,7 @@ pub fn run(cli_args: CliArgs) {
             show_main_window_command,
             is_no_tray_flag_set,
             commands::cancel_operation,
+            commands::overlay_hidden_ack,
             commands::is_portable,
             commands::is_update_checks_locked,
             commands::get_app_dir_path,
