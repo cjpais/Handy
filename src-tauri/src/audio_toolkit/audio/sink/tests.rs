@@ -1,4 +1,6 @@
-use super::{AudioFrameCallback, CaptureSink, CaptureVad, LevelCallback, VadPolicy};
+use super::{
+    AudioFrameCallback, CaptureSink, CaptureVad, LevelCallback, VadPolicy, MIN_SILENT_SAMPLES,
+};
 use crate::audio_toolkit::vad::{VadFrame, VoiceActivityDetector};
 use handy_recorder::{AudioChunk, Sink};
 use std::sync::{mpsc, Arc, Mutex};
@@ -123,9 +125,43 @@ fn disabled_vad_keeps_every_real_sample_and_drops_padding() {
 #[test]
 fn a_recording_of_only_zeros_is_silent_input() {
     let mut h = harness(VadPolicy::Offline);
-    h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
-    h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    // 400 ms of zeros, past `MIN_SILENT_SAMPLES`, so only a muted microphone
+    // explains them.
+    for _ in 0..16_000 * 400 / 1000 / FRAME {
+        h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    }
     assert!(h.sink.finish().input_silent);
+}
+
+#[test]
+fn a_tap_shorter_than_the_microphone_start_up_is_not_silent_input() {
+    // A waking microphone sent 32-96 ms of exact zeros before a tap ended
+    // on Linux (PipeWire waking from idle suspend, #2660); that says nothing
+    // about the microphone.
+    let mut h = harness(VadPolicy::Offline);
+    for _ in 0..16_000 * 96 / 1000 / FRAME {
+        h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    }
+    assert!(
+        !h.sink.finish().input_silent,
+        "96 ms of start-up zeros was called a silent microphone"
+    );
+}
+
+#[test]
+fn zeros_just_short_of_the_silence_threshold_are_not_silent_input() {
+    let mut h = harness(VadPolicy::Offline);
+    let real = MIN_SILENT_SAMPLES - 1;
+    for _ in 0..real / FRAME {
+        h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    }
+    // The last chunk is padded to a full frame; only its valid frames are
+    // audio, so counting the padding would reach the threshold.
+    h.sink.process_chunk(chunk(&[0.0; FRAME], real % FRAME));
+    assert!(
+        !h.sink.finish().input_silent,
+        "zeros one sample short of MIN_SILENT_SAMPLES were called a silent microphone"
+    );
 }
 
 #[test]
