@@ -311,11 +311,18 @@ async fn post_process_transcription(
                 }
 
                 let token_limit = model.trim().parse::<i32>().unwrap_or(0);
-                return match apple_intelligence::process_text_with_system_prompt(
-                    &system_prompt,
-                    &user_content,
-                    token_limit,
-                ) {
+                // The bridge blocks until the model answers. Awaited from its own
+                // thread, so the deadline and a cancel can still end the wait.
+                let response = tauri::async_runtime::spawn_blocking(move || {
+                    apple_intelligence::process_text_with_system_prompt(
+                        &system_prompt,
+                        &user_content,
+                        token_limit,
+                    )
+                })
+                .await
+                .unwrap_or_else(|err| Err(err.to_string()));
+                return match response {
                     Ok(result) => {
                         if result.trim().is_empty() {
                             debug!("Apple Intelligence returned an empty response");
