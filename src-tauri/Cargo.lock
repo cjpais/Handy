@@ -2544,6 +2544,7 @@ dependencies = [
  "env_filter",
  "ferrous-opencc",
  "futures-util",
+ "gdkx11",
  "gtk",
  "gtk-layer-shell",
  "handy-keys",
@@ -2603,6 +2604,7 @@ dependencies = [
  "whatlang",
  "windows 0.61.3",
  "winreg 0.55.0",
+ "x11",
 ]
 
 [[package]]
