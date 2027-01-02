@@ -86,6 +86,7 @@ fn chunk(samples: &[f32], valid_frames: usize) -> AudioChunk<'_> {
 #[test]
 fn readiness_fires_once_on_the_first_chunk() {
     let mut h = harness(VadPolicy::Disabled);
+    h.sink.process_chunk(chunk(&[0.0; FRAME], 0));
     assert!(h.ready.try_recv().is_err());
 
     h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
@@ -175,4 +176,29 @@ fn finish_returns_the_detector_for_the_next_recording() {
     let captured = h.sink.finish();
     assert_eq!(captured.vad.frame_samples(), FRAME);
     assert_eq!(captured.vad.hangover_for(VadPolicy::Streaming), 20);
+}
+
+#[test]
+fn first_half_signals_ready_before_assembling_a_speech_frame() {
+    let mut h = harness(VadPolicy::Streaming);
+    h.sink.process_chunk(chunk(&[1., 2.], 2));
+    assert_eq!(h.ready.try_recv(), Ok(()));
+    assert!(h.fed.lock().unwrap().is_empty());
+    h.sink.process_chunk(chunk(&[0., 4.], 2));
+    h.sink.process_chunk(chunk(&[0., 1.], 2));
+    h.sink.process_chunk(chunk(&[2., 3.], 2));
+    let expected = vec![1., 2., 0., 4.];
+    assert_eq!(*h.fed.lock().unwrap(), expected);
+    assert_eq!(h.sink.finish().samples, expected);
+}
+
+#[test]
+fn stop_pads_an_incomplete_detector_frame_once() {
+    for valid in 1..=2 {
+        let mut h = harness(VadPolicy::Offline);
+        h.sink.process_chunk(chunk(&[1., 2.], valid));
+        let expected = vec![1., if valid == 2 { 2. } else { 0. }, 0., 0.];
+        assert_eq!(h.sink.finish().samples, expected);
+        assert_eq!(*h.fed.lock().unwrap(), expected);
+    }
 }

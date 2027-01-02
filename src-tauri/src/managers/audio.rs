@@ -387,7 +387,7 @@ enum VadSlot {
     Unloaded,
     Idle(CaptureVad),
     /// Lent to the active recording. Keeps the frame size, so a microphone
-    /// opened meanwhile still gets VAD-sized chunks.
+    /// opened meanwhile still gets chunks aligned to the detector.
     Lent {
         frame_samples: usize,
     },
@@ -494,7 +494,18 @@ fn create_capture_vad(
     ))
 }
 
-/// 16 kHz mono in VAD-frame chunks, from `device` (`None`: the system
+fn recording_chunk_samples(vad_frame_samples: usize) -> usize {
+    // Give the ready cue 16 ms chunks even with a 32 ms detector. Keep
+    // chunks aligned so the sink always assembles whole detector frames.
+    const READY_CHUNK: usize = 256;
+    if vad_frame_samples.is_multiple_of(READY_CHUNK) {
+        READY_CHUNK
+    } else {
+        vad_frame_samples
+    }
+}
+
+/// 16 kHz mono in chunks aligned to the detector, from `device` (`None`: the system
 /// default). `channel` picks one zero-based input channel; `None` averages
 /// them all.
 fn microphone_config(
@@ -816,7 +827,7 @@ impl AudioRecordingManager {
         Ok(())
     }
 
-    /// Samples per VAD frame: the chunk size the microphone is opened with.
+    /// Samples per frame required by the current detector.
     fn vad_frame_samples(&self) -> Result<usize, anyhow::Error> {
         self.preload_vad()?;
         match &*self.vad.lock().unwrap() {
@@ -965,10 +976,8 @@ impl AudioRecordingManager {
         let mut resolution = self.resolve_microphone_device(&settings);
         let resolve_elapsed = resolve_started.elapsed();
 
-        // Ensure VAD is loaded if it wasn't for whatever reason; its frame
-        // size is the chunk size.
         let vad_started = Instant::now();
-        let frames_per_chunk = self.vad_frame_samples()?;
+        let frames_per_chunk = recording_chunk_samples(self.vad_frame_samples()?);
         let vad_elapsed = vad_started.elapsed();
 
         let channel = *self.selected_channel.lock().unwrap();
@@ -1512,6 +1521,13 @@ mod tests {
             recording_notice_code(&anyhow::anyhow!("Already recording")),
             NoticeCode::RecordingFailed
         );
+    }
+
+    #[test]
+    fn readiness_uses_short_chunks_that_divide_detector_frames() {
+        assert_eq!(recording_chunk_samples(512), 256);
+        assert_eq!(recording_chunk_samples(256), 256);
+        assert_eq!(recording_chunk_samples(480), 480);
     }
 
     #[test]
