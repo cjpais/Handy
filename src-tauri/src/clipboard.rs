@@ -63,10 +63,13 @@ fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), Str
 fn finish_clipboard_paste(
     paste_result: Result<(), String>,
     paste_delay_after_ms: u64,
+    keep_copy: bool,
     restore_clipboard: impl FnOnce(),
 ) -> Result<(), String> {
     std::thread::sleep(Duration::from_millis(paste_delay_after_ms));
-    restore_clipboard();
+    if !keep_copy {
+        restore_clipboard();
+    }
     paste_result
 }
 
@@ -77,13 +80,17 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    keep_copy: bool,
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
-    let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
+    let saved_text = (!keep_copy)
+        .then(|| clipboard.read_text().ok())
+        .flatten()
+        .filter(|t| !t.is_empty());
     // Only probe for an image when there is no text to restore. Text is by far the
     // common case, and reading an image decodes the full bitmap, so this keeps the
     // text path exactly as cheap as it was before.
-    let saved_image = if saved_text.is_none() {
+    let saved_image = if !keep_copy && saved_text.is_none() {
         clipboard.read_image().ok().map(|image| image.to_owned())
     } else {
         None
@@ -143,7 +150,7 @@ fn paste_via_clipboard(
         Ok(())
     })();
 
-    finish_clipboard_paste(paste_result, paste_delay_after_ms, || {
+    let result = finish_clipboard_paste(paste_result, paste_delay_after_ms, keep_copy, || {
         // Restore original clipboard content even when key injection failed.
         // Text takes priority so this path stays identical to the previous behavior;
         // an image is only restored when the clipboard held no text at all, which is
@@ -157,11 +164,12 @@ fn paste_via_clipboard(
             // Nothing was there to begin with — don't leave the transcription behind.
             let _ = clipboard.clear();
         }
-        #[cfg(target_os = "linux")]
-        if let Some(saved) = saved_primary {
-            crate::primary_selection::restore(saved);
-        }
-    })
+    });
+    #[cfg(target_os = "linux")]
+    if let Some(saved) = saved_primary {
+        crate::primary_selection::restore(saved);
+    }
+    result
 }
 
 /// Sends the paste key combination with the first Linux-native tool that works.
@@ -918,12 +926,25 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
     Ok(PasteOutcome::Blocked)
 }
 
+fn finish_with_recovery_copy(
+    paste: Result<(), String>,
+    keep_copy: bool,
+    copy: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !keep_copy {
+        return paste;
+    }
+    let copied = copy();
+    paste.and(copied)
+}
+
 fn paste_as_configured(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
 ) -> Result<(), String> {
     let paste_method = settings.paste_method;
+    let keep_copy = settings.clipboard_handling == ClipboardHandling::CopyToClipboard;
     let paste_delay_ms = settings.paste_delay_ms;
     let paste_delay_after_ms = settings.paste_delay_after_ms;
 
@@ -939,18 +960,23 @@ fn paste_as_configured(
         paste_method, paste_delay_ms, paste_delay_after_ms
     );
 
-    // Perform the paste operation
     match paste_method {
         PasteMethod::None => {
             info!("PasteMethod::None selected - skipping paste action");
+            if keep_copy {
+                write_text_to_clipboard(&app_handle, &text)?;
+            }
         }
         PasteMethod::Direct => {
-            paste_direct(
+            let result = paste_direct(
                 &text,
                 &app_handle,
                 #[cfg(target_os = "linux")]
                 settings.typing_tool,
-            )?;
+            );
+            finish_with_recovery_copy(result, keep_copy, || {
+                write_text_to_clipboard(&app_handle, &text)
+            })?;
         }
         PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
             // Debug-gated receipt-sequenced paste (#502): restore the clipboard
@@ -991,15 +1017,19 @@ fn paste_as_configured(
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                keep_copy,
             )?
         }
         PasteMethod::ExternalScript => {
-            let script_path = settings
+            let result = settings
                 .external_script_path
-                .as_ref()
+                .as_deref()
                 .filter(|p| !p.is_empty())
-                .ok_or("External script path is not configured")?;
-            paste_via_external_script(&text, script_path)?;
+                .ok_or_else(|| "External script path is not configured".to_string())
+                .and_then(|path| paste_via_external_script(&text, path));
+            finish_with_recovery_copy(result, keep_copy, || {
+                write_text_to_clipboard(&app_handle, &text)
+            })?;
         }
     }
 
@@ -1011,11 +1041,6 @@ fn paste_as_configured(
         }) {
             log::warn!("Paste succeeded, but auto-submit failed: {error}");
         }
-    }
-
-    // After pasting, optionally copy to clipboard based on settings
-    if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
-        write_text_to_clipboard(&app_handle, &text)?;
     }
 
     Ok(())
@@ -1141,14 +1166,29 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
     }
 
     #[test]
-    fn clipboard_is_restored_before_key_injection_error_is_returned() {
-        let restored = Cell::new(false);
-        let result = finish_clipboard_paste(Err("input failed".into()), 0, || {
-            restored.set(true);
-        });
+    fn failed_delivery_still_copies_the_result_when_requested() {
+        for requested in [false, true] {
+            let copied = Cell::new(false);
+            let result = finish_with_recovery_copy(Err("input failed".into()), requested, || {
+                copied.set(true);
+                Ok(())
+            });
+            assert_eq!(copied.get(), requested);
+            assert_eq!(result.unwrap_err(), "input failed");
+        }
+    }
 
-        assert_eq!(result.unwrap_err(), "input failed");
-        assert!(restored.get());
+    #[test]
+    fn key_injection_failure_respects_clipboard_preference() {
+        for keep_copy in [true, false] {
+            let restored = Cell::new(false);
+            let result = finish_clipboard_paste(Err("input failed".into()), 0, keep_copy, || {
+                restored.set(true);
+            });
+
+            assert_eq!(result.unwrap_err(), "input failed");
+            assert_eq!(restored.get(), !keep_copy);
+        }
     }
 
     #[cfg(unix)]
