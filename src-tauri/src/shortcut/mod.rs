@@ -276,7 +276,9 @@ pub fn change_binding(
 
     // Validate the new shortcut for the current keyboard implementation. Basic
     // mode has the system hotkeys' limits.
-    let implementation = if in_basic_mode() {
+    let implementation = if in_basic_mode()
+        && settings.keyboard_implementation == KeyboardImplementation::HandyKeys
+    {
         KeyboardImplementation::Tauri
     } else {
         settings.keyboard_implementation

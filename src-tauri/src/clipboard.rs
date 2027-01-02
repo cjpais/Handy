@@ -2,9 +2,7 @@ use crate::input::{self, EnigoState};
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
 use crate::settings::{get_settings, AppSettings, AutoSubmitKey, ClipboardHandling, PasteMethod};
-use enigo::Enigo;
-#[cfg(not(target_os = "macos"))]
-use enigo::{Direction, Key, Keyboard};
+use enigo::{Direction, Enigo, Key, Keyboard};
 use log::info;
 use std::process::Command;
 #[cfg(target_os = "linux")]
@@ -32,6 +30,13 @@ fn with_enigo<T: Send + 'static>(
     app_handle
         .run_on_main_thread(move || {
             let result = (|| {
+                // Setup may have been skipped and access granted since.
+                #[cfg(target_os = "macos")]
+                if app.try_state::<EnigoState>().is_none()
+                    && crate::input_access::current() != crate::input_access::InputAccess::None
+                {
+                    app.manage(EnigoState::new()?);
+                }
                 let enigo_state = app
                     .try_state::<EnigoState>()
                     .ok_or("Enigo state not initialized")?;
@@ -834,25 +839,16 @@ fn paste_direct(
 }
 
 pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
-    // Through the session event tap like the paste itself, so it reaches the
-    // same apps (see `input::post_chord`).
     #[cfg(target_os = "macos")]
-    {
-        let _ = enigo;
+    if !crate::input_access::is_full() {
         let modifiers: &[u16] = match key_type {
             AutoSubmitKey::Enter => &[],
             AutoSubmitKey::CtrlEnter => &[input::KEY_CONTROL],
             AutoSubmitKey::CmdEnter => &[input::KEY_COMMAND],
         };
-        input::post_chord(modifiers, input::KEY_RETURN, 0)
+        return input::post_chord(modifiers, input::KEY_RETURN, 0);
     }
 
-    #[cfg(not(target_os = "macos"))]
-    send_return_key_enigo(enigo, key_type)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn send_return_key_enigo(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
     match key_type {
         AutoSubmitKey::Enter => {
             enigo
@@ -927,20 +923,19 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let mut settings = get_settings(&app_handle);
 
-    // macOS drops keystrokes it doesn't allow without saying so, so ask first.
-    // Without full access Handy may still control the apps the user chose, but
-    // only through the paste keys: Direct types through enigo, which they drop.
+    // macOS drops keys it doesn't allow without saying so. With chosen apps only,
+    // Direct typing never arrives, and panels like Spotlight aren't the
+    // frontmost app, so the text also stays on the clipboard.
     let sends_keys = sends_keys(settings.paste_method);
     let full = crate::input_access::is_full();
-    let lands = full
-        || (settings.paste_method != PasteMethod::Direct
-            && crate::input_access::controls_frontmost_app());
-    if !full && sends_keys {
-        // The frontmost app isn't always the one that gets the keys (Spotlight
-        // and other panels), so keep the text on the clipboard in case.
+    if sends_keys && !full {
         settings.clipboard_handling = ClipboardHandling::CopyToClipboard;
     }
-    if sends_keys && !lands {
+    let lands = !sends_keys
+        || full
+        || (settings.paste_method != PasteMethod::Direct
+            && crate::input_access::controls_frontmost_app());
+    if !lands {
         info!("Handy may not control this app: copying the text instead of pasting it");
         let text = if settings.append_trailing_space {
             format!("{text} ")

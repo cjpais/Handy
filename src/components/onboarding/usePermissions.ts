@@ -94,10 +94,13 @@ export const usePermissions = (preview: boolean): Permissions => {
     return !status.supported || status.overall_access !== "denied";
   }, []);
 
+  // Shortcuts pick their backend once, so not while System Settings may still
+  // report chosen apps on the way to full access; onboarding starts them later.
   const initializeAfterAccessibility = () =>
     Promise.all([
       commands.initializeEnigo(),
-      commands.initializeShortcuts(),
+      useInputAccessStore.getState().access === "full" &&
+        commands.initializeShortcuts(),
     ]).catch((e) => {
       console.warn("Failed to initialize after permission grant:", e);
     });

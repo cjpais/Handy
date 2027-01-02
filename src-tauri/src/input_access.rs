@@ -65,11 +65,8 @@ pub fn open_accessibility_settings() -> Result<(), String> {
     imp::open_settings()
 }
 
-/// Whether Handy's paste keys would reach the frontmost app: always with full
-/// access, and with chosen apps only when the user chose it. Takes about a
-/// millisecond on macOS 27.3. The frontmost app isn't always the one that gets
-/// the keys (Spotlight and other panels aren't frontmost), so callers keep the
-/// text on the clipboard whenever access isn't full.
+/// Whether Handy's paste keys reach the frontmost app: with chosen apps only,
+/// when the user chose it. About a millisecond.
 pub fn controls_frontmost_app() -> bool {
     imp::controls_frontmost_app()
 }
@@ -87,7 +84,7 @@ fn classify(trusted: bool, all_apps: Option<bool>) -> InputAccess {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::{classify, InputAccess};
-    use log::info;
+    use log::{debug, info};
     use std::ffi::{c_char, c_void, CStr};
     use std::sync::OnceLock;
 
@@ -221,9 +218,8 @@ mod imp {
         else {
             return false;
         };
-        // NSString is toll-free bridged with CFString.
         let allowed = is_trusted_with(key, objc2::rc::Retained::as_ptr(&bundle).cast());
-        info!("Chosen apps only: Handy may control {bundle}: {allowed}");
+        debug!("Chosen apps only: Handy may control {bundle}: {allowed}");
         allowed
     }
 }

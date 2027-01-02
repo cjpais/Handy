@@ -972,10 +972,11 @@ impl ShortcutAction for TranscribeAction {
                                             };
                                         match (owns_ui(), notice) {
                                             // Expected until setup is finished, so
-                                            // it's a passing hint on the overlay and
-                                            // never waits in the tray or footer.
+                                            // it's a passing hint on the overlay, or
+                                            // a regular notice with the overlay off.
                                             (owns, Some(notice))
-                                                if notice.code == NoticeCode::CopiedToClipboard =>
+                                                if notice.code == NoticeCode::CopiedToClipboard
+                                                    && crate::overlay::overlay_enabled() =>
                                             {
                                                 if owns {
                                                     crate::overlay::show_overlay_notice(
