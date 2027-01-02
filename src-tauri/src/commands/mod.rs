@@ -148,6 +148,12 @@ pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
+    // Enigo asks macOS for its own prompt when it isn't allowed at all. Setup
+    // calls this again once something is granted.
+    if crate::input_access::current() == crate::input_access::InputAccess::None {
+        return Err("Handy isn't allowed to send keystrokes yet".to_string());
+    }
+
     // Try to initialize
     match EnigoState::new() {
         Ok(enigo_state) => {
@@ -173,7 +179,8 @@ pub fn initialize_enigo(app: AppHandle) -> Result<(), String> {
 pub struct ShortcutsInitialized;
 
 /// Initialize keyboard shortcuts.
-/// On macOS, this should be called after accessibility permissions are granted.
+/// On macOS without full input access this registers what the system's own
+/// hotkeys can do, until the next launch after a grant.
 /// This is idempotent - calling it multiple times is safe.
 #[specta::specta]
 #[tauri::command]

@@ -670,6 +670,10 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
 }
 
+pub fn overlay_enabled() -> bool {
+    OVERLAY_ENABLED.load(Ordering::Relaxed)
+}
+
 /// Shows `notice` in place of the session's overlay and fades it after
 /// [`NOTICE_HOLD`] unless something newer has shown. With the overlay off, it
 /// still hides the session's overlay in case the setting changed mid-session.

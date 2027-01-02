@@ -5,8 +5,11 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "macos")]
 mod macos {
     use super::Key;
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use log::{debug, warn};
     use std::ffi::c_void;
+    use std::time::Duration;
 
     type TisInputSourceRef = *const c_void;
     type CfDataRef = *const c_void;
@@ -130,21 +133,78 @@ mod macos {
         Ok(keycode)
     }
 
-    pub(super) fn command_v_key() -> Key {
+    pub(super) fn command_v_keycode() -> u16 {
         match resolve_command_v_keycode() {
             Ok(keycode) => {
                 debug!("Resolved Cmd+V for the active macOS layout to keycode {keycode}");
-                Key::Other(u32::from(keycode))
+                keycode
             }
             Err(error) => {
                 warn!(
                     "Could not resolve Cmd+V for the active macOS layout ({error}); using ANSI V keycode {ANSI_V_KEYCODE}"
                 );
-                Key::Other(u32::from(ANSI_V_KEYCODE))
+                ANSI_V_KEYCODE
             }
         }
     }
+
+    pub(super) fn command_v_key() -> Key {
+        Key::Other(u32::from(command_v_keycode()))
+    }
+
+    // Virtual keycodes (kVK_*).
+    pub(crate) const KEY_RETURN: u16 = 36;
+    pub(crate) const KEY_COMMAND: u16 = 55;
+    pub(crate) const KEY_SHIFT: u16 = 56;
+    pub(crate) const KEY_CONTROL: u16 = 59;
+
+    fn flag(keycode: u16) -> CGEventFlags {
+        match keycode {
+            KEY_COMMAND => CGEventFlags::CGEventFlagCommand,
+            KEY_SHIFT => CGEventFlags::CGEventFlagShift,
+            KEY_CONTROL => CGEventFlags::CGEventFlagControl,
+            _ => CGEventFlags::CGEventFlagNull,
+        }
+    }
+
+    /// Posts a chord to the session event tap. Without full access macOS 27.3
+    /// drops keys posted at the HID tap (enigo), but delivers these to the apps
+    /// the user chose.
+    pub(crate) fn post_chord(modifiers: &[u16], key: u16, hold_ms: u64) -> Result<(), String> {
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .map_err(|()| "Failed to create a macOS event source".to_string())?;
+        let post = |keycode: u16, down: bool, flags: CGEventFlags| -> Result<(), String> {
+            let event = CGEvent::new_keyboard_event(source.clone(), keycode, down)
+                .map_err(|()| format!("Failed to create a key event for keycode {keycode}"))?;
+            event.set_flags(flags);
+            event.post(CGEventTapLocation::Session);
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(())
+        };
+
+        let mut flags = CGEventFlags::CGEventFlagNull;
+        let mut pressed = 0;
+        let mut result = modifiers.iter().try_for_each(|&modifier| {
+            flags |= flag(modifier);
+            post(modifier, true, flags)?;
+            pressed += 1;
+            Ok(())
+        });
+        if result.is_ok() {
+            result = post(key, true, flags).and_then(|()| post(key, false, flags));
+            std::thread::sleep(Duration::from_millis(hold_ms));
+        }
+        // Release whatever was pressed, even after an error.
+        for &modifier in modifiers[..pressed].iter().rev() {
+            flags.remove(flag(modifier));
+            let _ = post(modifier, false, flags);
+        }
+        result
+    }
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{post_chord, KEY_COMMAND, KEY_CONTROL, KEY_RETURN};
 
 /// Wrapper for Enigo to store in Tauri's managed state.
 /// Enigo is wrapped in a Mutex since it requires mutable access.
@@ -177,6 +237,11 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
 /// against those. Callers that can detect a failed chord (e.g. the
 /// receipt-sequenced paste path) may use a much shorter hold.
 pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if !crate::input_access::is_full() {
+        return post_chord(&[KEY_COMMAND], macos::command_v_keycode(), hold_ms);
+    }
+
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
@@ -206,6 +271,12 @@ pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> 
 /// This is commonly used in terminal applications on Linux to paste without formatting.
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
 pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if !crate::input_access::is_full() {
+        let modifiers = [KEY_COMMAND, macos::KEY_SHIFT];
+        return post_chord(&modifiers, macos::command_v_keycode(), hold_ms);
+    }
+
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());

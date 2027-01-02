@@ -30,6 +30,13 @@ fn with_enigo<T: Send + 'static>(
     app_handle
         .run_on_main_thread(move || {
             let result = (|| {
+                // Setup may have been skipped and access granted since.
+                #[cfg(target_os = "macos")]
+                if app.try_state::<EnigoState>().is_none()
+                    && crate::input_access::current() != crate::input_access::InputAccess::None
+                {
+                    app.manage(EnigoState::new()?);
+                }
                 let enigo_state = app
                     .try_state::<EnigoState>()
                     .ok_or("Enigo state not initialized")?;
@@ -832,6 +839,16 @@ fn paste_direct(
 }
 
 pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if !crate::input_access::is_full() {
+        let modifiers: &[u16] = match key_type {
+            AutoSubmitKey::Enter => &[],
+            AutoSubmitKey::CtrlEnter => &[input::KEY_CONTROL],
+            AutoSubmitKey::CmdEnter => &[input::KEY_COMMAND],
+        };
+        return input::post_chord(modifiers, input::KEY_RETURN, 0);
+    }
+
     match key_type {
         AutoSubmitKey::Enter => {
             enigo
@@ -882,6 +899,9 @@ fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasteOutcome {
     Pasted,
+    /// macOS doesn't let Handy paste into this app, so the text is on the
+    /// clipboard instead.
+    Copied,
     /// The focused window takes no input from Handy, so nothing arrived.
     Blocked,
 }
@@ -901,13 +921,48 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
 pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let settings = get_settings(&app_handle);
+    let mut settings = get_settings(&app_handle);
+
+    // macOS drops keys it doesn't allow without saying so. With chosen apps only,
+    // Direct typing never arrives, and panels like Spotlight aren't the
+    // frontmost app, so the text also stays on the clipboard.
+    let sends_keys = sends_keys(settings.paste_method);
+    let access = crate::input_access::current();
+    let full = access == crate::input_access::InputAccess::Full;
+    if sends_keys && !full {
+        settings.clipboard_handling = ClipboardHandling::CopyToClipboard;
+    }
+    let with_space = |text: &str| {
+        if settings.append_trailing_space {
+            format!("{text} ")
+        } else {
+            text.to_string()
+        }
+    };
+    if sends_keys && access == crate::input_access::InputAccess::None {
+        info!("Handy may not send keys: copying the text instead of pasting it");
+        write_text_to_clipboard(&app_handle, &with_space(&text))?;
+        return Ok(PasteOutcome::Copied);
+    }
+    // With chosen apps the keys go out even when the check says no: macOS asks
+    // about an "Ask First" app only once keys arrive for it.
+    let lands = !sends_keys
+        || full
+        || (settings.paste_method != PasteMethod::Direct
+            && crate::input_access::controls_frontmost_app());
+    if !lands {
+        let copy = with_space(&text);
+        if let Err(e) = paste_as_configured(text, app_handle.clone(), settings) {
+            log::warn!("Paste into an app Handy may not control failed: {e}");
+            write_text_to_clipboard(&app_handle, &copy)?;
+        }
+        return Ok(PasteOutcome::Copied);
+    }
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
     // not say so, so ask before pasting instead of trusting the result. The
     // paste still runs as usual; only what Handy reports changes.
-    let blocked =
-        sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
+    let blocked = sends_keys && crate::utils::foreground_window_is_elevated();
     let result = paste_as_configured(text, app_handle, settings);
     if !blocked {
         return result.map(|()| PasteOutcome::Pasted);

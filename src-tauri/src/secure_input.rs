@@ -18,6 +18,8 @@
 //! - exposes a count-only keyboard diagnostic for the debug window. Only
 //!   event *kinds* are counted — key identity is never logged or returned.
 
+#[cfg(target_os = "macos")]
+use crate::settings::ShortcutBinding;
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Emitter, Manager};
@@ -100,6 +102,14 @@ pub fn reconcile_fallback(app: &AppHandle) {
     imp::reconcile_fallback(app)
 }
 
+/// `binding` as the system's own hotkeys can register it, with side-specific
+/// modifiers widened to either side. `None` for what they can't do: fn,
+/// modifier-only and mouse shortcuts.
+#[cfg(target_os = "macos")]
+pub fn carbon_binding(binding: &ShortcutBinding) -> Option<ShortcutBinding> {
+    imp::carbon_binding(binding)
+}
+
 /// Managed state + monitor startup. On non-macOS platforms the state exists
 /// but the monitor never runs and everything reports disabled.
 pub fn init(app: &AppHandle) {
@@ -121,7 +131,7 @@ pub fn tray_warning_active(app: &AppHandle) -> bool {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
-    use crate::settings::{self, KeyboardImplementation, ShortcutBinding};
+    use crate::settings::{self, KeyboardImplementation};
     use log::{debug, error, info, warn};
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -445,6 +455,13 @@ mod imp {
         ShadowPlan::Shadow { shadow, degraded }
     }
 
+    pub fn carbon_binding(binding: &ShortcutBinding) -> Option<ShortcutBinding> {
+        match plan_fallback_binding(&binding.id, binding) {
+            ShadowPlan::Shadow { shadow, .. } => Some(shadow),
+            ShadowPlan::Immune | ShadowPlan::Uncovered => None,
+        }
+    }
+
     /// Registrations match only when the callback id and Carbon string match.
     fn same_shadow(a: &ShortcutBinding, b: &ShortcutBinding) -> bool {
         a.id == b.id && a.current_binding == b.current_binding
@@ -470,7 +487,9 @@ mod imp {
             && app
                 .try_state::<crate::commands::ShortcutsInitialized>()
                 .is_some()
-            && settings.keyboard_implementation == KeyboardImplementation::HandyKeys;
+            && settings.keyboard_implementation == KeyboardImplementation::HandyKeys
+            // Then every binding is a system hotkey already.
+            && !crate::shortcut::in_basic_mode();
 
         let mut next = FallbackState::default();
         let mut immune = 0usize;
