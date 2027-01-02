@@ -99,13 +99,7 @@
         },
         "reassure": "Uyarılar ürkütücü görünür ama macOS, sizin yerinize yazabilen her uygulama için aynılarını gösterir. Handy bunu kısayolunuz ve sözcüklerinizi yapıştırmak için kullanır.",
         "showSettings": "Sistem Ayarları'nı göster",
-        "limited": {
-          "status": "Bir değişiklik gerekiyor",
-          "why": "Handy yalnızca bazı uygulamaları denetleyebiliyor, bu yüzden kısayolunuz henüz çalışmaz.",
-          "remove": "Sistem Ayarları'nda <b>Handy</b> uygulamasını seçin ve <key>−</key> düğmesine tıklayın",
-          "addAgain": "<key>+</key> düğmesine tıklayın ve <b>Handy</b> uygulamasını yeniden seçin",
-          "override": "Bu kez <key>Sistem Korumalarını Geçersiz Kıl</key> seçeneğini seçin"
-        },
+        "chosenApps": "Handy yalnızca seçtiğiniz uygulamalara yapıştırır, diğer her yerde kopyalar. Her yere yapıştırmak için Handy için <b>Sistem Korumalarını Geçersiz Kıl</b> seçeneğini seçin.",
         "skip": "Atla, kendim yapıştırırım",
         "skipDialog": {
           "title": "Otomatik yapıştırma atlansın mı?",
@@ -1036,6 +1030,12 @@
     "title": "Otomatik yapıştırma ayarını tamamlayın",
     "copies": "Şimdilik Handy sözcüklerinizi kopyalar, siz de ⌘V tuşlarına basarsınız.",
     "deadShortcut": "O zamana kadar kısayolunuz çalışmaz. Ya da Option+Space gibi normal bir tuş içeren bir kısayola geçin.",
-    "finish": "Ayarı tamamla"
+    "finish": "Ayarı tamamla",
+    "chosenAppsTitle": "Otomatik yapıştırma yalnızca seçtiğiniz uygulamalarda çalışır",
+    "chosenApps": "Diğer yerlerde Handy sözcüklerinizi kopyalar, siz de ⌘V tuşlarına basarsınız.",
+    "pasteEverywhere": "Her yere yapıştır",
+    "relaunchTitle": "Ayarı tamamlamak için Handy'yi yeniden başlatın",
+    "relaunchBody": "Kısayolunuz yeniden başlatmanın ardından tam erişim kazanır.",
+    "relaunch": "Yeniden başlat"
   }
 }

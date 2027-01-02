@@ -668,7 +668,7 @@ async initializeEnigo() : Promise<Result<null, string>> {
 /**
  * Initialize keyboard shortcuts.
  * On macOS without full input access this registers what the system's own
- * hotkeys can do; call it again after a grant to switch to all of them.
+ * hotkeys can do, until the next launch after a grant.
  * This is idempotent - calling it multiple times is safe.
  */
 async initializeShortcuts() : Promise<Result<null, string>> {
@@ -681,6 +681,13 @@ async initializeShortcuts() : Promise<Result<null, string>> {
 },
 async getInputAccess() : Promise<InputAccess> {
     return await TAURI_INVOKE("get_input_access");
+},
+/**
+ * Whether the shortcuts started without full access, which has since arrived:
+ * they use it from the next launch.
+ */
+async shortcutsNeedRelaunch() : Promise<boolean> {
+    return await TAURI_INVOKE("shortcuts_need_relaunch");
 },
 /**
  * Whether macOS grants this under System & App Protection Override (27.3 and
@@ -697,18 +704,6 @@ async usesProtectionOverride() : Promise<boolean> {
 async openAccessibilitySettings() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_accessibility_settings") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Keeps the main window above System Settings, at the screen's left edge,
- * while it shows the setup steps. Ending it puts the window back in front.
- */
-async floatSetupWindow(floating: boolean) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("float_setup_window", { floating }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1279,7 +1274,8 @@ export type InputAccess =
  */
 "full" | 
 /**
- * Only for apps the user chose, which isn't enough for either.
+ * Only for apps the user chose: Handy pastes into those, and only
+ * shortcuts the system's own hotkeys can do work.
  */
 "limited" | "none"
 export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_pid: number | null; culprit_name: string | null; 

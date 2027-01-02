@@ -195,8 +195,10 @@ function App() {
               useInputAccessStore.getState().refresh(),
               checkMicrophonePermission(),
             ]);
+            // Any grant counts: with chosen apps the settings banner says
+            // what's missing, without sending them through setup each launch.
             const { skipped } = useInputAccessStore.getState();
-            if (!hasMicrophone || (access !== "full" && !skipped)) {
+            if (!hasMicrophone || (access === "none" && !skipped)) {
               await revealMainWindowForPermissions();
               setOnboardingStep("permissions");
               return;

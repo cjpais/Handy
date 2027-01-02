@@ -99,13 +99,7 @@
         },
         "reassure": "Ostrzeżenia wyglądają groźnie, ale macOS pokazuje takie same dla każdej aplikacji, która może pisać za Ciebie. Handy używa tego do Twojego skrótu i do wklejania Twoich słów.",
         "showSettings": "Pokaż Ustawienia systemowe",
-        "limited": {
-          "status": "Potrzebna jedna zmiana",
-          "why": "Handy może sterować tylko niektórymi aplikacjami, więc Twój skrót jeszcze nie zadziała.",
-          "remove": "Zaznacz <b>Handy</b> w Ustawieniach systemowych i kliknij <key>−</key>",
-          "addAgain": "Kliknij <key>+</key> i ponownie wybierz <b>Handy</b>",
-          "override": "Tym razem wybierz <key>Obejście ochrony systemowej</key>"
-        },
+        "chosenApps": "Handy wkleja tylko w wybranych przez Ciebie aplikacjach, a wszędzie indziej kopiuje. Aby wklejać wszędzie, wybierz dla Handy <b>Obejście ochrony systemowej</b>.",
         "skip": "Pomiń, wkleję samodzielnie",
         "skipDialog": {
           "title": "Pominąć automatyczne wklejanie?",
@@ -1036,6 +1030,12 @@
     "title": "Dokończ konfigurację automatycznego wklejania",
     "copies": "Na razie Handy kopiuje Twoje słowa, a Ty naciskasz ⌘V.",
     "deadShortcut": "Do tego czasu Twój skrót nie będzie działać. Możesz też zmienić go na taki ze zwykłym klawiszem, np. Option+Space.",
-    "finish": "Dokończ"
+    "finish": "Dokończ",
+    "chosenAppsTitle": "Automatyczne wklejanie działa tylko w wybranych aplikacjach",
+    "chosenApps": "W innych miejscach Handy kopiuje Twoje słowa, a Ty naciskasz ⌘V.",
+    "pasteEverywhere": "Wklejaj wszędzie",
+    "relaunchTitle": "Uruchom ponownie Handy, aby dokończyć konfigurację",
+    "relaunchBody": "Po ponownym uruchomieniu Twój skrót uzyska pełny dostęp.",
+    "relaunch": "Uruchom ponownie"
   }
 }

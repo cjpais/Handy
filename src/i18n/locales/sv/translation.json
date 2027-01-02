@@ -99,13 +99,7 @@
         },
         "reassure": "Varningarna ser skrämmande ut, men macOS visar samma för alla appar som kan skriva åt dig. Handy använder detta för din genväg och för att klistra in dina ord.",
         "showSettings": "Visa Systeminställningar",
-        "limited": {
-          "status": "En ändring behövs",
-          "why": "Handy kan bara styra vissa appar, så din genväg fungerar inte än.",
-          "remove": "Markera <b>Handy</b> i Systeminställningar och klicka på <key>−</key>",
-          "addAgain": "Klicka på <key>+</key> och välj <b>Handy</b> igen",
-          "override": "Välj <key>Förbigå systemskydd</key> den här gången"
-        },
+        "chosenApps": "Handy klistrar bara in i apparna du valt och kopierar överallt annars. Välj <b>Förbigå systemskydd</b> för Handy för att klistra in överallt.",
         "skip": "Hoppa över, jag klistrar in själv",
         "skipDialog": {
           "title": "Hoppa över automatisk inklistring?",
@@ -1036,6 +1030,12 @@
     "title": "Slutför inställningen av automatisk inklistring",
     "copies": "Tills vidare kopierar Handy dina ord och du trycker på ⌘V.",
     "deadShortcut": "Din genväg fungerar inte förrän dess. Eller byt till en med en vanlig tangent, som Option+Space.",
-    "finish": "Slutför"
+    "finish": "Slutför",
+    "chosenAppsTitle": "Automatisk inklistring fungerar bara i apparna du valt",
+    "chosenApps": "På andra ställen kopierar Handy dina ord och du trycker på ⌘V.",
+    "pasteEverywhere": "Klistra in överallt",
+    "relaunchTitle": "Starta om Handy för att slutföra inställningen",
+    "relaunchBody": "Din genväg får full åtkomst efter en omstart.",
+    "relaunch": "Starta om"
   }
 }

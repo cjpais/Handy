@@ -99,13 +99,7 @@
         },
         "reassure": "Gli avvisi fanno paura, ma macOS mostra gli stessi per ogni app che può scrivere per te. Handy lo usa per la tua scorciatoia e per incollare le tue parole.",
         "showSettings": "Mostra Impostazioni di Sistema",
-        "limited": {
-          "status": "Serve una modifica",
-          "why": "Handy può controllare solo alcune app, quindi la tua scorciatoia non funzionerà ancora.",
-          "remove": "Seleziona <b>Handy</b> in Impostazioni di Sistema e clicca <key>−</key>",
-          "addAgain": "Clicca <key>+</key> e scegli di nuovo <b>Handy</b>",
-          "override": "Questa volta scegli <key>Ignora protezioni di sistema</key>"
-        },
+        "chosenApps": "Handy incolla solo nelle app che hai scelto e copia ovunque altrove. Per incollare ovunque, scegli <b>Ignora protezioni di sistema</b> per Handy.",
         "skip": "Salta, incollo io",
         "skipDialog": {
           "title": "Saltare l'incolla automatico?",
@@ -1036,6 +1030,12 @@
     "title": "Completa la configurazione dell'incolla automatico",
     "copies": "Per ora Handy copia le tue parole e tu premi ⌘V.",
     "deadShortcut": "Fino ad allora la tua scorciatoia non funzionerà. Oppure cambiala con una che usa un tasto normale, come Option+Space.",
-    "finish": "Completa"
+    "finish": "Completa",
+    "chosenAppsTitle": "L'incolla automatico funziona solo nelle app che hai scelto",
+    "chosenApps": "Altrove, Handy copia le tue parole e tu premi ⌘V.",
+    "pasteEverywhere": "Incolla ovunque",
+    "relaunchTitle": "Riavvia Handy per completare la configurazione",
+    "relaunchBody": "La tua scorciatoia avrà accesso completo dopo il riavvio.",
+    "relaunch": "Riavvia"
   }
 }

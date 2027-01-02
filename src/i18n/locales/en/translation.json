@@ -99,13 +99,7 @@
         },
         "reassure": "The warnings look scary, but macOS shows the same ones for every app that can type for you. Handy uses this for your shortcut and to paste your words.",
         "showSettings": "Show System Settings",
-        "limited": {
-          "status": "Needs one change",
-          "why": "Handy can only control some apps, so your shortcut won't work yet.",
-          "remove": "Select <b>Handy</b> in System Settings and click <key>−</key>",
-          "addAgain": "Click <key>+</key> and choose <b>Handy</b> again",
-          "override": "This time, choose <key>Override System Protections</key>"
-        },
+        "chosenApps": "Handy pastes only into the apps you chose and copies everywhere else. To paste everywhere, choose <b>Override System Protections</b> for Handy.",
         "skip": "Skip, I'll paste it myself",
         "skipDialog": {
           "title": "Skip auto-paste?",
@@ -1036,6 +1030,12 @@
     "title": "Finish setting up auto-paste",
     "copies": "For now, Handy copies your words and you press ⌘V.",
     "deadShortcut": "Your shortcut won't work until you do. Or change it to one with a regular key, like Option+Space.",
-    "finish": "Finish setup"
+    "finish": "Finish setup",
+    "chosenAppsTitle": "Auto-paste works only in the apps you chose",
+    "chosenApps": "Elsewhere, Handy copies your words and you press ⌘V.",
+    "pasteEverywhere": "Paste everywhere",
+    "relaunchTitle": "Relaunch Handy to finish setting up",
+    "relaunchBody": "Your shortcut gets full access after a relaunch.",
+    "relaunch": "Relaunch"
   }
 }

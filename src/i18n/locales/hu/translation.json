@@ -99,13 +99,7 @@
         },
         "reassure": "Ijesztőek, de a macOS minden helyetted gépelő appnál ezeket mutatja. A Handy a billentyűparancsodhoz és a szavaid beillesztéséhez használja.",
         "showSettings": "Rendszerbeállítások megjelenítése",
-        "limited": {
-          "status": "Egy módosítás kell",
-          "why": "A Handy csak néhány appot vezérelhet, ezért a billentyűparancsod még nem fog működni.",
-          "remove": "Jelöld ki a <b>Handy</b> appot a Rendszerbeállításokban, és kattints a <key>−</key> gombra",
-          "addAgain": "Kattints a <key>+</key> gombra, és válaszd újra a <b>Handy</b> appot",
-          "override": "Ezúttal válaszd ezt: <key>Rendszerbiztonsági funkciók felülbírálása</key>"
-        },
+        "chosenApps": "A Handy csak az általad kiválasztott appokba illeszt be, máshol kimásolja a szavaidat. Ha mindenhová be szeretnéd illeszteni őket, válaszd a Handy appnál ezt: <b>Rendszerbiztonsági funkciók felülbírálása</b>.",
         "skip": "Kihagyom, majd én beillesztem",
         "skipDialog": {
           "title": "Kihagyod az automatikus beillesztést?",
@@ -1036,6 +1030,12 @@
     "title": "Fejezd be az automatikus beillesztés beállítását",
     "copies": "Egyelőre a Handy kimásolja a szavaidat, te pedig megnyomod a ⌘V-t.",
     "deadShortcut": "Addig a billentyűparancsod nem fog működni. Vagy cseréld olyanra, amelyben van normál billentyű, például Option+Space.",
-    "finish": "Befejezés"
+    "finish": "Befejezés",
+    "chosenAppsTitle": "Az automatikus beillesztés csak a kiválasztott appokban működik",
+    "chosenApps": "Máshol a Handy kimásolja a szavaidat, te pedig megnyomod a ⌘V-t.",
+    "pasteEverywhere": "Beillesztés mindenhová",
+    "relaunchTitle": "Indítsd újra a Handy appot a beállítás befejezéséhez",
+    "relaunchBody": "A billentyűparancsod az újraindítás után kap teljes hozzáférést.",
+    "relaunch": "Újraindítás"
   }
 }

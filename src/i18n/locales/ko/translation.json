@@ -99,13 +99,7 @@
         },
         "reassure": "경고가 무섭게 보이지만, macOS는 대신 입력할 수 있는 모든 앱에 같은 경고를 표시합니다. Handy는 단축키와 말한 내용을 붙여넣는 데 이 권한을 사용합니다.",
         "showSettings": "시스템 설정 보기",
-        "limited": {
-          "status": "변경이 하나 필요해요",
-          "why": "Handy가 일부 앱만 제어할 수 있어서 단축키가 아직 작동하지 않습니다.",
-          "remove": "시스템 설정에서 <b>Handy</b>를 선택하고 <key>−</key>를 클릭하세요",
-          "addAgain": "<key>+</key>를 클릭하고 <b>Handy</b>를 다시 선택하세요",
-          "override": "이번에는 <key>시스템 보호 기능 오버라이드</key>를 선택하세요"
-        },
+        "chosenApps": "Handy는 선택한 앱에서만 붙여넣고 다른 곳에서는 복사합니다. 모든 곳에서 붙여넣으려면 Handy에 대해 <b>시스템 보호 기능 오버라이드</b>를 선택하세요.",
         "skip": "건너뛰고 직접 붙여넣기",
         "skipDialog": {
           "title": "자동 붙여넣기를 건너뛸까요?",
@@ -1036,6 +1030,12 @@
     "title": "자동 붙여넣기 설정을 완료하세요",
     "copies": "지금은 Handy가 말한 내용을 복사하고, 직접 ⌘V를 누릅니다.",
     "deadShortcut": "그때까지 단축키가 작동하지 않습니다. 또는 Option+Space처럼 일반 키가 포함된 단축키로 바꾸세요.",
-    "finish": "설정 완료하기"
+    "finish": "설정 완료하기",
+    "chosenAppsTitle": "자동 붙여넣기는 선택한 앱에서만 작동합니다",
+    "chosenApps": "다른 곳에서는 Handy가 말한 내용을 복사하고, 직접 ⌘V를 누릅니다.",
+    "pasteEverywhere": "모든 곳에서 붙여넣기",
+    "relaunchTitle": "설정을 완료하려면 Handy를 다시 실행하세요",
+    "relaunchBody": "다시 실행하면 단축키에 전체 접근 권한이 부여됩니다.",
+    "relaunch": "다시 실행"
   }
 }

@@ -99,13 +99,7 @@
         },
         "reassure": "Die Warnungen sehen beängstigend aus, aber macOS zeigt sie bei jeder App, die für dich tippen kann. Handy nutzt das für dein Tastenkürzel und zum Einfügen deiner Worte.",
         "showSettings": "Systemeinstellungen anzeigen",
-        "limited": {
-          "status": "Eine Änderung nötig",
-          "why": "Handy kann nur einige Apps steuern, daher funktioniert dein Tastenkürzel noch nicht.",
-          "remove": "Wähle <b>Handy</b> in den Systemeinstellungen aus und klicke auf <key>−</key>",
-          "addAgain": "Klicke auf <key>+</key> und wähle <b>Handy</b> erneut",
-          "override": "Wähle diesmal <key>Schutzfunktionen des Systems umgehen</key>"
-        },
+        "chosenApps": "Handy fügt nur in den Apps ein, die du ausgewählt hast, und kopiert überall sonst. Um überall einzufügen, wähle <b>Schutzfunktionen des Systems umgehen</b> für Handy.",
         "skip": "Überspringen, ich füge selbst ein",
         "skipDialog": {
           "title": "Automatisches Einfügen überspringen?",
@@ -1036,6 +1030,12 @@
     "title": "Automatisches Einfügen fertig einrichten",
     "copies": "Vorerst kopiert Handy deine Worte und du drückst ⌘V.",
     "deadShortcut": "Bis dahin funktioniert dein Tastenkürzel nicht. Oder ändere es in eines mit einer normalen Taste, z. B. Option+Space.",
-    "finish": "Fertig einrichten"
+    "finish": "Fertig einrichten",
+    "chosenAppsTitle": "Automatisches Einfügen funktioniert nur in den ausgewählten Apps",
+    "chosenApps": "Anderswo kopiert Handy deine Worte und du drückst ⌘V.",
+    "pasteEverywhere": "Überall einfügen",
+    "relaunchTitle": "Starte Handy neu, um die Einrichtung abzuschließen",
+    "relaunchBody": "Nach einem Neustart erhält dein Tastenkürzel vollen Zugriff.",
+    "relaunch": "Neu starten"
   }
 }

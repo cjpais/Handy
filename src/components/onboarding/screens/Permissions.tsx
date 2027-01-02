@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Keyboard, Mic } from "lucide-react";
@@ -23,8 +23,6 @@ interface PermissionRowProps {
   action: string;
   /** While waiting, what to do in the OS, in place of `why`. */
   instruction?: string;
-  /** Replaces the waiting status, for a grant that needs fixing. */
-  problem?: string;
   /** Under the row, such as steps to follow. */
   children?: React.ReactNode;
   onRequest: () => void;
@@ -39,7 +37,6 @@ const PermissionRow: React.FC<PermissionRowProps> = ({
   next,
   action,
   instruction,
-  problem,
   children,
   onRequest,
 }) => {
@@ -69,10 +66,6 @@ const PermissionRow: React.FC<PermissionRowProps> = ({
         <span className="inline-flex items-center justify-self-end gap-[6px] text-small font-semibold text-moss">
           <DoneMark />
           {t("onboarding.permissions.allowed")}
-        </span>
-      ) : problem ? (
-        <span className="justify-self-end text-small font-semibold text-warning">
-          {problem}
         </span>
       ) : waiting ? (
         <span className="inline-flex items-center justify-self-end gap-[6px] text-small text-ink-3">
@@ -132,33 +125,31 @@ const AUTO_PASTE = "onboarding.permissions.autoPaste";
 const ADD_STEPS = ["add", "override", "confirm"].map(
   (step) => `${AUTO_PASTE}.steps.${step}`,
 );
-const FIX_STEPS = ["remove", "addAgain", "override"].map(
-  (step) => `${AUTO_PASTE}.limited.${step}`,
-);
 
 /** macOS 27.3 and later: what to press in System Settings. */
-const OverrideGuide: React.FC<{ limited: boolean; onShow: () => void }> = ({
-  limited,
-  onShow,
-}) => {
+const OverrideGuide: React.FC<{ onShow: () => void }> = ({ onShow }) => {
   const { t } = useTranslation();
-  const show = (
-    <TextLink onClick={onShow}>{t(`${AUTO_PASTE}.showSettings`)}</TextLink>
-  );
-  if (limited)
-    return (
-      <div className="mt-[12px] rounded-control bg-warning-wash px-[14px] py-[12px]">
-        <Steps keys={FIX_STEPS} />
-        <div className="mt-[8px]">{show}</div>
-      </div>
-    );
   return (
     <div className="mt-[12px]">
       <Steps keys={ADD_STEPS} />
       <p className="mt-[12px] mb-[4px] text-small leading-[1.45] text-pretty text-ink-2">
         {t(`${AUTO_PASTE}.reassure`)}
       </p>
-      {show}
+      <TextLink onClick={onShow}>{t(`${AUTO_PASTE}.showSettings`)}</TextLink>
+    </div>
+  );
+};
+
+/** Allowed for chosen apps only: what that means, and the way to all of them. */
+const ChosenAppsNote: React.FC<{ onShow: () => void }> = ({ onShow }) => {
+  const { t } = useTranslation();
+  return (
+    <div className="mt-[12px] rounded-control bg-wash px-[14px] py-[10px] text-small leading-[1.45] text-pretty text-ink-2">
+      <Trans
+        i18nKey={`${AUTO_PASTE}.chosenApps`}
+        components={{ b: <b className="font-semibold text-text" /> }}
+      />{" "}
+      <TextLink onClick={onShow}>{t(`${AUTO_PASTE}.showSettings`)}</TextLink>
     </div>
   );
 };
@@ -202,21 +193,10 @@ export const Permissions: React.FC<PermissionsProps> = ({
   const skip = useInputAccessStore((s) => s.skip);
   const [explainSkip, setExplainSkip] = useState(false);
   const pasteGranted = permissions.accessibility === "granted";
-  const guiding =
-    protectionOverride && !pasteGranted && (accessibilityAsked || limited);
+  const guiding = protectionOverride && !pasteGranted && accessibilityAsked;
   // The microphone is the one thing Handy can't do without.
   const canSkip =
     isMac && !pasteGranted && permissions.microphone === "granted";
-
-  // System Settings would cover the steps they're reading.
-  const floating = guiding && accessibilityAsked && !preview;
-  useEffect(() => {
-    if (!floating) return;
-    commands.floatSetupWindow(true).catch(console.warn);
-    return () => {
-      commands.floatSetupWindow(false).catch(console.warn);
-    };
-  }, [floating]);
 
   const skipAutoPaste = () => {
     setExplainSkip(false);
@@ -324,11 +304,9 @@ export const Permissions: React.FC<PermissionsProps> = ({
                   : "onboarding.permissions.accessibility.name",
               )}
               why={t(
-                !guiding
-                  ? "onboarding.permissions.accessibility.why"
-                  : limited
-                    ? `${AUTO_PASTE}.limited.why`
-                    : `${AUTO_PASTE}.follow`,
+                guiding
+                  ? `${AUTO_PASTE}.follow`
+                  : "onboarding.permissions.accessibility.why",
               )}
               status={permissions.accessibility}
               next={next === "accessibility"}
@@ -340,18 +318,19 @@ export const Permissions: React.FC<PermissionsProps> = ({
                     : "onboarding.permissions.allow",
               )}
               instruction={protectionOverride ? undefined : turnOn}
-              problem={
-                guiding && limited
-                  ? t(`${AUTO_PASTE}.limited.status`)
-                  : undefined
-              }
               onRequest={permissions.requestAccessibility}
             >
-              {guiding && (
-                <OverrideGuide
-                  limited={limited}
-                  onShow={permissions.requestAccessibility}
-                />
+              {guiding ? (
+                <OverrideGuide onShow={permissions.requestAccessibility} />
+              ) : (
+                pasteGranted &&
+                limited && (
+                  <ChosenAppsNote
+                    onShow={() =>
+                      commands.openAccessibilitySettings().catch(console.warn)
+                    }
+                  />
+                )
               )}
             </PermissionRow>
           )}

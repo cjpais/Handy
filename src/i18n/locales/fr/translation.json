@@ -99,13 +99,7 @@
         },
         "reassure": "Les avertissements font peur, mais macOS affiche les mêmes pour chaque app capable d'écrire pour vous. Handy s'en sert pour votre raccourci et pour coller vos mots.",
         "showSettings": "Afficher Réglages Système",
-        "limited": {
-          "status": "Une modification requise",
-          "why": "Handy ne peut contrôler que certaines apps, votre raccourci ne fonctionnera donc pas encore.",
-          "remove": "Sélectionnez <b>Handy</b> dans Réglages Système et cliquez sur <key>−</key>",
-          "addAgain": "Cliquez sur <key>+</key> et choisissez à nouveau <b>Handy</b>",
-          "override": "Cette fois, choisissez <key>Ignorer les protections système</key>"
-        },
+        "chosenApps": "Handy colle uniquement dans les apps que vous avez choisies et copie partout ailleurs. Pour coller partout, choisissez <b>Ignorer les protections système</b> pour Handy.",
         "skip": "Passer, je collerai moi-même",
         "skipDialog": {
           "title": "Passer le collage automatique ?",
@@ -1036,6 +1030,12 @@
     "title": "Terminez la configuration du collage automatique",
     "copies": "Pour l'instant, Handy copie vos mots et vous appuyez sur ⌘V.",
     "deadShortcut": "Votre raccourci ne fonctionnera pas d'ici là. Ou changez-le pour un raccourci avec une touche normale, comme Option+Space.",
-    "finish": "Terminer"
+    "finish": "Terminer",
+    "chosenAppsTitle": "Le collage automatique ne fonctionne que dans les apps choisies",
+    "chosenApps": "Ailleurs, Handy copie vos mots et vous appuyez sur ⌘V.",
+    "pasteEverywhere": "Coller partout",
+    "relaunchTitle": "Relancez Handy pour terminer la configuration",
+    "relaunchBody": "Votre raccourci obtient un accès complet après une relance.",
+    "relaunch": "Relancer"
   }
 }

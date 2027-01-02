@@ -2,21 +2,22 @@
 //!
 //! From macOS 27.3 the user grants this under System & App Protection Override,
 //! for everything (Override System Protections) or for chosen apps only. With
-//! chosen apps `AXIsProcessTrusted()` still says yes, but the event tap gets no
-//! keys and sent keystrokes are dropped, so Handy counts that as [`Limited`].
+//! chosen apps ([`Limited`]) handy-keys' event tap gets no keys, so only system
+//! hotkeys work, and Handy's paste keys reach only those apps (see
+//! `input::post_chord`). Before 27.3 there is only Accessibility, on or off.
 //!
 //! [`Limited`]: InputAccess::Limited
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::AppHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum InputAccess {
     /// Handy can use any shortcut and paste into any app. Always, off macOS.
     Full,
-    /// Only for apps the user chose, which isn't enough for either.
+    /// Only for apps the user chose: Handy pastes into those, and only
+    /// shortcuts the system's own hotkeys can do work.
     Limited,
     None,
 }
@@ -36,6 +37,17 @@ pub fn get_input_access() -> InputAccess {
     current()
 }
 
+/// Whether the shortcuts started without full access, which has since arrived:
+/// they use it from the next launch.
+#[tauri::command]
+#[specta::specta]
+pub fn shortcuts_need_relaunch(app: tauri::AppHandle) -> bool {
+    crate::shortcut::in_basic_mode()
+        && is_full()
+        && crate::settings::get_settings(&app).keyboard_implementation
+            == crate::settings::KeyboardImplementation::HandyKeys
+}
+
 /// Whether macOS grants this under System & App Protection Override (27.3 and
 /// later). There apps can't prompt for it: the user adds Handy with + in that
 /// list and picks Override System Protections.
@@ -53,12 +65,13 @@ pub fn open_accessibility_settings() -> Result<(), String> {
     imp::open_settings()
 }
 
-/// Keeps the main window above System Settings, at the screen's left edge,
-/// while it shows the setup steps. Ending it puts the window back in front.
-#[tauri::command]
-#[specta::specta]
-pub fn float_setup_window(app: AppHandle, floating: bool) -> Result<(), String> {
-    imp::float_setup_window(&app, floating)
+/// Whether Handy's paste keys would reach the frontmost app: always with full
+/// access, and with chosen apps only when the user chose it. Takes about a
+/// millisecond on macOS 27.3. The frontmost app isn't always the one that gets
+/// the keys (Spotlight and other panels aren't frontmost), so callers keep the
+/// text on the clipboard whenever access isn't full.
+pub fn controls_frontmost_app() -> bool {
+    imp::controls_frontmost_app()
 }
 
 /// `all_apps` is `None` before macOS 27.3, where trust has no limited form.
@@ -76,8 +89,7 @@ mod imp {
     use super::{classify, InputAccess};
     use log::info;
     use std::ffi::{c_char, c_void, CStr};
-    use std::sync::{Mutex, OnceLock, PoisonError};
-    use tauri::{AppHandle, Manager, PhysicalPosition};
+    use std::sync::OnceLock;
 
     type CfRef = *const c_void;
 
@@ -194,42 +206,31 @@ mod imp {
             .map_err(|e| format!("Failed to open macOS accessibility settings: {e}"))
     }
 
-    /// Where the window was before it floated; `None` when it isn't floating.
-    static BEFORE_FLOATING: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
-
-    pub fn float_setup_window(app: &AppHandle, floating: bool) -> Result<(), String> {
-        let window = app
-            .get_webview_window("main")
-            .ok_or("Main window not found")?;
-        let fail = |e: tauri::Error| format!("Failed to float the setup window: {e}");
-        let mut before = BEFORE_FLOATING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if floating {
-            if before.is_some() {
-                return Ok(());
-            }
-            let position = window.outer_position().map_err(fail)?;
-            window.set_always_on_top(true).map_err(fail)?;
-            *before = Some(position);
-            if let Some(monitor) = window.current_monitor().map_err(fail)? {
-                window
-                    .set_position(PhysicalPosition::new(monitor.position().x, position.y))
-                    .map_err(fail)?;
-            }
-        } else if let Some(position) = before.take() {
-            window.set_always_on_top(false).map_err(fail)?;
-            window.set_position(position).map_err(fail)?;
-            window.set_focus().map_err(fail)?;
+    pub fn controls_frontmost_app() -> bool {
+        match current() {
+            InputAccess::Full => return true,
+            InputAccess::None => return false,
+            InputAccess::Limited => {}
         }
-        Ok(())
+        let Some((key, _)) = all_apps_option() else {
+            return false;
+        };
+        let Some(bundle) = objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .and_then(|app| app.bundleIdentifier())
+        else {
+            return false;
+        };
+        // NSString is toll-free bridged with CFString.
+        let allowed = is_trusted_with(key, objc2::rc::Retained::as_ptr(&bundle).cast());
+        info!("Chosen apps only: Handy may control {bundle}: {allowed}");
+        allowed
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::InputAccess;
-    use tauri::AppHandle;
 
     pub fn current() -> InputAccess {
         InputAccess::Full
@@ -243,8 +244,8 @@ mod imp {
         Err("Opening accessibility settings is only supported on macOS".to_string())
     }
 
-    pub fn float_setup_window(_app: &AppHandle, _floating: bool) -> Result<(), String> {
-        Ok(())
+    pub fn controls_frontmost_app() -> bool {
+        true
     }
 }
 

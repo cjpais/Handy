@@ -99,13 +99,7 @@
         },
         "reassure": "Các cảnh báo trông đáng sợ, nhưng macOS hiển thị giống nhau cho mọi ứng dụng có thể gõ thay bạn. Handy dùng quyền này cho phím tắt và để dán lời bạn nói.",
         "showSettings": "Hiện Cài đặt Hệ thống",
-        "limited": {
-          "status": "Cần một thay đổi",
-          "why": "Handy chỉ có thể điều khiển một số ứng dụng, nên phím tắt của bạn chưa hoạt động.",
-          "remove": "Chọn <b>Handy</b> trong Cài đặt Hệ thống và nhấp <key>−</key>",
-          "addAgain": "Nhấp <key>+</key> và chọn lại <b>Handy</b>",
-          "override": "Lần này, chọn <key>Ghi đè biện pháp bảo vệ hệ thống</key>"
-        },
+        "chosenApps": "Handy chỉ dán vào các ứng dụng bạn đã chọn và sao chép ở mọi nơi khác. Để dán ở mọi nơi, hãy chọn <b>Ghi đè biện pháp bảo vệ hệ thống</b> cho Handy.",
         "skip": "Bỏ qua, tôi sẽ tự dán",
         "skipDialog": {
           "title": "Bỏ qua tự động dán?",
@@ -1036,6 +1030,12 @@
     "title": "Hoàn tất thiết lập tự động dán",
     "copies": "Hiện tại, Handy sao chép lời bạn nói và bạn nhấn ⌘V.",
     "deadShortcut": "Phím tắt của bạn sẽ chưa hoạt động cho đến khi đó. Hoặc đổi sang phím tắt có phím thường, như Option+Space.",
-    "finish": "Hoàn tất"
+    "finish": "Hoàn tất",
+    "chosenAppsTitle": "Tự động dán chỉ hoạt động trong các ứng dụng bạn đã chọn",
+    "chosenApps": "Ở nơi khác, Handy sao chép lời bạn nói và bạn nhấn ⌘V.",
+    "pasteEverywhere": "Dán ở mọi nơi",
+    "relaunchTitle": "Khởi động lại Handy để hoàn tất thiết lập",
+    "relaunchBody": "Phím tắt của bạn sẽ có toàn quyền truy cập sau khi khởi động lại.",
+    "relaunch": "Khởi động lại"
   }
 }

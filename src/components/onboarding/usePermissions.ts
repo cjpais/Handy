@@ -33,7 +33,7 @@ export interface Permissions {
    * App Protection Override.
    */
   protectionOverride: boolean;
-  /** Added there with Choose Apps, which has to be undone first. */
+  /** Added there with Choose Apps: Handy pastes only into those apps. */
   limited: boolean;
   requestMicrophone: () => Promise<void>;
   requestAccessibility: () => Promise<void>;
@@ -43,13 +43,16 @@ const MAX_POLLING_ERRORS = 3;
 // No answer seen this long after asking: offer the button again.
 const WAITING_TIMEOUT_MS = 15_000;
 
-/** macOS's answers: `[accessibility, microphone]`. Only full access counts. */
+/**
+ * macOS's answers: `[accessibility, microphone]`. Chosen apps count: Handy
+ * pastes into those, and the screen says how to get the rest.
+ */
 const readMac = async () => {
   const [access, mic] = await Promise.all([
     useInputAccessStore.getState().refresh(),
     checkMicrophonePermission(),
   ]);
-  return [access === "full", mic] as const;
+  return [access !== "none", mic] as const;
 };
 
 const currentPlatform = (): PermissionPlatform => {
@@ -168,9 +171,6 @@ export const usePermissions = (preview: boolean): Permissions => {
         try {
           setProtectionOverride(await commands.usesProtectionOverride());
           const [acc, mic] = await readMac();
-          // They may go straight to System Settings to fix it.
-          if (useInputAccessStore.getState().access === "limited")
-            startPolling();
           if (acc) await initializeAfterAccessibility();
           setAccessibility(acc ? "granted" : "needed");
           setMicrophone(mic ? "granted" : "needed");

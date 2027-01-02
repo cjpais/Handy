@@ -99,13 +99,7 @@
         },
         "reassure": "Els avisos espanten, però macOS mostra els mateixos per a cada app que pot escriure per vosaltres. El Handy ho fa servir per a la drecera i per enganxar les vostres paraules.",
         "showSettings": "Mostra Configuració del Sistema",
-        "limited": {
-          "status": "Cal un canvi",
-          "why": "El Handy només pot controlar algunes apps, de manera que la drecera encara no funcionarà.",
-          "remove": "Seleccioneu <b>Handy</b> a Configuració del Sistema i feu clic a <key>−</key>",
-          "addAgain": "Feu clic a <key>+</key> i torneu a triar <b>Handy</b>",
-          "override": "Aquesta vegada, trieu <key>Ignora les proteccions del sistema</key>"
-        },
+        "chosenApps": "El Handy només enganxa a les apps que heu triat i copia a tota la resta. Per enganxar a tot arreu, trieu <b>Ignora les proteccions del sistema</b> per al Handy.",
         "skip": "Omet-ho, ja ho enganxaré jo",
         "skipDialog": {
           "title": "Voleu ometre l'enganxament automàtic?",
@@ -1036,6 +1030,12 @@
     "title": "Acabeu de configurar l'enganxament automàtic",
     "copies": "De moment, el Handy copia les paraules i vosaltres premeu ⌘V.",
     "deadShortcut": "La drecera no funcionarà fins que ho feu. O canvieu-la per una amb una tecla normal, com Option+Space.",
-    "finish": "Acaba la configuració"
+    "finish": "Acaba la configuració",
+    "chosenAppsTitle": "L'enganxament automàtic només funciona a les apps que heu triat",
+    "chosenApps": "A la resta, el Handy copia les paraules i vosaltres premeu ⌘V.",
+    "pasteEverywhere": "Enganxa a tot arreu",
+    "relaunchTitle": "Reinicieu el Handy per acabar la configuració",
+    "relaunchBody": "La drecera tindrà accés complet després de reiniciar.",
+    "relaunch": "Reinicia"
   }
 }

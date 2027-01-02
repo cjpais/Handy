@@ -99,13 +99,7 @@
         },
         "reassure": "De waarschuwingen zien er eng uit, maar macOS toont ze bij elke app die voor je kan typen. Handy gebruikt dit voor je sneltoets en om je woorden te plakken.",
         "showSettings": "Toon Systeeminstellingen",
-        "limited": {
-          "status": "Eén wijziging nodig",
-          "why": "Handy kan maar enkele apps bedienen, dus je sneltoets werkt nog niet.",
-          "remove": "Selecteer <b>Handy</b> in Systeeminstellingen en klik op <key>−</key>",
-          "addAgain": "Klik op <key>+</key> en kies <b>Handy</b> opnieuw",
-          "override": "Kies deze keer <key>Opheffing systeembeveiligingen</key>"
-        },
+        "chosenApps": "Handy plakt alleen in de apps die je hebt gekozen en kopieert overal elders. Kies <b>Opheffing systeembeveiligingen</b> voor Handy om overal te plakken.",
         "skip": "Overslaan, ik plak het zelf",
         "skipDialog": {
           "title": "Automatisch plakken overslaan?",
@@ -1036,6 +1030,12 @@
     "title": "Rond het instellen van automatisch plakken af",
     "copies": "Voorlopig kopieert Handy je woorden en druk jij op ⌘V.",
     "deadShortcut": "Tot die tijd werkt je sneltoets niet. Of wijzig hem in een sneltoets met een gewone toets, zoals Option+Space.",
-    "finish": "Afronden"
+    "finish": "Afronden",
+    "chosenAppsTitle": "Automatisch plakken werkt alleen in de apps die je hebt gekozen",
+    "chosenApps": "Elders kopieert Handy je woorden en druk jij op ⌘V.",
+    "pasteEverywhere": "Overal plakken",
+    "relaunchTitle": "Start Handy opnieuw om het instellen af te ronden",
+    "relaunchBody": "Je sneltoets krijgt volledige toegang na een herstart.",
+    "relaunch": "Opnieuw starten"
   }
 }

@@ -4,9 +4,11 @@ use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::Key;
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use log::{debug, warn};
     use std::ffi::c_void;
+    use std::time::Duration;
 
     type TisInputSourceRef = *const c_void;
     type CfDataRef = *const c_void;
@@ -130,21 +132,79 @@ mod macos {
         Ok(keycode)
     }
 
-    pub(super) fn command_v_key() -> Key {
+    /// The keycode of V for Cmd+V in the active layout. Main thread only (TIS).
+    pub(super) fn command_v_keycode() -> u16 {
         match resolve_command_v_keycode() {
             Ok(keycode) => {
                 debug!("Resolved Cmd+V for the active macOS layout to keycode {keycode}");
-                Key::Other(u32::from(keycode))
+                keycode
             }
             Err(error) => {
                 warn!(
                     "Could not resolve Cmd+V for the active macOS layout ({error}); using ANSI V keycode {ANSI_V_KEYCODE}"
                 );
-                Key::Other(u32::from(ANSI_V_KEYCODE))
+                ANSI_V_KEYCODE
             }
         }
     }
+
+    // Virtual keycodes (kVK_*) of the keys Handy posts itself.
+    pub(crate) const KEY_RETURN: u16 = 36;
+    pub(crate) const KEY_COMMAND: u16 = 55;
+    pub(crate) const KEY_SHIFT: u16 = 56;
+    pub(crate) const KEY_CONTROL: u16 = 59;
+
+    fn modifier_flag(keycode: u16) -> CGEventFlags {
+        match keycode {
+            KEY_COMMAND => CGEventFlags::CGEventFlagCommand,
+            KEY_SHIFT => CGEventFlags::CGEventFlagShift,
+            KEY_CONTROL => CGEventFlags::CGEventFlagControl,
+            _ => CGEventFlags::CGEventFlagNull,
+        }
+    }
+
+    /// Presses `modifiers` in order, clicks `key`, waits `hold_ms`, then
+    /// releases the modifiers in reverse.
+    ///
+    /// Posted to the session event tap, not the HID tap enigo uses: from macOS
+    /// 27.3 Handy may control only the apps the user chose, and macOS then drops
+    /// keys posted at the HID tap but delivers session-tap keys to those apps.
+    /// With full access, and before 27.3, both reach every app. Each event
+    /// carries its own modifier flags, so a key the user still holds (Option
+    /// from a push-to-talk shortcut, say) doesn't join the chord.
+    pub(crate) fn post_chord(modifiers: &[u16], key: u16, hold_ms: u64) -> Result<(), String> {
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .map_err(|()| "Failed to create a macOS event source".to_string())?;
+        let post = |keycode: u16, down: bool, flags: CGEventFlags| {
+            let event = CGEvent::new_keyboard_event(source.clone(), keycode, down)
+                .map_err(|()| format!("Failed to create a key event for keycode {keycode}"))?;
+            event.set_flags(flags);
+            event.post(CGEventTapLocation::Session);
+            // Events posted back to back can be dropped; enigo spaces its own too.
+            std::thread::sleep(Duration::from_millis(2));
+            Ok::<(), String>(())
+        };
+
+        let mut flags = CGEventFlags::CGEventFlagNull;
+        for &modifier in modifiers {
+            flags |= modifier_flag(modifier);
+            post(modifier, true, flags)?;
+        }
+        post(key, true, flags)?;
+        post(key, false, flags)?;
+
+        std::thread::sleep(Duration::from_millis(hold_ms));
+
+        for &modifier in modifiers.iter().rev() {
+            flags.remove(modifier_flag(modifier));
+            post(modifier, false, flags)?;
+        }
+        Ok(())
+    }
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{post_chord, KEY_COMMAND, KEY_CONTROL, KEY_RETURN};
 
 /// Wrapper for Enigo to store in Tauri's managed state.
 /// Enigo is wrapped in a Mutex since it requires mutable access.
@@ -168,6 +228,7 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
 
 /// Sends a Ctrl+V or Cmd+V paste command using platform-specific virtual key codes.
 /// This ensures the paste works regardless of keyboard layout (e.g., Russian, AZERTY, DVORAK).
+/// On macOS it goes to the session event tap without enigo (see `macos::post_chord`).
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
 ///
 /// `hold_ms` is how long the modifier stays held after the V click before being
@@ -177,9 +238,19 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
 /// against those. Callers that can detect a failed chord (e.g. the
 /// receipt-sequenced paste path) may use a much shorter hold.
 pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
-    // Platform-specific key definitions
     #[cfg(target_os = "macos")]
-    let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
+    {
+        let _ = enigo;
+        macos::post_chord(&[KEY_COMMAND], macos::command_v_keycode(), hold_ms)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    send_paste_chord(enigo, hold_ms)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn send_paste_chord(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    // Platform-specific key definitions
     #[cfg(target_os = "windows")]
     let (modifier_key, v_key_code) = (Key::Control, Key::Other(0x56)); // VK_V
     #[cfg(target_os = "linux")]
@@ -206,9 +277,23 @@ pub fn send_paste_ctrl_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> 
 /// This is commonly used in terminal applications on Linux to paste without formatting.
 /// Note: On Wayland, this may not work - callers should check for Wayland and use alternative methods.
 pub fn send_paste_ctrl_shift_v(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
-    // Platform-specific key definitions
     #[cfg(target_os = "macos")]
-    let (modifier_key, v_key_code) = (Key::Meta, macos::command_v_key());
+    {
+        let _ = enigo;
+        macos::post_chord(
+            &[KEY_COMMAND, macos::KEY_SHIFT],
+            macos::command_v_keycode(),
+            hold_ms,
+        )
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    send_paste_shift_chord(enigo, hold_ms)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn send_paste_shift_chord(enigo: &mut Enigo, hold_ms: u64) -> Result<(), String> {
+    // Platform-specific key definitions
     #[cfg(target_os = "windows")]
     let (modifier_key, v_key_code) = (Key::Control, Key::Other(0x56)); // VK_V
     #[cfg(target_os = "linux")]

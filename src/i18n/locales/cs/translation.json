@@ -99,13 +99,7 @@
         },
         "reassure": "Varování vypadají děsivě, ale macOS zobrazuje stejná u každé aplikace, která může psát za vás. Handy to používá pro vaši zkratku a k vkládání vašich slov.",
         "showSettings": "Zobrazit Nastavení systému",
-        "limited": {
-          "status": "Je potřeba jedna změna",
-          "why": "Handy může ovládat jen některé aplikace, takže vaše zkratka zatím nebude fungovat.",
-          "remove": "V Nastavení systému vyberte <b>Handy</b> a klikněte na <key>−</key>",
-          "addAgain": "Klikněte na <key>+</key> a znovu vyberte <b>Handy</b>",
-          "override": "Tentokrát zvolte <key>Obejít systémové ochrany</key>"
-        },
+        "chosenApps": "Handy vkládá jen do aplikací, které jste vybrali, a všude jinde kopíruje. Chcete-li vkládat všude, zvolte pro Handy <b>Obejít systémové ochrany</b>.",
         "skip": "Přeskočit, vložím to ručně",
         "skipDialog": {
           "title": "Přeskočit automatické vkládání?",
@@ -1036,6 +1030,12 @@
     "title": "Dokončete nastavení automatického vkládání",
     "copies": "Handy zatím vaše slova kopíruje a vy stisknete ⌘V.",
     "deadShortcut": "Do té doby vaše zkratka nebude fungovat. Nebo ji změňte na zkratku s běžnou klávesou, například Option+Space.",
-    "finish": "Dokončit nastavení"
+    "finish": "Dokončit nastavení",
+    "chosenAppsTitle": "Automatické vkládání funguje jen ve vybraných aplikacích",
+    "chosenApps": "Jinde Handy vaše slova zkopíruje a vy stisknete ⌘V.",
+    "pasteEverywhere": "Vkládat všude",
+    "relaunchTitle": "Restartujte Handy a dokončete nastavení",
+    "relaunchBody": "Po restartu získá vaše zkratka plný přístup.",
+    "relaunch": "Restartovat"
   }
 }

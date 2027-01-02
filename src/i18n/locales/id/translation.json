@@ -99,13 +99,7 @@
         },
         "reassure": "macOS menampilkan peringatan yang sama untuk setiap aplikasi yang dapat mengetik untuk Anda. Handy memakainya untuk pintasan dan menempel teks.",
         "showSettings": "Tampilkan Pengaturan Sistem",
-        "limited": {
-          "status": "Perlu satu perubahan",
-          "why": "Handy hanya dapat mengontrol beberapa aplikasi, jadi pintasan Anda belum akan berfungsi.",
-          "remove": "Pilih <b>Handy</b> di Pengaturan Sistem dan klik <key>−</key>",
-          "addAgain": "Klik <key>+</key> dan pilih <b>Handy</b> lagi",
-          "override": "Kali ini, pilih <key>Abaikan Perlindungan Sistem</key>"
-        },
+        "chosenApps": "Handy hanya menempel ke aplikasi yang Anda pilih dan menyalin di tempat lain. Untuk menempel di mana saja, pilih <b>Abaikan Perlindungan Sistem</b> untuk Handy.",
         "skip": "Lewati, saya tempel sendiri",
         "skipDialog": {
           "title": "Lewati tempel otomatis?",
@@ -1036,6 +1030,12 @@
     "title": "Selesaikan penyiapan tempel otomatis",
     "copies": "Untuk saat ini, Handy menyalin kata-kata Anda dan Anda menekan ⌘V.",
     "deadShortcut": "Pintasan Anda tidak akan berfungsi sampai Anda melakukannya. Atau ubah ke pintasan dengan tombol biasa, seperti Option+Space.",
-    "finish": "Selesaikan"
+    "finish": "Selesaikan",
+    "chosenAppsTitle": "Tempel otomatis hanya berfungsi di aplikasi yang Anda pilih",
+    "chosenApps": "Di tempat lain, Handy menyalin kata-kata Anda dan Anda menekan ⌘V.",
+    "pasteEverywhere": "Tempel di mana saja",
+    "relaunchTitle": "Buka ulang Handy untuk menyelesaikan penyiapan",
+    "relaunchBody": "Pintasan Anda mendapat akses penuh setelah dibuka ulang.",
+    "relaunch": "Buka ulang"
   }
 }

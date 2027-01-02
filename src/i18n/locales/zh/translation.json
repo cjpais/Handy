@@ -99,13 +99,7 @@
         },
         "reassure": "这些警告看起来吓人，但 macOS 对每个能替你输入的应用都会显示同样的内容。Handy 用它来响应快捷键和粘贴文字。",
         "showSettings": "显示系统设置",
-        "limited": {
-          "status": "需要改一处",
-          "why": "Handy 只能控制部分应用，所以快捷键暂时无法使用。",
-          "remove": "在“系统设置”中选中 <b>Handy</b>，然后点按 <key>−</key>",
-          "addAgain": "点按 <key>+</key>，再次选择 <b>Handy</b>",
-          "override": "这次选择 <key>覆盖系统保护</key>"
-        },
+        "chosenApps": "Handy 只会在你选择的应用中粘贴，在其他地方则会复制文字。要在所有地方粘贴，请为 Handy 选择 <b>覆盖系统保护</b>。",
         "skip": "跳过，我自己粘贴",
         "skipDialog": {
           "title": "跳过自动粘贴？",
@@ -1036,6 +1030,12 @@
     "title": "完成自动粘贴设置",
     "copies": "目前 Handy 会复制文字，由你按 ⌘V 粘贴。",
     "deadShortcut": "在此之前快捷键无法使用。你也可以改用包含普通按键的快捷键，例如 Option+Space。",
-    "finish": "完成设置"
+    "finish": "完成设置",
+    "chosenAppsTitle": "自动粘贴仅在你选择的应用中可用",
+    "chosenApps": "在其他地方，Handy 会复制文字，由你按 ⌘V 粘贴。",
+    "pasteEverywhere": "在所有地方粘贴",
+    "relaunchTitle": "重新启动 Handy 以完成设置",
+    "relaunchBody": "重新启动后，你的快捷键将获得完整权限。",
+    "relaunch": "重新启动"
   }
 }

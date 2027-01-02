@@ -99,13 +99,7 @@
         },
         "reassure": "Os avisos assustam, mas o macOS mostra os mesmos para todo app que pode digitar por você. O Handy usa isso para o seu atalho e para colar suas palavras.",
         "showSettings": "Mostrar Ajustes do Sistema",
-        "limited": {
-          "status": "Falta uma mudança",
-          "why": "O Handy só pode controlar alguns apps, então seu atalho ainda não vai funcionar.",
-          "remove": "Selecione <b>Handy</b> em Ajustes do Sistema e clique em <key>−</key>",
-          "addAgain": "Clique em <key>+</key> e escolha <b>Handy</b> novamente",
-          "override": "Desta vez, escolha <key>Ignorar Proteções do Sistema</key>"
-        },
+        "chosenApps": "O Handy cola apenas nos apps que você escolheu e copia em todos os outros. Para colar em todos, escolha <b>Ignorar Proteções do Sistema</b> para o Handy.",
         "skip": "Pular, eu mesmo colo",
         "skipDialog": {
           "title": "Pular a colagem automática?",
@@ -1036,6 +1030,12 @@
     "title": "Termine de configurar a colagem automática",
     "copies": "Por enquanto, o Handy copia suas palavras e você pressiona ⌘V.",
     "deadShortcut": "Seu atalho não vai funcionar até lá. Ou mude para um com uma tecla comum, como Option+Space.",
-    "finish": "Concluir"
+    "finish": "Concluir",
+    "chosenAppsTitle": "A colagem automática só funciona nos apps que você escolheu",
+    "chosenApps": "Nos outros, o Handy copia suas palavras e você pressiona ⌘V.",
+    "pasteEverywhere": "Colar em todos",
+    "relaunchTitle": "Reabra o Handy para concluir a configuração",
+    "relaunchBody": "Seu atalho ganha acesso total depois que o Handy for reaberto.",
+    "relaunch": "Reabrir"
   }
 }

@@ -99,13 +99,7 @@
         },
         "reassure": "Advarslerne ser skræmmende ud, men macOS viser de samme for alle apps, der kan skrive for dig. Handy bruger det til din genvej og til at indsætte dine ord.",
         "showSettings": "Vis Systemindstillinger",
-        "limited": {
-          "status": "Kræver én ændring",
-          "why": "Handy kan kun styre nogle apps, så din genvej virker ikke endnu.",
-          "remove": "Vælg <b>Handy</b> i Systemindstillinger, og klik på <key>−</key>",
-          "addAgain": "Klik på <key>+</key>, og vælg <b>Handy</b> igen",
-          "override": "Vælg denne gang <key>Tilsidesæt systembeskyttelser</key>"
-        },
+        "chosenApps": "Handy indsætter kun i de apps, du har valgt, og kopierer alle andre steder. Vælg <b>Tilsidesæt systembeskyttelser</b> for Handy for at indsætte overalt.",
         "skip": "Spring over, jeg indsætter selv",
         "skipDialog": {
           "title": "Spring automatisk indsættelse over?",
@@ -1036,6 +1030,12 @@
     "title": "Gør konfigurationen af automatisk indsættelse færdig",
     "copies": "Indtil videre kopierer Handy dine ord, og du trykker på ⌘V.",
     "deadShortcut": "Din genvej virker ikke før da. Eller skift den til en med en almindelig tast, f.eks. Option+Space.",
-    "finish": "Gør færdig"
+    "finish": "Gør færdig",
+    "chosenAppsTitle": "Automatisk indsættelse virker kun i de apps, du har valgt",
+    "chosenApps": "Andre steder kopierer Handy dine ord, og du trykker på ⌘V.",
+    "pasteEverywhere": "Indsæt overalt",
+    "relaunchTitle": "Genstart Handy for at gøre konfigurationen færdig",
+    "relaunchBody": "Din genvej får fuld adgang efter en genstart.",
+    "relaunch": "Genstart"
   }
 }

@@ -99,13 +99,7 @@
         },
         "reassure": "Los avisos asustan, pero macOS muestra los mismos para cada app que puede escribir por ti. Handy usa esto para tu atajo y para pegar tus palabras.",
         "showSettings": "Mostrar Ajustes del Sistema",
-        "limited": {
-          "status": "Falta un cambio",
-          "why": "Handy solo puede controlar algunas apps, así que tu atajo aún no funcionará.",
-          "remove": "Selecciona <b>Handy</b> en Ajustes del Sistema y haz clic en <key>−</key>",
-          "addAgain": "Haz clic en <key>+</key> y elige <b>Handy</b> de nuevo",
-          "override": "Esta vez, elige <key>Anular protecciones del sistema</key>"
-        },
+        "chosenApps": "Handy solo pega en las apps que elegiste y copia en todas las demás. Para pegar en todas partes, elige <b>Anular protecciones del sistema</b> para Handy.",
         "skip": "Omitir, lo pegaré yo",
         "skipDialog": {
           "title": "¿Omitir el pegado automático?",
@@ -1036,6 +1030,12 @@
     "title": "Termina de configurar el pegado automático",
     "copies": "Por ahora, Handy copia tus palabras y tú pulsas ⌘V.",
     "deadShortcut": "Tu atajo no funcionará hasta que lo hagas. O cámbialo por uno con una tecla normal, como Option+Space.",
-    "finish": "Terminar"
+    "finish": "Terminar",
+    "chosenAppsTitle": "El pegado automático solo funciona en las apps que elegiste",
+    "chosenApps": "En las demás, Handy copia tus palabras y tú pulsas ⌘V.",
+    "pasteEverywhere": "Pegar en todas partes",
+    "relaunchTitle": "Reinicia Handy para terminar la configuración",
+    "relaunchBody": "Tu atajo tendrá acceso completo después de reiniciar.",
+    "relaunch": "Reiniciar"
   }
 }

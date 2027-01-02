@@ -31,10 +31,10 @@ use crate::tray;
 
 // Note: Commands are accessed via shortcut::handy_keys:: in lib.rs
 
-/// handy-keys needs full input access (see `input_access`). Until macOS grants
-/// it, its bindings go through the system's own hotkeys, which need no
-/// permission but can't do fn, modifier-only or mouse shortcuts. The user's
-/// settings stay as they are, so everything works once access arrives.
+/// handy-keys needs full input access (see `input_access`). Without it when
+/// shortcuts start, its bindings go through the system's own hotkeys, which
+/// need no permission but can't do fn, modifier-only or mouse shortcuts. A
+/// grant takes effect at the next launch; the user's settings stay as they are.
 static BASIC_MODE: AtomicBool = AtomicBool::new(false);
 
 pub fn in_basic_mode() -> bool {
@@ -81,50 +81,6 @@ fn unregister_with(
         KeyboardImplementation::HandyKeys => handy_keys::unregister_shortcut(app, binding),
         KeyboardImplementation::None => Ok(()),
     }
-}
-
-/// Switch from the system's hotkeys to handy-keys after a grant, without a
-/// relaunch. Does nothing in any other case.
-pub fn leave_basic_mode_if_allowed(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        if !in_basic_mode() || !crate::input_access::is_full() {
-            return;
-        }
-        let implementation = get_settings(app).keyboard_implementation;
-        if implementation != KeyboardImplementation::HandyKeys {
-            BASIC_MODE.store(false, Ordering::SeqCst);
-            return;
-        }
-
-        // Held throughout, so a recording can't add its Cancel shortcut to the
-        // side being left.
-        let mut cancel_registered = CANCEL_REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
-        unregister_all_shortcuts(app, implementation);
-        if *cancel_registered {
-            if let Some(cancel) = get_settings(app).bindings.get("cancel").cloned() {
-                if let Err(e) = unregister_shortcut(app, cancel) {
-                    warn!("Failed to unregister the cancel shortcut: {e}");
-                }
-            }
-            *cancel_registered = false;
-        }
-
-        BASIC_MODE.store(false, Ordering::SeqCst);
-        if app.try_state::<handy_keys::HandyKeysState>().is_some() {
-            resume_all_shortcuts(app);
-        } else if let Err(e) = handy_keys::init_shortcuts(app) {
-            error!("Failed to start handy-keys after the grant: {e}");
-            BASIC_MODE.store(true, Ordering::SeqCst);
-            resume_all_shortcuts(app);
-        } else {
-            info!("Full input access: switched to handy-keys");
-        }
-        drop(cancel_registered);
-        schedule_cancel_reconcile(app);
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
 }
 
 /// Initialize shortcuts using the configured implementation
