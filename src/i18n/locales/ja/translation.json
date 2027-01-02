@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} の設定"
+      "title": "{{model}} の設定",
+      "contextPrompt": {
+        "title": "コンテキストプロンプト",
+        "description": "会話に出てきそうな名前や話題を Qwen3-ASR に伝えます。空欄の場合、プロンプトは送信されません。",
+        "placeholder": "例えば、Git と HTTP リクエストについての会話。"
+      }
     },
     "general": {
       "title": "一般",

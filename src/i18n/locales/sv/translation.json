@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}}-inställningar"
+      "title": "{{model}}-inställningar",
+      "contextPrompt": {
+        "title": "Kontextprompt",
+        "description": "Ange vilka namn eller ämnen Qwen3-ASR kan vänta sig. Lämna fältet tomt om du inte vill skicka någon prompt.",
+        "placeholder": "Till exempel ett samtal om Git och HTTP-förfrågningar."
+      }
     },
     "general": {
       "title": "Allmänt",

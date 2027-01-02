@@ -325,7 +325,12 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "{{model}} Ayarları"
+      "title": "{{model}} Ayarları",
+      "contextPrompt": {
+        "title": "Bağlam Promptu",
+        "description": "Qwen3-ASR için konuşmada geçebilecek adları veya konuları belirtin. Prompt göndermek istemiyorsanız alanı boş bırakın.",
+        "placeholder": "Örneğin, Git ve HTTP istekleri hakkında bir konuşma."
+      }
     },
     "general": {
       "title": "Genel",
