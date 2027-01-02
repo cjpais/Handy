@@ -598,7 +598,7 @@
       },
       "longFormChunking": {
         "title": "Long Audio Chunking",
-        "description": "Splits long recordings at pauses before transcribing, which typically improves transcription performance. Transcribed files and long re-transcriptions are always split."
+        "description": "Splits long dictations at pauses unless your model supports streaming or handles long recordings itself. Imported files and re-transcriptions in History always use chunking."
       },
       "languageDetection": {
         "title": "Limit Auto to My Languages",
