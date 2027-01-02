@@ -75,7 +75,7 @@
       "titleMac": "Dua izin, lalu selesai",
       "titleWindows": "Satu izin, lalu selesai",
       "subtitleMac": "macOS meminta persetujuan sebelum aplikasi apa pun dapat mendengar atau mengetik.",
-      "subtitleWindows": "Windows meminta persetujuan sebelum aplikasi apa pun dapat mendengar.",
+      "subtitleWindows": "Windows menonaktifkan akses mikrofon untuk Handy.",
       "allow": "Izinkan",
       "openSettings": "Buka pengaturan",
       "allowed": "Diizinkan",
@@ -83,7 +83,7 @@
       "turnOnMac": "Aktifkan Handy di Pengaturan Sistem, lalu kembali ke sini.",
       "turnOnWindows": "Aktifkan akses mikrofon di Setelan Windows, lalu kembali ke sini.",
       "hintBoth": "Izinkan keduanya untuk melanjutkan",
-      "hintMicrophone": "Izinkan mikrofon untuk melanjutkan",
+      "hintMicrophoneWindows": "Handy tidak dapat mendengar Anda sampai akses mikrofon diaktifkan",
       "welcomeBack": "Selamat datang kembali. Kita lanjutkan dari tadi.",
       "relaunch": "Pintasan tidak merespons setelah ini? <relaunch>Luncurkan ulang Handy</relaunch> dan Anda akan kembali tepat ke sini."
     },

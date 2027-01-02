@@ -75,7 +75,7 @@
       "titleMac": "To tilladelser, så er du klar",
       "titleWindows": "Én tilladelse, så er du klar",
       "subtitleMac": "macOS spørger, før en app må lytte eller skrive.",
-      "subtitleWindows": "Windows spørger, før en app må lytte.",
+      "subtitleWindows": "Windows har slået mikrofonadgang fra for Handy.",
       "allow": "Tillad",
       "openSettings": "Åbn indstillinger",
       "allowed": "Tilladt",
@@ -83,7 +83,7 @@
       "turnOnMac": "Slå Handy til i Systemindstillinger, og kom så tilbage hertil.",
       "turnOnWindows": "Slå adgang til mikrofonen til i Windows-indstillinger, og kom så tilbage hertil.",
       "hintBoth": "Tillad begge for at fortsætte",
-      "hintMicrophone": "Tillad mikrofonen for at fortsætte",
+      "hintMicrophoneWindows": "Handy kan ikke høre dig, før mikrofonadgang er slået til",
       "welcomeBack": "Velkommen tilbage. Vi fortsætter, hvor du slap.",
       "relaunch": "Reagerer genvejen ikke efter dette? <relaunch>Genstart Handy</relaunch>, så lander du lige her igen."
     },

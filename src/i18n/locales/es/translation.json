@@ -75,7 +75,7 @@
       "titleMac": "Dos permisos y listo",
       "titleWindows": "Un permiso y listo",
       "subtitleMac": "macOS pregunta antes de que una app pueda escuchar o escribir.",
-      "subtitleWindows": "Windows pregunta antes de que una app pueda escuchar.",
+      "subtitleWindows": "Windows tiene desactivado el acceso al micrófono para Handy.",
       "allow": "Permitir",
       "openSettings": "Abrir configuración",
       "allowed": "Permitido",
@@ -83,7 +83,7 @@
       "turnOnMac": "Activa Handy en Ajustes del Sistema y vuelve aquí.",
       "turnOnWindows": "Activa el acceso al micrófono en Configuración de Windows y vuelve aquí.",
       "hintBoth": "Permite ambos para continuar",
-      "hintMicrophone": "Permite el micrófono para continuar",
+      "hintMicrophoneWindows": "Handy no puede oírte hasta que actives el acceso al micrófono",
       "welcomeBack": "Te damos la bienvenida de nuevo. Seguimos donde lo dejaste.",
       "relaunch": "¿El atajo no responde después de esto? <relaunch>Reinicia Handy</relaunch> y volverás justo aquí."
     },
