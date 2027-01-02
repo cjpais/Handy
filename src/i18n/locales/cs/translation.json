@@ -547,6 +547,10 @@
           "auto": "Auto (Doporučeno)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Změnit fokus pro Chrome Remote Desktop",
+        "description": "Před vložením pomocí Ctrl+V v Chrome Remote Desktop krátce přepne aktivní okno. Nadiktovaný text zůstane ve schránce."
+      },
       "clipboardHandling": {
         "title": "Práce se schránkou",
         "description": "'Neměnit schránku' zachová po přepisu aktuální obsah schránky. 'Kopírovat do schránky' ponechá po vložení výsledek přepisu ve schránce.",

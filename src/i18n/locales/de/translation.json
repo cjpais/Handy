@@ -547,6 +547,10 @@
           "auto": "Auto (Empfohlen)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Fokuswechsel für Chrome Remote Desktop",
+        "description": "Wechselt vor dem Einfügen mit Strg+V in Chrome Remote Desktop kurz den Fensterfokus. Der diktierte Text bleibt in der Zwischenablage."
+      },
       "clipboardHandling": {
         "title": "Zwischenablage-Verhalten",
         "description": "Zwischenablage nicht ändern bewahrt den aktuellen Inhalt nach der Transkription. In Zwischenablage kopieren hinterlässt das Transkriptionsergebnis in der Zwischenablage.",

@@ -547,6 +547,10 @@
           "auto": "Auto (Recomendado)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Mudar o foco para o Chrome Remote Desktop",
+        "description": "Muda brevemente o foco da janela antes de colar com Ctrl+V no Chrome Remote Desktop. O texto ditado permanece na área de transferência."
+      },
       "clipboardHandling": {
         "title": "Manipulação da Área de Transferência",
         "description": "Não Modificar Área de Transferência preserva o conteúdo atual da área de transferência após a transcrição. Copiar para Área de Transferência deixa o resultado da transcrição na área de transferência após colar.",

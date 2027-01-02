@@ -547,6 +547,10 @@
           "auto": "Auto (Zalecane)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Zmiana fokusu dla Chrome Remote Desktop",
+        "description": "Na chwilę przełącza aktywne okno przed wklejeniem skrótem Ctrl+V w Chrome Remote Desktop. Podyktowany tekst pozostaje w schowku."
+      },
       "clipboardHandling": {
         "title": "Obsługa schowka",
         "description": "Nie modyfikuj schowka zachowuje jego zawartość. Kopiuj do schowka pozostawia wynik transkrypcji w schowku.",

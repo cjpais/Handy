@@ -547,6 +547,10 @@
           "auto": "Otomatis (Direkomendasikan)"
         }
       },
+      "chromeRemoteDesktopFocus": {
+        "title": "Alihkan fokus untuk Chrome Remote Desktop",
+        "description": "Mengalihkan fokus jendela sebentar sebelum menempel dengan Ctrl+V di Chrome Remote Desktop. Teks yang didiktekan tetap ada di papan klip."
+      },
       "clipboardHandling": {
         "title": "Penanganan Papan Klip",
         "description": "Jangan Ubah Papan Klip akan mempertahankan isi papan klip saat ini setelah transkripsi. Salin ke Papan Klip akan membiarkan hasil transkripsi tetap berada di papan klip setelah ditempel.",
