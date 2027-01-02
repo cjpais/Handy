@@ -19,7 +19,8 @@
     "postProcessing": "Utófeldolgozás",
     "history": "Előzmények",
     "debug": "Hibakeresés",
-    "about": "Névjegy"
+    "about": "Névjegy",
+    "close": "Bezárás"
   },
   "onboarding": {
     "customModelDescription": "Hivatalosan nem támogatott",
