@@ -213,6 +213,8 @@ tao = { git = "https://github.com/cjpais/tao", rev = "0d64c7bd716b7b24e092353c78
 tao-macros = { git = "https://github.com/cjpais/tao", rev = "0d64c7bd716b7b24e092353c7839a728118927cc" }
 
 [dev-dependencies]
+tauri = { version = "2.11.5", features = ["test"] }
+handy-recorder = { version = "0.1", features = ["test-backend"] }
 tempfile = "3"
 # Test-only tokio features for the local socket servers exercising the
 # resumable HTTP downloader; normal builds keep the leaner feature set.
