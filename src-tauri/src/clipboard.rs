@@ -77,6 +77,7 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    #[cfg(target_os = "linux")] typing_tool: TypingTool,
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
@@ -122,7 +123,7 @@ fn paste_via_clipboard(
     let paste_result = (|| -> Result<(), String> {
         // Send paste key combo
         #[cfg(target_os = "linux")]
-        let key_combo_sent = try_send_key_combo_linux(paste_method);
+        let key_combo_sent = try_send_key_combo_linux(paste_method, typing_tool)?;
 
         #[cfg(not(target_os = "linux"))]
         let key_combo_sent = false;
@@ -164,12 +165,33 @@ fn paste_via_clipboard(
     })
 }
 
-/// Sends the paste key combination with the first Linux-native tool that works.
-/// A tool that is installed but fails (ydotool without its daemon, wtype on a
-/// compositor without the virtual-keyboard protocol) hands over to the next one.
-/// Returns `false` when none of them sent it, so the caller falls back to enigo.
+/// Sends the paste shortcut with the selected tool, propagating its errors.
+/// Auto tries each available tool and returns `Ok(false)` to fall back to enigo.
 #[cfg(target_os = "linux")]
-fn try_send_key_combo_linux(paste_method: &PasteMethod) -> bool {
+fn try_send_key_combo_linux(
+    paste_method: &PasteMethod,
+    preferred_tool: TypingTool,
+) -> Result<bool, String> {
+    // kwtype only supports direct typing, so use Auto for paste shortcuts.
+    if !matches!(preferred_tool, TypingTool::Auto | TypingTool::Kwtype) {
+        match preferred_tool {
+            TypingTool::Wtype if is_wtype_available() => send_key_combo_via_wtype(paste_method),
+            TypingTool::Dotool if is_dotool_available() => send_key_combo_via_dotool(paste_method),
+            TypingTool::Ydotool if is_ydotool_available() => {
+                send_key_combo_via_ydotool(paste_method)
+            }
+            TypingTool::Xdotool if is_xdotool_available() => {
+                send_key_combo_via_xdotool(paste_method)
+            }
+            _ => Err(format!(
+                "Typing tool {:?} is not available on this system",
+                preferred_tool
+            )),
+        }?;
+        info!("Using user-specified {:?} for key combo", preferred_tool);
+        return Ok(true);
+    }
+
     type SendKeyCombo = fn(&PasteMethod) -> Result<(), String>;
     let mut tools: Vec<(&str, SendKeyCombo)> = Vec::new();
     if is_wayland() {
@@ -194,12 +216,12 @@ fn try_send_key_combo_linux(paste_method: &PasteMethod) -> bool {
     for (name, send) in tools {
         info!("Using {} for key combo", name);
         match send(paste_method) {
-            Ok(()) => return true,
+            Ok(()) => return Ok(true),
             Err(e) => log::warn!("{} could not send the paste keys: {}", name, e),
         }
     }
 
-    false
+    Ok(false)
 }
 
 /// Attempts to type text directly using Linux-native tools.
@@ -991,6 +1013,8 @@ fn paste_as_configured(
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                #[cfg(target_os = "linux")]
+                settings.typing_tool,
             )?
         }
         PasteMethod::ExternalScript => {
