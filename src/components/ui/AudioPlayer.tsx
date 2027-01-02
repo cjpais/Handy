@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Play, Pause } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -24,7 +25,10 @@ interface AudioPlayerProps {
 }
 
 interface AudioPlayerGroupContextValue {
-  requestPlayback: (audio: HTMLAudioElement) => void;
+  requestPlayback: (audio: HTMLAudioElement) => boolean;
+  allowPlayback: () => void;
+  isPlaybackAllowed: () => boolean;
+  playbackGeneration: () => number;
   releasePlayback: (audio: HTMLAudioElement) => void;
 }
 
@@ -35,11 +39,50 @@ export const AudioPlayerGroup: React.FC<React.PropsWithChildren> = ({
   children,
 }) => {
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackAllowedRef = useRef(true);
+  const playbackGenerationRef = useRef(0);
+
+  useEffect(() => {
+    let disposed = false;
+    playbackAllowedRef.current = true;
+    const stopPlayback = () => {
+      if (disposed) return;
+      playbackAllowedRef.current = false;
+      playbackGenerationRef.current += 1;
+      activeAudioRef.current?.pause();
+    };
+    const unlisten = listen("main-window-hiding", stopPlayback).catch(
+      (error) => {
+        console.error("Failed to register history playback listener:", error);
+        return undefined;
+      },
+    );
+    return () => {
+      stopPlayback();
+      disposed = true;
+      void unlisten
+        .then((stop) => stop?.())
+        .catch((error) => {
+          console.error("Failed to remove history playback listener:", error);
+        });
+    };
+  }, []);
+
   const value = useMemo<AudioPlayerGroupContextValue>(
     () => ({
+      allowPlayback: () => {
+        playbackAllowedRef.current = true;
+      },
+      isPlaybackAllowed: () => playbackAllowedRef.current,
+      playbackGeneration: () => playbackGenerationRef.current,
       requestPlayback: (audio) => {
+        if (!playbackAllowedRef.current) {
+          audio.pause();
+          return false;
+        }
         if (activeAudioRef.current !== audio) activeAudioRef.current?.pause();
         activeAudioRef.current = audio;
+        return true;
       },
       releasePlayback: (audio) => {
         if (activeAudioRef.current === audio) activeAudioRef.current = null;
@@ -142,8 +185,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
 
     const handlePlay = () => {
-      group?.requestPlayback(audio);
-      setIsPlaying(true);
+      setIsPlaying(group?.requestPlayback(audio) ?? true);
     };
     const handlePause = () => {
       group?.releasePlayback(audio);
@@ -166,9 +208,21 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   // Auto-play when src becomes available (via onLoadRequest or autoPlay prop)
   const prevLoadedSrc = useRef<string | null>(null);
+  const loadGenerationRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+
+    // A lazy source may finish loading after the main window has been hidden.
+    if (
+      group &&
+      (!group.isPlaybackAllowed() ||
+        (loadGenerationRef.current !== undefined &&
+          loadGenerationRef.current !== group.playbackGeneration()))
+    ) {
+      prevLoadedSrc.current = loadedSrc;
+      return;
+    }
 
     // Play when loadedSrc changes from null to a value (lazy load case)
     if (loadedSrc && !prevLoadedSrc.current && onLoadRequest) {
@@ -184,7 +238,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     }
 
     prevLoadedSrc.current = loadedSrc;
-  }, [loadedSrc, autoPlay, initialSrc, onLoadRequest]);
+  }, [loadedSrc, autoPlay, initialSrc, onLoadRequest, group]);
 
   // Global drag handlers
   const handleMouseUp = useCallback(() => {
@@ -233,9 +287,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       if (isPlaying) {
         audio.pause();
       } else {
+        group?.allowPlayback();
         // If no src loaded yet, request it
         if (!src && onLoadRequest) {
           setIsLoading(true);
+          loadGenerationRef.current = group?.playbackGeneration();
           try {
             const newSrc = await onLoadRequest();
             if (audioRef.current !== audio) {

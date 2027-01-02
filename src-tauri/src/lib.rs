@@ -1167,6 +1167,11 @@ pub fn run(cli_args: CliArgs) {
                 }
 
                 api.prevent_close();
+                // Hiding keeps the history components mounted. Stop playback
+                // explicitly before the main window leaves the screen.
+                if window.label() == "main" {
+                    let _ = window.emit("main-window-hiding", ());
+                }
                 let _res = window.hide();
 
                 // macOS: menu bar only (tray on) or stay in the Dock (tray off).
