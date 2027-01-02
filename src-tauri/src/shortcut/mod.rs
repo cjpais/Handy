@@ -774,6 +774,11 @@ pub fn change_overlay_style_setting(app: AppHandle, style: String) -> Result<(),
     // resumes) emitting on the next audio callback.
     crate::overlay::update_overlay_enabled_cache(parsed != OverlayStyle::None);
 
+    // Create or destroy the overlay window to match. Off this (main) thread:
+    // building a webview from a sync command deadlocks on Windows.
+    let sync_app = app.clone();
+    std::thread::spawn(move || crate::overlay::sync_recording_overlay(&sync_app));
+
     // Reposition in case the window needs to re-center for the new style.
     crate::utils::update_overlay_position(&app);
 
