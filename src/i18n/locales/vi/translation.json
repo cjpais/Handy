@@ -956,6 +956,7 @@
     "pasteBlockedElevated": "Ứng dụng đang hoạt động chạy với quyền quản trị viên nên Handy không thể dán vào đó. Bạn có thể sao chép bản chép lời từ Lịch sử.",
     "postProcessFailedTitle": "Đã dán không qua xử lý sau",
     "postProcessFailed": "Xử lý sau chưa hoàn tất nên bản chép lời được dán nguyên trạng.",
+    "fileTranscriptionPartialTitle": "Chỉ chép lời được một phần tệp",
     "filePostProcessFailedTitle": "Đã chép lời không qua xử lý sau",
     "filePostProcessFailed": "Xử lý sau chưa hoàn tất nên bản chép lời được lưu nguyên trạng.",
     "fileTranscriptionFailedTitle": "Phiên âm tệp thất bại",

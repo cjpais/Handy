@@ -956,6 +956,7 @@
     "pasteBlockedElevated": "Az aktív alkalmazás rendszergazdaként fut, ezért a Handy nem tud beilleszteni bele. Az átiratot az Előzményekből másolhatod ki.",
     "postProcessFailedTitle": "Beillesztve utófeldolgozás nélkül",
     "postProcessFailed": "Az utófeldolgozás nem fejeződött be, ezért az eredeti átirat lett beillesztve.",
+    "fileTranscriptionPartialTitle": "A fájl átírása részleges",
     "filePostProcessFailedTitle": "Átírva utófeldolgozás nélkül",
     "filePostProcessFailed": "Az utófeldolgozás nem fejeződött be, ezért az eredeti átirat lett mentve.",
     "fileTranscriptionFailedTitle": "A fájl átírása sikertelen",
