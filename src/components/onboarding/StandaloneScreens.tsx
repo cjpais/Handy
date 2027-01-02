@@ -45,8 +45,9 @@ export const ReplaceModel: React.FC<{
   }, []);
 
   const picked = models.offered.find((m) => m.id === store.downloadId);
-  const pickedInfo = picked && models.infoFor(picked);
-  const pickedReady = models.downloadState(picked).state === "ready";
+  const local = models.localFor(store.downloadId);
+  const pickedInfo = local ?? (picked && models.infoFor(picked));
+  const pickedReady = !!local || models.downloadState(picked).state === "ready";
   useEffect(() => {
     if (finishing.current || !pickedInfo || !pickedReady) return;
     finishing.current = true;
