@@ -927,22 +927,35 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String
     // Direct typing never arrives, and panels like Spotlight aren't the
     // frontmost app, so the text also stays on the clipboard.
     let sends_keys = sends_keys(settings.paste_method);
-    let full = crate::input_access::is_full();
+    let access = crate::input_access::current();
+    let full = access == crate::input_access::InputAccess::Full;
     if sends_keys && !full {
         settings.clipboard_handling = ClipboardHandling::CopyToClipboard;
     }
+    let with_space = |text: &str| {
+        if settings.append_trailing_space {
+            format!("{text} ")
+        } else {
+            text.to_string()
+        }
+    };
+    if sends_keys && access == crate::input_access::InputAccess::None {
+        info!("Handy may not send keys: copying the text instead of pasting it");
+        write_text_to_clipboard(&app_handle, &with_space(&text))?;
+        return Ok(PasteOutcome::Copied);
+    }
+    // With chosen apps the keys go out even when the check says no: macOS asks
+    // about an "Ask First" app only once keys arrive for it.
     let lands = !sends_keys
         || full
         || (settings.paste_method != PasteMethod::Direct
             && crate::input_access::controls_frontmost_app());
     if !lands {
-        info!("Handy may not control this app: copying the text instead of pasting it");
-        let text = if settings.append_trailing_space {
-            format!("{text} ")
-        } else {
-            text
-        };
-        write_text_to_clipboard(&app_handle, &text)?;
+        let copy = with_space(&text);
+        if let Err(e) = paste_as_configured(text, app_handle.clone(), settings) {
+            log::warn!("Paste into an app Handy may not control failed: {e}");
+            write_text_to_clipboard(&app_handle, &copy)?;
+        }
         return Ok(PasteOutcome::Copied);
     }
 
