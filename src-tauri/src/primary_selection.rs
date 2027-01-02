@@ -92,16 +92,10 @@ fn read_via_wl_paste() -> Option<String> {
 /// Puts `text` on PRIMARY.
 pub fn write(text: &str) -> Result<(), String> {
     if use_wl_clipboard() {
-        // Stdio::null: wl-copy forks a server that would keep piped fds open.
-        let status = Command::new("wl-copy")
-            .args(["--primary", "--"])
-            .arg(text)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| format!("Failed to execute wl-copy: {e}"))?;
-        return if status.success() {
+        // On stdin, never as an argument: other users can read arguments.
+        let ok =
+            crate::clipboard::run_wl_copy_with_stdin("wl-copy".as_ref(), &["--primary"], text)?;
+        return if ok {
             Ok(())
         } else {
             Err(
