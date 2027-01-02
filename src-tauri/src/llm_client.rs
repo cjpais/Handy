@@ -3,8 +3,10 @@ use log::{debug, error, info};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::error::Error as StdError;
+use std::hash::{BuildHasher, Hasher};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -179,6 +181,13 @@ impl AnthropicMessagesResponse {
     }
 }
 
+/// Session id sent to OpenCode Go, which uses it for request routing and prompt
+/// caching. Dictations share a system prompt, so one id per app run is enough.
+fn opencode_session_id() -> &'static str {
+    static SESSION: OnceLock<String> = OnceLock::new();
+    SESSION.get_or_init(|| format!("handy-{:016x}", RandomState::new().build_hasher().finish()))
+}
+
 /// Build headers for API requests based on provider type
 fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
@@ -194,6 +203,14 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
         HeaderValue::from_static("Handy/1.0 (+https://github.com/cjpais/Handy)"),
     );
     headers.insert("X-Title", HeaderValue::from_static("Handy"));
+
+    // OpenCode Go only serves clients that send a session id
+    if provider.id == "opencode_go" {
+        headers.insert(
+            "x-opencode-session",
+            HeaderValue::from_static(opencode_session_id()),
+        );
+    }
 
     // Provider-specific auth headers
     if !api_key.is_empty() {
@@ -696,6 +713,17 @@ pub async fn fetch_models(
     // Handle OpenAI format: { data: [ { id: "..." }, ... ] }
     if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
         for entry in data {
+            // OpenCode Go also lists embedding and decision models, which
+            // can't post-process text
+            if provider.id == "opencode_go"
+                && entry
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .is_some_and(|t| t != "chat")
+            {
+                continue;
+            }
+
             if let Some(id) = entry.get("id").and_then(|i| i.as_str()) {
                 models.push(id.to_string());
             } else if let Some(name) = entry.get("name").and_then(|n| n.as_str()) {
@@ -758,6 +786,19 @@ mod tests {
             api_format: PostProcessApiFormat::Anthropic,
             ..provider("custom", base_url)
         }
+    }
+
+    #[test]
+    fn only_opencode_go_sends_a_session_id() {
+        let go = provider("opencode_go", "https://opencode.ai/inference/go/v1");
+        let first = build_headers(&go, "key").unwrap();
+        let second = build_headers(&go, "key").unwrap();
+        assert!(first.contains_key("x-opencode-session"));
+        assert_eq!(first["x-opencode-session"], second["x-opencode-session"]);
+
+        let other = provider("openai", "https://api.openai.com/v1");
+        let headers = build_headers(&other, "key").unwrap();
+        assert!(!headers.contains_key("x-opencode-session"));
     }
 
     fn request_json(reasoning: ReasoningParams) -> Value {

@@ -814,6 +814,16 @@ fn default_post_process_providers() -> Vec<PostProcessProvider> {
         api_format: PostProcessApiFormat::OpenAi,
     });
 
+    providers.push(PostProcessProvider {
+        id: "opencode_go".to_string(),
+        label: "OpenCode Go".to_string(),
+        base_url: "https://opencode.ai/inference/go/v1".to_string(),
+        allow_base_url_edit: false,
+        models_endpoint: Some("/models".to_string()),
+        supports_structured_output: true,
+        api_format: PostProcessApiFormat::OpenAi,
+    });
+
     // Custom provider always comes last
     providers.push(PostProcessProvider {
         id: "custom".to_string(),
@@ -948,6 +958,16 @@ fn ensure_post_process_defaults(settings: &mut AppSettings) -> bool {
                     .insert(provider.id.clone(), default_model);
                 changed = true;
             }
+        }
+    }
+
+    // New providers are appended to a saved list; keep Custom last
+    let providers = &mut settings.post_process_providers;
+    if let Some(index) = providers.iter().position(|p| p.id == "custom") {
+        if index + 1 != providers.len() {
+            let custom = providers.remove(index);
+            providers.push(custom);
+            changed = true;
         }
     }
 
@@ -2170,5 +2190,23 @@ mod tests {
         ));
         assert!(!linux_self_update_possible(Some(BundleKind::Other), all));
         assert!(!linux_self_update_possible(None, all));
+    }
+
+    #[test]
+    fn post_process_defaults_keep_custom_last() {
+        let mut settings = get_default_settings();
+        settings
+            .post_process_providers
+            .retain(|p| p.id != "opencode_go");
+
+        assert!(ensure_post_process_defaults(&mut settings));
+
+        let ids: Vec<&str> = settings
+            .post_process_providers
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids[ids.len() - 2..], ["opencode_go", "custom"]);
+        assert!(!ensure_post_process_defaults(&mut settings));
     }
 }
