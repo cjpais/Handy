@@ -339,7 +339,7 @@
         "bindings": {
           "transcribe": {
             "name": "음성 텍스트 변환 단축키",
-            "description": "음성을 녹음하고 테스트로 변환하는 키보드 단축키입니다."
+            "description": "음성을 녹음하고 텍스트로 변환하는 키보드 단축키입니다."
           },
           "cancel": {
             "name": "취소 단축키",
