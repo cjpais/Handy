@@ -1,0 +1,11 @@
+<!doctype html>
+<div id="root"></div>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { AudioPlayer } from "../src/components/ui/AudioPlayer";
+
+  createRoot(document.getElementById("root")).render(
+    React.createElement(AudioPlayer),
+  );
+</script>
