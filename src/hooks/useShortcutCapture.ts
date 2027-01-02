@@ -45,9 +45,14 @@ export const useShortcutCapture = (
 
   // What the capture holds in the backend, released on end or unmount.
   const held = useRef<"handyKeys" | "bindings" | null>(null);
+  // Set while a start() is pending, so a second invocation cannot start a
+  // parallel attempt. release() clears it early: the attempt then knows it
+  // was released (e.g. on unmount) before the backend answered.
+  const starting = useRef(false);
   const release = useCallback(async () => {
     const was = held.current;
     held.current = null;
+    starting.current = false;
     if (was === "handyKeys")
       await commands.stopHandyKeysRecording().catch(console.error);
     else if (was === "bindings")
@@ -84,9 +89,14 @@ export const useShortcutCapture = (
     [bindingId, finish, inert, t, updateBinding],
   );
 
-  /** Resolves to whether capture began. */
+  /**
+   * Resolves to whether capture began. A duplicate call, or an attempt
+   * released before the backend answered, resolves `true`: nothing to redo.
+   */
   const start = useCallback(async () => {
+    if (starting.current) return true;
     if (held.current) return false;
+    starting.current = true;
     if (handyKeys) {
       // Refused while macOS Secure Input is on (no key events would arrive);
       // the backend also shows the warning banner the notice points at.
@@ -94,6 +104,9 @@ export const useShortcutCapture = (
         .startHandyKeysRecording(bindingId)
         .catch((error) => ({ status: "error" as const, error: String(error) }));
       if (result.status === "error") {
+        const released = !starting.current;
+        starting.current = false;
+        if (released) return true;
         if (String(result.error).includes("secure-input-active")) {
           notify({
             title: t("secureInput.recorderBlocked"),
@@ -111,11 +124,23 @@ export const useShortcutCapture = (
         }
         return false;
       }
+      // Released while the backend was starting: release() found nothing
+      // to stop then, so stop the recorder here instead of keeping it.
+      if (!starting.current) {
+        await commands.stopHandyKeysRecording().catch(console.error);
+        return true;
+      }
       held.current = "handyKeys";
     } else if (!inert) {
       await commands.suspendAllBindings().catch(console.error);
+      // Released meanwhile: resume what this attempt suspended.
+      if (!starting.current) {
+        await commands.resumeAllBindings().catch(console.error);
+        return true;
+      }
       held.current = "bindings";
     }
+    starting.current = false;
     setPartial("");
     setCapturing(true);
     return true;
