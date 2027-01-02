@@ -407,9 +407,59 @@ fn place_windows_overlay(
     Ok(())
 }
 
-/// Creates the recording overlay window and keeps it hidden by default
+/// Label of the recording overlay window.
+const OVERLAY_LABEL: &str = "recording_overlay";
+
+/// Serializes [`sync_recording_overlay`], so a quick off/on/off of the overlay
+/// setting can't leave the window in the wrong state.
+static OVERLAY_WINDOW_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Makes the overlay window exist exactly while the overlay is enabled.
+///
+/// The overlay is a webview of its own (on Linux a separate WebKitWebProcess),
+/// and with `OverlayStyle::None`, the Linux default, nothing is ever shown in
+/// it. So it is created when the overlay is turned on and destroyed when it is
+/// turned off. Call it at startup and whenever `overlay_style` changes; it may
+/// run on any thread.
+///
+/// macOS keeps creating the panel once at startup, whatever the setting.
+pub fn sync_recording_overlay(app_handle: &AppHandle) {
+    let _guard = OVERLAY_WINDOW_SYNC
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let existing = app_handle.get_webview_window(OVERLAY_LABEL);
+
+    #[cfg(target_os = "macos")]
+    if existing.is_none() {
+        create_recording_overlay(app_handle);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let enabled = settings::get_settings(app_handle).overlay_style != OverlayStyle::None;
+        match (enabled, existing) {
+            (true, None) => create_recording_overlay(app_handle),
+            (false, Some(window)) => {
+                // A delayed hide may still hold a clone of the window; acting
+                // on a destroyed window only returns an error it ignores.
+                OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
+                crate::utils::terminate_webview_process(&window);
+                match window.destroy() {
+                    Ok(()) => debug!("Recording overlay window destroyed (overlay is off)"),
+                    Err(e) => log::error!("Failed to destroy recording overlay window: {}", e),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Creates the recording overlay window and keeps it hidden by default.
+///
+/// May run on any thread. Off the main thread is the safe way on Windows, where
+/// building a webview from a sync command or event handler deadlocks.
 #[cfg(not(target_os = "macos"))]
-pub fn create_recording_overlay(app_handle: &AppHandle) {
+fn create_recording_overlay(app_handle: &AppHandle) {
     // On Linux (Wayland), monitor detection often fails, but we don't need exact coordinates
     // for Layer Shell as we use anchors. On other platforms, we require a monitor.
     #[cfg(not(target_os = "linux"))]
@@ -436,7 +486,7 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
     // LogicalPosition before the overlay is shown.
     let mut builder = WebviewWindowBuilder::new(
         app_handle,
-        "recording_overlay",
+        OVERLAY_LABEL,
         tauri::WebviewUrl::App("src/overlay/index.html".into()),
     )
     .title("Recording")
@@ -464,16 +514,28 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
         Ok(window) => {
             #[cfg(target_os = "linux")]
             {
-                // Try to initialize GTK layer shell, ignore errors if compositor doesn't support it
-                if init_gtk_layer_shell(&window) {
-                    debug!("GTK layer shell initialized for overlay window");
-                } else {
-                    debug!("GTK layer shell not available, falling back to regular window");
-                    // X11 fallback: otherwise the WM activates the overlay on map and steals focus (#2316)
-                    if let Ok(gtk_window) = window.gtk_window() {
-                        use gtk::prelude::GtkWindowExt;
-                        gtk_window.set_focus_on_map(false);
+                // GTK may only be touched from the main thread, and this may run
+                // on a worker. run_on_main_thread runs the closure inline when
+                // already there; otherwise wait for it, so the window is fully
+                // set up before anyone can show it.
+                let (done_tx, done_rx) = std::sync::mpsc::channel();
+                let gtk_target = window.clone();
+                let queued = app_handle.run_on_main_thread(move || {
+                    // Try to initialize GTK layer shell, ignore errors if compositor doesn't support it
+                    if init_gtk_layer_shell(&gtk_target) {
+                        debug!("GTK layer shell initialized for overlay window");
+                    } else {
+                        debug!("GTK layer shell not available, falling back to regular window");
+                        // X11 fallback: otherwise the WM activates the overlay on map and steals focus (#2316)
+                        if let Ok(gtk_window) = gtk_target.gtk_window() {
+                            use gtk::prelude::GtkWindowExt;
+                            gtk_window.set_focus_on_map(false);
+                        }
                     }
+                    let _ = done_tx.send(());
+                });
+                if queued.is_ok() {
+                    let _ = done_rx.recv();
                 }
             }
 
@@ -487,11 +549,11 @@ pub fn create_recording_overlay(app_handle: &AppHandle) {
 
 /// Creates the recording overlay panel and keeps it hidden by default (macOS)
 #[cfg(target_os = "macos")]
-pub fn create_recording_overlay(app_handle: &AppHandle) {
+fn create_recording_overlay(app_handle: &AppHandle) {
     if let Some((x, y)) = calculate_overlay_position(app_handle, OVERLAY_WIDTH, OVERLAY_HEIGHT) {
         // PanelBuilder creates a Tauri window then converts it to NSPanel.
         // The window remains registered, so get_webview_window() still works.
-        match PanelBuilder::<_, RecordingOverlayPanel>::new(app_handle, "recording_overlay")
+        match PanelBuilder::<_, RecordingOverlayPanel>::new(app_handle, OVERLAY_LABEL)
             .url(WebviewUrl::App("src/overlay/index.html".into()))
             .title("Recording")
             .position(tauri::Position::Logical(tauri::LogicalPosition { x, y }))
@@ -822,10 +884,11 @@ pub fn update_overlay_enabled_cache(enabled: bool) {
 }
 
 pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
-    // Skip emission when the overlay is disabled. The recording_overlay
-    // window is created at boot regardless of overlay_style, so without this
-    // guard a hidden overlay's WebKit subprocess still
-    // processes every event. Each event drives some kind of WebKit
+    // Skip emission when the overlay is disabled. On macOS the
+    // recording_overlay panel is created at boot regardless of overlay_style
+    // (elsewhere it exists only while the overlay is on, see
+    // sync_recording_overlay), so without this guard a hidden overlay's
+    // WebKit subprocess still processes every event. Each event drives some kind of WebKit
     // C++ allocation that accumulates without bound (mechanism not
     // directly characterized; see issue #1279 for the investigation).
     // For users with `overlay_style: none` (the Linux default) this skip

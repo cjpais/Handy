@@ -109,31 +109,180 @@ fn build_console_filter() -> env_filter::Filter {
     builder.build()
 }
 
-fn show_main_window(app: &AppHandle) {
-    if let Some(main_window) = app.get_webview_window("main") {
-        if let Err(e) = main_window.unminimize() {
-            log::error!("Failed to unminimize webview window: {}", e);
+/// Label of the settings window.
+const MAIN_WINDOW_LABEL: &str = "main";
+
+/// Whether the settings window exists only while it is open.
+///
+/// Its webview is the heaviest part of an idle Handy: on Linux WebKitGTK runs
+/// it in separate WebKitWebProcess and WebKitNetworkProcess processes, which
+/// take tens of megabytes and slow down startup, while most sessions never
+/// open the window. So it is built the first time it is shown and destroyed
+/// when closed, and the backend does at startup what the window's frontend
+/// would otherwise do (see `setup`).
+///
+/// macOS keeps the window for the whole run: its frontend checks the
+/// accessibility and microphone permissions at every launch, the Dock and the
+/// tray read the window's appearance, and the window is the source of the
+/// activation-policy logic in `on_window_event`.
+const LAZY_MAIN_WINDOW: bool = cfg!(not(target_os = "macos"));
+
+/// Serializes building the settings window, so that two quick tray clicks
+/// can't both try to create it.
+static MAIN_WINDOW_CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Builds the settings window, hidden.
+fn build_main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    // Built programmatically so we can set data_directory for portable mode
+    // (redirects WebView2 cache to portable Data dir)
+    let mut win_builder = tauri::WebviewWindowBuilder::new(
+        app,
+        MAIN_WINDOW_LABEL,
+        tauri::WebviewUrl::App("/".into()),
+    )
+    .title("Handy")
+    .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
+    .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
+    .resizable(true)
+    .maximizable(true)
+    .visible(false);
+
+    if let Some(data_dir) = portable::data_dir() {
+        win_builder = win_builder.data_directory(data_dir.join("webview"));
+    }
+
+    let main_window = win_builder.build()?;
+
+    // macOS draws the title bar inside the inner size; grow the window to fit it.
+    #[cfg(target_os = "macos")]
+    {
+        let bar = utils::measure_title_bar(&main_window);
+        if bar > 0.0 {
+            let (width, height) = utils::MAIN_WINDOW_SIZE;
+            let size = tauri::LogicalSize::new(width, height + bar);
+            let _ = main_window.set_min_size(Some(size));
+            let _ = main_window.set_size(size);
+            let _ = main_window.center();
         }
-        if let Err(e) = main_window.show() {
-            log::error!("Failed to show webview window: {}", e);
-        }
-        if let Err(e) = main_window.set_focus() {
-            log::error!("Failed to focus webview window: {}", e);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Regular) {
-                log::error!("Failed to set activation policy to Regular: {}", e);
+    }
+
+    // Disable WebView2 browser accelerators (F5, F6, Ctrl+F, F12, ...).
+    // A settings window has no use for them, and pressing F6 while
+    // recording a shortcut was reported to turn the whole window white
+    // (cjpais/Handy#1940), likely by triggering WebView2 focus cycling.
+    // DevTools stays enabled; only the F12 accelerator is lost.
+    #[cfg(target_os = "windows")]
+    {
+        let _ = main_window.with_webview(|webview| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+            use windows::core::Interface;
+
+            let result = webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.Settings())
+                .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+                .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false));
+
+            if let Err(error) = result {
+                log::warn!("Failed to disable WebView2 browser accelerators: {error}");
             }
+        });
+    }
+
+    // Apply the persisted appearance theme to the native title bar before
+    // the window is shown, so it matches the in-app palette without a flash
+    // of the wrong theme. See `apply_window_theme` for what this does per
+    // platform.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    shortcut::apply_window_theme(app, get_settings(app).theme);
+
+    Ok(main_window)
+}
+
+fn reveal_main_window(app: &AppHandle, main_window: &tauri::WebviewWindow) {
+    if let Err(e) = main_window.unminimize() {
+        log::error!("Failed to unminimize webview window: {}", e);
+    }
+    if let Err(e) = main_window.show() {
+        log::error!("Failed to show webview window: {}", e);
+    }
+    if let Err(e) = main_window.set_focus() {
+        log::error!("Failed to focus webview window: {}", e);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Regular) {
+            log::error!("Failed to set activation policy to Regular: {}", e);
         }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Shows the settings window, building it first if it doesn't exist (see
+/// [`LAZY_MAIN_WINDOW`]).
+fn show_main_window(app: &AppHandle) {
+    if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        reveal_main_window(app, &main_window);
         return;
     }
 
-    let webview_labels = app.webview_windows().keys().cloned().collect::<Vec<_>>();
-    log::error!(
-        "Main window not found. Webview labels: {:?}",
-        webview_labels
-    );
+    if !LAZY_MAIN_WINDOW {
+        let webview_labels = app.webview_windows().keys().cloned().collect::<Vec<_>>();
+        log::error!(
+            "Main window not found. Webview labels: {:?}",
+            webview_labels
+        );
+        return;
+    }
+
+    // Callers run on the main thread (tray menu, single-instance callback,
+    // sync commands), where building a webview deadlocks on Windows (Tauri
+    // documents it for event handlers and sync commands). A worker thread
+    // hands the build to the event loop and waits for it instead.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _guard = MAIN_WINDOW_CREATION
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let main_window = match app.get_webview_window(MAIN_WINDOW_LABEL) {
+            Some(main_window) => main_window,
+            None => match build_main_window(&app) {
+                Ok(main_window) => {
+                    log::info!("Settings window created");
+                    main_window
+                }
+                Err(e) => {
+                    log::error!("Failed to create settings window: {}", e);
+                    return;
+                }
+            },
+        };
+        reveal_main_window(&app, &main_window);
+    });
+}
+
+/// Whether the settings window's frontend has to run at startup even if the
+/// window stays hidden.
+///
+/// For a returning user the frontend checks the macOS / Windows permissions
+/// and whether the selected model needs migrating, and reveals the window for
+/// either; otherwise it only initializes Enigo and the shortcuts. A first run
+/// goes through onboarding there. See `checkOnboardingStatus` in `App.tsx`.
+fn main_window_needed_at_startup(app: &AppHandle, settings: &settings::AppSettings) -> bool {
+    if !LAZY_MAIN_WINDOW || !settings.onboarding_completed {
+        return true;
+    }
+    let retired_selected = app
+        .state::<Arc<ModelManager>>()
+        .get_retired_models()
+        .iter()
+        .any(|model| model.id == settings.selected_model);
+    if retired_selected {
+        log::info!("Selected model needs migrating; loading the settings window at startup");
+    }
+    retired_selected
 }
 
 /// Choose the macOS activation policy the process *launches* with.
@@ -394,8 +543,8 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         settings::get_settings(app_handle).autostart_enabled,
     );
 
-    // Create the recording overlay window (hidden by default)
-    utils::create_recording_overlay(app_handle);
+    // Create the recording overlay window (hidden by default) if the overlay is on
+    overlay::sync_recording_overlay(app_handle);
 }
 
 #[tauri::command]
@@ -1016,74 +1165,7 @@ pub fn run(cli_args: CliArgs) {
                 return Ok(());
             }
 
-            // Create main window programmatically so we can set data_directory
-            // for portable mode (redirects WebView2 cache to portable Data dir)
-            let mut win_builder =
-                tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
-                    .title("Handy")
-                    .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
-                    .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
-                    .resizable(true)
-                    .maximizable(true)
-                    .visible(false);
-
-            if let Some(data_dir) = portable::data_dir() {
-                win_builder = win_builder.data_directory(data_dir.join("webview"));
-            }
-
-            // Only used on macOS (to size it) and Windows (to disable WebView2
-            // browser accelerators).
-            #[cfg_attr(
-                not(any(target_os = "macos", target_os = "windows")),
-                allow(unused_variables)
-            )]
-            let main_window = win_builder.build()?;
-
-            // macOS draws the title bar inside the inner size; grow the window to fit it.
-            #[cfg(target_os = "macos")]
-            {
-                let bar = utils::measure_title_bar(&main_window);
-                if bar > 0.0 {
-                    let (width, height) = utils::MAIN_WINDOW_SIZE;
-                    let size = tauri::LogicalSize::new(width, height + bar);
-                    let _ = main_window.set_min_size(Some(size));
-                    let _ = main_window.set_size(size);
-                    let _ = main_window.center();
-                }
-            }
-
-            // Disable WebView2 browser accelerators (F5, F6, Ctrl+F, F12, ...).
-            // A settings window has no use for them, and pressing F6 while
-            // recording a shortcut was reported to turn the whole window white
-            // (cjpais/Handy#1940), likely by triggering WebView2 focus cycling.
-            // DevTools stays enabled; only the F12 accelerator is lost.
-            #[cfg(target_os = "windows")]
-            {
-                let _ = main_window.with_webview(|webview| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-                    use windows::core::Interface;
-
-                    let result = webview
-                        .controller()
-                        .CoreWebView2()
-                        .and_then(|core| core.Settings())
-                        .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
-                        .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false));
-
-                    if let Err(error) = result {
-                        log::warn!("Failed to disable WebView2 browser accelerators: {error}");
-                    }
-                });
-            }
-
             let mut settings = get_settings(app.handle());
-
-            // Apply the persisted appearance theme to the native title bar before
-            // the window is shown, so it matches the in-app palette without a flash
-            // of the wrong theme. See `apply_window_theme` for what this does per
-            // platform.
-            #[cfg(any(target_os = "windows", target_os = "macos"))]
-            shortcut::apply_window_theme(app.handle(), settings.theme);
 
             // CLI --debug flag overrides debug_mode and log level (runtime-only, not persisted)
             if cli_args.debug {
@@ -1137,7 +1219,26 @@ pub fn run(cli_args: CliArgs) {
 
             // Permission onboarding always opens the window.
             let should_force_show = should_force_show_permissions_window(&app_handle);
-            if should_force_show || !tray::starts_hidden(&settings, &cli_args) {
+            let show_at_startup = should_force_show || !tray::starts_hidden(&settings, &cli_args);
+
+            // The settings window is otherwise built only when first shown
+            // (see LAZY_MAIN_WINDOW).
+            let frontend_needed = main_window_needed_at_startup(&app_handle, &settings);
+            if show_at_startup || frontend_needed {
+                build_main_window(&app_handle)?;
+            }
+            if !frontend_needed {
+                // What the frontend does for a returning user once its checks
+                // pass. Both are idempotent, so the frontend repeating them when
+                // the window opens is harmless.
+                if let Err(e) = commands::initialize_enigo(app_handle.clone()) {
+                    log::warn!("{}", e);
+                }
+                if let Err(e) = commands::initialize_shortcuts(app_handle.clone()) {
+                    log::warn!("{}", e);
+                }
+            }
+            if show_at_startup {
                 show_main_window(&app_handle);
             }
 
@@ -1166,6 +1267,15 @@ pub fn run(cli_args: CliArgs) {
                     return;
                 }
 
+                if LAZY_MAIN_WINDOW && window.label() == MAIN_WINDOW_LABEL {
+                    // Let it close, which destroys the webview. The next
+                    // show_main_window builds it again, and
+                    // RunEvent::ExitRequested below keeps the app running.
+                    if let Some(webview_window) = window.app_handle().get_webview_window(window.label()) {
+                        utils::terminate_webview_process(&webview_window);
+                    }
+                    return;
+                }
                 api.prevent_close();
                 let _res = window.hide();
 
@@ -1214,6 +1324,14 @@ pub fn run(cli_args: CliArgs) {
                 tray::recreate_tray_icon(app);
             }
             show_main_window(app);
+        }
+        // Closing the last window must not quit: Handy lives on in the tray
+        // and behind its shortcuts. `code` is None only for that implicit
+        // request; app.exit() (tray Quit, updater restart) passes a code.
+        tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            api.prevent_exit();
         }
         // No transcription teardown on exit: transcribe.cpp runs only in the
         // worker process, which exits by itself as soon as this process's end

@@ -25,6 +25,31 @@ pub fn redact_text(text: &str) -> &str {
 /// Main window's opening and minimum page size, in logical pixels.
 pub const MAIN_WINDOW_SIZE: (f64, f64) = (720.0, 600.0);
 
+/// Ends the web process of a webview that is about to be destroyed.
+///
+/// On Linux a destroyed Tauri window leaves its WebKitWebProcess running, and
+/// showing the window again starts another one, so destroying hidden webviews
+/// would save nothing. Terminating the process first frees it. No-op on other
+/// platforms.
+pub fn terminate_webview_process(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        let result = window.with_webview(|webview| {
+            use webkit2gtk::WebViewExt;
+            webview.inner().terminate_web_process();
+        });
+        if let Err(e) = result {
+            log::warn!(
+                "Failed to end the web process of '{}': {}",
+                window.label(),
+                e
+            );
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+}
+
 /// Title bar height in logical pixels (macOS draws it inside the inner size).
 /// Call on the main thread.
 #[cfg(target_os = "macos")]
