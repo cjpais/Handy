@@ -7,6 +7,8 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { TauriEvent } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Play, Pause } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -47,6 +49,18 @@ export const AudioPlayerGroup: React.FC<React.PropsWithChildren> = ({
     }),
     [],
   );
+
+  // Closing the window only hides it, so audio would play on with no controls.
+  // Not onCloseRequested: that destroys the window after the handler.
+  useEffect(() => {
+    const unlisten = getCurrentWindow().listen(
+      TauriEvent.WINDOW_CLOSE_REQUESTED,
+      () => activeAudioRef.current?.pause(),
+    );
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
 
   return (
     <AudioPlayerGroupContext.Provider value={value}>
