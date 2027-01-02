@@ -950,6 +950,7 @@
     "noModelSelected": "Lade ein Modell herunter oder wähle eines unter Einstellungen > Modelle.",
     "noModelSelectedTitle": "Kein Modell ausgewählt",
     "modelDownloadFailed": "Download fehlgeschlagen",
+    "updateInstallFailed": "Update konnte nicht installiert werden",
     "pasteFailedTitle": "Text konnte nicht eingefügt werden",
     "pasteFailed": "Der Text konnte nicht in die aktive Anwendung eingefügt werden.",
     "pasteBlockedElevatedTitle": "Kein Einfügen in Admin-Apps",

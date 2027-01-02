@@ -950,6 +950,7 @@
     "noModelSelected": "Téléchargez ou choisissez un modèle dans Paramètres > Modèles.",
     "noModelSelectedTitle": "Aucun modèle sélectionné",
     "modelDownloadFailed": "Échec du téléchargement",
+    "updateInstallFailed": "Échec de l'installation de la mise à jour",
     "pasteFailedTitle": "Échec du collage du texte",
     "pasteFailed": "Le texte n'a pas pu être collé dans l'application active.",
     "pasteBlockedElevatedTitle": "Collage bloqué par une app admin",

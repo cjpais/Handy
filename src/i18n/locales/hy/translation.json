@@ -950,6 +950,7 @@
     "noModelSelected": "Ներբեռնեք կամ ընտրեք մոդել Կարգավորումներ > Մոդելներ բաժնում։",
     "noModelSelectedTitle": "Մոդել ընտրված չէ",
     "modelDownloadFailed": "Ներբեռնումը ձախողվեց",
+    "updateInstallFailed": "Թարմացումը չտեղադրվեց",
     "pasteFailedTitle": "Տեքստը չտեղադրվեց",
     "pasteFailed": "Տեքստը չհաջողվեց տեղադրել ակտիվ հավելվածում։",
     "pasteBlockedElevatedTitle": "Չի տեղադրվում ադմին հավելվածում",

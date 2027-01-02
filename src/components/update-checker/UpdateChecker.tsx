@@ -8,10 +8,13 @@ import { arch, platform } from "@tauri-apps/plugin-os";
 import { ProgressBar } from "../shared";
 import { useSettings } from "../../hooks/useSettings";
 import { commands } from "../../bindings";
+import { notify, useNoticeStore } from "../../stores/noticeStore";
 import {
   resolvePortableInstallerUrl,
   PORTABLE_RELEASES_URL,
 } from "./portableInstaller";
+
+const INSTALL_NOTICE_KEY = "update-install";
 
 interface UpdateCheckerProps {
   className?: string;
@@ -129,6 +132,7 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
     }
 
     try {
+      useNoticeStore.getState().clearLocal(INSTALL_NOTICE_KEY);
       setIsInstalling(true);
       setDownloadProgress(0);
       downloadedBytesRef.current = 0;
@@ -162,6 +166,17 @@ const UpdateChecker: React.FC<UpdateCheckerProps> = ({ className = "" }) => {
       await relaunch();
     } catch (error) {
       console.error("Failed to install update:", error);
+      notify({
+        title: t("errors.updateInstallFailed"),
+        detail: String(error),
+        // The releases page, not a direct link: the app can't tell which
+        // installer type (MSI or NSIS) it came from.
+        action: {
+          label: t("footer.portableUpdateBrowseButton"),
+          onClick: () => openUrl(PORTABLE_RELEASES_URL),
+        },
+        key: INSTALL_NOTICE_KEY,
+      });
     } finally {
       setIsInstalling(false);
       setDownloadProgress(0);
